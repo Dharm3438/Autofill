@@ -8,8 +8,10 @@ calculate on it directly:
   • capacity   — kW (float):                SOLAR_CAPACITY, SANCTIONED_CAPACITY, INVERTER_CAPACITY
   • counts     — int:                       PANEL_WATT (W per panel), NO_OF_PANEL
   • dates      — "YYYY-MM-DD" (validated):  CONSUMER_APP_DATE, SUBSIDY_APP_DATE
-  • ids        — normalised text:           phone = 10 digits, Aadhaar = 12 digits, pin code = 6 digits,
-                                            consumer no without spaces
+  • ids        — digits only, exact length:  phone 10, Aadhaar 12 (typed spaces dropped), pin code 6,
+                                            consumer no 12, application no 8. Subsidy portal app no is
+                                            stored upper-case. Consumer no, phone, Aadhaar, application no
+                                            and subsidy app no are unique (customers router + indexes).
   • yes / no   — bool:                      NAME_CHANGE (false when not sent)
   • choices    — from the catalog (catalog_items), checked by services/catalog_rules.py:
                  inverter make/capacity, panel company/watt must be active items;
@@ -138,46 +140,41 @@ def _blank_to_none(v):
     return v
 
 
-def _phone(v: Optional[str]) -> Optional[str]:
-    if v is None:
-        return None
-    digits = re.sub(r"[\s\-().]", "", v)
-    if digits.startswith("+91"):
-        digits = digits[3:]
-    elif len(digits) == 12 and digits.startswith("91"):
-        digits = digits[2:]
-    elif len(digits) == 11 and digits.startswith("0"):
-        digits = digits[1:]
-    if not re.fullmatch(r"\d{10}", digits):
-        raise ValueError("must be a 10-digit mobile number")
-    return digits
+def _digits(n: int, what: str, allow_spaces: bool = False):
+    """Exactly `n` digits and nothing else. Spaces are dropped first only when
+    `allow_spaces` (an Aadhaar number is typed as "1234 5678 9012")."""
+    def check(v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        if allow_spaces:
+            v = re.sub(r"\s+", "", v)
+        if not re.fullmatch(rf"\d{{{n}}}", v):
+            raise ValueError(f"must be {what}")
+        return v
+    return check
 
 
-def _aadhaar(v: Optional[str]) -> Optional[str]:
-    if v is None:
-        return None
-    digits = re.sub(r"[\s\-]", "", v)
-    if not re.fullmatch(r"\d{12}", digits):
-        raise ValueError("must be 12 digits")
-    return digits
+_phone = _digits(10, "a 10-digit mobile number (numbers only)")
+_aadhaar = _digits(12, "12 digits (numbers only)", allow_spaces=True)
+_consumer_no = _digits(12, "12 digits (numbers only)")
+_app_no = _digits(8, "8 digits (numbers only)")
+
+
+def _upper(v: Optional[str]) -> Optional[str]:
+    return None if v is None else v.upper()
 
 
 def _pin_code(v: Optional[str]) -> Optional[str]:
     if v is None:
         return None
-    digits = re.sub(r"\s+", "", v)
-    if not re.fullmatch(r"[1-9]\d{5}", digits):
-        raise ValueError("must be a 6-digit pin code")
-    return digits
+    if not re.fullmatch(r"[1-9]\d{5}", v):
+        raise ValueError("must be a 6-digit pin code (numbers only)")
+    return v
 
 
 def _yes_no(v):
     """Tick box: a blank / missing answer is "no"."""
     return False if v is None or v == "" else v
-
-
-def _no_spaces(v: Optional[str]) -> Optional[str]:
-    return None if v is None else re.sub(r"\s+", "", v) or None
 
 
 def normalize_serials(v: Optional[str]) -> Optional[str]:
@@ -211,14 +208,14 @@ class CustomerCreate(BaseModel):
     CONSUMER_PHONE: Annotated[Text, AfterValidator(_phone)] = None
     CONSUMER_EMAIL: Annotated[Optional[EmailStr], Blank] = None
     CONSUMER_AADHAR: Annotated[Text, AfterValidator(_aadhaar)] = None
-    CONSUMER_NO: Annotated[Text, AfterValidator(_no_spaces)] = None
+    CONSUMER_NO: Annotated[Text, AfterValidator(_consumer_no)] = None
     DEALER_NAME: Text = None
     SANCTIONED_CAPACITY: Kw = None
-    CONSUMER_APP_NO: Text = None
+    CONSUMER_APP_NO: Annotated[Text, AfterValidator(_app_no)] = None
     CONSUMER_APP_DATE: Day = None
     # PM Surya Ghar subsidy portal application. Optional; shown only on the
     # Customer Details sheet. Documents keep using CONSUMER_APP_NO/DATE.
-    SUBSIDY_APP_NO: Text = None
+    SUBSIDY_APP_NO: Annotated[Text, AfterValidator(_upper)] = None
     SUBSIDY_APP_DATE: Day = None
     # The bank the consumer's solar loan is from; null = no bank loan.
     BANK_LOAN: Text = None

@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import unittest
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("MONGODB_URI", "mongodb://test")
@@ -290,17 +291,24 @@ class RoleMatrixTest(unittest.TestCase):
 
 # A complete, valid customer as the form would send it.
 VALID_CUSTOMER = {
-    "CONSUMER_ADDRESS": "1 Main Road", "PIN_CODE": "425001", "CONSUMER_PHONE": "9876543210",
-    "CONSUMER_AADHAR": "123456789012", "DEALER_NAME": "Office",
-    "CONSUMER_APP_NO": "APP-1", "CONSUMER_APP_DATE": "2026-01-01",
+    "CONSUMER_ADDRESS": "1 Main Road", "PIN_CODE": "425001", "DEALER_NAME": "Office",
+    "CONSUMER_APP_DATE": "2026-01-01",
     "SOLAR_CAPACITY": 3, "INVERTER_MAKE": "UTL", "INVERTER_CAPACITY": 3,
     "PANEL_COMPANY": "WAAREE", "PANEL_WATT": 540, "NO_OF_PANEL": 6,
     "SYSTEM_COST": 1, "AGREEMENT_SYSTEM_COST": 99000,
 }
 
 
+def test_ids(no: str) -> dict:
+    """Valid, unique-per-`no` consumer no / phone / Aadhaar / application no
+    for a short test id like "A1" (they must be unique across customers)."""
+    n = zlib.crc32(no.encode())
+    return {"CONSUMER_NO": f"{n:012d}", "CONSUMER_PHONE": f"9{n % 10**9:09d}",
+            "CONSUMER_AADHAR": f"{n + 1:012d}", "CONSUMER_APP_NO": f"{n % 10**8:08d}"}
+
+
 def _body(name, no):
-    return CustomerCreate(**VALID_CUSTOMER, CONSUMER_NAME=name, CONSUMER_NO=no)
+    return CustomerCreate(**VALID_CUSTOMER, CONSUMER_NAME=name, **test_ids(no))
 
 
 class CustomerScopeTest(unittest.TestCase):

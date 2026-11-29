@@ -34,7 +34,7 @@ KEYS = ["structure", "inverter", "panels"]
 LEGACY = {
     "CONSUMER_NAME": "Ramesh Patil", "CONSUMER_ADDRESS": "1 Main Road",
     "CONSUMER_PHONE": "98765 43210", "CONSUMER_AADHAR": "1234 5678 9012", "CONSUMER_EMAIL": "",
-    "CONSUMER_NO": "0123 456", "DEALER_NAME": "Office", "CONSUMER_APP_NO": "APP-1",
+    "CONSUMER_NO": "0123 4567 8901", "DEALER_NAME": "Office", "CONSUMER_APP_NO": "1234 5678",
     "CONSUMER_APP_DATE": "15-03-2026", "SOLAR_CAPACITY": "3.3 kW", "SANCTIONED_CAPACITY": "3",
     "INVERTER_MAKE": "Polycab", "INVERTER_CAPACITY": "3.3 kW", "INVERTER_GURANTEE": "8 YEAR",
     "PANEL_COMPANY": "WAAREE", "PANEL_WATT": "540", "NO_OF_PANEL": "6", "TOTAL_PANEL_CAPACITY": "3240",
@@ -84,7 +84,8 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual((doc["PANEL_WATT"], doc["NO_OF_PANEL"], doc["TOTAL_PANEL_CAPACITY"]), (540, 6, 3240))
         self.assertEqual(doc["CONSUMER_APP_DATE"], "2026-03-15")
         self.assertEqual((doc["CONSUMER_PHONE"], doc["CONSUMER_AADHAR"], doc["CONSUMER_NO"]),
-                         ("9876543210", "123456789012", "0123456"))
+                         ("9876543210", "123456789012", "012345678901"))
+        self.assertEqual(doc["CONSUMER_APP_NO"], "12345678")
         self.assertIsNone(doc["CONSUMER_EMAIL"])
         self.assertEqual((doc["INVERTER_GUARANTEE"], doc["PANEL_GUARANTEE"]), (8, 30))
         self.assertEqual(doc["received_payments"], [{"amount": 50000, "date": "2026-03-20"}])

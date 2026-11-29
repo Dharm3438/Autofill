@@ -110,6 +110,26 @@ def to_iso_date(value):
     return value
 
 
+def clean_id(field: str, value):
+    """Old free-text ids → the digits the model now requires ("98765 43210",
+    "+91 98765-43210", "0123 4567 8901"). Anything else is left for the model
+    to reject (and report)."""
+    if not isinstance(value, str):
+        return value
+    if field == "CONSUMER_PHONE":
+        d = re.sub(r"[\s\-().]", "", value)
+        if d.startswith("+91"):
+            d = d[3:]
+        elif len(d) == 12 and d.startswith("91"):
+            d = d[2:]
+        elif len(d) == 11 and d.startswith("0"):
+            d = d[1:]
+        return d
+    if field in ("CONSUMER_AADHAR", "CONSUMER_NO", "PIN_CODE", "CONSUMER_APP_NO"):
+        return re.sub(r"\s+", "", value)
+    return value
+
+
 def convert_customer(raw: dict, catalog: Catalog) -> tuple[dict, dict]:
     """Return (typed customer document, {field: original value it couldn't take})."""
     doc = {RENAMED.get(k, k): v for k, v in raw.items()}
@@ -144,6 +164,8 @@ def convert_customer(raw: dict, catalog: Catalog) -> tuple[dict, dict]:
             value = to_number(value, money=NUMERIC_FIELDS[field] == "money")
         elif field in DATE_FIELDS:
             value = to_iso_date(value)
+        else:
+            value = clean_id(field, value)
         try:
             doc[field] = CustomerCreate.model_validate({field: value}).to_store(only_sent=True)[field]
         except ValidationError:

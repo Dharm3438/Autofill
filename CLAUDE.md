@@ -147,8 +147,14 @@ parent (cities only: the district's text), active, added_from_customer_form?, cr
 Defined in `backend/app/models/customer.py` — every value is stored with a real type so
 MongoDB can sort, filter and calculate on it. Never store numbers or dates as free text.
 ```
-_id, CONSUMER_NAME, CONSUMER_ADDRESS, CONSUMER_EMAIL, PIN_CODE (6 digits, required),
-CONSUMER_PHONE (10 digits), CONSUMER_AADHAR (12 digits), CONSUMER_NO (no spaces, unique index),
+_id, CONSUMER_NAME, CONSUMER_ADDRESS, CONSUMER_EMAIL (valid email), PIN_CODE (6 digits, required),
+CONSUMER_PHONE (10 digits), CONSUMER_AADHAR (12 digits; the form shows "xxxx xxxx xxxx"),
+CONSUMER_NO (12 digits) — digits only, nothing else, checked on the server and in the form
+  (`FIELD_RULES` in `utils/customerFields.js`).
+UNIQUE across customers: CONSUMER_NO, CONSUMER_PHONE, CONSUMER_AADHAR, CONSUMER_APP_NO, SUBSIDY_APP_NO
+  (`UNIQUE_FIELDS` + `_check_unique` in `routers/customers.py`, partial unique indexes in
+  `core/database.py`; the form asks `GET /api/customers/check-unique?field=&value=` on blur and
+  before saving).
 INVERTER_MAKE, PANEL_COMPANY                   — active catalog item (exact text)
 DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — open catalog lists (any text;
   new values join the list). BANK_LOAN = the bank the solar loan is from; null = no bank loan
@@ -158,7 +164,8 @@ SYSTEM_COST, AGREEMENT_SYSTEM_COST             — whole rupees (int)
 SOLAR_CAPACITY, SANCTIONED_CAPACITY, INVERTER_CAPACITY — kW (float); inverter capacity must be in the catalog
 PANEL_WATT (int, must be in the catalog), NO_OF_PANEL (int)
 CONSUMER_APP_DATE, SUBSIDY_APP_DATE            — "YYYY-MM-DD", validated
-CONSUMER_APP_NO, SUBSIDY_APP_NO (subsidy portal application; only on the Customer
+CONSUMER_APP_NO (the DISCOM's application no: 8 digits), SUBSIDY_APP_NO (subsidy portal application,
+  "NP-MHSED26-…", stored upper-case; only on the Customer
   Details sheet — documents use CONSUMER_APP_NO/DATE), DISCOM_REGISTERED_OFFICE — text
 PIN_CODE, BANK_LOAN and NAME_CHANGE print only on the Customer Details sheet (a tick for NAME_CHANGE);
   DEALER_NAME prints there as "Attended By:".

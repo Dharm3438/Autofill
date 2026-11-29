@@ -23,8 +23,8 @@ Old / new (customer_category):
 Is it already in the app? A row matches a customer when the consumer number's
 digits match (the app often stores a suffix: "119762079493-U2" matches
 119762079493) or the mobile number matches.
-  • Matched rows are never overwritten: only empty fields are filled (app no,
-    app date, capacity, district, city), and the portal details are refreshed.
+  • Matched rows are never overwritten: only empty fields are filled (subsidy
+    portal app no/date, app date, capacity, district, city), and the portal details are refreshed.
     Customers already in the app are "new" (tagged once on 2026-11-29; one
     still untagged is tagged new here). The portal status only decides old/new
     for the customers this script adds.
@@ -116,7 +116,7 @@ SUB_DIVISIONS = {
 }
 
 # Fields a matched customer gets from the portal only when they're empty.
-FILL_IF_EMPTY = ("CONSUMER_APP_NO", "CONSUMER_APP_DATE", "SOLAR_CAPACITY",
+FILL_IF_EMPTY = ("SUBSIDY_APP_NO", "SUBSIDY_APP_DATE", "CONSUMER_APP_DATE", "SOLAR_CAPACITY",
                  "INSTALLATION_DISTRICT", "INSTALLATION_CITY")
 
 _TITLES = {"SHRI", "SHREE", "SHRIMATI", "SMT", "SAU", "SOU", "KUM", "MR", "MRS", "MS", "LATE"}
@@ -198,7 +198,10 @@ def customer_fields(row, catalog: Catalog) -> tuple[dict, list[str]]:
         "CONSUMER_NAME": re.sub(r"\s+", " ", str(row["name"] or "")).strip(),
         "CONSUMER_NO": str(row["consumer_no"] or "").strip(),
         "CONSUMER_PHONE": str(row["phone"] or "").strip(),
-        "CONSUMER_APP_NO": str(row["app_no"] or "").strip(),
+        # The portal's number (NP-…) is the subsidy portal application; the
+        # 8-digit Application No is the DISCOM's and isn't in the list.
+        "SUBSIDY_APP_NO": str(row["app_no"] or "").strip(),
+        "SUBSIDY_APP_DATE": portal_date(row["submitted_on"]),
         "CONSUMER_APP_DATE": portal_date(row["submitted_on"]),
         "SOLAR_CAPACITY": row["capacity"],
         "INSTALLATION_DISTRICT": district,
@@ -268,6 +271,10 @@ def plan(rows: list[dict], customers: list[dict], catalog: Catalog) -> dict:
         no_hits, phone_hits = by_no.get(no, []), by_phone.get(phone, [])
         ids = {c["_id"] for c in no_hits + phone_hits}
 
+        if not ids and fields.get("CONSUMER_NO") is None:
+            entry["reasons"] = reasons + ["Consumer number isn't 12 digits: not added, add by hand"]
+            result["review"].append(entry)
+            continue
         if not ids:
             if reasons:
                 entry["reasons"] = reasons + ["Not added: fix the portal list first"]

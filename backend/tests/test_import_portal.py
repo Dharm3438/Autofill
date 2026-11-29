@@ -98,7 +98,7 @@ class ImportTest(unittest.TestCase):
         self.db.customers.insert_many([
             # Suffix on the consumer number, same phone: a clean match.
             {"CONSUMER_NAME": "BHATU MISTARI", "CONSUMER_NO": "119762079493-U2", "CONSUMER_PHONE": "9665691319",
-             "SYSTEM_COST": 100, "CONSUMER_APP_NO": None},
+             "SYSTEM_COST": 100, "CONSUMER_APP_NO": None, "SUBSIDY_APP_NO": None},
             # Same number, different mobile and name.
             {"CONSUMER_NAME": "SOMEONE ELSE", "CONSUMER_NO": "111111111111", "CONSUMER_PHONE": "9000000009",
              "INSTALLATION_DISTRICT": "JALGAON"},
@@ -162,7 +162,9 @@ class ImportTest(unittest.TestCase):
 
         # Matched: empty fields filled, nothing overwritten.
         bhatu = self.db.customers.find_one({"CONSUMER_NO": "119762079493-U2"})
-        self.assertEqual(bhatu["CONSUMER_APP_NO"], "NP-119762079493")
+        self.assertEqual(bhatu["SUBSIDY_APP_NO"], "NP-119762079493")
+        self.assertEqual(bhatu["SUBSIDY_APP_DATE"], "2026-11-28")
+        self.assertIsNone(bhatu["CONSUMER_APP_NO"])
         self.assertEqual(bhatu["SYSTEM_COST"], 100)
         self.assertEqual(bhatu["customer_category"], "new")
         self.assertNotIn("import_batch", bhatu)
