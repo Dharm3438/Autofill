@@ -53,7 +53,7 @@ export default function CustomersPage() {
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
   const [editCustomer, setEditCustomer] = useState(null)
-  const LIMIT = 20
+  const LIMIT = 10
 
   // Applying a search and resetting to page 1 happen together, so a search
   // typed on page 3 fetches once (page 1), not twice (page 3, then page 1).

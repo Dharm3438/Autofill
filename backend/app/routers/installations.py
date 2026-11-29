@@ -2,7 +2,7 @@ import asyncio
 import re
 from fastapi import APIRouter, HTTPException, Depends, Query, status
 from ..core.database import get_db
-from ..core.permissions import P, require, parse_object_id
+from ..core.permissions import P, require, has_perm, parse_object_id
 from ..models.installation import (
     INSTALLATION_STEPS,
     STEP_KEYS,
@@ -192,8 +192,9 @@ async def installations_overview(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=OVERVIEW_PAGE_SIZE_MAX),
     # Print needs every filtered row; it asks for them explicitly, on demand.
+    # Printing is admin-only, so only they may ask for every row.
     fetch_all: bool = Query(default=False, alias="all"),
-    _=Depends(require(P.INSTALLATIONS_READ)),
+    user=Depends(require(P.INSTALLATIONS_READ)),
 ):
     """
     One page of installation progress. Filtering, sorting and paging happen in
@@ -209,6 +210,8 @@ async def installations_overview(
     step and payment filters) so the dashboard totals stay meaningful.
     `total` is the number of rows after every filter, for the pager.
     """
+    if fetch_all and not has_perm(user, P.INSTALLATIONS_PRINT):
+        raise HTTPException(status_code=403, detail="You don't have access to this")
     db = get_db()
     query = {}
     if search:

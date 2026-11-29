@@ -251,6 +251,21 @@ class RoleMatrixTest(unittest.TestCase):
             self.assertNotIn(P.INVENTORY_MANAGE, user_permissions(make_user(role)))
         self.assertIn(P.INVENTORY_MANAGE, user_permissions(make_user("admin")))
 
+    def test_installations_print_is_admin_only(self):
+        for role in ("data_entry", "installation", "documents"):
+            self.assertNotIn(P.INSTALLATIONS_PRINT, user_permissions(make_user(role)))
+        self.assertIn(P.INSTALLATIONS_PRINT, user_permissions(make_user("admin")))
+
+    def test_installer_cannot_fetch_every_row_for_print(self):
+        from app.routers.installations import installations_overview
+        with self.assertRaises(HTTPException) as ctx:
+            run(installations_overview(
+                search="", status="", pending_step="", done_step="", payment="",
+                dealer="", sort="progress", page=1, limit=10, fetch_all=True,
+                user=make_user("installation"),
+            ))
+        self.assertEqual(ctx.exception.status_code, 403)
+
     def test_multiple_roles_union(self):
         p = user_permissions(make_user("installation", "documents"))
         self.assertIn(P.INSTALLATIONS_WRITE, p)
