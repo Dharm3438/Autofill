@@ -89,11 +89,35 @@ def period_range(period: str, today: date, from_: Optional[str] = None, to: Opti
 # ── Aggregation pieces ────────────────────────────────────────────────────────
 
 # The day a sale counts on, as "YYYY-MM-DD" (same shape as CONSUMER_APP_DATE,
-# so ranges compare as plain strings). created_at is UTC: convert to India's day.
-SALE_DATE = {"$ifNull": [
-    "$CONSUMER_APP_DATE",
-    {"$dateToString": {"date": "$created_at", "format": "%Y-%m-%d", "timezone": "+05:30"}},
-]}
+# so ranges compare as plain strings).
+#
+# created_at is stored as ISO text in UTC ("2026-11-29T20:15:03.123456+00:00",
+# from datetime.isoformat()), so it is parsed first: the first 19 characters
+# as UTC (MongoDB's parser rejects 6-digit fractions), then converted to
+# India's day. A real Date (none today, but harmless) is converted directly;
+# anything unreadable gives null, so one bad record can't fail the whole page.
+_IST = "+05:30"
+_CREATED_DAY = {"$switch": {
+    "branches": [
+        {"case": {"$eq": [{"$type": "$created_at"}, "date"]},
+         "then": {"$dateToString": {"date": "$created_at", "format": "%Y-%m-%d", "timezone": _IST}}},
+        {"case": {"$eq": [{"$type": "$created_at"}, "string"]},
+         "then": {"$dateToString": {
+             "date": {"$dateFromString": {
+                 "dateString": {"$substrCP": ["$created_at", 0, 19]},
+                 "format": "%Y-%m-%dT%H:%M:%S",
+                 "timezone": "UTC",
+                 "onError": None,
+                 "onNull": None,
+             }},
+             "format": "%Y-%m-%d",
+             "timezone": _IST,
+             "onNull": None,
+         }}},
+    ],
+    "default": None,
+}}
+SALE_DATE = {"$ifNull": ["$CONSUMER_APP_DATE", _CREATED_DAY]}
 
 _COST = {"$ifNull": ["$SYSTEM_COST", 0]}
 _KW = {"$ifNull": ["$SOLAR_CAPACITY", 0]}
