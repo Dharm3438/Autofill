@@ -275,7 +275,7 @@ class RoleMatrixTest(unittest.TestCase):
 
 # A complete, valid customer as the form would send it.
 VALID_CUSTOMER = {
-    "CONSUMER_ADDRESS": "1 Main Road", "CONSUMER_PHONE": "9876543210",
+    "CONSUMER_ADDRESS": "1 Main Road", "PIN_CODE": "425001", "CONSUMER_PHONE": "9876543210",
     "CONSUMER_AADHAR": "123456789012", "DEALER_NAME": "Office",
     "CONSUMER_APP_NO": "APP-1", "CONSUMER_APP_DATE": "2026-01-01",
     "SOLAR_CAPACITY": 3, "INVERTER_MAKE": "UTL", "INVERTER_CAPACITY": 3,

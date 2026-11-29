@@ -1,10 +1,17 @@
 """
-Customer fields that must come from the admin-managed catalog (catalog_items).
+Customer fields whose values come from the catalog (catalog_items).
 
 The customer model checks types (a capacity is a number, ...); this module
-checks the *choice*, which needs the database: the dealer / make / capacity /
-watt must be an active catalog item. A customer may keep a value that has since
-been hidden (deactivated) — it just can't be newly picked.
+checks the *choice*, which needs the database:
+
+  • Equipment (inverter make / capacity, panel company / watt) must be an
+    active catalog item. A customer may keep a value that has since been hidden
+    (deactivated) — it just can't be newly picked.
+  • Open lists (dealer, district, city, bank) take any value. One already in
+    the list (even hidden) is stored with the list's spelling; a new one is
+    added to the list after the customer is saved (`new_items` +
+    `add_new_items`), so the next person can pick it. A city is added under
+    the customer's district.
 
 Text choices are stored with the catalog's exact spelling. Capacity and watt
 are stored as numbers and matched through the catalog's text form
@@ -12,14 +19,20 @@ are stored as numbers and matched through the catalog's text form
 """
 import re
 
-from fastapi import HTTPException
+from datetime import datetime, timezone
 
-from ..models.catalog import CATALOG_TYPES, normalize_value, value_key
+from fastapi import HTTPException
+from pymongo.errors import DuplicateKeyError
+
+from ..models.catalog import CATALOG_TYPES, OPEN_TYPES, normalize_value, value_key
 from ..models.customer import field_label
 
 # customer field -> catalog list
 CHOICE_FIELDS = {
     "DEALER_NAME": "dealer",
+    "INSTALLATION_DISTRICT": "district",
+    "INSTALLATION_CITY": "city",
+    "BANK_LOAN": "bank",
     "INVERTER_MAKE": "inverter_make",
     "INVERTER_CAPACITY": "inverter_capacity",
     "PANEL_COMPANY": "panel_company",
@@ -86,8 +99,9 @@ def _shown(list_type: str, value) -> str:
 def check_choices(catalog: Catalog, data: dict, current: dict | None = None) -> dict:
     """Validate the choice fields present in `data` (in place) and return it.
 
-    Raises 422 naming every field whose value isn't an active catalog item —
-    unless it's the value the customer already has (`current`). The edit form
+    Raises 422 naming every equipment field whose value isn't an active catalog
+    item — unless it's the value the customer already has (`current`). Open
+    lists accept any value (see module docstring). The edit form
     sends every field back on each save, so an unchanged value is always
     accepted, even one that matches no catalog item at all (e.g. a dealer saved
     before the dealer list existed): otherwise such a customer could never be
@@ -101,6 +115,12 @@ def check_choices(catalog: Catalog, data: dict, current: dict | None = None) -> 
             data[field] = current[field]  # unchanged: keep exactly what's stored
             continue
         item = catalog.find(list_type, value)
+        if list_type in OPEN_TYPES:
+            try:
+                data[field] = item["value"] if item else normalize_value(list_type, value)
+            except ValueError as e:
+                problems.append(f"{field_label(field)}: {e}")
+            continue
         if item is None or not item.get("active", True):
             shown = _shown(list_type, value)
             problems.append(
@@ -112,3 +132,49 @@ def check_choices(catalog: Catalog, data: dict, current: dict | None = None) -> 
     if problems:
         raise HTTPException(status_code=422, detail="; ".join(problems))
     return data
+
+
+def new_items(catalog: Catalog, data: dict, current: dict | None = None) -> list[dict]:
+    """Open-list values in `data` (already through check_choices) that aren't in
+    the catalog yet: [{type, value, parent?}]. A value the customer already had
+    is skipped — an old customer's free text isn't added just by re-saving."""
+    merged = {**(current or {}), **data}
+    out = []
+    for field, list_type in CHOICE_FIELDS.items():
+        value = data.get(field)
+        if list_type not in OPEN_TYPES or value is None:
+            continue
+        if current is not None and _same_value(value, current.get(field)):
+            continue
+        if catalog.find(list_type, value) is not None:
+            continue
+        item = {"type": list_type, "value": value}
+        parent_type = CATALOG_TYPES[list_type].get("parent")
+        if parent_type:
+            parent_field = next(f for f, t in CHOICE_FIELDS.items() if t == parent_type)
+            item["parent"] = merged.get(parent_field)
+        out.append(item)
+    return out
+
+
+async def add_new_items(db, items: list[dict], user: dict) -> None:
+    """Insert what `new_items` found. Best-effort: the customer is already saved,
+    and losing a race to an identical add is fine."""
+    now = datetime.now(timezone.utc).isoformat()
+    for item in items:
+        doc = {
+            "type": item["type"],
+            "value": item["value"],
+            "key": value_key(item["value"]),
+            "active": True,
+            "added_from_customer_form": True,
+            "created_by": str(user["_id"]),
+            "created_at": now,
+            "updated_at": now,
+        }
+        if item.get("parent"):
+            doc["parent"] = item["parent"]
+        try:
+            await db.catalog_items.insert_one(doc)
+        except DuplicateKeyError:
+            pass

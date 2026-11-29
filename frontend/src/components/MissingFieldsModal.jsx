@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { X, AlertTriangle, FileWarning, Info, Loader2, Sparkles } from 'lucide-react'
 import { useCatalog } from '../context/CatalogContext'
-import { FIELDS_BY_KEY, NUMERIC, NUMBER_INPUT, selectOptions } from '../utils/customerFields'
+import ComboBox from './ComboBox'
+import { FIELDS_BY_KEY, NUMERIC, NUMBER_INPUT, selectOptions, comboOptions, isNewListValue } from '../utils/customerFields'
 
 // Extra help shown under specific inputs.
 const FIELD_HELP = {
@@ -16,9 +17,9 @@ const FIELD_HELP = {
 const DERIVED_HELP = {
   TOTAL_PANEL_CAPACITY: 'Calculated automatically from Panel Watt × No of Panels.',
   INVERTER_GUARANTEE:
-    'Taken from the Inverter Make’s warranty. Pick an Inverter Make, or ask an admin to set its warranty in Dealers & Equipment.',
+    'Taken from the Inverter Make’s warranty. Pick an Inverter Make, or ask an admin to set its warranty in Dropdown Lists.',
   PANEL_GUARANTEE:
-    'Taken from the Panel Company’s warranty. Pick a Panel Company, or ask an admin to set its warranty in Dealers & Equipment.',
+    'Taken from the Panel Company’s warranty. Pick a Panel Company, or ask an admin to set its warranty in Dropdown Lists.',
   INSTALLATION_DATE:
     'Set automatically from the Inverter / Solar Panel Installation checklist steps on the Installations page (open Manage for this customer).',
 }
@@ -49,7 +50,7 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
   const [values, setValues] = useState({})
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
-  const { values: catalogValues } = useCatalog()
+  const { values: catalogValues, items: catalogItems, refresh: refreshCatalog } = useCatalog()
 
   if (!report) return null
   const missingFields = report.missing_fields || []
@@ -87,9 +88,14 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
     }
     setErrors(errs)
     if (Object.keys(errs).length) return
+    const addsToLists = inlineFields.some(({ key }) => {
+      const field = editableField(key)
+      return field.type === 'combo' && isNewListValue(field, data[key], catalogItems)
+    })
     setSaving(true)
     try {
       await onSaveAndGenerate(data)
+      if (addsToLists) refreshCatalog()
     } finally {
       setSaving(false)
     }
@@ -120,7 +126,7 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
           </button>
         </div>
 
-        <div className="p-6 space-y-5 overflow-y-auto">
+        <div data-scroll-container className="p-6 space-y-5 overflow-y-auto">
           <p className="text-sm text-gray-600 dark:text-gray-300">
             {inlineFields.length > 0
               ? 'Fill in the missing details below. They’re saved to the customer, then the documents are generated.'
@@ -147,7 +153,17 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
                     {FIELD_HELP[f.key] && (
                       <p className="text-xs text-gray-500 dark:text-gray-400 -mt-0.5 mb-2">{FIELD_HELP[f.key]}</p>
                     )}
-                    {field.type === 'select' ? (
+                    {field.type === 'combo' ? (
+                      <ComboBox
+                        id={id}
+                        autoFocus={i === 0}
+                        value={value}
+                        onChange={(v) => setValue(f.key, v)}
+                        options={comboOptions(field, values, catalogItems)}
+                        emptyLabel={field.emptyLabel}
+                        className={cls}
+                      />
+                    ) : field.type === 'select' ? (
                       <select
                         id={id}
                         autoFocus={i === 0}

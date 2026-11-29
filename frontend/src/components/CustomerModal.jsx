@@ -5,7 +5,11 @@ import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import toast from 'react-hot-toast'
-import { SECTIONS, EMPTY, NUMERIC, NUMBER_INPUT, toPayload, selectOptions as catalogOptions } from '../utils/customerFields'
+import ComboBox from './ComboBox'
+import {
+  SECTIONS, EMPTY, NUMERIC, NUMBER_INPUT, toForm, toPayload, selectOptions as catalogOptions,
+  comboOptions, cityDistrict, isNewListValue,
+} from '../utils/customerFields'
 
 export default function CustomerModal({ customer, onClose, onSaved }) {
   const [form, setForm] = useState(EMPTY)
@@ -13,20 +17,30 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   const [consumerNoError, setConsumerNoError] = useState('')
   const isEdit = Boolean(customer)
   const { can } = useAuth()
-  const { values: catalogValues, warrantyFor } = useCatalog()
+  const { values: catalogValues, warrantyFor, items: catalogItems, refresh: refreshCatalog } = useCatalog()
   const showDocuments = isEdit && can(PERM.DOCUMENTS_MANAGE)
   const sections = SECTIONS.filter(s => !s.documentsOnly || showDocuments)
 
   useEffect(() => {
-    if (customer) {
-      const filled = { ...EMPTY }
-      Object.keys(EMPTY).forEach(k => { filled[k] = customer[k] == null ? '' : String(customer[k]) })
-      setForm(filled)
-    }
+    if (customer) setForm(toForm(customer))
   }, [customer])
 
   function set(key, val) {
-    setForm(f => ({ ...f, [key]: val }))
+    setForm(f => {
+      const next = { ...f, [key]: val }
+      // A new district drops a city that's listed under a different district.
+      if (key === 'INSTALLATION_DISTRICT' && val.trim()) {
+        const d = cityDistrict(f.INSTALLATION_CITY, catalogItems)
+        if (d && d.toLowerCase() !== val.trim().toLowerCase()) next.INSTALLATION_CITY = ''
+      }
+      return next
+    })
+  }
+
+  // Picking a city fills in its district when none is chosen yet.
+  function pickCity(city) {
+    const d = cityDistrict(city, catalogItems)
+    if (d) setForm(f => (f.INSTALLATION_DISTRICT.trim() ? f : { ...f, INSTALLATION_DISTRICT: d }))
   }
 
   function selectOptions(field) {
@@ -63,6 +77,10 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     // Only send document fields when they're on screen, so other roles never
     // submit them (a blank value would otherwise mean "clear it").
     const payload = toPayload(form, showDocuments)
+    // Typed-in dealer / district / city / bank values join their lists on save.
+    const addsToLists = sections.some(s => s.fields.some(
+      f => f.type === 'combo' && isNewListValue(f, form[f.key], catalogItems),
+    ))
     try {
       let res
       if (isEdit) {
@@ -72,6 +90,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
         res = await createCustomer(payload)
         toast.success('Customer added')
       }
+      if (addsToLists) refreshCatalog()
       // The saved customer, so the list can update that row without refetching.
       onSaved(res.data?.data)
     } catch (err) {
@@ -116,13 +135,13 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
 
         {/* Form Body */}
         <form onSubmit={handleSubmit}>
-          <div className="px-6 py-5 space-y-5 max-h-[70vh] overflow-y-auto">
+          <div data-scroll-container className="px-6 py-5 space-y-5 max-h-[70vh] overflow-y-auto">
             {sections.map(section => {
               const Icon = section.icon
               return (
-                <div key={section.title} className="rounded-xl border border-gray-200 dark:border-white/10 overflow-hidden">
+                <div key={section.title} className="rounded-xl border border-gray-200 dark:border-white/10">
                   {/* Section Header */}
-                  <div className={`flex items-center gap-2.5 px-4 py-3 ${section.bg} dark:bg-white/5 border-b border-gray-200 dark:border-white/10`}>
+                  <div className={`flex items-center gap-2.5 px-4 py-3 rounded-t-xl ${section.bg} dark:bg-white/5 border-b border-gray-200 dark:border-white/10`}>
                     <div className="w-7 h-7 rounded-lg bg-white dark:bg-white/10 flex items-center justify-center shadow-sm">
                       <Icon className={`w-4 h-4 ${section.color}`} />
                     </div>
@@ -130,7 +149,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                   </div>
 
                   {/* Section Fields */}
-                  <div className="p-4 bg-white dark:bg-[#16201b] grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+                  <div className="p-4 rounded-b-xl bg-white dark:bg-[#16201b] grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
                     {section.fields.map(field => (
                       <div key={field.key} className={field.span === 2 ? 'sm:col-span-2' : ''}>
                         <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1.5 uppercase tracking-wide">
@@ -139,7 +158,27 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                           {field.derived && <span className="ml-1 font-normal normal-case text-[10px] text-gray-400 dark:text-gray-500">(auto)</span>}
                         </label>
 
-                        {field.type === 'select' ? (
+                        {field.type === 'combo' ? (
+                          <ComboBox
+                            value={form[field.key]}
+                            onChange={val => set(field.key, val)}
+                            onPick={field.catalog === 'city' ? pickCity : undefined}
+                            options={comboOptions(field, form, catalogItems)}
+                            required={field.required}
+                            emptyLabel={field.emptyLabel}
+                            className={inputCls}
+                          />
+                        ) : field.kind === 'check' ? (
+                          <label className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={form[field.key] === true}
+                              onChange={e => set(field.key, e.target.checked)}
+                              className="w-4 h-4 rounded accent-[#1a3a2a] dark:accent-emerald-500"
+                            />
+                            <span className="text-sm text-gray-700 dark:text-gray-200">{field.hint}</span>
+                          </label>
+                        ) : field.type === 'select' ? (
                           <select
                             required={field.required}
                             value={form[field.key]}
@@ -158,6 +197,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                             <input
                               type={field.kind === 'date' ? 'date' : NUMERIC[field.kind] ? 'number' : field.type || 'text'}
                               {...(NUMBER_INPUT[field.kind] || {})}
+                              {...(field.input || {})}
                               required={field.required}
                               readOnly={field.derived}
                               value={field.derived ? derivedPreview(field.key) : form[field.key]}
