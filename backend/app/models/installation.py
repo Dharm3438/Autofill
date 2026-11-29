@@ -227,6 +227,51 @@ PAYMENT_EXPRESSIONS = (
 )
 
 
+def subsidy_for_kw(kw) -> int:
+    """PM Surya Ghar central subsidy (whole rupees) for a system of `kw` kW:
+    ₹30,000 per kW up to 2 kW, ₹18,000 per kW for the part between 2 and 3 kW,
+    capped at ₹78,000 (3 kW and above). 1 kW → 30,000, 2 kW → 60,000,
+    2.5 kW → 69,000, 3 kW+ → 78,000. No capacity → 0."""
+    try:
+        kw = float(kw or 0)
+    except (TypeError, ValueError):
+        return 0
+    if kw <= 0:
+        return 0
+    amount = 30_000 * min(kw, 2) + 18_000 * max(min(kw, 3) - 2, 0)
+    return int(round(amount))
+
+
+def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
+    """Money to ask a customer for now, or None.
+
+      • subsidy received (Subsidy Received done) → the whole balance:
+        SYSTEM_COST − received ("balance").
+      • panels installed, subsidy not yet received → their own share:
+        SYSTEM_COST − subsidy (from SOLAR_CAPACITY) − received ("own_share").
+
+    Customers without a system cost (e.g. imported old ones) are left out."""
+    total = customer.get("SYSTEM_COST") or 0
+    if total <= 0:
+        return None
+    done = {s["key"]: s for s in steps if s.get("status") == "done"}
+    received = payment_info(customer)["received_payment"]
+    subsidy = subsidy_for_kw(customer.get("SOLAR_CAPACITY"))
+    if SUBSIDY_STEP in done:
+        kind, target, since = "balance", total, done[SUBSIDY_STEP].get("completed_date")
+    elif "panels" in done:
+        kind, target, since = "own_share", max(total - subsidy, 0), done["panels"].get("completed_date")
+    else:
+        return None
+    due = target - received
+    if due <= 0:
+        return None
+    return {
+        "kind": kind, "due": due, "received": received, "total": total,
+        "subsidy": subsidy, "target": target, "since": since,
+    }
+
+
 PAYMENT_MODES = ("cash", "online", "cheque")
 
 
