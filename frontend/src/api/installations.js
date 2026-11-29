@@ -10,6 +10,11 @@ export const getInstallationOverview = (params) =>
 export const getInstallation = (customerId) =>
   api.get(`/installations/${customerId}`)
 
+// Admin only. data: { on_hold: bool, reason?: string } — on hold = out of the
+// New / Old lists (category=on_hold lists them).
+export const updateInstallationHold = (customerId, data) =>
+  api.put(`/installations/${customerId}/hold`, data)
+
 // data: { status, completed_date, performed_by } (all optional)
 export const updateInstallationStep = (customerId, stepKey, data) =>
   api.put(`/installations/${customerId}/steps/${stepKey}`, data)
