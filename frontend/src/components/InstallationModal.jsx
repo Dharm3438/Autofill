@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 
 import { fmtDate, fmtINR as fmtINRBlank } from '../utils/format'
 import { useCatalog } from '../context/CatalogContext'
+import HoldSection from './HoldSection'
 
 const fmtINR = (n) => fmtINRBlank(n || 0)
 
@@ -140,7 +141,7 @@ function SaveButton({ onClick, saving }) {
   )
 }
 
-export default function InstallationModal({ customer, canPayments = false, onClose, onChanged }) {
+export default function InstallationModal({ customer, canPayments = false, canHold = false, onClose, onChanged }) {
   const { values: catalogValues } = useCatalog()
   const [steps, setSteps] = useState([])      // server truth (with labels)
   const [edits, setEdits] = useState({})      // step key -> { status, completed_date, performed_by }
@@ -153,6 +154,7 @@ export default function InstallationModal({ customer, canPayments = false, onClo
   const [serials, setSerials] = useState({ INVERTER_SR_NO: '' })  // editable
   const [installationDate, setInstallationDate] = useState('')  // server-derived, read-only
   const [savingSerials, setSavingSerials] = useState(false)
+  const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
   const changedRef = useRef(false)
   const savedRowsRef = useRef('')              // serialized snapshot of last-saved rows
   const savedSerialsRef = useRef('')           // JSON snapshot of last-saved serials
@@ -178,6 +180,7 @@ export default function InstallationModal({ customer, canPayments = false, onClo
       setSerials(sr)
       savedSerialsRef.current = JSON.stringify(sr)
       setInstallationDate(data.INSTALLATION_DATE || '')
+      setHold({ on_hold: !!data.on_hold, hold: data.hold || null })
     } catch {
       toast.error('Failed to load installation steps')
     } finally {
@@ -718,6 +721,17 @@ export default function InstallationModal({ customer, canPayments = false, onClo
             )
           )}
         </div>
+
+        {/* On hold — admin only, last so it isn't clicked by mistake */}
+        {!loading && canHold && (
+          <HoldSection
+            customerId={customer.id}
+            onHold={hold.on_hold}
+            hold={hold.hold}
+            doneCount={doneCount}
+            onSaved={(data) => { setHold({ on_hold: !!data.on_hold, hold: data.hold || null }); changedRef.current = true }}
+          />
+        )}
 
         {/* Footer */}
         <div className="px-6 py-4 border-t border-gray-100 dark:border-white/10 flex items-center justify-end">
