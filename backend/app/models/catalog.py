@@ -60,9 +60,9 @@ CATALOG_TYPES: dict[str, dict] = {
 OPEN_TYPES = frozenset(t for t, v in CATALOG_TYPES.items() if v["open"])
 
 # Districts and their cities (talukas), from the company's list of the five
-# districts it works in. "CH. Sambhaji Nagar" is the spelling the company uses
-# for Chhatrapati Sambhajinagar (its Urban and Rural talukas are one entry);
-# "Baglan (Satana)" is listed as Satana, the name people use.
+# districts it works in. Chhatrapati Sambhajinagar (formerly Aurangabad) is
+# written in full, as the government does; its Urban and Rural talukas are one
+# entry. "Baglan (Satana)" is listed as Satana, the name people use.
 DISTRICT_CITIES: dict[str, list[str]] = {
     "Jalgaon": [
         "Jalgaon", "Jamner", "Erandol", "Dharangaon", "Parola", "Bhusawal",
@@ -75,8 +75,8 @@ DISTRICT_CITIES: dict[str, list[str]] = {
         "Surgana", "Chandwad", "Deola", "Satana", "Malegaon", "Nandgaon",
         "Yeola", "Niphad", "Sinnar",
     ],
-    "CH. Sambhaji Nagar": [
-        "CH. Sambhaji Nagar", "Phulambri", "Sillod", "Soegaon", "Vaijapur",
+    "Chhatrapati Sambhajinagar": [
+        "Chhatrapati Sambhajinagar", "Phulambri", "Sillod", "Soegaon", "Vaijapur",
         "Gangapur", "Paithan", "Kannad", "Khultabad",
     ],
     "Jalna": [
@@ -114,7 +114,7 @@ BANKS: list[str] = [
     "Jalgaon District Central Co-operative Bank",
     "Dhule & Nandurbar District Central Co-operative Bank",
     "Nashik District Central Co-operative Bank",
-    "CH. Sambhaji Nagar District Central Co-operative Bank",
+    "Chhatrapati Sambhajinagar District Central Co-operative Bank",
     "Jalna District Central Co-operative Bank",
     "Jalgaon Janata Sahakari Bank", "Jalgaon People's Co-operative Bank",
     "Nashik Merchants' Co-operative Bank", "Deogiri Nagari Sahakari Bank",
@@ -123,6 +123,19 @@ BANKS: list[str] = [
     "Apna Sahakari Bank", "Bharat Co-operative Bank", "NKGSB Co-operative Bank",
     "SVC Co-operative Bank", "Kalyan Janata Sahakari Bank",
 ]
+
+# Spellings that were replaced, per list: old → standard. On startup
+# (core/database.rename_catalog_values) list items, the cities filed under a
+# renamed district, and customers using an old spelling are all moved to the
+# standard one.
+RENAMED_VALUES: dict[str, dict[str, str]] = {
+    "district": {"CH. Sambhaji Nagar": "Chhatrapati Sambhajinagar"},
+    "city": {"CH. Sambhaji Nagar": "Chhatrapati Sambhajinagar"},
+    "bank": {
+        "CH. Sambhaji Nagar District Central Co-operative Bank":
+            "Chhatrapati Sambhajinagar District Central Co-operative Bank",
+    },
+}
 
 # Seeded the first time a list is empty. An entry is a value, or
 # (value, warranty) for makes, or (value, {"parent": district}) for cities.
