@@ -104,6 +104,19 @@ class OnHoldTest(unittest.TestCase):
         self.hold("Amit", on=False)
         self.assertIn("Amit", self.names(category="old"))
 
+    def test_cannot_hold_once_work_has_started(self):
+        self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"},
+                                      {"$set": {"installation_steps": steps(WORK_STEP_KEYS[:1])}})
+        with self.assertRaises(HTTPException) as ctx:
+            self.hold("Chetan")
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertNotIn("on_hold", self.raw.customers.find_one({"CONSUMER_NAME": "Chetan"}))
+        # The Manage screen gets the hold details too.
+        self.hold("Amit", reason="Waiting for loan")
+        res = run(installations.get_installation(self.cid("Amit"), user=self.admin))["data"]
+        self.assertTrue(res["on_hold"])
+        self.assertEqual(res["hold"]["reason"], "Waiting for loan")
+
     def test_on_hold_customers_do_not_reserve_stock(self):
         def required():
             return run(inventory.inventory_overview(_=None))["data"]["totals"]["inverter"]["required"]

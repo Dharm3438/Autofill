@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Wrench, Search, RefreshCw, Settings2, Printer, PauseCircle, PlayCircle } from 'lucide-react'
+import { Wrench, Search, RefreshCw, Settings2, Printer } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
@@ -8,7 +8,6 @@ import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationStats from '../components/InstallationStats'
 import InstallationModal from '../components/InstallationModal'
 import InventorySidebar from '../components/InventorySidebar'
-import HoldDialog from '../components/HoldDialog'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import toast from 'react-hot-toast'
 
@@ -224,9 +223,8 @@ export default function InstallationsPage() {
   const showInventory = can(PERM.INVENTORY_MANAGE)
   // Printing the report is admin-only too.
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
-  // On hold: only admins move customers there and see that list.
+  // On hold: only admins move customers there (in Manage) and see that list.
   const canHold = can(PERM.CUSTOMERS_HOLD)
-  const [holdCustomer, setHoldCustomer] = useState(null)
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [manageCustomer, setManageCustomer] = useState(null)
@@ -591,16 +589,6 @@ export default function InstallationsPage() {
                           <Settings2 className="w-4 h-4" />
                           Manage
                         </button>
-                        {canHold && (
-                          <button
-                            onClick={() => setHoldCustomer(c)}
-                            title={c.on_hold ? 'Put back in the New / Old list' : 'Take out of the New / Old lists (not replying, not following up…)'}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-[#1a3a2a] dark:text-gray-400 dark:hover:text-emerald-400"
-                          >
-                            {c.on_hold ? <PlayCircle className="w-3.5 h-3.5" /> : <PauseCircle className="w-3.5 h-3.5" />}
-                            {c.on_hold ? 'Take off hold' : 'Put on hold'}
-                          </button>
-                        )}
                       </div>
                     </div>
 
@@ -654,18 +642,12 @@ export default function InstallationsPage() {
         <InstallationModal
           customer={manageCustomer}
           canPayments={canPayments}
+          canHold={canHold}
           onClose={() => setManageCustomer(null)}
           onChanged={() => { fetchData(); setInventoryRefresh((n) => n + 1) }}
         />
       )}
 
-      {holdCustomer && (
-        <HoldDialog
-          customer={holdCustomer}
-          onClose={() => setHoldCustomer(null)}
-          onChanged={() => { fetchData(); setInventoryRefresh((n) => n + 1) }}
-        />
-      )}
     </div>
   )
 }
