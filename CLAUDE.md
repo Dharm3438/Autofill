@@ -172,9 +172,9 @@ installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY
 doc_status (none/generating/complete), signing_status (none/sent/signed),
 signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_at
 ```
-- `customer_category`: every customer has one. "new" = created in the app (set on create; startup
-  `tag_customer_categories` tags any untagged customer new) or already in the app when the portal list
-  was imported; "old" = installed before the app, added by the import. Missing would count as new
+- `customer_category`: every customer has one. "new" = created in the app (set on create; the 54
+  customers from before the field were tagged once on 2026-11-29) or already in the app when the portal
+  list was imported; "old" = installed before the app, added by the import. Missing would count as new
   (`category_query` in `models/customer.py`). Customers and Installations take `?category=new|old`; Sales leaves old out.
 - Portal import (`backend/scripts/import_portal.py run --xlsx ... --as <admin> [--dry-run]`, `undo --batch`):
   matches by consumer-number digits (stored numbers may carry a suffix like "-U2") or mobile, only fills

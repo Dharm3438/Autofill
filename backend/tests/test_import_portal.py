@@ -67,27 +67,6 @@ class HelpersTest(unittest.TestCase):
             self.assertEqual(ip.row_category({"status": s}), "old")
 
 
-@unittest.skipIf(mongomock is None, "pip install mongomock openpyxl")
-class StartupTaggingTest(unittest.TestCase):
-    def test_untagged_customers_become_new_and_tags_are_kept(self):
-        from app.core import database
-        from test_permissions import run
-
-        class Coll:  # just enough of motor for update_many
-            def __init__(self, c):
-                self.c = c
-
-            async def update_many(self, *a, **k):
-                return self.c.update_many(*a, **k)
-
-        raw = mongomock.MongoClient().db
-        raw.customers.insert_many([{"n": 1}, {"n": 2, "customer_category": "old"}, {"n": 3, "customer_category": "new"}])
-        db = type("DB", (), {"customers": Coll(raw.customers)})()
-        self.assertEqual(run(database.tag_customer_categories(db)), 1)
-        self.assertEqual([c["customer_category"] for c in raw.customers.find().sort("n", 1)], ["new", "old", "new"])
-        self.assertEqual(run(database.tag_customer_categories(db)), 0)
-
-
 class CategoryRulesTest(unittest.TestCase):
     def test_missing_category_counts_as_new(self):
         self.assertEqual(category_query("new"), {"customer_category": {"$ne": "old"}})
@@ -209,15 +188,6 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(res["inserted"], 0)
         self.assertEqual(self.db.customers.count_documents({}), 8)
 
-    def test_every_app_customer_is_tagged_new(self):
-        # Even one whose portal status would make an imported customer "old".
-        self.db.customers.update_one({"CONSUMER_NO": "111111111111"}, {"$set": {"CONSUMER_PHONE": "9000000001"}})
-        res = self._run()
-        self.assertEqual(self.db.customers.count_documents({"customer_category": {"$exists": False}}), 0)
-        self.assertEqual(res["tagged_new"], 2)  # the two that share a mobile (not matched)
-        for no in ("119762079493-U2", "111111111111", "11976193259-U", "222222222222-U", "722222222222-U"):
-            self.assertEqual(self.db.customers.find_one({"CONSUMER_NO": no})["customer_category"], "new", no)
-
     def test_matched_customer_with_an_old_portal_status_is_still_new(self):
         self.db.customers.insert_one({"CONSUMER_NAME": "OLD PAID", "CONSUMER_NO": "091970506077",
                                       "CONSUMER_PHONE": "9444444444"})
@@ -230,10 +200,8 @@ class ImportTest(unittest.TestCase):
         self._run()
         ip.undo(self.db, "b1", confirm=False)
         after = {str(c["_id"]): c for c in self.db.customers.find()}
-        # The "new" tag on customers that were already in the app stays (it's permanent);
-        # everything else is exactly as before.
-        self.assertTrue(all(c.get("customer_category") == "new" for c in after.values()))
-        for c in after.values():
+        # A "new" tag the import gave a matched customer stays; everything else is exactly as before.
+        for c in list(after.values()) + list(before.values()):
             c.pop("customer_category", None)
         self.assertEqual(after, before)
         self.assertEqual(self.db.catalog_items.count_documents({}), catalog_before)
