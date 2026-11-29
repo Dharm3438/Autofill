@@ -24,6 +24,7 @@ const ADD_FIELDS = {
 export default function InventorySidebar({ refreshSignal }) {
   const [categories, setCategories] = useState([])
   const [totals, setTotals] = useState({})
+  const [urgentMin, setUrgentMin] = useState(25000)
   const [loading, setLoading] = useState(true)
   const [editMode, setEditMode] = useState(false)
   const [drafts, setDrafts] = useState({})   // rowKey -> string (base_stock while editing)
@@ -36,6 +37,7 @@ export default function InventorySidebar({ refreshSignal }) {
       const res = await getInventoryOverview()
       setCategories(res.data.data.categories)
       setTotals(res.data.data.totals)
+      if (res.data.data.urgent_min_received) setUrgentMin(res.data.data.urgent_min_received)
     } catch {
       toast.error('Failed to load inventory')
     } finally {
@@ -113,7 +115,7 @@ export default function InventorySidebar({ refreshSignal }) {
         </div>
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-bold text-gray-900 dark:text-gray-100 leading-tight">Inventory</h2>
-          <p className="text-[11px] text-gray-500 dark:text-gray-400">Required vs. in stock</p>
+          <p className="text-[11px] text-gray-500 dark:text-gray-400">Need · Urgent · In stock</p>
         </div>
         {editMode ? (
           <button
@@ -134,13 +136,21 @@ export default function InventorySidebar({ refreshSignal }) {
       </div>
 
       {/* Legend */}
-      <div className="flex items-center gap-4 px-4 py-2 text-[11px] text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-white/10">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-amber-400" /> Need (pending)
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-emerald-500" /> In stock
-        </span>
+      <div className="px-4 py-2 text-[11px] text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-white/10 space-y-1">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-amber-400" /> Need
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-red-500" /> Urgent
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" /> In stock
+          </span>
+        </div>
+        <p className="text-[10px] text-gray-400 dark:text-gray-500">
+          Urgent = not installed, paid ₹{urgentMin.toLocaleString('en-IN')} or more. Red rows: order now.
+        </p>
       </div>
 
       {loading ? (
@@ -163,6 +173,10 @@ export default function InventorySidebar({ refreshSignal }) {
                   <div className="flex items-center gap-2 text-[11px]">
                     <span className="text-amber-600 dark:text-amber-400 font-semibold">
                       {t.required || 0} need
+                    </span>
+                    <span className="text-gray-300 dark:text-gray-600">·</span>
+                    <span className="text-red-600 dark:text-red-400 font-semibold">
+                      {t.urgent || 0} urgent
                     </span>
                     <span className="text-gray-300 dark:text-gray-600">·</span>
                     <span className={`font-semibold ${(t.in_stock || 0) < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
@@ -198,7 +212,7 @@ export default function InventorySidebar({ refreshSignal }) {
                               {r.base_stock} stocked · {r.consumed} used
                               {short && (
                                 <span className="text-red-500 dark:text-red-400 font-semibold">
-                                  {' '}· short {r.shortfall}
+                                  {' '}· order {r.shortfall}
                                 </span>
                               )}
                             </p>
@@ -210,6 +224,16 @@ export default function InventorySidebar({ refreshSignal }) {
                               {r.required}
                             </p>
                             <p className="text-[9px] text-gray-400 dark:text-gray-500 mt-0.5">need</p>
+                          </div>
+
+                          {/* Urgent — pending units for customers who have paid ≥ the limit */}
+                          <div className="text-center w-12 flex-shrink-0">
+                            <p className={`text-sm font-bold leading-none ${
+                              r.urgent > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-300 dark:text-gray-600'
+                            }`}>
+                              {r.urgent}
+                            </p>
+                            <p className="text-[9px] text-gray-400 dark:text-gray-500 mt-0.5">urgent</p>
                           </div>
 
                           {/* In stock — editable in edit mode */}
@@ -242,12 +266,12 @@ export default function InventorySidebar({ refreshSignal }) {
                               }`}>
                                 {r.in_stock}
                               </p>
-                              <p className="text-[9px] text-gray-400 dark:text-gray-500 mt-0.5">have</p>
+                              <p className="text-[9px] text-gray-400 dark:text-gray-500 mt-0.5">in stock</p>
                             </div>
                           )}
 
                           {short && !editMode && (
-                            <AlertTriangle className="w-3.5 h-3.5 text-red-500 flex-shrink-0" title={`Short ${r.shortfall}`} />
+                            <AlertTriangle className="w-3.5 h-3.5 text-red-500 flex-shrink-0" title={`Order ${r.shortfall}`} />
                           )}
                         </li>
                       )
