@@ -53,15 +53,13 @@ export const SECTIONS = [
     icon: Zap,
     color: 'text-amber-600',
     bg: 'bg-amber-50',
+    // Two per row, in this order.
     fields: [
-      { key: 'SOLAR_CAPACITY', label: 'Solar Capacity (kW)', kind: 'kw', required: true },
       { key: 'INVERTER_MAKE', label: 'Inverter Make', type: 'select', required: true, catalog: 'inverter_make' },
       {
         key: 'INVERTER_CAPACITY', label: 'Inverter Capacity', type: 'select', kind: 'kw', required: true,
         catalog: 'inverter_capacity',
       },
-      { key: 'INVERTER_GUARANTEE', label: 'Inverter Guarantee', derived: true },
-      { key: 'INVERTER_SR_NO', label: 'Inverter Serial No', hint: 'Optional · comma-separated if more than one' },
       { key: 'PANEL_COMPANY', label: 'Panel Company', type: 'select', required: true, catalog: 'panel_company' },
       {
         key: 'PANEL_WATT', label: 'Panel Watt', type: 'select', kind: 'count', required: true,
@@ -69,7 +67,10 @@ export const SECTIONS = [
       },
       { key: 'NO_OF_PANEL',          label: 'No of Panels', kind: 'count', required: true },
       { key: 'TOTAL_PANEL_CAPACITY', label: 'Total Panel Capacity (W)', derived: true },
+      { key: 'INVERTER_GUARANTEE',   label: 'Inverter Guarantee', derived: true },
       { key: 'PANEL_GUARANTEE',      label: 'Panel Guarantee', derived: true },
+      { key: 'SOLAR_CAPACITY', label: 'Solar Capacity (kW)', kind: 'kw', required: true },
+      { key: 'INVERTER_SR_NO', label: 'Inverter Serial No', hint: 'Optional · comma-separated if more than one' },
     ],
   },
   {
