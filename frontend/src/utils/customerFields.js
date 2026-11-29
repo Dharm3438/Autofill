@@ -26,16 +26,16 @@ export const SECTIONS = [
     // Two per row, in this order.
     fields: [
       { key: 'CONSUMER_NAME',    label: 'Consumer Name',    required: true },
-      { key: 'CONSUMER_PHONE',   label: 'Phone',            required: true, type: 'tel', hint: '10-digit mobile number' },
+      { key: 'CONSUMER_NO',      label: 'Consumer No',      required: true },
       { key: 'CONSUMER_ADDRESS', label: 'Address',          required: true, span: 2 },
       {
         key: 'PIN_CODE', label: 'Pin Code', required: true, hint: '6 digits',
         input: { inputMode: 'numeric', maxLength: 6, pattern: '[1-9][0-9]{5}', title: 'A 6-digit pin code' },
       },
       { key: 'SANCTIONED_CAPACITY', label: 'Sanctioned Capacity (kW)', kind: 'kw' },
-      { key: 'CONSUMER_EMAIL',   label: 'Email',            type: 'email' },
+      { key: 'CONSUMER_PHONE',   label: 'Phone',            required: true, type: 'tel', hint: '10-digit mobile number' },
       { key: 'CONSUMER_AADHAR',  label: 'Aadhaar Number',   required: true, hint: '12 digits' },
-      { key: 'CONSUMER_NO',      label: 'Consumer No',      required: true },
+      { key: 'CONSUMER_EMAIL',   label: 'Email',            type: 'email' },
       { key: 'DEALER_NAME',      label: 'Dealer Name',      required: true, type: 'combo', catalog: 'dealer' },
       { key: 'CONSUMER_APP_NO',     label: 'Application No' },
       { key: 'CONSUMER_APP_DATE',   label: 'Application Date', kind: 'date' },
