@@ -1,4 +1,5 @@
 import asyncio
+from typing import Optional
 import re
 from fastapi import APIRouter, HTTPException, Depends, Query, status
 from ..core.database import get_db
@@ -518,6 +519,23 @@ async def update_installation_group(
     steps = merge_steps(c.get("installation_steps"))
     apply_group_update(steps, group_key, body)
     return await _save_steps(db, customer_id, steps)
+
+
+async def change_steps(db, customer_id: str, changes: dict) -> Optional[dict]:
+    """Set some checklist steps ({key: {status, completed_date, performed_by}})
+    and save like a step save. Returns what those steps were before (for Undo),
+    or None if the customer is gone. Used by the Today page's plans."""
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"installation_steps": 1})
+    if not c:
+        return None
+    steps = merge_steps(c.get("installation_steps"))
+    before = {}
+    for s in steps:
+        if s["key"] in changes:
+            before[s["key"]] = {k: s.get(k) for k in ("status", "completed_date", "performed_by")}
+            s.update(changes[s["key"]])
+    await _save_steps(db, customer_id, steps)
+    return before
 
 
 async def _save_steps(db, customer_id: str, steps: list) -> dict:

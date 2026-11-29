@@ -8,11 +8,18 @@ import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
+import PlanTab from '../components/today/PlanTab'
+import TeamDayTab from '../components/today/TeamDayTab'
+import ReviewTab from '../components/today/ReviewTab'
+import {
+  card, muted, select, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
+  dateLine, shortDate, byCity, copyText,
+} from '../components/today/shared'
 
-// Today page: what each team can do now. The server (GET /api/today) decides
-// which list each customer is on, what blocks them and how long they've
-// waited; this page shows one team at a time, filters by district / dealer,
-// marks work done and builds a WhatsApp list for the team.
+// Today page. "Ready now" (Phase 1): the server (GET /api/today) decides which
+// list each customer is on, what blocks them and how long they've waited.
+// Phase 2 tabs plan each team's day, let a team mark jobs done / missed, and
+// show how a day went (components/today/*).
 
 const TEAMS = [
   { id: 'structure', name: 'Structure', who: 'Structure team', section: 'Site work',
@@ -21,12 +28,12 @@ const TEAMS = [
     rule: 'Structure done, grouting not done. Can be done the same day as the structure.', since: 'since structure' },
   { id: 'painting', name: 'Colour / coating', who: 'Colour', section: 'Site work',
     rule: 'Structure done, colour not done. Can be done the same day as the structure.', since: 'since structure' },
-  { id: 'fitting', name: 'Wiring & fitting', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Wiring and inverter once the structure is up. Panels once wiring and inverter are in, their share is paid and panels are in stock.',
-    parts: [
-      { job: 'wiring', title: 'Wiring & inverter', sub: 'Usually the same visit', since: 'since structure' },
-      { job: 'panels', title: 'Panels', sub: 'Wiring and inverter done', since: 'since wiring' },
-    ] },
+  { id: 'wiring', name: 'Wiring & inverter', who: 'Wiring & fitting team', section: 'Site work',
+    rule: 'Structure done. Wiring and inverter usually go in on the same visit. The inverter needs one in stock.',
+    since: 'since structure' },
+  { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
+    rule: 'Ready once wiring and inverter are in, their share (cost − subsidy) is paid and the panels are in stock. Everyone else whose structure is up is listed as blocked, with what is missing.',
+    since: 'since wiring' },
   { id: 'office', name: 'Office papers', who: 'Office', section: 'After installation',
     rule: 'Panels installed. DCR ready, then RTS upload, then documents upload.', since: 'since last step' },
   { id: 'net_meter', name: 'Net meter', who: 'Wiring team or anyone free', section: 'After installation',
@@ -37,73 +44,36 @@ const TEAMS = [
     rule: 'Work started but no step ticked in {stuck} days, and the net meter is not in yet. Goal: structure to net meter in {target} days.',
     since: 'since last step' },
 ]
-const partsOf = (t) => t.parts || [{ job: t.id, since: t.since }]
-
-const ACTION_LABEL = {
-  structure: 'Structure done',
-  cement_grouting: 'Grouting done',
-  painting: 'Colour done',
-  'group:wiring': 'Wiring done',
-  inverter: 'Inverter done',
-  panels: 'Panels done',
-  dcr_ready: 'DCR ready',
-  rts_upload: 'RTS uploaded',
-  document_upload: 'Documents uploaded',
-  net_meter: 'Net meter done',
-  subsidy_received: 'Subsidy received',
-}
 const OFFICE_LABEL = { dcr_ready: 'DCR', rts_upload: 'RTS', document_upload: 'Documents' }
 
-const card = 'bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 shadow-sm'
-const muted = 'text-gray-500 dark:text-gray-400'
-const select = 'px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25'
-const TONE = {
-  bad: 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300',
-  warn: 'bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300',
-  ok: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300',
-  plain: 'bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-300',
-}
-const chip = 'text-[11px] font-medium px-2 py-0.5 rounded-full'
+const TABS = [
+  { id: 'ready', label: 'Ready now', sub: 'What can be done' },
+  { id: 'plan', label: 'Plan', sub: 'Who goes where, which day' },
+  { id: 'day', label: "Team's day", sub: 'Mark done or missed' },
+  { id: 'review', label: 'How it went', sub: 'Planned vs done' },
+]
 
-const TEAM_KEY = 'today.team'
-function savedTeam() {
-  try { return localStorage.getItem(TEAM_KEY) || 'structure' } catch { return 'structure' }
+function saved(key, fallback) {
+  try { return localStorage.getItem(key) || fallback } catch { return fallback }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, value) } catch { /* private window */ }
 }
 
-function dateLine(iso) {
-  if (!iso) return ''
-  const [y, m, d] = iso.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })
-}
-
-function byCity(rows, people) {
-  const m = new Map()
-  for (const r of rows) {
-    const city = people[r.id]?.city || 'No city'
-    if (!m.has(city)) m.set(city, [])
-    m.get(city).push(r)
-  }
-  return [...m.entries()].sort((a, b) => b[1].length - a[1].length || (b[1][0].wait ?? -1) - (a[1][0].wait ?? -1))
-}
-
-function whatsappText(team, lists, people, today) {
+function whatsappText(team, rows, people, today) {
   const lines = [`*${team.who} · ${dateLine(today)}*`]
   let n = 0
-  for (const { part, rows } of lists) {
-    const ready = rows.filter((r) => r.ready && r.actions.length)
-    if (!ready.length) continue
-    if (part.title) lines.push('', `_${part.title}_`)
-    for (const [city, items] of byCity(ready, people)) {
-      lines.push('', `*${city}*`)
-      for (const r of items) {
-        const p = people[r.id]
-        n += 1
-        const bits = [p.name]
-        if (p.kw) bits.push(`${p.kw} kW`)
-        if (p.phone) bits.push(p.phone)
-        const what = r.actions.length > 1 ? ` (${r.actions.map((a) => ACTION_LABEL[a].replace(/ done$/, '')).join(' + ')})` : ''
-        lines.push(`${n}. ${bits.join(' · ')}${what}`)
-      }
+  const ready = rows.filter((r) => r.ready && r.actions.length)
+  for (const [city, items] of byCity(ready, (r) => people[r.id]?.city)) {
+    lines.push('', `*${city}*`)
+    for (const r of items) {
+      const p = people[r.id]
+      n += 1
+      const bits = [p.name]
+      if (p.kw) bits.push(`${p.kw} kW`)
+      if (p.phone) bits.push(p.phone)
+      const what = r.actions.length > 1 ? ` (${r.actions.map((a) => ACTION_LABEL[a].replace(/ done$/, '')).join(' + ')})` : ''
+      lines.push(`${n}. ${bits.join(' · ')}${what}`)
     }
   }
   if (!n) lines.push('', 'Nothing ready today.')
@@ -117,7 +87,8 @@ export default function TodayPage() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
-  const [team, setTeam] = useState(savedTeam)
+  const [tab, setTab] = useState(() => saved('today.tab', 'ready'))
+  const [team, setTeam] = useState(() => saved('today.team', 'structure'))
   const [district, setDistrict] = useState('')
   const [dealer, setDealer] = useState('')
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
@@ -140,11 +111,8 @@ export default function TodayPage() {
 
   useEffect(() => { load() }, [load])
 
-  function pickTeam(id) {
-    setTeam(id)
-    setShowMessage(false)
-    try { localStorage.setItem(TEAM_KEY, id) } catch { /* private window */ }
-  }
+  function pickTab(id) { setTab(id); save('today.tab', id) }
+  function pickTeam(id) { setTeam(id); setShowMessage(false); save('today.team', id) }
 
   const people = useMemo(() => data?.customers || {}, [data])
   const shown = useCallback((id) => {
@@ -157,9 +125,10 @@ export default function TodayPage() {
   const dealers = useMemo(() => [...new Set(Object.values(people).map((p) => p.dealer).filter(Boolean))].sort(), [people])
 
   const current = TEAMS.find((t) => t.id === team) || TEAMS[0]
-  const lists = partsOf(current).map((part) => ({ part, rows: rowsFor(part.job) }))
+  const rows = rowsFor(current.id)
   const collect = (data?.collect || []).filter((c) => shown(c.id))
   const collectTotal = collect.reduce((s, c) => s + c.due, 0)
+  const open = (id) => setManageCustomer({ id, CONSUMER_NAME: people[id]?.name })
 
   async function markDone(row, action) {
     const name = people[row.id]?.name
@@ -198,21 +167,12 @@ export default function TodayPage() {
     ), { duration: 6000 })
   }
 
-  async function copyMessage(text) {
-    try {
-      await navigator.clipboard.writeText(text)
-      toast.success('Copied. Paste it in the team\'s WhatsApp group.')
-    } catch {
-      toast.error('Select the text and copy it.')
-    }
-  }
-
   const counts = (t) => {
-    const rows = partsOf(t).flatMap((p) => rowsFor(p.job))
-    return { all: rows.length, ready: rows.filter((r) => r.ready).length, blocked: rows.filter((r) => !r.ready).length }
+    const list = rowsFor(t.id)
+    return { all: list.length, ready: list.filter((r) => r.ready).length, blocked: list.filter((r) => !r.ready).length }
   }
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
-  const message = data ? whatsappText(current, lists, people, data.today) : ''
+  const message = data ? whatsappText(current, rows, people, data.today) : ''
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#0e1512]">
@@ -224,22 +184,46 @@ export default function TodayPage() {
               <ListChecks className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400" /> Today
             </h1>
             <p className={`text-xs mt-0.5 ${muted}`}>
-              {data ? `${dateLine(data.today)} · what each team can do now` : 'Loading…'}
+              {data ? `${dateLine(data.today)} · what each team can do, and who does it` : 'Loading…'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <select className={select} value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">
-              <option value="">All districts</option>
-              {districts.map((d) => <option key={d} value={d}>{d}</option>)}
-            </select>
-            <select className={select} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
-              <option value="">All dealers</option>
-              {dealers.map((d) => <option key={d} value={d}>{d}</option>)}
-            </select>
+            {(tab === 'ready' || tab === 'plan') && (
+              <>
+                <select className={select} value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">
+                  <option value="">All districts</option>
+                  {districts.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+                <select className={select} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
+                  <option value="">All dealers</option>
+                  {dealers.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </>
+            )}
             <button onClick={load} className={`${select} inline-flex items-center gap-1.5`} title="Fetch the latest">
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
             </button>
           </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="flex gap-1 overflow-x-auto border-b border-gray-200 dark:border-white/10" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => pickTab(t.id)}
+              className={`text-left px-3 sm:px-4 py-2 -mb-px border-b-2 whitespace-nowrap ${
+                tab === t.id
+                  ? 'border-[#1a3a2a] dark:border-emerald-400 text-[#1a3a2a] dark:text-emerald-400'
+                  : `border-transparent ${muted} hover:text-gray-800 dark:hover:text-gray-200`
+              }`}
+            >
+              <span className="block text-sm font-semibold">{t.label}</span>
+              <span className="block text-[11px] font-normal opacity-80">{t.sub}</span>
+            </button>
+          ))}
         </div>
 
         {loading && !data ? (
@@ -252,11 +236,17 @@ export default function TodayPage() {
             Couldn't load today's work.{' '}
             <button onClick={load} className="font-semibold text-[#1a3a2a] dark:text-emerald-400 underline">Try again</button>
           </div>
+        ) : tab === 'plan' ? (
+          <PlanTab data={data} shown={shown} reloadToday={load} onOpen={open} />
+        ) : tab === 'day' ? (
+          <TeamDayTab data={data} canWrite={canWrite} reloadToday={load} onOpen={open} />
+        ) : tab === 'review' ? (
+          <ReviewTab data={data} onOpen={open} onPlan={() => pickTab('plan')} />
         ) : (
           <>
             {/* Admin strip: buy and collect */}
             {(data.order || data.collect) && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
                 {data.order && (
                   <div className={`${card} p-4 space-y-2 ${data.order.length ? 'border-red-200 dark:border-red-500/30' : ''}`}>
                     <div className="flex items-center justify-between gap-2">
@@ -300,7 +290,7 @@ export default function TodayPage() {
                     <ul className="space-y-1 text-sm">
                       {collect.slice(0, 4).map((c) => (
                         <li key={c.id} className="flex justify-between gap-3">
-                          <button className="text-left text-gray-800 dark:text-gray-100 hover:underline truncate" onClick={() => setManageCustomer({ id: c.id, CONSUMER_NAME: people[c.id]?.name })}>
+                          <button className="text-left text-gray-800 dark:text-gray-100 hover:underline truncate" onClick={() => open(c.id)}>
                             {people[c.id]?.name} <span className={`text-xs ${muted}`}>· {people[c.id]?.dealer || 'No dealer'}</span>
                           </button>
                           <span className="tabular-nums whitespace-nowrap">
@@ -362,10 +352,7 @@ export default function TodayPage() {
                     <p className={`mt-2 text-xs ${muted} bg-gray-50 dark:bg-white/5 rounded-lg px-2.5 py-1.5 inline-block`}>{fill(current.rule)}</p>
                   </div>
                   {!current.stuck && (
-                    <button
-                      onClick={() => setShowMessage((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:border-[#1a3a2a] dark:hover:border-emerald-500/50"
-                    >
+                    <button onClick={() => setShowMessage((v) => !v)} className={`${btnPlain} inline-flex items-center gap-1.5`}>
                       {showMessage ? <X className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                       {showMessage ? 'Close' : 'List for WhatsApp'}
                     </button>
@@ -379,48 +366,41 @@ export default function TodayPage() {
                       className="w-full h-44 text-xs font-mono p-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-800 dark:text-gray-100"
                     />
                     <div className="flex flex-wrap items-center gap-2">
-                      <button onClick={() => copyMessage(message)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d]">
+                      <button onClick={() => copyText(message, toast)} className={`${btnPrimary} inline-flex items-center gap-1.5`}>
                         <Copy className="w-3.5 h-3.5" /> Copy
                       </button>
-                      <span className={`text-xs ${muted}`}>Only jobs that are ready are listed.</span>
+                      <span className={`text-xs ${muted}`}>Only jobs that are ready are listed. To plan a day for each team, use the Plan tab.</span>
                     </div>
                   </div>
                 )}
 
-                {lists.map(({ part, rows }) => (
-                  <div key={part.job} className="px-4 sm:px-5 pb-4">
-                    {part.title && (
-                      <h3 className={`mt-4 text-xs font-semibold uppercase tracking-wide ${muted}`}>
-                        {part.title} <span className="normal-case font-normal tracking-normal">· {part.sub} · {rows.length}</span>
-                      </h3>
-                    )}
-                    {rows.length === 0 ? (
-                      <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
-                    ) : byCity(rows, people).map(([city, items]) => (
-                      <div key={city}>
-                        <p className="pt-3 pb-1 text-xs font-semibold text-[#1a3a2a] dark:text-emerald-400">
-                          {city} <span className={`font-normal ${muted}`}>· {people[items[0].id]?.district || ''} · {items.length}</span>
-                        </p>
-                        <ul className="divide-y divide-gray-100 dark:divide-white/5">
-                          {items.map((r) => (
-                            <Row
-                              key={r.id}
-                              r={r}
-                              p={people[r.id]}
-                              since={part.since}
-                              team={current}
-                              target={data.target_days}
-                              canWrite={canWrite}
-                              busy={busy}
-                              onDone={markDone}
-                              onOpen={() => setManageCustomer({ id: r.id, CONSUMER_NAME: people[r.id]?.name })}
-                            />
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
-                ))}
+                <div className="px-4 sm:px-5 pb-4">
+                  {rows.length === 0 ? (
+                    <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
+                  ) : byCity(rows, (r) => people[r.id]?.city).map(([city, items]) => (
+                    <div key={city}>
+                      <p className="pt-3 pb-1 text-xs font-semibold text-[#1a3a2a] dark:text-emerald-400">
+                        {city} <span className={`font-normal ${muted}`}>· {people[items[0].id]?.district || ''} · {items.length}</span>
+                      </p>
+                      <ul className="divide-y divide-gray-100 dark:divide-white/5">
+                        {items.map((r) => (
+                          <Row
+                            key={r.id}
+                            r={r}
+                            p={people[r.id]}
+                            since={r.since_what || current.since}
+                            team={current}
+                            target={data.target_days}
+                            canWrite={canWrite}
+                            busy={busy}
+                            onDone={markDone}
+                            onOpen={() => open(r.id)}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
               </section>
             </div>
 
@@ -467,6 +447,8 @@ function Row({ r, p, since, team, target, canWrite, busy, onDone, onOpen }) {
         </p>
         <div className="flex flex-wrap gap-1.5 mt-1.5">
           {!r.ready && <span className={`${chip} ${TONE.bad}`}>Blocked</span>}
+          {r.planned && <span className={`${chip} ${TONE.acc}`}>Planned {shortDate(r.planned.date)}</span>}
+          {r.missed && <span className={`${chip} ${TONE.bad}`}>Missed {shortDate(r.missed.date)} · {r.missed.reason}</span>}
           {r.office && Object.entries(r.office).map(([k, done]) => (
             <span key={k} className={`${chip} ${done ? `${TONE.ok} line-through` : TONE.plain}`}>{OFFICE_LABEL[k]}</span>
           ))}
@@ -490,18 +472,11 @@ function Row({ r, p, since, team, target, canWrite, busy, onDone, onOpen }) {
       </div>
       <div className="col-span-full sm:col-span-1 flex flex-wrap gap-1.5 sm:justify-end">
         {canWrite && r.actions.map((a) => (
-          <button
-            key={a}
-            disabled={!!busy}
-            onClick={() => onDone(r, a)}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 whitespace-nowrap"
-          >
+          <button key={a} disabled={!!busy} onClick={() => onDone(r, a)} className={btnPrimary}>
             {busy === `${r.id}:${a}` ? 'Saving…' : ACTION_LABEL[a]}
           </button>
         ))}
-        <button onClick={onOpen} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:border-[#1a3a2a] dark:hover:border-emerald-500/50">
-          Open
-        </button>
+        <button onClick={onOpen} className={btnPlain}>Open</button>
       </div>
     </li>
   )

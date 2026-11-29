@@ -234,14 +234,27 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   done) → Cement grouting / Colour / Wiring & inverter (all once the structure is up) → Panels (wiring
   group + inverter done) → Office (panels done; DCR → RTS → documents) → Net meter (documents uploaded;
   wiring team or anyone) → Subsidy follow-up (net meter done). Grouting/colour never block, only warn.
-  Panels are blocked until their own share (SYSTEM_COST − subsidy) is fully received and the stock
-  covers them; an inverter needs one in stock; stock (`inventory.stock_on_hand`) goes to the longest
+  Panels has its own list: everyone with the structure up and panels not in; ready only once the wiring
+  group + inverter are in, their own share (SYSTEM_COST − subsidy) is fully received and the stock
+  covers them — otherwise blocked with every missing thing listed; an inverter needs one in stock; stock (`inventory.stock_on_hand`) goes to the longest
   waiting first. Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
   work started, no step done in more than `STUCK_DAYS` = 10 days, net meter not in; "Day N of 30" counts
   from the structure (`TARGET_DAYS`). Admins also get Order today (`inventory:manage`: panels/inverters
   short for customers whose structure is up) and Collect before panels (`payments:manage`); without
   `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Mark done uses the
   installations step/group endpoints (with Undo). Tests: `backend/tests/test_today.py`.
+- **Today page, Phase 2 — team day plans** (tabs Plan / Team's day / How it went; `components/today/*`,
+  `models/work_plan.py`, `plan_items` collection, same `today:view`). The admin adds ready jobs to a team's
+  list for today … +7 days (`POST /api/today/plan` `{date, customer_id, job, actions}`; teams and rough daily
+  capacity in `PLAN_TEAMS`: structure, grouting, painting, fitting = wiring + panels, net_meter, office),
+  orders them (`PUT /api/today/plan/order`), removes them (`DELETE /api/today/plan/{id}`) and copies one
+  WhatsApp message per team. Team's day: Done (`PUT /api/today/plan/{id}/result` `{status: done}`) ticks the
+  job's checklist steps with today's date through `installations.change_steps` and keeps the old values in
+  `before`; `{status: planned}` is Undo (puts them back); Couldn't do = `{status: missed, reason}`
+  (`MISS_REASONS`). The status shown is computed on read (`effective_status`): steps ticked anywhere else =
+  done; still open after its day = missed "Not marked". `/api/today` marks rows `planned` / `missed`.
+  `GET /api/today/review?date=`: per team planned/done/missed for a day, 7-day total, 30-day reasons.
+  `db_backup.py` includes `plan_items`. Tests: `backend/tests/test_today.py` (PlanTest).
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
   SYSTEM_COST is the real price for payments and must never appear in a template.
 - Payment status / paid % are **not stored**: `payment_info()` (Python) and
