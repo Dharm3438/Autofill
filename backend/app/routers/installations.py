@@ -11,6 +11,7 @@ from ..models.installation import (
     merge_steps,
     compute_overall_status,
     compute_installation_date,
+    category_for_steps,
     payment_info,
     PAYMENT_EXPRESSIONS,
     PAYMENT_STATUSES,
@@ -23,7 +24,7 @@ from ..models.installation import (
 from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
-from ..models.customer import category_query
+from ..models.customer import category_query, portal_date_query, search_query
 
 router = APIRouter(prefix="/installations", tags=["installations"])
 
@@ -52,7 +53,7 @@ _OVERVIEW_FIELDS = (
     "CONSUMER_NAME", "DEALER_NAME", "CONSUMER_NO", "CONSUMER_PHONE",
     "INSTALLATION_CITY", "INVERTER_MAKE", "INVERTER_CAPACITY",
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
-    "installation_steps", "SYSTEM_COST", "received_payments",
+    "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
 )
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
@@ -64,6 +65,9 @@ OVERVIEW_PAGE_SIZE_MAX = 100
 SORTS = {
     "progress": {"_done_count": -1, "_name_sort": 1, "_id": 1},
     "money_ahead": {"_money_ahead": -1, "paid_percent": -1, "_name_sort": 1, "_id": 1},
+    # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
+    "portal_date_desc": {"SUBSIDY_APP_DATE": -1, "_name_sort": 1, "_id": 1},
+    "portal_date_asc": {"SUBSIDY_APP_DATE": 1, "_name_sort": 1, "_id": 1},
 }
 
 
@@ -176,6 +180,7 @@ def _overview_row(c: dict) -> dict:
         "PANEL_COMPANY": c.get("PANEL_COMPANY"),
         "PANEL_WATT": c.get("PANEL_WATT"),
         "NO_OF_PANEL": c.get("NO_OF_PANEL"),
+        "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
         **_summarize(steps),
         **payment_info(c),
     }
@@ -190,6 +195,8 @@ async def installations_overview(
     payment: str = Query(default=""),         # paid | due | no_cost
     dealer: str = Query(default=""),          # exact dealer name to filter by
     category: str = Query(default=""),        # new | old (see category_query)
+    date_from: str = Query(default=""),       # portal application date range, YYYY-MM-DD
+    date_to: str = Query(default=""),
     sort: str = Query(default="progress"),    # progress | money_ahead
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=OVERVIEW_PAGE_SIZE_MAX),
@@ -204,6 +211,7 @@ async def installations_overview(
 
     `sort`:
       progress    — most steps done first, then name (the default)
+      portal_date_desc / portal_date_asc — by the portal application date
       money_ahead — paid % minus work-done % (highest first), so customers who
                     have paid but whose work hasn't caught up come first; ties
                     go to the higher paid %, then name
@@ -216,16 +224,9 @@ async def installations_overview(
         raise HTTPException(status_code=403, detail="You don't have access to this")
     db = get_db()
     try:
-        query = category_query(category)
+        query = {**category_query(category), **portal_date_query(date_from, date_to), **search_query(search)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    if search:
-        query["$or"] = [
-            {"CONSUMER_NAME": {"$regex": re.escape(search), "$options": "i"}},
-            {"CONSUMER_APP_NO": {"$regex": re.escape(search), "$options": "i"}},
-            {"SUBSIDY_APP_NO": {"$regex": re.escape(search), "$options": "i"}},
-            {"CONSUMER_PHONE": {"$regex": re.escape(search), "$options": "i"}},
-        ]
     if dealer:
         query["DEALER_NAME"] = dealer
 
@@ -445,12 +446,16 @@ async def _save_steps(db, customer_id: str, steps: list) -> dict:
     # INSTALLATION_DATE tracks the Inverter / Solar Panel Installation steps:
     # the later of their two completion dates (or whichever is present).
     installation_date = compute_installation_date(steps)
+    # A customer moves to Old once all the work steps are done (and back to
+    # New if one is un-ticked), so the New lists show only work still to do.
+    category = category_for_steps(steps)
     await db.customers.update_one(
         {"_id": parse_object_id(customer_id)},
         {
             "$set": {
                 "installation_steps": _storable(steps),
                 "INSTALLATION_DATE": installation_date,
+                "customer_category": category,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
         },
@@ -461,6 +466,7 @@ async def _save_steps(db, customer_id: str, steps: list) -> dict:
         "data": {
             "customer_id": customer_id,
             "INSTALLATION_DATE": installation_date,
+            "customer_category": category,
             **_summarize(steps),
         },
     }

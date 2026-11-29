@@ -396,9 +396,10 @@ async def sales_summary(
         raise HTTPException(status_code=400, detail=f"Unknown period: {period}")
     start, end, prev_start, prev_end = period_range(period, local_today(), from_, to)
 
-    # Old customers (installed before the app, imported from the portal list)
-    # are left out of Sales for now.
-    match = category_query("new")
+    # Old customers imported from the portal list (installed before the app)
+    # are left out of Sales. Customers sold through the app stay in, even after
+    # they turn Old by finishing the work.
+    match = {"$or": [category_query("new"), {"import_batch": {"$exists": False}}]}
     if dealer:
         match["DEALER_NAME"] = dealer
     if district:

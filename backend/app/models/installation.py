@@ -32,6 +32,19 @@ INSTALLATION_STEPS = [
 ]
 
 STEP_KEYS = {s["key"] for s in INSTALLATION_STEPS}
+
+# The last step. Every step before it is the work itself: once all of those
+# are done the customer becomes "old" (see category_for_steps).
+SUBSIDY_STEP = "subsidy_received"
+WORK_STEP_KEYS = tuple(s["key"] for s in INSTALLATION_STEPS if s["key"] != SUBSIDY_STEP)
+
+
+def category_for_steps(steps: List[dict]) -> str:
+    """customer_category from the checklist: "old" once every work step (all
+    but Subsidy Received) is done, otherwise "new". Recomputed on every step
+    save, so un-ticking a step by mistake brings the customer back to New."""
+    done = {s.get("key") for s in steps if s.get("status") == "done"}
+    return "old" if all(k in done for k in WORK_STEP_KEYS) else "new"
 STEP_LABELS = {s["key"]: s["label"] for s in INSTALLATION_STEPS}
 
 INSTALLATION_STEP_GROUPS = [

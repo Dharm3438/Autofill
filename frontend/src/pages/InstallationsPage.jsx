@@ -4,7 +4,7 @@ import { getInstallationOverview } from '../api/installations'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
-import { fmtINR as fmtINRBlank, fmtKw } from '../utils/format'
+import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationStats from '../components/InstallationStats'
 import InstallationModal from '../components/InstallationModal'
 import InventorySidebar from '../components/InventorySidebar'
@@ -39,10 +39,14 @@ const PAYMENT_LABEL = {
 const SORT_LABEL = {
   progress: 'Sort: Progress',
   money_ahead: 'Sort: Money ahead of work',
+  portal_date_desc: 'Sort: Portal date (latest)',
+  portal_date_asc: 'Sort: Portal date (earliest)',
 }
 const SORT_HINT = {
   progress: 'Most steps done first',
   money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first',
+  portal_date_desc: 'Most recent government portal application first',
+  portal_date_asc: 'Oldest government portal application first',
 }
 
 // The chosen sort is remembered per browser (storage can be unavailable, e.g.
@@ -195,13 +199,18 @@ export default function InstallationsPage() {
   // keystroke — only once typing settles. Other filters are dropdowns (one
   // change at a time), so they fetch immediately.
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const searching = debouncedSearch.trim() !== ''
   const [statusFilter, setStatusFilter] = useState('')
   const [pendingStep, setPendingStep] = useState('')
   const [doneStep, setDoneStep] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [dealerFilter, setDealerFilter] = useState('')
-  // '' = all, 'new', 'old' (installed before the app; imported from the portal list)
-  const [categoryFilter, setCategoryFilter] = useState('')
+  // '' = all, 'new' (work still to do: the default), 'old' (work done, or
+  // installed before the app). A search ignores it and looks at everyone.
+  const [categoryFilter, setCategoryFilter] = useState('new')
+  // Portal application date range (YYYY-MM-DD), '' = open.
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
   const [sortBy, setSortBy] = useState(loadSort)
   const { values: catalogValues } = useCatalog()
   // Inventory (stock levels + editing) is admin-only; installers see just the list.
@@ -234,9 +243,12 @@ export default function InstallationsPage() {
     done_step: doneStep,
     payment: paymentFilter,
     dealer: dealerFilter,
-    category: categoryFilter,
+    category: searching ? '' : categoryFilter,
+    date_from: dateFrom,
+    date_to: dateTo,
     sort: sortBy,
-  }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, categoryFilter, sortBy])
+  }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, categoryFilter,
+    searching, dateFrom, dateTo, sortBy])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -302,7 +314,9 @@ export default function InstallationsPage() {
         filters: [
           { label: 'Search', value: debouncedSearch },
           { label: 'Dealer', value: dealerFilter },
-          { label: 'Customers', value: { new: 'New', old: 'Old' }[categoryFilter] || '' },
+          { label: 'Customers', value: searching ? '' : { new: 'New', old: 'Old' }[categoryFilter] || '' },
+          { label: 'Portal date', value: dateFrom || dateTo
+            ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '' },
           { label: 'Status', value: STATUS_LABEL[statusFilter] || '' },
           { label: 'Pending step', value: stepLabel(pendingStep) },
           { label: 'Done step', value: stepLabel(doneStep) },
@@ -351,15 +365,17 @@ export default function InstallationsPage() {
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search by name or phone…"
+              placeholder="Search all customers: name, phone, consumer no, subsidy no…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-800 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 transition-all shadow-sm"
             />
           </div>
           <select
-            value={categoryFilter}
+            value={searching ? '' : categoryFilter}
             onChange={changeFilter(setCategoryFilter)}
+            disabled={searching}
+            title={searching ? 'Searching looks at all customers' : undefined}
             aria-label="Old or new customers"
             className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
           >
@@ -418,6 +434,35 @@ export default function InstallationsPage() {
               <option key={value} value={value}>{label}</option>
             ))}
           </select>
+          <div className="flex items-center gap-2" title="Date the application was made on the government portal">
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">Portal date</span>
+            <input
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={changeFilter(setDateFrom)}
+              aria-label="Portal date from"
+              className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            />
+            <span className="text-xs text-gray-400">to</span>
+            <input
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={changeFilter(setDateTo)}
+              aria-label="Portal date to"
+              className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            />
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => { setDateFrom(''); setDateTo(''); setPage(1) }}
+                className="text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
           <select
             value={sortBy}
             onChange={(e) => { setSortBy(e.target.value); saveSort(e.target.value); setPage(1) }}
@@ -477,6 +522,9 @@ export default function InstallationsPage() {
                         <div className="mt-0.5 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
                           {c.DEALER_NAME && (
                             <p>Dealer: <span className="text-gray-600 dark:text-gray-300">{c.DEALER_NAME}</span></p>
+                          )}
+                          {c.SUBSIDY_APP_DATE && (
+                            <p>Portal date: <span className="text-gray-600 dark:text-gray-300">{fmtDate(c.SUBSIDY_APP_DATE)}</span></p>
                           )}
                           <p>{[c.CONSUMER_NO, c.INSTALLATION_CITY, c.CONSUMER_PHONE].filter(Boolean).join(' · ') || '—'}</p>
                           <EquipmentLine customer={c} />
