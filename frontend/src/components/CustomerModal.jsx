@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { X, UserPlus, Pencil } from 'lucide-react'
 import { createCustomer, updateCustomer, checkUnique } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
@@ -17,6 +17,12 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   const [loading, setLoading] = useState(false)
   // Problems shown under each field: { CONSUMER_NO: 'Must be exactly 12 digits…' }
   const [errors, setErrors] = useState({})
+  // Last "already used?" answer per field: { CONSUMER_PHONE: { value, problem } }.
+  // Leaving a field again with the same value reuses it instead of asking again.
+  const uniqueAnswers = useRef({})
+  // The latest form values, for code that finishes after an await.
+  const formRef = useRef(form)
+  useEffect(() => { formRef.current = form })
   const isEdit = Boolean(customer)
   const { can } = useAuth()
   const { values: catalogValues, warrantyFor, items: catalogItems, refresh: refreshCatalog } = useCatalog()
@@ -62,42 +68,58 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     return ''
   }
 
-  // The format problem with a field, or — for consumer no, phone, Aadhaar,
-  // application no and subsidy app no — whether another customer already has it.
-  async function problemWith(key, value) {
-    const format = fieldError(key, value)
-    if (format) return format
+  const duplicateMessage = key => `This ${FIELD_RULES[key].name} already belongs to another customer`
+
+  // On leaving a field: its format (no request), then — for the unique fields
+  // only — whether another customer already has it. No request when the value
+  // is blank or badly formatted, already checked, or (editing) still this
+  // customer's own saved value.
+  async function handleBlur(key) {
     const rule = FIELD_RULES[key]
-    const v = storedValue(key, value)
-    if (!rule?.unique || !v) return ''
+    if (!rule) return
+    const format = fieldError(key, form[key])
+    const v = storedValue(key, form[key])
+    if (format || !rule.unique || !v || (isEdit && v === storedValue(key, customer[key]))) {
+      setErrors(e => ({ ...e, [key]: format }))
+      return
+    }
+    const cached = uniqueAnswers.current[key]
+    if (cached?.value === v) {
+      setErrors(e => ({ ...e, [key]: cached.problem }))
+      return
+    }
+    let problem = ''
     try {
       const res = await checkUnique(rule.unique, v, isEdit ? customer.id : null)
-      return res.data.exists ? `This ${rule.name} already belongs to another customer` : ''
+      problem = res.data.exists ? duplicateMessage(key) : ''
+      uniqueAnswers.current[key] = { value: v, problem }
     } catch {
-      return '' // can't tell right now; the server checks again on save
+      // Can't tell right now; the save checks again anyway.
     }
+    // Only if the box still holds what was checked (typing may have moved on).
+    if (storedValue(key, formRef.current[key]) === v) setErrors(e => ({ ...e, [key]: problem }))
   }
 
-  async function handleBlur(key) {
-    if (!FIELD_RULES[key]) return
-    const problem = await problemWith(key, form[key])
-    setErrors(e => ({ ...e, [key]: problem }))
+  // Mark these fields in red (and only these: a save is the latest word),
+  // say so, and put the cursor in the first one.
+  function showProblems(found, message = 'Please fix the highlighted fields') {
+    setErrors(found)
+    toast.error(message)
+    document.getElementById(`field-${Object.keys(found)[0]}`)?.focus()
   }
 
   async function handleSubmit(e) {
     e.preventDefault()
-    setLoading(true)
-    // Check every id field again before saving (formats + already used).
+    // Formats are checked here (no request). "Already used" is checked by the
+    // save itself: the server looks at all unique fields in one query and,
+    // if any clash, answers 409 with their names (handled below).
     const keys = sections.flatMap(sec => sec.fields.map(f => f.key)).filter(k => FIELD_RULES[k])
-    const problems = await Promise.all(keys.map(k => problemWith(k, form[k])))
-    const found = Object.fromEntries(keys.map((k, i) => [k, problems[i]]).filter(([, p]) => p))
-    setErrors(found)
+    const found = Object.fromEntries(keys.map(k => [k, fieldError(k, form[k])]).filter(([, p]) => p))
     if (Object.keys(found).length) {
-      setLoading(false)
-      toast.error('Please fix the highlighted fields')
-      document.getElementById(`field-${Object.keys(found)[0]}`)?.focus()
+      showProblems(found)
       return
     }
+    setLoading(true)
     // Only send document fields when they're on screen, so other roles never
     // submit them (a blank value would otherwise mean "clear it").
     const payload = toPayload(form, showDocuments)
@@ -118,7 +140,14 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
       // The saved customer, so the list can update that row without refetching.
       onSaved(res.data?.data)
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Something went wrong')
+      const clashing = err.response?.status === 409 ? err.response.data?.fields : null
+      if (clashing?.length) {
+        const found = Object.fromEntries(clashing.filter(k => FIELD_RULES[k]).map(k => [k, duplicateMessage(k)]))
+        clashing.forEach(k => { uniqueAnswers.current[k] = { value: storedValue(k, form[k]), problem: found[k] } })
+        showProblems(found, err.response.data.detail)
+      } else {
+        toast.error(err.response?.data?.detail || 'Something went wrong')
+      }
     } finally {
       setLoading(false)
     }

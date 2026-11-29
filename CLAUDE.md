@@ -152,9 +152,11 @@ CONSUMER_PHONE (10 digits), CONSUMER_AADHAR (12 digits; the form shows "xxxx xxx
 CONSUMER_NO (12 digits) — digits only, nothing else, checked on the server and in the form
   (`FIELD_RULES` in `utils/customerFields.js`).
 UNIQUE across customers: CONSUMER_NO, CONSUMER_PHONE, CONSUMER_AADHAR, CONSUMER_APP_NO, SUBSIDY_APP_NO
-  (`UNIQUE_FIELDS` + `_check_unique` in `routers/customers.py`, partial unique indexes in
-  `core/database.py`; the form asks `GET /api/customers/check-unique?field=&value=` on blur and
-  before saving).
+  (`UNIQUE_FIELDS` + `_duplicate_fields` in `routers/customers.py`: ONE `$or` query over all of
+  them; a clash is a 409 whose body has `detail` + `fields`; partial unique indexes in
+  `core/database.py` catch simultaneous saves). The form checks formats locally, asks
+  `GET /api/customers/check-unique?field=&value=` on blur only for a new value (cached; skipped for
+  the customer's own saved value), and saves with a single request, marking the 409's `fields`.
 INVERTER_MAKE, PANEL_COMPANY                   — active catalog item (exact text)
 DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — open catalog lists (any text;
   new values join the list). BANK_LOAN = the bank the solar loan is from; null = no bank loan

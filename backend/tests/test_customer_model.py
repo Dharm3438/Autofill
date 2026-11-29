@@ -238,7 +238,7 @@ class ValidationMessageTest(unittest.TestCase):
             app.dependency_overrides.clear()
         self.assertEqual(res.status_code, 422)
         self.assertEqual(res.json()["detail"],
-                         "Phone must be a 10-digit mobile number; System Cost must be a whole number")
+                         "Phone must be a 10-digit mobile number (numbers only); System Cost must be a whole number")
 
 
 @unittest.skipIf(mongomock is None, "mongomock not installed")

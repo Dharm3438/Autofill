@@ -51,6 +51,39 @@ class UniqueTest(unittest.TestCase):
                          "This subsidy portal application number already belongs to another customer")
         self.assertEqual(len(self.db.customers.docs), 1)
 
+    def test_every_clash_reported_from_one_query(self):
+        a1 = test_ids("A1")
+        calls = []
+        real_find, real_find_one = self.db.customers.find, self.db.customers.find_one
+        self.db.customers.find = lambda *a, **k: calls.append("find") or real_find(*a, **k)
+
+        async def counting_find_one(*a, **k):
+            calls.append("find_one")
+            return await real_find_one(*a, **k)
+        self.db.customers.find_one = counting_find_one
+        with self.assertRaises(customers.DuplicateFields) as ctx:
+            self._create(CONSUMER_PHONE=a1["CONSUMER_PHONE"], CONSUMER_AADHAR=a1["CONSUMER_AADHAR"])
+        self.assertEqual(ctx.exception.fields, ["CONSUMER_PHONE", "CONSUMER_AADHAR"])
+        self.assertEqual(ctx.exception.detail,
+                         "This phone number and Aadhaar number already belong to another customer")
+        self.assertEqual(calls, ["find"])  # one lookup for all five fields
+
+    def test_409_body_names_the_fields(self):
+        try:
+            import httpx  # noqa: F401  (fastapi.testclient needs it)
+        except ImportError:  # pragma: no cover
+            self.skipTest("pip install httpx")
+        from fastapi.testclient import TestClient
+        from app.main import app
+        from app.core.deps import get_current_user
+        app.dependency_overrides[get_current_user] = lambda: self.admin
+        self.addCleanup(app.dependency_overrides.clear)
+        body = {**_body("Second", "B1").model_dump(mode="json"), "CONSUMER_PHONE": test_ids("A1")["CONSUMER_PHONE"]}
+        res = TestClient(app).post("/api/customers", json=body)  # no lifespan: no real DB
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.json(), {"detail": "This phone number already belongs to another customer",
+                                      "fields": ["CONSUMER_PHONE"]})
+
     def test_subsidy_app_no_compares_upper_case(self):
         body = _body("Second", "B1").model_validate({**_body("Second", "B1").model_dump(), "SUBSIDY_APP_NO": "np-mhsed26-1"})
         with self.assertRaises(HTTPException):

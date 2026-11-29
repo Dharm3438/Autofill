@@ -136,31 +136,47 @@ _UNIQUE_PARAMS = {
 }
 
 
-def _duplicate_message(field: str) -> str:
-    return f"This {UNIQUE_FIELDS[field]} already belongs to another customer"
+class DuplicateFields(HTTPException):
+    """409 for values another customer already has. The body carries the
+    sentence as `detail` (like every error) plus `fields`, so the form can mark
+    each clashing field (see main.py)."""
+
+    def __init__(self, fields: list[str]):
+        names = [UNIQUE_FIELDS[f] for f in fields]
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        verb = "belongs" if len(names) == 1 else "belong"
+        super().__init__(status_code=409, detail=f"This {listed} already {verb} to another customer")
+        self.fields = fields
+
+
+async def _duplicate_fields(db, data: dict, exclude_id=None) -> list[str]:
+    """Unique fields in `data` (non-blank values being saved) that another
+    customer already has — all of them, from ONE indexed query. Global on
+    purpose (not scoped): a duplicate must be caught across all customers."""
+    wanted = {f: data[f] for f in UNIQUE_FIELDS if data.get(f) is not None}
+    if not wanted:
+        return []
+    query = {"$or": [{f: v} for f, v in wanted.items()]}
+    if exclude_id is not None:
+        query["_id"] = {"$ne": exclude_id}
+    clashes = set()
+    # Each value can belong to at most one other customer (they're unique), so
+    # no more documents than values can come back.
+    async for other in db.customers.find(query, {f: 1 for f in wanted}).limit(len(wanted)):
+        clashes |= {f for f, v in wanted.items() if other.get(f) == v}
+    return [f for f in UNIQUE_FIELDS if f in clashes]
 
 
 async def _check_unique(db, data: dict, exclude_id=None) -> None:
-    """409 if a unique field in `data` (a non-blank value being saved) is
-    already used by another customer. Global on purpose (not scoped): a
-    duplicate must be caught across all customers, and the message never says
-    whose record it is."""
-    for field in UNIQUE_FIELDS:
-        value = data.get(field)
-        if value is None:
-            continue
-        query = {field: value}
-        if exclude_id is not None:
-            query["_id"] = {"$ne": exclude_id}
-        if await db.customers.find_one(query, {"_id": 1}):
-            raise HTTPException(status_code=409, detail=_duplicate_message(field))
+    if fields := await _duplicate_fields(db, data, exclude_id):
+        raise DuplicateFields(fields)
 
 
-def _duplicate_key_message(err: DuplicateKeyError) -> str:
+def _duplicate_key_error(err: DuplicateKeyError) -> HTTPException:
     """Two saves at once: the unique index wins. Name the field it was about."""
     pattern = (getattr(err, "details", None) or {}).get("keyPattern") or {}
     field = next((f for f in pattern if f in UNIQUE_FIELDS), None)
-    return _duplicate_message(field) if field else "This customer already exists"
+    return DuplicateFields([field]) if field else HTTPException(status_code=409, detail="This customer already exists")
 
 
 @router.get("/check-unique")
@@ -176,11 +192,10 @@ async def check_unique(
     if key is None:
         raise HTTPException(status_code=400, detail=f"Unknown field: {field}")
     # Stored the way the customer model stores it.
-    query = {key: value.strip().upper() if key == "SUBSIDY_APP_NO" else re.sub(r"\s+", "", value)}
-    if exclude_id:
-        query["_id"] = {"$ne": parse_object_id(exclude_id)}
-    existing = await get_db().customers.find_one(query, {"_id": 1})
-    return {"success": True, "exists": existing is not None}
+    value = value.strip().upper() if key == "SUBSIDY_APP_NO" else re.sub(r"\s+", "", value)
+    existing = await _duplicate_fields(
+        get_db(), {key: value}, parse_object_id(exclude_id) if exclude_id else None)
+    return {"success": True, "exists": bool(existing)}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -214,7 +229,7 @@ async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS
     try:
         result = await db.customers.insert_one(doc)
     except DuplicateKeyError as e:
-        raise HTTPException(status_code=409, detail=_duplicate_key_message(e))
+        raise _duplicate_key_error(e)
     doc["_id"] = result.inserted_id
     # New dealer / district / city / bank values join their lists once the
     # customer is safely saved.
@@ -280,7 +295,7 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
     try:
         result = await db.customers.update_one(scoped(user, {"_id": oid}), {"$set": update_data})
     except DuplicateKeyError as e:
-        raise HTTPException(status_code=409, detail=_duplicate_key_message(e))
+        raise _duplicate_key_error(e)
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Customer not found")
     await add_new_items(db, additions, user)
