@@ -242,14 +242,23 @@ def subsidy_for_kw(kw) -> int:
     return int(round(amount))
 
 
+# Request payments stages, in the order the money is asked for.
+#   before_panels — wiring done, panels not installed: ask for their own share
+#                   now, so their panels can be ordered.
+#   installed     — panels installed, subsidy not received: own share still due.
+#   balance       — subsidy received: everything still due.
+PAYMENT_STAGES = ("before_panels", "installed", "balance")
+WIRING_STEP = "wiring"
+PANELS_STEP = "panels"
+
+
 def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
     """Money to ask a customer for now, or None.
 
-      • subsidy received (Subsidy Received done) → the whole balance:
-        SYSTEM_COST − received ("balance").
-      • panels installed, subsidy not yet received → their own share:
-        SYSTEM_COST − subsidy (from SOLAR_CAPACITY) − received ("own_share").
-
+      • Subsidy Received done → "balance": SYSTEM_COST − received.
+      • else panels installed → "installed": own share − received.
+      • else Solar Wiring done → "before_panels": own share − received.
+    Own share = SYSTEM_COST − subsidy (subsidy_for_kw(SOLAR_CAPACITY)).
     Customers without a system cost (e.g. imported old ones) are left out."""
     total = customer.get("SYSTEM_COST") or 0
     if total <= 0:
@@ -257,18 +266,21 @@ def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
     done = {s["key"]: s for s in steps if s.get("status") == "done"}
     received = payment_info(customer)["received_payment"]
     subsidy = subsidy_for_kw(customer.get("SOLAR_CAPACITY"))
+    own_share = max(total - subsidy, 0)
     if SUBSIDY_STEP in done:
-        kind, target, since = "balance", total, done[SUBSIDY_STEP].get("completed_date")
-    elif "panels" in done:
-        kind, target, since = "own_share", max(total - subsidy, 0), done["panels"].get("completed_date")
+        stage, target, step = "balance", total, SUBSIDY_STEP
+    elif PANELS_STEP in done:
+        stage, target, step = "installed", own_share, PANELS_STEP
+    elif WIRING_STEP in done:
+        stage, target, step = "before_panels", own_share, WIRING_STEP
     else:
         return None
     due = target - received
     if due <= 0:
         return None
     return {
-        "kind": kind, "due": due, "received": received, "total": total,
-        "subsidy": subsidy, "target": target, "since": since,
+        "stage": stage, "due": due, "received": received, "total": total,
+        "subsidy": subsidy, "target": target, "since": done[step].get("completed_date"),
     }
 
 

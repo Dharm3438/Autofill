@@ -34,6 +34,3 @@ export const updateInstallationSerials = (customerId, data) =>
 // data: { done_keys: string[], completed_date, performed_by }
 export const updateInstallationGroup = (customerId, groupKey, data) =>
   api.put(`/installations/${customerId}/groups/${groupKey}`, data)
-
-// "Request payment" box: installed customers who owe money now (admin only).
-export const getPaymentDue = () => api.get('/installations/payment-due')

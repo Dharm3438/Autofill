@@ -1,0 +1,399 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  HandCoins, RefreshCw, ChevronDown, ChevronRight, Phone, ExternalLink, MessageCircle,
+  Copy, X, Cable, SunMedium, Landmark, AlertCircle,
+} from 'lucide-react'
+import toast from 'react-hot-toast'
+import { getPaymentsDue } from '../api/payments'
+import { useAuth } from '../context/AuthContext'
+import { PERM } from '../utils/access'
+import { fmtINR, fmtDate } from '../utils/format'
+import InstallationModal from '../components/InstallationModal'
+
+// Admin Request payments page. The server (GET /api/payments/due) decides who
+// owes what in which stage; this page groups by dealer, filters, and builds the
+// WhatsApp message for a dealer.
+
+const STAGES = [
+  {
+    key: 'before_panels', n: 1, label: 'Wiring done, pay to start panels', short: 'Before panels',
+    heading: 'Payment needed to start panel installation', since: 'wiring',
+    Icon: Cable,
+    tag: 'bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30',
+  },
+  {
+    key: 'installed', n: 2, label: 'Panels installed, own share due', short: 'Installed',
+    heading: 'Installation done, payment pending', since: 'installed',
+    Icon: SunMedium,
+    tag: 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
+  },
+  {
+    key: 'balance', n: 3, label: 'Subsidy received, balance due', short: 'Subsidy in',
+    heading: 'Subsidy received, balance pending', since: 'subsidy',
+    Icon: Landmark,
+    tag: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
+  },
+]
+const STAGE = Object.fromEntries(STAGES.map((s) => [s.key, s]))
+const NO_DEALER = '__none__'
+const dealerKey = (name) => name ?? NO_DEALER
+
+const card = 'bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 shadow-sm'
+const muted = 'text-gray-500 dark:text-gray-400'
+const select = 'px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25'
+
+function waNumber(phone) {
+  const d = (phone || '').replace(/\D/g, '')
+  return d.length === 10 ? `91${d}` : d
+}
+
+// One WhatsApp message for a dealer: customers grouped by stage, then a total.
+function dealerMessage(dealer, customers) {
+  const lines = [`Namaste ${dealer || 'Sir'},`, '']
+  let total = 0
+  for (const s of STAGES) {
+    const rows = customers.filter((c) => c.stage === s.key)
+    if (!rows.length) continue
+    lines.push(`*${s.heading}*`)
+    rows.forEach((c, i) => {
+      const bits = [c.name]
+      if (c.phone) bits.push(`(${c.phone})`)
+      const kw = c.kw ? ` ${c.kw} kW` : ''
+      lines.push(`${i + 1}. ${bits.join(' ')}${kw}: ${fmtINR(c.due)}`)
+      total += c.due
+    })
+    lines.push('')
+  }
+  lines.push(`Total: ${fmtINR(total)}`)
+  lines.push('Kindly arrange the payments. Thank you.')
+  return lines.join('\n')
+}
+
+export default function PaymentsPage() {
+  const { can } = useAuth()
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [stage, setStage] = useState('')          // '' = all stages
+  const [dealer, setDealer] = useState('')        // '' = all dealers, else dealerKey
+  const [open, setOpen] = useState({})            // dealerKey -> expanded
+  const [messageFor, setMessageFor] = useState(null)  // dealerKey with the message panel open
+  const [manageCustomer, setManageCustomer] = useState(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await getPaymentsDue()
+      setData(res.data.data)
+    } catch {
+      toast.error('Failed to load payments')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  const customers = useMemo(() => data?.customers || [], [data])
+  const dealers = data?.dealers || []
+
+  // Customers grouped by dealer, after the stage filter.
+  const byDealer = useMemo(() => {
+    const m = new Map()
+    for (const c of customers) {
+      if (stage && c.stage !== stage) continue
+      const k = dealerKey(c.dealer)
+      if (!m.has(k)) m.set(k, [])
+      m.get(k).push(c)
+    }
+    return m
+  }, [customers, stage])
+
+  const shownDealers = dealers.filter((d) => {
+    const k = dealerKey(d.dealer)
+    return byDealer.has(k) && (!dealer || dealer === k)
+  })
+  const shownTotal = shownDealers.reduce(
+    (sum, d) => sum + byDealer.get(dealerKey(d.dealer)).reduce((a, c) => a + c.due, 0), 0,
+  )
+
+  return (
+    <div className="min-h-screen bg-gray-50 dark:bg-[#0e1512]">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+              <HandCoins className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400" /> Request payments
+            </h1>
+            <p className={`text-xs mt-0.5 ${muted}`}>
+              {data
+                ? `${customers.length} customers · ${dealers.length} dealers · ${fmtINR(data.total_due)} to collect`
+                : 'Loading…'}
+            </p>
+          </div>
+          <button onClick={load} className={`${select} inline-flex items-center gap-1.5`} title="Fetch the latest numbers">
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
+
+        {/* Stage totals — click to filter */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {STAGES.map((s) => {
+            const t = data?.stages?.[s.key] || { due: 0, count: 0 }
+            const active = stage === s.key
+            return (
+              <button
+                key={s.key}
+                onClick={() => setStage(active ? '' : s.key)}
+                className={`${card} p-4 text-left transition-colors ${active ? 'ring-2 ring-[#1a3a2a] dark:ring-emerald-500' : 'hover:border-gray-300 dark:hover:border-white/20'}`}
+              >
+                <div className={`flex items-center gap-2 text-xs ${muted}`}>
+                  <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-[11px] font-bold ${s.tag}`}>{s.n}</span>
+                  {s.label}
+                </div>
+                <p className="mt-2 text-2xl font-bold text-gray-900 dark:text-gray-100">{fmtINR(t.due)}</p>
+                <p className={`text-xs ${muted}`}>{t.count} customer{t.count === 1 ? '' : 's'}</p>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Filters */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`text-xs ${muted}`}>Stage</span>
+          {[{ key: '', short: 'All' }, ...STAGES].map((s) => (
+            <button
+              key={s.key || 'all'}
+              onClick={() => setStage(s.key)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                stage === s.key
+                  ? 'bg-[#1a3a2a] border-[#1a3a2a] text-white'
+                  : 'border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/5'
+              }`}
+            >
+              {s.n ? `${s.n} · ${s.short}` : s.short}
+            </button>
+          ))}
+          <span className="flex-1" />
+          <select className={select} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
+            <option value="">All dealers</option>
+            {dealers.map((d) => (
+              <option key={dealerKey(d.dealer)} value={dealerKey(d.dealer)}>{d.dealer || 'No dealer'}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Dealer list */}
+        {loading && !data ? (
+          <div className="flex justify-center py-16">
+            <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
+          </div>
+        ) : shownDealers.length === 0 ? (
+          <div className={`${card} p-10 text-center text-sm ${muted}`}>
+            Nobody to ask for money{stage ? ' in this stage' : ''} right now.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className={`hidden md:flex items-center gap-3 px-4 text-[11px] ${muted}`}>
+              <span className="flex-1">Dealer</span>
+              {STAGES.map((s) => <span key={s.key} className="w-28 text-right">Stage {s.n}</span>)}
+              <span className="w-28 text-right">Total</span>
+              <span className="w-36" />
+            </div>
+            {shownDealers.map((d) => {
+              const k = dealerKey(d.dealer)
+              const rows = byDealer.get(k)
+              const total = rows.reduce((a, c) => a + c.due, 0)
+              const isOpen = open[k] ?? shownDealers.length === 1
+              return (
+                <div key={k} className={`${card} overflow-hidden`}>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setOpen((o) => ({ ...o, [k]: !isOpen }))}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpen((o) => ({ ...o, [k]: !isOpen })))}
+                    className="flex flex-wrap md:flex-nowrap items-center gap-3 px-4 py-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-white/[0.03]"
+                  >
+                    {isOpen ? <ChevronDown className="w-4 h-4 text-gray-400" /> : <ChevronRight className="w-4 h-4 text-gray-400" />}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">{d.dealer || 'No dealer'}</p>
+                      <p className={`text-[11px] ${muted}`}>
+                        {rows.length} customer{rows.length === 1 ? '' : 's'}
+                        {d.dealer && (d.phone ? ` · ${d.phone}` : ' · no mobile saved')}
+                      </p>
+                    </div>
+                    {STAGES.map((s) => {
+                      const sub = rows.filter((c) => c.stage === s.key)
+                      const amt = sub.reduce((a, c) => a + c.due, 0)
+                      return (
+                        <div key={s.key} className="hidden md:block w-28 text-right">
+                          {sub.length ? (
+                            <>
+                              <p className="text-sm text-gray-800 dark:text-gray-100">{fmtINR(amt)}</p>
+                              <p className={`text-[10px] ${muted}`}>{sub.length}</p>
+                            </>
+                          ) : <p className="text-sm text-gray-300 dark:text-gray-600">—</p>}
+                        </div>
+                      )
+                    })}
+                    <div className="w-28 text-right">
+                      <p className="text-sm font-bold text-red-600 dark:text-red-400">{fmtINR(total)}</p>
+                    </div>
+                    <div className="w-36 text-right">
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setMessageFor(messageFor === k ? null : k) }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> Message dealer
+                      </button>
+                    </div>
+                  </div>
+
+                  {messageFor === k && (
+                    <MessagePanel
+                      dealer={d}
+                      customers={rows}
+                      stageFilter={stage}
+                      onClose={() => setMessageFor(null)}
+                    />
+                  )}
+
+                  {isOpen && (
+                    <ul className="border-t border-gray-100 dark:border-white/10 divide-y divide-gray-100 dark:divide-white/10">
+                      {rows
+                        .slice()
+                        .sort((a, b) => STAGE[a.stage].n - STAGE[b.stage].n || b.due - a.due)
+                        .map((c) => (
+                          <CustomerRow key={c.id} c={c} onOpen={() => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
+                        ))}
+                    </ul>
+                  )}
+                </div>
+              )
+            })}
+            {(stage || dealer) && (
+              <p className={`text-xs text-right ${muted}`}>Shown: {fmtINR(shownTotal)}</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {manageCustomer && (
+        <InstallationModal
+          customer={manageCustomer}
+          canPayments={can(PERM.PAYMENTS_MANAGE)}
+          canHold={can(PERM.CUSTOMERS_HOLD)}
+          onClose={() => setManageCustomer(null)}
+          onChanged={load}
+        />
+      )}
+    </div>
+  )
+}
+
+function CustomerRow({ c, onOpen }) {
+  const s = STAGE[c.stage]
+  const paidPct = c.target ? Math.min(c.received / c.target, 1) * 100 : 0
+  return (
+    <li className="flex flex-wrap sm:flex-nowrap items-center gap-3 px-4 py-2.5 pl-11">
+      <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-[11px] font-bold flex-shrink-0 ${s.tag}`} title={s.label}>
+        {s.n}
+      </span>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 truncate">{c.name}</p>
+        <p className={`text-[11px] ${muted} truncate`}>
+          {c.kw ? `${c.kw} kW` : ''}
+          {c.since ? `${c.kw ? ' · ' : ''}${s.since} ${fmtDate(c.since)}` : ''}
+        </p>
+      </div>
+      <div className="w-44 flex-shrink-0">
+        <div className="h-1 rounded-full bg-gray-100 dark:bg-white/10 overflow-hidden">
+          <div className="h-full bg-emerald-500" style={{ width: `${paidPct}%` }} />
+        </div>
+        <p className={`text-[10px] mt-0.5 ${muted}`}>
+          Paid {fmtINR(c.received)} of {fmtINR(c.target)}
+          {c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)} later` : ''}
+        </p>
+      </div>
+      <span className="w-24 text-right text-sm font-bold text-red-600 dark:text-red-400 flex-shrink-0">{fmtINR(c.due)}</span>
+      <div className="flex items-center gap-1 flex-shrink-0">
+        {c.phone && (
+          <a href={`tel:+${waNumber(c.phone)}`} title={`Call ${c.phone}`} className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
+            <Phone className="w-4 h-4" />
+          </a>
+        )}
+        <button onClick={onOpen} title="Open installation" className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
+          <ExternalLink className="w-4 h-4" />
+        </button>
+      </div>
+    </li>
+  )
+}
+
+function MessagePanel({ dealer, customers, stageFilter, onClose }) {
+  const [only, setOnly] = useState(stageFilter || '')
+  const present = STAGES.filter((s) => customers.some((c) => c.stage === s.key))
+  const picked = only ? customers.filter((c) => c.stage === only) : customers
+  const text = dealerMessage(dealer.dealer, picked)
+  const phone = waNumber(dealer.phone)
+  const href = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success('Message copied')
+    } catch {
+      toast.error('Could not copy')
+    }
+  }
+
+  return (
+    <div className="border-t border-gray-100 dark:border-white/10 bg-gray-50 dark:bg-white/[0.02] px-4 py-4">
+      <div className="flex items-center gap-2 mb-2">
+        <p className={`text-xs flex-1 ${muted}`}>
+          WhatsApp to <span className="font-semibold text-gray-700 dark:text-gray-200">{dealer.dealer || 'dealer'}</span>
+          {dealer.phone ? ` (${dealer.phone})` : ''}
+        </p>
+        <button onClick={onClose} className="p-1 rounded-md text-gray-400 hover:bg-gray-200 dark:hover:bg-white/10" aria-label="Close message">
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+      {present.length > 1 && (
+        <div className="flex flex-wrap gap-1.5 mb-2">
+          {[{ key: '', label: 'All stages' }, ...present.map((s) => ({ key: s.key, label: `Only ${s.n} · ${s.short}` }))].map((o) => (
+            <button
+              key={o.key || 'all'}
+              onClick={() => setOnly(o.key)}
+              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border ${
+                only === o.key
+                  ? 'bg-[#1a3a2a] border-[#1a3a2a] text-white'
+                  : 'border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/5'
+              }`}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <pre className="whitespace-pre-wrap text-xs leading-relaxed font-mono bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg p-3 text-gray-800 dark:text-gray-100 max-h-72 overflow-y-auto">
+        {text}
+      </pre>
+      {!dealer.phone && (
+        <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1">
+          <AlertCircle className="w-3.5 h-3.5" />
+          {dealer.dealer
+            ? 'No mobile saved for this dealer: WhatsApp will ask you to pick the contact. Add it in Dropdown Lists → Dealers.'
+            : 'These customers have no dealer: WhatsApp will ask you to pick the contact.'}
+        </p>
+      )}
+      <div className="flex justify-end gap-2 mt-3">
+        <button onClick={copy} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/5">
+          <Copy className="w-3.5 h-3.5" /> Copy
+        </button>
+        <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d]">
+          <MessageCircle className="w-3.5 h-3.5" /> Open WhatsApp
+        </a>
+      </div>
+    </div>
+  )
+}

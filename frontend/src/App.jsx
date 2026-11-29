@@ -12,6 +12,7 @@ import CustomersPage from './pages/CustomersPage'
 import InstallationsPage from './pages/InstallationsPage'
 import UsersPage from './pages/UsersPage'
 import SalesPage from './pages/SalesPage'
+import PaymentsPage from './pages/PaymentsPage'
 import WelcomePage from './pages/WelcomePage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import AccountPage from './pages/AccountPage'
@@ -44,6 +45,7 @@ export default function App() {
               <Route path="/customers" element={<Page perm={CUSTOMERS_VIEW}><CustomersPage /></Page>} />
               <Route path="/installations" element={<Page perm={PERM.INSTALLATIONS_READ}><InstallationsPage /></Page>} />
               <Route path="/sales" element={<Page perm={PERM.SALES_VIEW}><SalesPage /></Page>} />
+              <Route path="/payments" element={<Page perm={PERM.PAYMENTS_MANAGE}><PaymentsPage /></Page>} />
               <Route path="/users" element={<Page perm={PERM.USERS_MANAGE}><UsersPage /></Page>} />
               <Route path="*" element={<HomeRedirect />} />
             </Routes>

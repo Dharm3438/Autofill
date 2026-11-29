@@ -1,9 +1,9 @@
 """
-"Request payment" box: installed customers who owe money now.
+Request payments page: customers to ask for money now, by stage and dealer.
 Run from backend/:
 
     pip install mongomock
-    venv\\Scripts\\python -m unittest discover -s tests -p "test_payment_due.py" -v
+    venv\Scripts\python -m unittest discover -s tests -p "test_payment_due.py" -v
 """
 import os
 import sys
@@ -23,7 +23,7 @@ from fastapi import HTTPException  # noqa: E402
 from app.core import database  # noqa: E402
 from app.core.permissions import P, has_perm  # noqa: E402
 from app.models.installation import subsidy_for_kw  # noqa: E402
-from app.routers import installations  # noqa: E402
+from app.routers import payments  # noqa: E402
 from test_new_customer_focus import _Coll, steps  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
 
@@ -41,14 +41,21 @@ class SubsidyRuleTest(unittest.TestCase):
 
 
 @unittest.skipIf(mongomock is None, "pip install mongomock")
-class PaymentDueTest(unittest.TestCase):
+class PaymentsDueTest(unittest.TestCase):
     def setUp(self):
         self.raw = mongomock.MongoClient().db
-        database.db = type("DB", (), {"customers": _Coll(self.raw.customers)})()
+        database.db = type("DB", (), {
+            "customers": _Coll(self.raw.customers),
+            "catalog_items": _Coll(self.raw.catalog_items),
+        })()
+        self.raw.catalog_items.insert_many([
+            {"type": "dealer", "value": "Sai Solar", "phone": "9000000001"},
+            {"type": "dealer", "value": "Om Traders"},
+        ])
 
-    def add(self, name, done=(), payments=(), cost=185_000, kw=3, **extra):
+    def add(self, name, done=(), payments=(), cost=185_000, kw=3, dealer="Sai Solar", **extra):
         doc = {
-            "CONSUMER_NAME": name, "CONSUMER_PHONE": "9876543210", "DEALER_NAME": "Sai Solar",
+            "CONSUMER_NAME": name, "CONSUMER_PHONE": "9876543210", "DEALER_NAME": dealer,
             "SYSTEM_COST": cost, "SOLAR_CAPACITY": kw,
             "installation_steps": steps(list(done)), "received_payments": list(payments),
         }
@@ -56,44 +63,64 @@ class PaymentDueTest(unittest.TestCase):
         self.raw.customers.insert_one(doc)
 
     def due(self):
-        return run(installations.installations_payment_due(_=None))["data"]
+        return run(payments.payments_due(_=None))["data"]
 
-    def test_installed_owes_own_share_until_subsidy(self):
+    def stage_of(self, name):
+        return next((r["stage"], r["due"]) for r in self.due()["customers"] if r["name"] == name)
+
+    def test_wiring_done_owes_own_share_before_panels(self):
         # 3 kW, ₹1,85,000: own share = 1,85,000 − 78,000 = 1,07,000.
-        self.add("Ramesh", done=["panels"], payments=pay(60_000))
-        self.add("Paid share", done=["panels"], payments=pay(107_000))   # nothing more for now
-        self.add("Not installed", done=["structure"], payments=pay(0))
+        self.add("Wired", done=["wiring"], payments=pay(20_000))
+        self.add("Only structure", done=["structure"])
+        self.add("Wired, share paid", done=["wiring"], payments=pay(107_000))
         rows = self.due()["customers"]
-        self.assertEqual([r["name"] for r in rows], ["Ramesh"])
+        self.assertEqual([(r["name"], r["stage"], r["due"]) for r in rows],
+                         [("Wired", "before_panels", 87_000)])
         r = rows[0]
-        self.assertEqual((r["kind"], r["due"], r["target"], r["subsidy"], r["received"]),
-                         ("own_share", 47_000, 107_000, 78_000, 60_000))
-        self.assertEqual((r["phone"], r["dealer"], r["kw"]), ("9876543210", "Sai Solar", 3))
+        self.assertEqual((r["target"], r["subsidy"], r["received"], r["phone"], r["kw"]),
+                         (107_000, 78_000, 20_000, "9876543210", 3))
+
+    def test_installed_owes_rest_of_own_share(self):
+        self.add("Installed", done=["wiring", "panels"], payments=pay(60_000))
+        self.assertEqual(self.stage_of("Installed"), ("installed", 47_000))
 
     def test_subsidy_received_owes_whole_balance(self):
-        self.add("Vijay", done=["panels", "subsidy_received"], payments=pay(107_000, 43_000))
+        self.add("Subsidy in", done=["wiring", "panels", "subsidy_received"], payments=pay(107_000, 43_000))
         self.add("Settled", done=["panels", "subsidy_received"], payments=pay(185_000))
         rows = self.due()["customers"]
-        self.assertEqual([(r["name"], r["kind"], r["due"]) for r in rows], [("Vijay", "balance", 35_000)])
+        self.assertEqual([(r["name"], r["stage"], r["due"]) for r in rows], [("Subsidy in", "balance", 35_000)])
 
-    def test_small_system_subsidy(self):
-        # 2 kW, ₹1,20,000: own share 60,000.
-        self.add("Small", done=["panels"], payments=pay(10_000), cost=120_000, kw=2)
-        self.assertEqual(self.due()["customers"][0]["due"], 50_000)
-
-    def test_no_cost_customers_left_out_and_order(self):
+    def test_small_system_and_no_cost(self):
+        self.add("Small", done=["panels"], payments=pay(10_000), cost=120_000, kw=2)   # share 60,000
         self.add("Old import", done=["panels", "subsidy_received"], cost=None)
-        self.add("A", done=["panels"], payments=pay(100_000))      # due 7,000
-        self.add("B", done=["subsidy_received"], payments=pay(0))  # due 1,85,000
+        rows = self.due()["customers"]
+        self.assertEqual([(r["name"], r["due"]) for r in rows], [("Small", 50_000)])
+
+    def test_dealer_totals_and_phone(self):
+        self.add("A", done=["wiring"])                                   # 1,07,000 stage 1
+        self.add("B", done=["panels"], payments=pay(100_000))            # 7,000 stage 2
+        self.add("C", done=["subsidy_received"], dealer="Om Traders")    # 1,85,000 stage 3
+        self.add("D", done=["wiring"], dealer=None, cost=100_000, kw=1)  # 70,000 stage 1, no dealer
         data = self.due()
-        self.assertEqual([r["name"] for r in data["customers"]], ["B", "A"])
-        self.assertEqual(data["total_due"], 192_000)
+        self.assertEqual(data["total_due"], 369_000)
+        self.assertEqual(data["stages"], {
+            "before_panels": {"due": 177_000, "count": 2},
+            "installed": {"due": 7_000, "count": 1},
+            "balance": {"due": 185_000, "count": 1},
+        })
+        dealers = data["dealers"]
+        # Biggest total first; "no dealer" always last.
+        self.assertEqual([d["dealer"] for d in dealers], ["Om Traders", "Sai Solar", None])
+        sai = dealers[1]
+        self.assertEqual((sai["phone"], sai["total"], sai["count"]), ("9000000001", 114_000, 2))
+        self.assertEqual(sai["stages"]["before_panels"], {"due": 107_000, "count": 1})
+        self.assertIsNone(dealers[0]["phone"])
 
     def test_admin_only(self):
         self.assertTrue(has_perm(make_user("admin"), P.PAYMENTS_MANAGE))
         for role in ("installation", "documents", "data_entry"):
             self.assertFalse(has_perm(make_user(role), P.PAYMENTS_MANAGE), role)
-        route = next(r for r in installations.router.routes if r.path.endswith("/payment-due"))
+        route = next(r for r in payments.router.routes if r.path.endswith("/due"))
         dep = route.dependant.dependencies[0].call
         with self.assertRaises(HTTPException) as ctx:
             run(dep(user=make_user("installation")))

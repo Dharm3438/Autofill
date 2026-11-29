@@ -32,6 +32,8 @@ export default function CatalogModal({ onClose }) {
   const [value, setValue] = useState('')
   const [warranty, setWarranty] = useState('')
   const [parent, setParent] = useState('')
+  const [phone, setPhone] = useState('')
+  const [phoneDrafts, setPhoneDrafts] = useState({})
   const [adding, setAdding] = useState(false)
   const [busyId, setBusyId] = useState(null)
   const [warrantyDrafts, setWarrantyDrafts] = useState({})
@@ -53,6 +55,7 @@ export default function CatalogModal({ onClose }) {
     setValue('')
     setWarranty('')
     setParent('')
+    setPhone('')
   }
 
   async function submit(e) {
@@ -69,11 +72,13 @@ export default function CatalogModal({ onClose }) {
         value,
         ...(type.has_warranty ? { warranty } : {}),
         ...(type.parent ? { parent } : {}),
+        ...(type.has_phone && phone.trim() ? { phone } : {}),
       })
       upsertItem(res.data.data)
       toast.success(`Added ${res.data.data.value}${unit}`)
       setValue('')
       setWarranty('')
+      setPhone('')
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Could not add')
     } finally {
@@ -108,6 +113,19 @@ export default function CatalogModal({ onClose }) {
     if (await update(item, { warranty: draft }, `${item.value} warranty updated`)) clear()
   }
 
+  async function savePhone(item) {
+    const draft = phoneDrafts[item.id]
+    if (draft === undefined) return
+    const clear = () => setPhoneDrafts((d) => {
+      const next = { ...d }
+      delete next[item.id]
+      return next
+    })
+    if (draft.trim() === (item.phone || '')) { clear(); return }
+    const msg = draft.trim() ? `${item.value} phone saved` : `${item.value} phone removed`
+    if (await update(item, { phone: draft.trim() }, msg)) clear()
+  }
+
   const inputCls = 'w-full px-3 py-2.5 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 focus:bg-white dark:focus:bg-white/10 transition-all'
 
   function renderRow(item) {
@@ -130,6 +148,20 @@ export default function CatalogModal({ onClose }) {
               <option key={d} value={d}>{d}</option>
             ))}
           </select>
+        )}
+        {type.has_phone && (
+          <input
+            value={phoneDrafts[item.id] ?? (item.phone || '')}
+            onChange={(e) => setPhoneDrafts((d) => ({ ...d, [item.id]: e.target.value }))}
+            onBlur={() => savePhone(item)}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            disabled={busy}
+            inputMode="numeric"
+            placeholder="Mobile"
+            aria-label={`Mobile number for ${item.value}`}
+            title="Mobile — used to WhatsApp this dealer from Request payments"
+            className="w-32 px-2 py-1 text-xs text-center rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
+          />
         )}
         {type.has_warranty && (
           <input
@@ -227,6 +259,15 @@ export default function CatalogModal({ onClose }) {
                   {parents.map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
               )}
+              {type.has_phone && (
+                <input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  inputMode="numeric"
+                  placeholder="Mobile (optional)"
+                  className={`${inputCls} sm:w-44`}
+                />
+              )}
               {type.has_warranty && (
                 <input
                   value={warranty}
@@ -246,6 +287,7 @@ export default function CatalogModal({ onClose }) {
             <p className="text-[11px] text-gray-400 dark:text-gray-500">
               {HELP[type.format] || ''}
               {type.has_warranty && 'The warranty auto-fills the guarantee when this make is picked. '}
+              {type.has_phone && 'The mobile number is used to WhatsApp the dealer from Request payments. '}
               Options can’t be renamed or deleted: customers keep the exact text. Hide an option to stop offering it.
             </p>
           </form>

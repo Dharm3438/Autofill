@@ -101,7 +101,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -124,6 +124,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 ```
 _id, type (dealer/district/city/bank/inverter_make/inverter_capacity/panel_company/panel_watt), value,
 key (lower-cased value; unique per type), warranty (makes only, e.g. "10 YEAR"),
+phone (dealers only: 10-digit mobile, used by Request payments to WhatsApp the dealer),
 parent (cities only: the district's text), active, added_from_customer_form?, created_by, created_at, updated_at
 ```
 - Seeded on startup when a list is empty (`seed_catalog` in `core/database.py`; defaults in `models/catalog.py`:
@@ -218,14 +219,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`components/InventoryLineCustomers.jsx`, `GET /api/inventory/line-customers?category&company&spec`) with
   its customers in Urgent / Not paid enough tabs (name, dealer, qty, received, step N of M; highest paid
   first); a name opens that installation. Tests: `backend/tests/test_inventory_urgent.py`.
-- **Request payment** box (under the inventory card, admin only — `payments:manage`;
-  `components/PaymentDueBox.jsx`, `GET /api/installations/payment-due`). `payment_due()` in
-  `models/installation.py`: panels installed + subsidy not received → owes own share
-  `SYSTEM_COST − subsidy − received`; Subsidy Received done → owes `SYSTEM_COST − received`. Subsidy is
-  never stored: `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW + ₹18,000/kW from 2 to 3 kW, max
-  ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). Customers without SYSTEM_COST (imported old ones) are left out.
-  Rows: name, dealer, kW, due, call / WhatsApp (ready reminder) / open installation; largest due first.
-  Tests: `backend/tests/test_payment_due.py`.
+- **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
+  `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
+  customer in one stage: **before_panels** (Solar Wiring done, panels not) and **installed** (panels done) owe
+  their own share `SYSTEM_COST − subsidy − received`; **balance** (Subsidy Received done) owes
+  `SYSTEM_COST − received`. Subsidy is never stored: `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
+  + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). Customers without SYSTEM_COST
+  (imported old ones) are left out. The page shows stage totals, a dealer-wise list (per-stage amounts,
+  total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
+  one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
   SYSTEM_COST is the real price for payments and must never appear in a template.
 - Payment status / paid % are **not stored**: `payment_info()` (Python) and
@@ -275,7 +277,7 @@ submitted_at, ip_address
 ### Catalog (dealer & equipment dropdowns)
 - `GET  /api/catalog`                — all lists (incl. hidden items, flagged); any customer-form/installations user
 - `POST /api/catalog`                — add `{type, value, warranty?, parent?}` (admin; `parent` = a city's district)
-- `PUT  /api/catalog/{id}`           — change `warranty` / `active` / `parent` (admin)
+- `PUT  /api/catalog/{id}`           — change `warranty` / `active` / `parent` / `phone` (admin)
 
 ### Customers
 - `GET    /api/customers`         — list with search + pagination + `sort`
