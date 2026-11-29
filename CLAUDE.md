@@ -128,6 +128,9 @@ parent (cities only: the district's text), active, added_from_customer_form?, cr
 ```
 - Seeded on startup when a list is empty (`seed_catalog` in `core/database.py`; defaults in `models/catalog.py`:
   the 5 districts and their talukas as cities, ~67 banks).
+- To change a seeded spelling, add old → new to `RENAMED_VALUES` (`models/catalog.py`): on startup
+  `rename_catalog_values` renames the list item, the cities under a renamed district, and customers using it.
+  District names are written in full ("Chhatrapati Sambhajinagar", not "CH. Sambhaji Nagar").
 - **Open lists** (dealer, district, city, bank — `OPEN_TYPES`): the customer form is a type-or-pick box
   (`components/ComboBox.jsx`); a value not in the list is saved as typed and added to the list after
   the customer saves (`new_items` / `add_new_items` in `services/catalog_rules.py`; a new city goes under

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from ..models.catalog import (
     DEFAULTS as CATALOG_DEFAULTS,
+    RENAMED_VALUES,
     normalize_value as normalize_catalog_value,
     value_key,
 )
@@ -61,6 +62,7 @@ async def _ensure_indexes():
         print(f"Unique CONSUMER_NO index not created (duplicate consumer numbers exist?): {e}")
     await _migrate_user_roles()
     await _setup_auth_collections()
+    await rename_catalog_values(db)
     await seed_catalog(db)
 
 
@@ -102,6 +104,48 @@ async def seed_catalog(database):
                 print(f"Seeded {n} {type_} catalog items")
     except Exception as e:
         print(f"Catalog seed warning: {e}")
+
+
+# Customer fields that hold an open list's text (as in services/catalog_rules).
+_LIST_FIELDS = {"district": "INSTALLATION_DISTRICT", "city": "INSTALLATION_CITY", "bank": "BANK_LOAN"}
+
+
+async def rename_catalog_values(database, renames=RENAMED_VALUES):
+    """
+    Idempotent: move old spellings (models/catalog.RENAMED_VALUES) to the
+    standard one — the list item itself (dropped if the standard spelling is
+    already in the list), the cities filed under a renamed district, and every
+    customer that uses the old text. Customers store the text, so all three
+    change together.
+    """
+    try:
+        now = datetime.now(timezone.utc).isoformat()
+        for type_, pairs in renames.items():
+            for old, new in pairs.items():
+                item = await database.catalog_items.find_one({"type": type_, "key": value_key(old)})
+                if item:
+                    if await database.catalog_items.find_one({"type": type_, "key": value_key(new)}):
+                        await database.catalog_items.delete_one({"_id": item["_id"]})
+                    else:
+                        await database.catalog_items.update_one(
+                            {"_id": item["_id"]},
+                            {"$set": {"value": new, "key": value_key(new), "updated_at": now}},
+                        )
+                    print(f"Renamed {type_} {old!r} to {new!r}")
+                if type_ == "district":
+                    async for c in database.catalog_items.find({"type": "city", "parent": old}, {"_id": 1}):
+                        await database.catalog_items.update_one(
+                            {"_id": c["_id"]}, {"$set": {"parent": new, "updated_at": now}})
+                field = _LIST_FIELDS.get(type_)
+                if field:
+                    n = 0
+                    async for cust in database.customers.find({field: old}, {"_id": 1}):
+                        await database.customers.update_one({"_id": cust["_id"]}, {"$set": {field: new}})
+                        n += 1
+                    if n:
+                        print(f"Renamed {field} {old!r} to {new!r} on {n} customer(s)")
+    except Exception as e:
+        print(f"Catalog rename warning: {e}")
 
 
 async def _migrate_user_roles():

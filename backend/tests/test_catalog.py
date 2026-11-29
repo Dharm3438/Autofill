@@ -209,7 +209,7 @@ class OpenListTest(unittest.TestCase):
         self.assertEqual(self._item("city", "Bhusawal")["parent"], "Jalgaon")
         self.assertEqual(self._item("city", "Satana")["parent"], "Nashik")
         districts = {d["value"] for d in self.db.catalog_items.docs if d["type"] == "district"}
-        self.assertEqual(districts, {"Jalgaon", "Dhule", "Nashik", "CH. Sambhaji Nagar", "Jalna"})
+        self.assertEqual(districts, {"Jalgaon", "Dhule", "Nashik", "Chhatrapati Sambhajinagar", "Jalna"})
         for d in self.db.catalog_items.docs:
             if d["type"] == "city":
                 self.assertIn(d["parent"], districts)
@@ -291,3 +291,65 @@ class CityParentTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RenameValuesTest(unittest.TestCase):
+    """Old spellings (models/catalog.RENAMED_VALUES) move to the standard one."""
+    OLD = "CH. Sambhaji Nagar"
+    NEW = "Chhatrapati Sambhajinagar"
+    OLD_BANK = "CH. Sambhaji Nagar District Central Co-operative Bank"
+    NEW_BANK = "Chhatrapati Sambhajinagar District Central Co-operative Bank"
+
+    def setUp(self):
+        # A database seeded before the rename, with a customer using the old text.
+        self.db = CatalogDB()
+        for type_, value, extra in [
+            ("district", self.OLD, {}), ("district", "Jalgaon", {}),
+            ("city", self.OLD, {"parent": self.OLD}), ("city", "Paithan", {"parent": self.OLD}),
+            ("city", "Bhusawal", {"parent": "Jalgaon"}), ("bank", self.OLD_BANK, {}),
+        ]:
+            self.db.catalog_items.docs.append(
+                {"_id": ObjectId(), "type": type_, "value": value, "key": value.lower(), "active": True, **extra})
+        self.db.customers.docs.append({
+            "_id": ObjectId(), "INSTALLATION_DISTRICT": self.OLD,
+            "INSTALLATION_CITY": "Paithan", "BANK_LOAN": self.OLD_BANK,
+        })
+        self.db.customers.docs.append({"_id": ObjectId(), "INSTALLATION_CITY": self.OLD})
+
+    def _values(self, type_):
+        return {d["value"]: d for d in self.db.catalog_items.docs if d["type"] == type_}
+
+    def test_lists_cities_and_customers_are_renamed(self):
+        run(database.rename_catalog_values(self.db))
+        districts, cities, banks = self._values("district"), self._values("city"), self._values("bank")
+        self.assertEqual(set(districts), {self.NEW, "Jalgaon"})
+        self.assertEqual(districts[self.NEW]["key"], self.NEW.lower())
+        self.assertEqual(set(cities), {self.NEW, "Paithan", "Bhusawal"})
+        self.assertEqual(cities["Paithan"]["parent"], self.NEW)
+        self.assertEqual(cities[self.NEW]["parent"], self.NEW)
+        self.assertEqual(cities["Bhusawal"]["parent"], "Jalgaon")
+        self.assertEqual(set(banks), {self.NEW_BANK})
+        first, second = self.db.customers.docs
+        self.assertEqual(first["INSTALLATION_DISTRICT"], self.NEW)
+        self.assertEqual(first["INSTALLATION_CITY"], "Paithan")
+        self.assertEqual(first["BANK_LOAN"], self.NEW_BANK)
+        self.assertEqual(second["INSTALLATION_CITY"], self.NEW)
+        # Running again changes nothing.
+        before = [dict(d) for d in self.db.catalog_items.docs]
+        run(database.rename_catalog_values(self.db))
+        self.assertEqual(before, self.db.catalog_items.docs)
+
+    def test_old_item_dropped_when_standard_spelling_exists(self):
+        self.db.catalog_items.docs.append(
+            {"_id": ObjectId(), "type": "district", "value": self.NEW, "key": self.NEW.lower(), "active": True})
+        run(database.rename_catalog_values(self.db))
+        self.assertEqual(set(self._values("district")), {self.NEW, "Jalgaon"})
+        self.assertEqual(self.db.customers.docs[0]["INSTALLATION_DISTRICT"], self.NEW)
+
+    def test_fresh_seed_uses_standard_spelling(self):
+        db = CatalogDB()
+        run(database.seed_catalog(db))
+        values = {d["value"] for d in db.catalog_items.docs}
+        self.assertIn(self.NEW, values)
+        self.assertIn(self.NEW_BANK, values)
+        self.assertFalse(any("CH. Sambhaji" in v for v in values))
