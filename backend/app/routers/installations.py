@@ -15,6 +15,7 @@ from ..models.installation import (
     hold_query,
     HoldUpdate,
     payment_info,
+    payment_due,
     PAYMENT_EXPRESSIONS,
     PAYMENT_STATUSES,
     compute_serials_update,
@@ -317,6 +318,45 @@ async def installations_overview(
         "summary": _summary_from_group(summary_docs[0] if summary_docs else None),
         "steps": INSTALLATION_STEPS,
     }
+
+
+@router.get("/payment-due")
+async def installations_payment_due(
+    _=Depends(require(P.INSTALLATIONS_READ, P.PAYMENTS_MANAGE)),
+):
+    """The "Request payment" box: customers to ask for money now (see
+    payment_due), largest amount first. Only installed customers can qualify,
+    so the query skips anyone whose panels step and subsidy step are both
+    pending. Returns just what the box shows."""
+    db = get_db()
+    query = {
+        "SYSTEM_COST": {"$gt": 0},
+        "installation_steps": {"$elemMatch": {
+            "key": {"$in": ["panels", "subsidy_received"]}, "status": "done",
+        }},
+    }
+    fields = {
+        "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
+        "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
+    }
+    rows = []
+    async for c in db.customers.find(query, fields):
+        due = payment_due(c, merge_steps(c.get("installation_steps")))
+        if not due:
+            continue
+        rows.append({
+            "id": str(c["_id"]),
+            "name": c.get("CONSUMER_NAME") or "",
+            "phone": c.get("CONSUMER_PHONE") or None,
+            "dealer": c.get("DEALER_NAME") or None,
+            "kw": c.get("SOLAR_CAPACITY"),
+            **due,
+        })
+    rows.sort(key=lambda r: (-r["due"], r["name"].lower()))
+    return {"success": True, "data": {
+        "customers": rows,
+        "total_due": sum(r["due"] for r in rows),
+    }}
 
 
 @router.get("/{customer_id}")

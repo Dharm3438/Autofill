@@ -171,7 +171,7 @@ export default function InventorySidebar({ refreshSignal, onOpenCustomer }) {
           <p className="text-xs text-gray-400 dark:text-gray-500">Loading inventory…</p>
         </div>
       ) : (
-        <div className="divide-y divide-gray-100 dark:divide-white/10 max-h-[calc(100vh-13rem)] overflow-y-auto">
+        <div className="divide-y divide-gray-100 dark:divide-white/10">
           {categories.map((cat) => {
             const t = totals[cat.key] || {}
             const canAdd = !!ADD_FIELDS[cat.key]

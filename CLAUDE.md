@@ -218,6 +218,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`components/InventoryLineCustomers.jsx`, `GET /api/inventory/line-customers?category&company&spec`) with
   its customers in Urgent / Not paid enough tabs (name, dealer, qty, received, step N of M; highest paid
   first); a name opens that installation. Tests: `backend/tests/test_inventory_urgent.py`.
+- **Request payment** box (under the inventory card, admin only — `payments:manage`;
+  `components/PaymentDueBox.jsx`, `GET /api/installations/payment-due`). `payment_due()` in
+  `models/installation.py`: panels installed + subsidy not received → owes own share
+  `SYSTEM_COST − subsidy − received`; Subsidy Received done → owes `SYSTEM_COST − received`. Subsidy is
+  never stored: `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW + ₹18,000/kW from 2 to 3 kW, max
+  ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). Customers without SYSTEM_COST (imported old ones) are left out.
+  Rows: name, dealer, kW, due, call / WhatsApp (ready reminder) / open installation; largest due first.
+  Tests: `backend/tests/test_payment_due.py`.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
   SYSTEM_COST is the real price for payments and must never appear in a template.
 - Payment status / paid % are **not stored**: `payment_info()` (Python) and
