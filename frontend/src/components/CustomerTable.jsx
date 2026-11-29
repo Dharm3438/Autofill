@@ -344,17 +344,21 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
     return (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {[
+          ['Pin Code', c.PIN_CODE],
           ['Email', c.CONSUMER_EMAIL],
           ['Aadhar', c.CONSUMER_AADHAR],
           ['Consumer No', c.CONSUMER_NO],
           ['Application Date', fmtDate(c.CONSUMER_APP_DATE)],
           ['Subsidy Portal App No', c.SUBSIDY_APP_NO],
           ['Subsidy Portal App Date', fmtDate(c.SUBSIDY_APP_DATE)],
+          ['Bank Loan', c.BANK_LOAN],
+          ['Name Change', c.NAME_CHANGE ? 'Yes' : null],
           ['Solar Capacity', fmtKw(c.SOLAR_CAPACITY)],
           ['Inverter Make', c.INVERTER_MAKE],
           ['Panel Company', c.PANEL_COMPANY],
           ['No of Panels', c.NO_OF_PANEL],
           ['Installation City', c.INSTALLATION_CITY],
+          ['Installation District', c.INSTALLATION_DISTRICT],
           ['Installation Date', fmtDate(c.INSTALLATION_DATE)],
           ['System Cost', fmtINR(c.SYSTEM_COST)],
           // Only returned by the API to document users.

@@ -101,7 +101,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dealers & Equipment" lists (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + payments (no inventory). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + payments (no inventory). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -120,14 +120,23 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 - CORS + cross-site guard: the API answers only `settings.allowed_origins` (CORS, no credentials), and `main.py` also rejects POST/PUT/PATCH/DELETE whose `Origin` isn't in that list. Add any new frontend domain to `FRONTEND_URL`/`allowed_origins` or its requests will fail.
 - User search text is `re.escape`d before Mongo `$regex`.
 
-### CatalogItem (`catalog_items` — admin-managed customer-form dropdowns)
+### CatalogItem (`catalog_items` — customer-form dropdowns)
 ```
-_id, type (dealer/inverter_make/inverter_capacity/panel_company/panel_watt), value, key (lower-cased value; unique per type),
-warranty (makes only, e.g. "10 YEAR"), active, created_by, created_at, updated_at
+_id, type (dealer/district/city/bank/inverter_make/inverter_capacity/panel_company/panel_watt), value,
+key (lower-cased value; unique per type), warranty (makes only, e.g. "10 YEAR"),
+parent (cities only: the district's text), active, added_from_customer_form?, created_by, created_at, updated_at
 ```
-- Seeded on startup when a list is empty (`seed_catalog` in `core/database.py`; defaults in `models/catalog.py`).
+- Seeded on startup when a list is empty (`seed_catalog` in `core/database.py`; defaults in `models/catalog.py`:
+  the 5 districts and their talukas as cities, ~67 banks).
+- **Open lists** (dealer, district, city, bank — `OPEN_TYPES`): the customer form is a type-or-pick box
+  (`components/ComboBox.jsx`); a value not in the list is saved as typed and added to the list after
+  the customer saves (`new_items` / `add_new_items` in `services/catalog_rules.py`; a new city goes under
+  the customer's district). A value already in the list (even hidden) takes the list's spelling. Re-saving
+  an old customer's unchanged free text doesn't add it. Equipment lists stay admin-only (warranty prints on
+  documents; inventory groups by exact text).
+- The form offers only the chosen district's cities; picking a city with no district fills the district.
 - Customers store a make/dealer's *text* (and capacity/watt as numbers matched through the item's text), so items are never renamed/deleted — only hidden (`active: false`). The form always keeps a customer's current value as an option.
-- The server checks every customer choice field against active items (`services/catalog_rules.py`); a customer may keep its current value unchanged — one later hidden, or one that was never in the list (old data) — since the edit form sends every field back.
+- The server checks every equipment choice field against active items (`services/catalog_rules.py`); a customer may keep its current value unchanged — one later hidden, or one that was never in the list (old data) — since the edit form sends every field back.
 - Values are normalised (`"7 kW"`, `"550"`) because inventory groups stock by exact text.
 - Frontend reads them via `useCatalog()` (`context/CatalogContext.jsx`); there are no hard-coded option lists.
 
@@ -135,16 +144,20 @@ warranty (makes only, e.g. "10 YEAR"), active, created_by, created_at, updated_a
 Defined in `backend/app/models/customer.py` — every value is stored with a real type so
 MongoDB can sort, filter and calculate on it. Never store numbers or dates as free text.
 ```
-_id, CONSUMER_NAME, CONSUMER_ADDRESS, CONSUMER_EMAIL,
+_id, CONSUMER_NAME, CONSUMER_ADDRESS, CONSUMER_EMAIL, PIN_CODE (6 digits, required),
 CONSUMER_PHONE (10 digits), CONSUMER_AADHAR (12 digits), CONSUMER_NO (no spaces, unique index),
-DEALER_NAME, INVERTER_MAKE, PANEL_COMPANY      — active catalog item (exact text)
+INVERTER_MAKE, PANEL_COMPANY                   — active catalog item (exact text)
+DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — open catalog lists (any text;
+  new values join the list). BANK_LOAN = the bank the solar loan is from; null = no bank loan
+  (no amount is tracked)
+NAME_CHANGE (bool, false by default)           — tick box: the consumer's name has changed
 SYSTEM_COST, AGREEMENT_SYSTEM_COST             — whole rupees (int)
 SOLAR_CAPACITY, SANCTIONED_CAPACITY, INVERTER_CAPACITY — kW (float); inverter capacity must be in the catalog
 PANEL_WATT (int, must be in the catalog), NO_OF_PANEL (int)
 CONSUMER_APP_DATE, SUBSIDY_APP_DATE            — "YYYY-MM-DD", validated
 CONSUMER_APP_NO, SUBSIDY_APP_NO (subsidy portal application; only on the Customer
-  Details sheet — documents use CONSUMER_APP_NO/DATE), INSTALLATION_CITY,
-INSTALLATION_DISTRICT, DISCOM_REGISTERED_OFFICE — text
+  Details sheet — documents use CONSUMER_APP_NO/DATE), DISCOM_REGISTERED_OFFICE — text
+PIN_CODE, BANK_LOAN and NAME_CHANGE aren't printed anywhere yet.
 INVERTER_SR_NO                                 — comma-separated text ("A1, A2, A3"); set on the customer
   form (Solar System) or the Installations page. Panel serial numbers are no longer collected
   (old customers may still carry PANEL_SR_NO; nothing reads it).
@@ -196,8 +209,8 @@ submitted_at, ip_address
 
 ### Catalog (dealer & equipment dropdowns)
 - `GET  /api/catalog`                — all lists (incl. hidden items, flagged); any customer-form/installations user
-- `POST /api/catalog`                — add `{type, value, warranty?}` (admin)
-- `PUT  /api/catalog/{id}`           — change `warranty` / `active` (admin)
+- `POST /api/catalog`                — add `{type, value, warranty?, parent?}` (admin; `parent` = a city's district)
+- `PUT  /api/catalog/{id}`           — change `warranty` / `active` / `parent` (admin)
 
 ### Customers
 - `GET    /api/customers`         — list with search + pagination + `sort`

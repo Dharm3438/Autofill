@@ -8,10 +8,13 @@ calculate on it directly:
   • capacity   — kW (float):                SOLAR_CAPACITY, SANCTIONED_CAPACITY, INVERTER_CAPACITY
   • counts     — int:                       PANEL_WATT (W per panel), NO_OF_PANEL
   • dates      — "YYYY-MM-DD" (validated):  CONSUMER_APP_DATE, SUBSIDY_APP_DATE
-  • ids        — normalised text:           phone = 10 digits, Aadhaar = 12 digits, consumer no without spaces
-  • choices    — must be an active item of the admin-managed catalog (catalog_items):
-                 dealer, inverter make/capacity, panel company/watt
-                 (checked by services/catalog_rules.py, which needs the database)
+  • ids        — normalised text:           phone = 10 digits, Aadhaar = 12 digits, pin code = 6 digits,
+                                            consumer no without spaces
+  • yes / no   — bool:                      NAME_CHANGE (false when not sent)
+  • choices    — from the catalog (catalog_items), checked by services/catalog_rules.py:
+                 inverter make/capacity, panel company/watt must be active items;
+                 dealer, district, city, bank (BANK_LOAN, null = no loan) take any
+                 value, and a new one is added to its list
   • serials    — comma-separated text ("A1, A2, A3")
   • blank      — stored as null, never ""
 
@@ -35,6 +38,7 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, EmailStr, Field
 FIELD_LABELS = {
     "CONSUMER_NAME":            "Consumer Name",
     "CONSUMER_ADDRESS":         "Address",
+    "PIN_CODE":                 "Pin Code",
     "CONSUMER_PHONE":           "Phone",
     "CONSUMER_EMAIL":           "Email",
     "CONSUMER_AADHAR":          "Aadhaar Number",
@@ -45,6 +49,8 @@ FIELD_LABELS = {
     "SUBSIDY_APP_NO":           "Subsidy Portal Application No",
     "SUBSIDY_APP_DATE":         "Subsidy Portal Application Date",
     "SANCTIONED_CAPACITY":      "Sanctioned Capacity",
+    "BANK_LOAN":                "Bank Loan",
+    "NAME_CHANGE":              "Name Change",
     "SOLAR_CAPACITY":           "Solar Capacity",
     "INVERTER_MAKE":            "Inverter Make",
     "INVERTER_CAPACITY":        "Inverter Capacity",
@@ -69,11 +75,11 @@ def field_label(key: str) -> str:
     return FIELD_LABELS.get(key) or key.replace("_", " ").title()
 
 
-# Fields the customer form requires (they all appear on the printable Customer
-# Details sheet). Email and application no/date are deliberately optional. Enforced on create, and on
+# Fields the customer form requires. Email and application no/date are
+# deliberately optional. Enforced on create, and on
 # update so a required field can't be blanked out.
 REQUIRED_CUSTOMER_FIELDS = (
-    "CONSUMER_NAME", "CONSUMER_ADDRESS", "CONSUMER_PHONE", "CONSUMER_AADHAR",
+    "CONSUMER_NAME", "CONSUMER_ADDRESS", "PIN_CODE", "CONSUMER_PHONE", "CONSUMER_AADHAR",
     "CONSUMER_NO", "DEALER_NAME",
     "SOLAR_CAPACITY", "INVERTER_MAKE", "INVERTER_CAPACITY", "PANEL_COMPANY",
     "PANEL_WATT", "NO_OF_PANEL", "SYSTEM_COST",
@@ -129,6 +135,20 @@ def _aadhaar(v: Optional[str]) -> Optional[str]:
     return digits
 
 
+def _pin_code(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    digits = re.sub(r"\s+", "", v)
+    if not re.fullmatch(r"[1-9]\d{5}", digits):
+        raise ValueError("must be a 6-digit pin code")
+    return digits
+
+
+def _yes_no(v):
+    """Tick box: a blank / missing answer is "no"."""
+    return False if v is None or v == "" else v
+
+
 def _no_spaces(v: Optional[str]) -> Optional[str]:
     return None if v is None else re.sub(r"\s+", "", v) or None
 
@@ -160,6 +180,7 @@ Serials = Annotated[Optional[str], Blank, AfterValidator(normalize_serials)]
 class CustomerCreate(BaseModel):
     CONSUMER_NAME: Text = None
     CONSUMER_ADDRESS: Text = None
+    PIN_CODE: Annotated[Text, AfterValidator(_pin_code)] = None
     CONSUMER_PHONE: Annotated[Text, AfterValidator(_phone)] = None
     CONSUMER_EMAIL: Annotated[Optional[EmailStr], Blank] = None
     CONSUMER_AADHAR: Annotated[Text, AfterValidator(_aadhaar)] = None
@@ -172,6 +193,10 @@ class CustomerCreate(BaseModel):
     # Customer Details sheet. Documents keep using CONSUMER_APP_NO/DATE.
     SUBSIDY_APP_NO: Text = None
     SUBSIDY_APP_DATE: Day = None
+    # The bank the consumer's solar loan is from; null = no bank loan.
+    BANK_LOAN: Text = None
+    # Ticked when the consumer's name has changed (e.g. on the electricity bill).
+    NAME_CHANGE: Annotated[bool, BeforeValidator(_yes_no)] = False
     SOLAR_CAPACITY: Kw = None
     INVERTER_MAKE: Text = None
     INVERTER_CAPACITY: Kw = None

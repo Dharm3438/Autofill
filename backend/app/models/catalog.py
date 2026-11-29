@@ -1,10 +1,10 @@
-"""Admin-managed option lists for the customer form ("catalog").
+"""Option lists for the customer form ("catalog").
 
-Dealers and equipment (inverter makes/capacities, panel companies/watts,
-generation meter makes) used to be hard-coded in the frontend. They now live in
-the `catalog_items` collection, one document per option:
+Dealers, districts, cities, banks and equipment (inverter makes/capacities,
+panel companies/watts) live in the `catalog_items` collection, one document per
+option:
 
-    { type, value, key, warranty?, active, created_by, created_at, updated_at }
+    { type, value, key, warranty?, parent?, active, created_by, created_at, updated_at }
 
   • `value` is what gets copied onto a customer (DEALER_NAME, INVERTER_MAKE …)
     and printed on documents. Customers store the text itself, not a reference,
@@ -14,6 +14,13 @@ the `catalog_items` collection, one document per option:
     "Polycab" / "polycab" duplicates.
   • `warranty` exists only on makes (inverter / panel) and auto-fills the
     customer's guarantee field when that make is picked.
+  • `parent` exists only on cities: the district (its text) the city is in, so
+    the form can offer just that district's cities.
+  • "Open" lists (dealer, district, city, bank) also grow from the customer
+    form: a value typed there that isn't in the list yet is added when the
+    customer is saved (services/catalog_rules.py). Equipment lists stay
+    admin-only — a make's warranty prints on documents and inventory groups
+    stock by the exact capacity / watt text.
 
 Values are normalised to one format ("7 kW", "550") because the inventory panel
 groups stock by the exact text — "7kw" and "7 kW" would otherwise split into
@@ -26,6 +33,9 @@ from pydantic import BaseModel
 
 CatalogType = Literal[
     "dealer",
+    "district",
+    "city",
+    "bank",
     "inverter_make",
     "inverter_capacity",
     "panel_company",
@@ -33,17 +43,93 @@ CatalogType = Literal[
 ]
 
 # Order here is the tab order in the admin screen.
+#   open:   the customer form may add new values (see module docstring)
+#   parent: items carry a `parent` value taken from this list
 CATALOG_TYPES: dict[str, dict] = {
-    "dealer":                {"label": "Dealers",                "format": "text", "warranty": False},
-    "inverter_make":         {"label": "Inverter Makes",         "format": "text", "warranty": True},
-    "inverter_capacity":     {"label": "Inverter Capacities",    "format": "kw",   "warranty": False},
-    "panel_company":         {"label": "Panel Companies",        "format": "text", "warranty": True},
-    "panel_watt":            {"label": "Panel Watts",            "format": "watt", "warranty": False},
+    "dealer":            {"label": "Dealers",             "format": "text", "warranty": False, "open": True},
+    "district":          {"label": "Districts",           "format": "text", "warranty": False, "open": True},
+    "city":              {"label": "Cities",              "format": "text", "warranty": False, "open": True,
+                          "parent": "district"},
+    "bank":              {"label": "Banks",               "format": "text", "warranty": False, "open": True},
+    "inverter_make":     {"label": "Inverter Makes",      "format": "text", "warranty": True,  "open": False},
+    "inverter_capacity": {"label": "Inverter Capacities", "format": "kw",   "warranty": False, "open": False},
+    "panel_company":     {"label": "Panel Companies",     "format": "text", "warranty": True,  "open": False},
+    "panel_watt":        {"label": "Panel Watts",         "format": "watt", "warranty": False, "open": False},
 }
 
-# Seeded the first time a list is empty (these were the hard-coded frontend
-# lists).
+OPEN_TYPES = frozenset(t for t, v in CATALOG_TYPES.items() if v["open"])
+
+# Districts and their cities (talukas), from the company's list of the five
+# districts it works in. "CH. Sambhaji Nagar" is the spelling the company uses
+# for Chhatrapati Sambhajinagar (its Urban and Rural talukas are one entry);
+# "Baglan (Satana)" is listed as Satana, the name people use.
+DISTRICT_CITIES: dict[str, list[str]] = {
+    "Jalgaon": [
+        "Jalgaon", "Jamner", "Erandol", "Dharangaon", "Parola", "Bhusawal",
+        "Bodwad", "Muktainagar", "Yawal", "Raver", "Amalner", "Chopda",
+        "Pachora", "Bhadgaon", "Chalisgaon",
+    ],
+    "Dhule": ["Dhule", "Sakri", "Shirpur", "Shindkheda"],
+    "Nashik": [
+        "Nashik", "Igatpuri", "Trimbakeshwar", "Dindori", "Peth", "Kalwan",
+        "Surgana", "Chandwad", "Deola", "Satana", "Malegaon", "Nandgaon",
+        "Yeola", "Niphad", "Sinnar",
+    ],
+    "CH. Sambhaji Nagar": [
+        "CH. Sambhaji Nagar", "Phulambri", "Sillod", "Soegaon", "Vaijapur",
+        "Gangapur", "Paithan", "Kannad", "Khultabad",
+    ],
+    "Jalna": [
+        "Jalna", "Badnapur", "Ambad", "Ghansawangi", "Bhokardan", "Jafrabad",
+        "Partur", "Mantha",
+    ],
+}
+
+# Banks offered for the customer's solar loan. Anyone can type in a bank that
+# isn't here; it's added to the list when the customer is saved.
+BANKS: list[str] = [
+    # Public sector
+    "Bank of Baroda", "Bank of India", "Bank of Maharashtra", "Canara Bank",
+    "Central Bank of India", "Indian Bank", "Indian Overseas Bank",
+    "Punjab & Sind Bank", "Punjab National Bank", "State Bank of India",
+    "UCO Bank", "Union Bank of India",
+    # Private sector
+    "Axis Bank", "Bandhan Bank", "City Union Bank", "CSB Bank", "DCB Bank",
+    "Dhanlaxmi Bank", "Federal Bank", "HDFC Bank", "ICICI Bank", "IDBI Bank",
+    "IDFC FIRST Bank", "IndusInd Bank", "Jammu & Kashmir Bank", "Karnataka Bank",
+    "Karur Vysya Bank", "Kotak Mahindra Bank", "Nainital Bank", "RBL Bank",
+    "South Indian Bank", "Tamilnad Mercantile Bank", "Yes Bank",
+    # Small finance
+    "AU Small Finance Bank", "Capital Small Finance Bank",
+    "Equitas Small Finance Bank", "ESAF Small Finance Bank",
+    "Jana Small Finance Bank", "Shivalik Small Finance Bank",
+    "Suryoday Small Finance Bank", "Ujjivan Small Finance Bank",
+    "Unity Small Finance Bank", "Utkarsh Small Finance Bank",
+    # Foreign
+    "DBS Bank India", "HSBC", "Standard Chartered Bank",
+    # Regional rural
+    "Maharashtra Grameen Bank",
+    # Co-operative (Maharashtra)
+    "Maharashtra State Co-operative Bank",
+    "Jalgaon District Central Co-operative Bank",
+    "Dhule & Nandurbar District Central Co-operative Bank",
+    "Nashik District Central Co-operative Bank",
+    "CH. Sambhaji Nagar District Central Co-operative Bank",
+    "Jalna District Central Co-operative Bank",
+    "Jalgaon Janata Sahakari Bank", "Jalgaon People's Co-operative Bank",
+    "Nashik Merchants' Co-operative Bank", "Deogiri Nagari Sahakari Bank",
+    "Janata Sahakari Bank", "Saraswat Co-operative Bank",
+    "Cosmos Co-operative Bank", "TJSB Sahakari Bank", "Abhyudaya Co-operative Bank",
+    "Apna Sahakari Bank", "Bharat Co-operative Bank", "NKGSB Co-operative Bank",
+    "SVC Co-operative Bank", "Kalyan Janata Sahakari Bank",
+]
+
+# Seeded the first time a list is empty. An entry is a value, or
+# (value, warranty) for makes, or (value, {"parent": district}) for cities.
 DEFAULTS: dict[str, list] = {
+    "district": list(DISTRICT_CITIES),
+    "city": [(c, {"parent": d}) for d, cities in DISTRICT_CITIES.items() for c in cities],
+    "bank": BANKS,
     "dealer": [
         "Devicharan Katkar", "Sadguru electronic", "Pravin Ranalkar",
         "Rajesh Khona Pachora", "Somnath Chaudhary", "Santosh Gadia",
@@ -136,6 +222,8 @@ def item_to_out(doc: dict) -> dict:
     }
     if CATALOG_TYPES.get(doc["type"], {}).get("warranty"):
         out["warranty"] = doc.get("warranty") or ""
+    if CATALOG_TYPES.get(doc["type"], {}).get("parent"):
+        out["parent"] = doc.get("parent")
     return out
 
 
@@ -143,8 +231,10 @@ class CatalogItemCreate(BaseModel):
     type: CatalogType
     value: str
     warranty: Optional[str] = None
+    parent: Optional[str] = None  # cities: the district
 
 
 class CatalogItemUpdate(BaseModel):
     warranty: Optional[str] = None
     active: Optional[bool] = None
+    parent: Optional[str] = None  # cities: the district ("" clears it)

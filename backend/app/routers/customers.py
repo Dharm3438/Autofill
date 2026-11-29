@@ -7,7 +7,7 @@ from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..models.customer import CustomerCreate, CustomerUpdate, missing_required_fields, derived_fields
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
-from ..services.catalog_rules import Catalog, check_choices
+from ..services.catalog_rules import Catalog, add_new_items, check_choices, new_items
 from ..models.installation import default_installation_steps
 from datetime import datetime, timezone
 
@@ -138,6 +138,7 @@ async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS
     db = get_db()
     catalog = await Catalog.load(db)
     check_choices(catalog, data)
+    additions = new_items(catalog, data)
     if await db.customers.find_one({"CONSUMER_NO": data["CONSUMER_NO"]}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="Consumer number already exists")
     now = datetime.now(timezone.utc).isoformat()
@@ -164,6 +165,9 @@ async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS
         # Two saves of the same consumer no at once: the unique index wins.
         raise HTTPException(status_code=409, detail="Consumer number already exists")
     doc["_id"] = result.inserted_id
+    # New dealer / district / city / bank values join their lists once the
+    # customer is safely saved.
+    await add_new_items(db, additions, user)
     return {"success": True, "data": customer_to_out(doc, user)}
 
 
@@ -210,6 +214,7 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
 
     catalog = await Catalog.load(db)
     check_choices(catalog, update_data, current)
+    additions = new_items(catalog, update_data, current)
 
     if update_data.get("CONSUMER_NO"):
         existing = await db.customers.find_one(
@@ -231,6 +236,7 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
         raise HTTPException(status_code=409, detail="Consumer number already exists")
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Customer not found")
+    await add_new_items(db, additions, user)
 
     c = await db.customers.find_one({"_id": oid})
     return {"success": True, "data": customer_to_out(c, user)}

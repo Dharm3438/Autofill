@@ -56,6 +56,18 @@ class ValidationTest(unittest.TestCase):
         self.assertIsNone(c["CONSUMER_APP_DATE"])
         self.assertIsNone(c["INSTALLATION_CITY"])
 
+    def test_pin_code(self):
+        self.assertEqual(CustomerCreate(PIN_CODE=" 425 001 ").to_store()["PIN_CODE"], "425001")
+        for bad in ("42500", "4250011", "025001", "42500A"):
+            self.assertIn("PIN_CODE", errors(PIN_CODE=bad))
+
+    def test_name_change_is_a_yes_no(self):
+        self.assertIs(CustomerCreate().to_store()["NAME_CHANGE"], False)
+        self.assertIs(CustomerCreate(NAME_CHANGE="").to_store()["NAME_CHANGE"], False)
+        self.assertIs(CustomerCreate(NAME_CHANGE=True).to_store()["NAME_CHANGE"], True)
+        # An update that doesn't send it leaves the stored answer alone.
+        self.assertNotIn("NAME_CHANGE", CustomerCreate(PIN_CODE="425001").to_store(only_sent=True))
+
     def test_dates_validated_and_iso(self):
         self.assertEqual(CustomerCreate(CONSUMER_APP_DATE="2026-03-05").to_store()["CONSUMER_APP_DATE"],
                          "2026-03-05")
@@ -119,8 +131,8 @@ class CatalogRulesTest(unittest.TestCase):
         self.assertEqual((out["INVERTER_CAPACITY"], out["PANEL_WATT"]), (3.3, 540))
 
     def test_unknown_values_rejected_with_readable_message(self):
-        detail = self.rejects({"DEALER_NAME": "Someone New", "INVERTER_CAPACITY": 7.0})
-        self.assertIn("Dealer Name “Someone New” isn't in the Dealers list", detail)
+        detail = self.rejects({"INVERTER_MAKE": "Someone New", "INVERTER_CAPACITY": 7.0})
+        self.assertIn("Inverter Make “Someone New” isn't in the Inverter Makes list", detail)
         self.assertIn("Inverter Capacity “7 kW” isn't in the Inverter Capacities list", detail)
 
     def test_admin_added_option_is_accepted(self):
@@ -139,13 +151,13 @@ class CatalogRulesTest(unittest.TestCase):
     def test_unchanged_value_missing_from_catalog_can_be_saved(self):
         # Old customers can hold a dealer / capacity that no catalog item matches.
         # The edit form sends every field back, so editing anything else must work.
-        current = {"DEALER_NAME": "Old Dealer Pvt Ltd", "INVERTER_CAPACITY": 3.25, "PANEL_WATT": 333}
-        out = self.check({"DEALER_NAME": "old dealer pvt ltd ", "INVERTER_CAPACITY": 3.25, "PANEL_WATT": 333},
+        current = {"INVERTER_MAKE": "Old Make Pvt Ltd", "INVERTER_CAPACITY": 3.25, "PANEL_WATT": 333}
+        out = self.check({"INVERTER_MAKE": "old make pvt ltd ", "INVERTER_CAPACITY": 3.25, "PANEL_WATT": 333},
                          current=current)
-        self.assertEqual((out["DEALER_NAME"], out["INVERTER_CAPACITY"], out["PANEL_WATT"]),
-                         ("Old Dealer Pvt Ltd", 3.25, 333))
+        self.assertEqual((out["INVERTER_MAKE"], out["INVERTER_CAPACITY"], out["PANEL_WATT"]),
+                         ("Old Make Pvt Ltd", 3.25, 333))
         # Changing it to another value that isn't in the catalog is still refused.
-        self.rejects({"DEALER_NAME": "Someone New"}, current=current)
+        self.rejects({"INVERTER_MAKE": "Someone New"}, current=current)
         self.rejects({"INVERTER_CAPACITY": 3.5}, current=current)
 
     def test_out_of_range_number_gives_422_not_500(self):

@@ -5,11 +5,16 @@ import { addCatalogItem, updateCatalogItem } from '../api/catalog'
 import { useCatalog } from '../context/CatalogContext'
 
 // Admin screen for the customer-form option lists. Items can be added, have
-// their warranty changed, or be hidden — never renamed or deleted, because
-// customers store the text itself and an old record must keep its value.
+// their warranty (makes) or district (cities) changed, or be hidden — never
+// renamed or deleted, because customers store the text itself and an old
+// record must keep its value. Open lists (dealer, district, city, bank) also
+// grow when someone types a new value into the customer form.
 
 const PLACEHOLDERS = {
   dealer: 'Dealer name',
+  district: 'District, e.g. Pune',
+  city: 'City / taluka, e.g. Faizpur',
+  bank: 'Bank name',
   inverter_make: 'Inverter make, e.g. Luminous',
   inverter_capacity: 'Capacity, e.g. 7 or 3.3',
   panel_company: 'Panel company, e.g. Vikram',
@@ -26,20 +31,28 @@ export default function CatalogModal({ onClose }) {
   const [tab, setTab] = useState('dealer')
   const [value, setValue] = useState('')
   const [warranty, setWarranty] = useState('')
+  const [parent, setParent] = useState('')
   const [adding, setAdding] = useState(false)
   const [busyId, setBusyId] = useState(null)
   const [warrantyDrafts, setWarrantyDrafts] = useState({})
 
   const type = types.find((t) => t.key === tab) || { key: tab, label: '', format: 'text', has_warranty: false }
-  const list = items[tab] || []
+  // What's typed in the add box also filters the list, so existing entries
+  // (and near-duplicates) show up before adding.
+  const filter = value.trim().toLowerCase()
+  const list = (items[tab] || []).filter((i) => !filter || i.value.toLowerCase().includes(filter))
   const active = list.filter((i) => i.active)
   const hidden = list.filter((i) => !i.active)
   const unit = type.format === 'watt' ? ' W' : ''
+  const parents = type.parent
+    ? (items[type.parent] || []).filter((i) => i.active).map((i) => i.value)
+    : []
 
   function switchTab(key) {
     setTab(key)
     setValue('')
     setWarranty('')
+    setParent('')
   }
 
   async function submit(e) {
@@ -55,6 +68,7 @@ export default function CatalogModal({ onClose }) {
         type: tab,
         value,
         ...(type.has_warranty ? { warranty } : {}),
+        ...(type.parent ? { parent } : {}),
       })
       upsertItem(res.data.data)
       toast.success(`Added ${res.data.data.value}${unit}`)
@@ -103,6 +117,20 @@ export default function CatalogModal({ onClose }) {
         <span className={`flex-1 min-w-0 truncate text-sm ${item.active ? 'text-gray-800 dark:text-gray-100 font-medium' : 'text-gray-400 dark:text-gray-500 line-through'}`}>
           {item.value}{unit}
         </span>
+        {type.parent && (
+          <select
+            value={item.parent || ''}
+            onChange={(e) => update(item, { parent: e.target.value }, `${item.value} moved to ${e.target.value || 'no district'}`)}
+            disabled={busy}
+            aria-label={`District for ${item.value}`}
+            className="w-36 px-2 py-1 text-xs rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-gray-600 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
+          >
+            <option value="">No district</option>
+            {[...new Set([...parents, ...(item.parent ? [item.parent] : [])])].map((d) => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
+        )}
         {type.has_warranty && (
           <input
             value={warrantyDrafts[item.id] ?? item.warranty}
@@ -148,7 +176,7 @@ export default function CatalogModal({ onClose }) {
               <ListPlus className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h2 className="font-semibold text-white text-base leading-tight">Dealers &amp; Equipment</h2>
+              <h2 className="font-semibold text-white text-base leading-tight">Dropdown Lists</h2>
               <p className="text-white/60 text-xs mt-0.5">Options offered in the customer form and inventory</p>
             </div>
           </div>
@@ -188,6 +216,17 @@ export default function CatalogModal({ onClose }) {
                 className={inputCls}
                 autoFocus
               />
+              {type.parent && (
+                <select
+                  value={parent}
+                  onChange={(e) => setParent(e.target.value)}
+                  aria-label="District"
+                  className={`${inputCls} sm:w-48 appearance-none cursor-pointer`}
+                >
+                  <option value="">District…</option>
+                  {parents.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+              )}
               {type.has_warranty && (
                 <input
                   value={warranty}
@@ -207,6 +246,7 @@ export default function CatalogModal({ onClose }) {
             <p className="text-[11px] text-gray-400 dark:text-gray-500">
               {HELP[type.format] || ''}
               {type.has_warranty && 'The warranty auto-fills the guarantee when this make is picked. '}
+              {type.open && 'Anyone filling the customer form can also add to this list by typing a new value. '}
               Options can’t be renamed or deleted: customers keep the exact text. Hide an option to stop offering it.
             </p>
           </form>
@@ -219,7 +259,9 @@ export default function CatalogModal({ onClose }) {
           ) : (
             <div className="max-h-[50vh] overflow-y-auto space-y-4 pr-1">
               {active.length === 0 ? (
-                <p className="text-sm text-gray-400 dark:text-gray-500 py-4 text-center">Nothing in this list yet</p>
+                <p className="text-sm text-gray-400 dark:text-gray-500 py-4 text-center">
+                  {filter ? `Nothing matches “${value.trim()}” — Add puts it in the list` : 'Nothing in this list yet'}
+                </p>
               ) : (
                 <ul className="space-y-1.5">
                   {active.map(renderRow)}

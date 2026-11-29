@@ -66,8 +66,8 @@ async def _ensure_indexes():
 
 async def seed_catalog(database):
     """
-    Idempotent: fill each dealer/equipment list the first time it's empty, with
-    the options that used to be hard-coded in the frontend. Once a list has any item — even a
+    Idempotent: fill each option list the first time it's empty, with its
+    defaults (models/catalog.py). Once a list has any item — even a
     deactivated one — it's left alone, so admin changes are never overwritten.
     """
     try:
@@ -75,13 +75,14 @@ async def seed_catalog(database):
         for type_, defaults in CATALOG_DEFAULTS.items():
             if await database.catalog_items.count_documents({"type": type_}):
                 continue
-            entries = [
-                (d, None) if isinstance(d, str) else d
-                for d in defaults
-            ]
+            # value | (value, warranty) | (value, {"parent": ...})
+            entries = []
+            for d in defaults:
+                raw, extra = (d, None) if isinstance(d, str) else d
+                entries.append((raw, extra if isinstance(extra, dict) else {"warranty": extra}))
             seen = set()
             n = 0
-            for raw, warranty in entries:
+            for raw, extra in entries:
                 try:
                     value = normalize_catalog_value(type_, raw)
                 except ValueError:
@@ -94,8 +95,7 @@ async def seed_catalog(database):
                     "active": True, "created_by": None,
                     "created_at": now, "updated_at": now,
                 }
-                if warranty:
-                    doc["warranty"] = warranty
+                doc.update({k: v for k, v in extra.items() if v})
                 await database.catalog_items.insert_one(doc)
                 n += 1
             if n:

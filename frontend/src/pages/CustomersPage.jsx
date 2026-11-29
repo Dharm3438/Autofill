@@ -154,7 +154,7 @@ export default function CustomersPage() {
                   className="flex items-center justify-center gap-2 w-full sm:w-auto px-4 py-2.5 bg-white dark:bg-[#16201b] text-[#1a3a2a] dark:text-emerald-400 text-sm font-semibold rounded-xl border border-gray-200 dark:border-white/10 hover:border-[#1a3a2a] dark:hover:border-emerald-500/50 transition-colors shadow-sm"
                 >
                   <ListPlus className="w-4 h-4" />
-                  Dealers &amp; Equipment
+                  Dropdown Lists
                 </button>
               )}
               {canCreate && (

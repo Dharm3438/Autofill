@@ -108,9 +108,13 @@ class ConvertTest(unittest.TestCase):
         self.assertIsNone(doc["CONSUMER_AADHAR"])
         self.assertIsNone(doc["SYSTEM_COST"])
         self.assertEqual(doc["import_issues"], {"CONSUMER_AADHAR": "1234", "SYSTEM_COST": "TBD"})
-        # A dealer no longer in the list is kept, just reported.
+        # An inverter make no longer in the list is kept, just reported. Dealers
+        # are an open list (any value), so they're never reported.
+        raw = dict(raw, INVERTER_MAKE="Old Make")
+        doc, issues = cd.convert_customer(raw, self.catalog)
         self.assertEqual(doc["DEALER_NAME"], "Old Dealer")
-        self.assertEqual(issues["not_in_catalog"], {"DEALER_NAME": "Old Dealer"})
+        self.assertEqual(doc["INVERTER_MAKE"], "Old Make")
+        self.assertEqual(issues["not_in_catalog"], {"INVERTER_MAKE": "Old Make"})
 
 
 @unittest.skipIf(mongomock is None, "mongomock not installed")

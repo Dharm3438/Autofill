@@ -185,5 +185,109 @@ class CatalogAccessTest(unittest.TestCase):
             run(dep(user=make_user()))  # pending user
 
 
+class OpenListTest(unittest.TestCase):
+    """Dealer, district, city and bank grow from the customer form."""
+
+    def setUp(self):
+        from test_permissions import _body, seeded_db
+        from app.routers import customers
+        self.db = seeded_db()
+        database.db = self.db
+        self.customers = customers
+        self.body = _body
+        self.user = make_user("data_entry")
+
+    def _create(self, no="C1", **fields):
+        body = self.body("Ramesh", no).model_copy(update=fields)
+        return run(self.customers.create_customer(body, user=self.user))["data"]
+
+    def _item(self, type_, value):
+        return next((d for d in self.db.catalog_items.docs
+                     if d["type"] == type_ and d["key"] == value.lower()), None)
+
+    def test_seeded_cities_belong_to_their_district(self):
+        self.assertEqual(self._item("city", "Bhusawal")["parent"], "Jalgaon")
+        self.assertEqual(self._item("city", "Satana")["parent"], "Nashik")
+        districts = {d["value"] for d in self.db.catalog_items.docs if d["type"] == "district"}
+        self.assertEqual(districts, {"Jalgaon", "Dhule", "Nashik", "CH. Sambhaji Nagar", "Jalna"})
+        for d in self.db.catalog_items.docs:
+            if d["type"] == "city":
+                self.assertIn(d["parent"], districts)
+
+    def test_new_values_are_added_after_save(self):
+        out = self._create(DEALER_NAME="  New   Dealer ", INSTALLATION_DISTRICT="Pune",
+                           INSTALLATION_CITY="Hadapsar", BANK_LOAN="Some Local Bank")
+        self.assertEqual(out["DEALER_NAME"], "New Dealer")
+        self.assertEqual(self._item("dealer", "New Dealer")["created_by"], str(self.user["_id"]))
+        self.assertIsNotNone(self._item("district", "Pune"))
+        self.assertEqual(self._item("city", "Hadapsar")["parent"], "Pune")
+        self.assertTrue(self._item("bank", "Some Local Bank")["active"])
+
+    def test_existing_value_takes_list_spelling_and_adds_nothing(self):
+        n = len(self.db.catalog_items.docs)
+        out = self._create(INSTALLATION_CITY="bhusawal", BANK_LOAN="state bank of india")
+        self.assertEqual((out["INSTALLATION_CITY"], out["BANK_LOAN"]), ("Bhusawal", "State Bank of India"))
+        self.assertEqual(len(self.db.catalog_items.docs), n)
+
+    def test_hidden_value_is_accepted_but_stays_hidden(self):
+        run(self.db.catalog_items.update_one({"type": "bank", "key": "yes bank"}, {"$set": {"active": False}}))
+        out = self._create(BANK_LOAN="YES BANK")
+        self.assertEqual(out["BANK_LOAN"], "Yes Bank")
+        self.assertFalse(self._item("bank", "Yes Bank")["active"])
+
+    def test_no_bank_loan_by_default(self):
+        out = self._create()
+        self.assertIsNone(out["BANK_LOAN"])
+        self.assertIs(out["NAME_CHANGE"], False)
+
+    def test_failed_save_adds_nothing(self):
+        self._create(no="C1")
+        with self.assertRaises(HTTPException):
+            self._create(no="C1", BANK_LOAN="Never Saved Bank")
+        self.assertIsNone(self._item("bank", "Never Saved Bank"))
+
+    def test_resaving_old_free_text_does_not_add_it(self):
+        from app.models.customer import CustomerUpdate
+        out = self._create()
+        run(self.db.customers.update_one({}, {"$set": {"INSTALLATION_CITY": "Old Typed City"}}))
+        run(self.customers.update_customer(
+            out["id"], CustomerUpdate(INSTALLATION_CITY="Old Typed City", BANK_LOAN="HDFC Bank"),
+            user=self.user))
+        self.assertIsNone(self._item("city", "Old Typed City"))
+
+    def test_equipment_still_admin_only(self):
+        with self.assertRaises(HTTPException) as ctx:
+            self._create(INVERTER_MAKE="Brand New Make")
+        self.assertEqual(ctx.exception.status_code, 422)
+        self.assertIsNone(self._item("inverter_make", "Brand New Make"))
+
+
+class CityParentTest(unittest.TestCase):
+    def setUp(self):
+        self.db = CatalogDB()
+        database.db = self.db
+        run(database.seed_catalog(self.db))
+        self.admin = make_user("admin")
+
+    def test_admin_adds_city_under_district_spelling(self):
+        item = run(catalog.add_catalog_item(
+            CatalogItemCreate(type="city", value="Faizpur", parent="jalgaon"), user=self.admin))["data"]
+        self.assertEqual(item["parent"], "Jalgaon")
+
+    def test_admin_moves_or_clears_city_district(self):
+        city = next(d for d in self.db.catalog_items.docs if d["type"] == "city" and d["value"] == "Sakri")
+        res = run(catalog.update_catalog_item(str(city["_id"]), CatalogItemUpdate(parent="Nashik"), _=None))
+        self.assertEqual(res["data"]["parent"], "Nashik")
+        res = run(catalog.update_catalog_item(str(city["_id"]), CatalogItemUpdate(parent=""), _=None))
+        self.assertIsNone(res["data"]["parent"])
+
+    def test_district_only_on_cities(self):
+        bank = next(d for d in self.db.catalog_items.docs if d["type"] == "bank")
+        with self.assertRaises(HTTPException) as ctx:
+            run(catalog.update_catalog_item(str(bank["_id"]), CatalogItemUpdate(parent="Jalgaon"), _=None))
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertNotIn("parent", run(catalog.list_catalog(_=None))["data"]["items"]["bank"][0])
+
+
 if __name__ == "__main__":
     unittest.main()
