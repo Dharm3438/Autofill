@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import InventoryLineCustomers from './InventoryLineCustomers'
 import {
   Boxes, Pencil, Check, Plus, X, AlertTriangle, RefreshCw, PackageX,
 } from 'lucide-react'
@@ -21,7 +22,7 @@ const ADD_FIELDS = {
   },
 }
 
-export default function InventorySidebar({ refreshSignal }) {
+export default function InventorySidebar({ refreshSignal, onOpenCustomer }) {
   const [categories, setCategories] = useState([])
   const [totals, setTotals] = useState({})
   const [urgentMin, setUrgentMin] = useState(25000)
@@ -31,11 +32,22 @@ export default function InventorySidebar({ refreshSignal }) {
   const [savingKey, setSavingKey] = useState(null)
   const [addFor, setAddFor] = useState(null)  // category key with an open add form
   const [addForm, setAddForm] = useState({ company: '', spec: '', stock: '' })
+  const [openLine, setOpenLine] = useState(null)  // row whose customers are listed
+  const closeLine = useCallback(() => setOpenLine(null), [])
 
   const fetchData = useCallback(async () => {
     try {
       const res = await getInventoryOverview()
       setCategories(res.data.data.categories)
+      // Keep an open customer list in step with fresh numbers (a step or payment
+      // may have been saved from the installation opened out of it).
+      setOpenLine((prev) => {
+        if (!prev) return prev
+        const fresh = res.data.data.categories
+          .flatMap((c) => c.items)
+          .find((r) => rowKey(r) === rowKey(prev))
+        return fresh || { ...prev, required: 0, urgent: 0 }
+      })
       setTotals(res.data.data.totals)
       if (res.data.data.urgent_min_received) setUrgentMin(res.data.data.urgent_min_received)
     } catch {
@@ -149,7 +161,7 @@ export default function InventorySidebar({ refreshSignal }) {
           </span>
         </div>
         <p className="text-[10px] text-gray-400 dark:text-gray-500">
-          Urgent = not installed, paid ₹{urgentMin.toLocaleString('en-IN')} or more. Red rows: order now.
+          Urgent = not installed, paid ₹{urgentMin.toLocaleString('en-IN')} or more. Red rows: order now. Click a line to see its customers.
         </p>
       </div>
 
@@ -195,14 +207,21 @@ export default function InventorySidebar({ refreshSignal }) {
                     {cat.items.map((r) => {
                       const key = rowKey(r)
                       const short = r.shortfall > 0
+                      // Outside edit mode a line with demand opens its customer list.
+                      const clickable = !editMode && r.required > 0
                       return (
                         <li
                           key={key}
+                          onClick={clickable ? () => setOpenLine(r) : undefined}
+                          onKeyDown={clickable ? (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpenLine(r)) : undefined}
+                          role={clickable ? 'button' : undefined}
+                          tabIndex={clickable ? 0 : undefined}
+                          title={clickable ? 'See which customers need this' : undefined}
                           className={`flex items-center gap-2 px-2.5 py-2 rounded-lg ${
                             short
                               ? 'bg-red-50 dark:bg-red-500/10'
                               : 'bg-gray-50 dark:bg-white/[0.03]'
-                          }`}
+                          } ${clickable ? 'cursor-pointer hover:ring-1 hover:ring-gray-300 dark:hover:ring-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1a3a2a]/40' : ''}`}
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-medium text-gray-800 dark:text-gray-100 truncate">
@@ -304,6 +323,14 @@ export default function InventorySidebar({ refreshSignal }) {
             )
           })}
         </div>
+      )}
+
+      {openLine && (
+        <InventoryLineCustomers
+          line={openLine}
+          onClose={closeLine}
+          onOpenCustomer={(c) => onOpenCustomer?.(c)}
+        />
       )}
     </div>
   )

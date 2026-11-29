@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from datetime import datetime, timezone
 
 from ..core.database import get_db
@@ -63,6 +63,29 @@ def _demand_lines(customer: dict, step_done: dict) -> list:
     return lines
 
 
+# Customers that can reserve stock (on-hold ones may never go ahead) and the
+# fields the inventory needs from them.
+DEMAND_QUERY = {"on_hold": None}
+DEMAND_FIELDS = {
+    "NO_OF_PANEL": 1, "PANEL_COMPANY": 1, "PANEL_WATT": 1,
+    "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
+    "installation_steps": 1, "received_payments.amount": 1,
+}
+
+
+def _customer_demand(c: dict):
+    """(lines, received, steps) for one customer: its demand lines, the rupees
+    received so far, and its merged installation steps."""
+    steps = merge_steps(c.get("installation_steps"))
+    status_by_key = {s["key"]: s.get("status") for s in steps}
+    step_done = {
+        cat: status_by_key.get(step) == "done"
+        for cat, step in CATEGORY_STEP.items()
+    }
+    received = payment_info(c)["received_payment"]
+    return _demand_lines(c, step_done), received, steps
+
+
 @router.get("/overview")
 async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
     """Aggregate required vs. available stock for every equipment combination."""
@@ -77,24 +100,10 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
             agg[key] = {"required": 0, "urgent": 0, "consumed": 0, "base_stock": 0}
         return agg[key]
 
-    # On-hold customers may never go ahead: they don't reserve stock.
-    cursor = db.customers.find(
-        {"on_hold": None},
-        {
-            "NO_OF_PANEL": 1, "PANEL_COMPANY": 1, "PANEL_WATT": 1,
-            "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
-            "installation_steps": 1, "received_payments.amount": 1,
-        },
-    )
-    async for c in cursor:
-        steps = merge_steps(c.get("installation_steps"))
-        status_by_key = {s["key"]: s.get("status") for s in steps}
-        urgent = payment_info(c)["received_payment"] >= URGENT_MIN_RECEIVED
-        step_done = {
-            cat: status_by_key.get(step) == "done"
-            for cat, step in CATEGORY_STEP.items()
-        }
-        for category, company, spec, qty, done in _demand_lines(c, step_done):
+    async for c in db.customers.find(DEMAND_QUERY, DEMAND_FIELDS):
+        lines, received, _ = _customer_demand(c)
+        urgent = received >= URGENT_MIN_RECEIVED
+        for category, company, spec, qty, done in lines:
             b = bucket(category, company, spec)
             if done:
                 b["consumed"] += qty
@@ -172,3 +181,44 @@ async def set_stock(body: StockUpdate, _=Depends(require(P.INVENTORY_MANAGE))):
         upsert=True,
     )
     return {"success": True, "data": {**key, "stock": body.stock}}
+
+
+@router.get("/line-customers")
+async def inventory_line_customers(
+    category: str = Query(...),
+    company: str = Query(default=""),
+    spec: str = Query(default=""),
+    _=Depends(require(P.INVENTORY_MANAGE)),
+):
+    """The customers behind one inventory line's Need: not installed yet for
+    that category and not on hold. Urgent ones (paid at least
+    URGENT_MIN_RECEIVED) come first, highest paid first; the rest follow, also
+    highest paid first. Only what the panel shows is returned — no documents."""
+    db = get_db()
+    want = (category, _clean(company), _clean(spec))
+    fields = {**DEMAND_FIELDS, "CONSUMER_NAME": 1, "DEALER_NAME": 1}
+    rows = []
+    async for c in db.customers.find(DEMAND_QUERY, fields):
+        lines, received, steps = _customer_demand(c)
+        qty = sum(
+            q for cat, co, sp, q, done in lines
+            if not done and (cat, co, sp) == want
+        )
+        if not qty:
+            continue
+        rows.append({
+            "id": str(c["_id"]),
+            "name": c.get("CONSUMER_NAME") or "",
+            "dealer": c.get("DEALER_NAME") or None,
+            "qty": qty,
+            "received": received,
+            "urgent": received >= URGENT_MIN_RECEIVED,
+            "steps_done": sum(1 for s in steps if s.get("status") == "done"),
+            "steps_total": len(steps),
+        })
+    rows.sort(key=lambda r: (not r["urgent"], -r["received"], r["name"].lower()))
+    return {"success": True, "data": {
+        "label": line_label(*want),
+        "customers": rows,
+        "urgent_min_received": URGENT_MIN_RECEIVED,
+    }}

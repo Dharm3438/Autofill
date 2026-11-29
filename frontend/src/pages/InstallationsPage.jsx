@@ -631,7 +631,7 @@ export default function InstallationsPage() {
         {showInventory && (
           <aside className="lg:w-80 xl:w-96 flex-shrink-0">
             <div className="lg:sticky lg:top-8">
-              <InventorySidebar refreshSignal={inventoryRefresh} />
+              <InventorySidebar refreshSignal={inventoryRefresh} onOpenCustomer={setManageCustomer} />
             </div>
           </aside>
         )}
