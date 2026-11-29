@@ -8,7 +8,7 @@ import toast from 'react-hot-toast'
 import ComboBox from './ComboBox'
 import {
   SECTIONS, EMPTY, NUMERIC, NUMBER_INPUT, toForm, toPayload, selectOptions as catalogOptions,
-  comboOptions, cityDistrict, isNewListValue,
+  comboOptions, cityDistrict,
   FIELD_RULES, cleanInput, storedValue, fieldError, inputAttrs,
 } from '../utils/customerFields'
 
@@ -25,7 +25,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   useEffect(() => { formRef.current = form })
   const isEdit = Boolean(customer)
   const { can } = useAuth()
-  const { values: catalogValues, warrantyFor, items: catalogItems, refresh: refreshCatalog } = useCatalog()
+  const { values: catalogValues, warrantyFor, items: catalogItems } = useCatalog()
   const showDocuments = isEdit && can(PERM.DOCUMENTS_MANAGE)
   const sections = SECTIONS.filter(s => !s.documentsOnly || showDocuments)
 
@@ -123,10 +123,6 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     // Only send document fields when they're on screen, so other roles never
     // submit them (a blank value would otherwise mean "clear it").
     const payload = toPayload(form, showDocuments)
-    // Typed-in dealer / district / city / bank values join their lists on save.
-    const addsToLists = sections.some(s => s.fields.some(
-      f => f.type === 'combo' && isNewListValue(f, form[f.key], catalogItems),
-    ))
     try {
       let res
       if (isEdit) {
@@ -136,7 +132,6 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
         res = await createCustomer(payload)
         toast.success('Customer added')
       }
-      if (addsToLists) refreshCatalog()
       // The saved customer, so the list can update that row without refetching.
       onSaved(res.data?.data)
     } catch (err) {

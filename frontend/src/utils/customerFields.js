@@ -13,8 +13,8 @@ import { User2, Zap, MapPin, FileText } from 'lucide-react'
 // Option lists come from the catalog (`catalog: <list type>`):
 //   type 'select'  equipment — pick only; admins add options from the
 //                  Customers page ("Dropdown Lists")
-//   type 'combo'   open lists (dealer, district, city, bank) — pick or type;
-//                  a new value joins the list when the customer is saved
+//   type 'combo'   long lists (dealer, district, city, bank) — search and pick;
+//                  only an admin adds options (Dropdown Lists)
 // `derived` fields are calculated by the server on save; the form only shows a
 // preview and never sends them.
 export const SECTIONS = [
@@ -248,10 +248,5 @@ export function cityDistrict(city, items) {
   return (items.city || []).find((i) => same(i.value, city))?.parent || null
 }
 
-// Is this open-list value missing from its list (so saving will add it)?
-export function isNewListValue(field, value, items) {
-  const v = String(value ?? '').trim()
-  return Boolean(v) && !(items[field.catalog] || []).some((i) => same(i.value, v))
-}
 
 export const FIELDS_BY_KEY = Object.fromEntries(ALL_FIELDS.map(f => [f.key, f]))

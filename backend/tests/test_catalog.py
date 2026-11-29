@@ -185,8 +185,8 @@ class CatalogAccessTest(unittest.TestCase):
             run(dep(user=make_user()))  # pending user
 
 
-class OpenListTest(unittest.TestCase):
-    """Dealer, district, city and bank grow from the customer form."""
+class PickOnlyListTest(unittest.TestCase):
+    """Dealer, district, city and bank: the customer form only picks; admins add."""
 
     def setUp(self):
         from test_permissions import _body, seeded_db
@@ -214,14 +214,16 @@ class OpenListTest(unittest.TestCase):
             if d["type"] == "city":
                 self.assertIn(d["parent"], districts)
 
-    def test_new_values_are_added_after_save(self):
-        out = self._create(DEALER_NAME="  New   Dealer ", INSTALLATION_DISTRICT="Pune",
-                           INSTALLATION_CITY="Hadapsar", BANK_LOAN="Some Local Bank")
-        self.assertEqual(out["DEALER_NAME"], "New Dealer")
-        self.assertEqual(self._item("dealer", "New Dealer")["created_by"], str(self.user["_id"]))
-        self.assertIsNotNone(self._item("district", "Pune"))
-        self.assertEqual(self._item("city", "Hadapsar")["parent"], "Pune")
-        self.assertTrue(self._item("bank", "Some Local Bank")["active"])
+    def test_values_not_in_the_list_are_refused(self):
+        n = len(self.db.catalog_items.docs)
+        for field, value in (("DEALER_NAME", "New Dealer"), ("INSTALLATION_DISTRICT", "Pune"),
+                             ("INSTALLATION_CITY", "Hadapsar"), ("BANK_LOAN", "Some Local Bank")):
+            with self.assertRaises(HTTPException) as ctx:
+                self._create(**{field: value})
+            self.assertEqual(ctx.exception.status_code, 422)
+            self.assertIn("isn't in the", ctx.exception.detail)
+        self.assertEqual(len(self.db.catalog_items.docs), n)
+        self.assertEqual(len(self.db.customers.docs), 0)
 
     def test_existing_value_takes_list_spelling_and_adds_nothing(self):
         n = len(self.db.catalog_items.docs)
@@ -229,24 +231,18 @@ class OpenListTest(unittest.TestCase):
         self.assertEqual((out["INSTALLATION_CITY"], out["BANK_LOAN"]), ("Bhusawal", "State Bank of India"))
         self.assertEqual(len(self.db.catalog_items.docs), n)
 
-    def test_hidden_value_is_accepted_but_stays_hidden(self):
+    def test_hidden_value_cannot_be_newly_picked(self):
         run(self.db.catalog_items.update_one({"type": "bank", "key": "yes bank"}, {"$set": {"active": False}}))
-        out = self._create(BANK_LOAN="YES BANK")
-        self.assertEqual(out["BANK_LOAN"], "Yes Bank")
-        self.assertFalse(self._item("bank", "Yes Bank")["active"])
+        with self.assertRaises(HTTPException) as ctx:
+            self._create(BANK_LOAN="YES BANK")
+        self.assertEqual(ctx.exception.status_code, 422)
 
     def test_no_bank_loan_by_default(self):
         out = self._create()
         self.assertIsNone(out["BANK_LOAN"])
         self.assertIs(out["NAME_CHANGE"], False)
 
-    def test_failed_save_adds_nothing(self):
-        self._create(no="C1")
-        with self.assertRaises(HTTPException):
-            self._create(no="C1", BANK_LOAN="Never Saved Bank")
-        self.assertIsNone(self._item("bank", "Never Saved Bank"))
-
-    def test_resaving_old_free_text_does_not_add_it(self):
+    def test_resaving_old_free_text_is_kept_but_not_added(self):
         from app.models.customer import CustomerUpdate
         out = self._create()
         run(self.db.customers.update_one({}, {"$set": {"INSTALLATION_CITY": "Old Typed City"}}))
@@ -254,8 +250,10 @@ class OpenListTest(unittest.TestCase):
             out["id"], CustomerUpdate(INSTALLATION_CITY="Old Typed City", BANK_LOAN="HDFC Bank"),
             user=self.user))
         self.assertIsNone(self._item("city", "Old Typed City"))
+        stored = self.db.customers.docs[0]
+        self.assertEqual((stored["INSTALLATION_CITY"], stored["BANK_LOAN"]), ("Old Typed City", "HDFC Bank"))
 
-    def test_equipment_still_admin_only(self):
+    def test_equipment_is_pick_only_too(self):
         with self.assertRaises(HTTPException) as ctx:
             self._create(INVERTER_MAKE="Brand New Make")
         self.assertEqual(ctx.exception.status_code, 422)

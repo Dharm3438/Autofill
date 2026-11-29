@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { X, AlertTriangle, FileWarning, Info, Loader2, Sparkles } from 'lucide-react'
 import { useCatalog } from '../context/CatalogContext'
 import ComboBox from './ComboBox'
-import { FIELDS_BY_KEY, NUMERIC, NUMBER_INPUT, selectOptions, comboOptions, isNewListValue } from '../utils/customerFields'
+import { FIELDS_BY_KEY, NUMERIC, NUMBER_INPUT, selectOptions, comboOptions } from '../utils/customerFields'
 
 // Extra help shown under specific inputs.
 const FIELD_HELP = {
@@ -50,7 +50,7 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
   const [values, setValues] = useState({})
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
-  const { values: catalogValues, items: catalogItems, refresh: refreshCatalog } = useCatalog()
+  const { values: catalogValues, items: catalogItems } = useCatalog()
 
   if (!report) return null
   const missingFields = report.missing_fields || []
@@ -88,14 +88,9 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
     }
     setErrors(errs)
     if (Object.keys(errs).length) return
-    const addsToLists = inlineFields.some(({ key }) => {
-      const field = editableField(key)
-      return field.type === 'combo' && isNewListValue(field, data[key], catalogItems)
-    })
     setSaving(true)
     try {
       await onSaveAndGenerate(data)
-      if (addsToLists) refreshCatalog()
     } finally {
       setSaving(false)
     }

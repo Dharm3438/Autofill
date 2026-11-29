@@ -131,15 +131,13 @@ parent (cities only: the district's text), active, added_from_customer_form?, cr
 - To change a seeded spelling, add old → new to `RENAMED_VALUES` (`models/catalog.py`): on startup
   `rename_catalog_values` renames the list item, the cities under a renamed district, and customers using it.
   District names are written in full ("Chhatrapati Sambhajinagar", not "CH. Sambhaji Nagar").
-- **Open lists** (dealer, district, city, bank — `OPEN_TYPES`): the customer form is a type-or-pick box
-  (`components/ComboBox.jsx`); a value not in the list is saved as typed and added to the list after
-  the customer saves (`new_items` / `add_new_items` in `services/catalog_rules.py`; a new city goes under
-  the customer's district). A value already in the list (even hidden) takes the list's spelling. Re-saving
-  an old customer's unchanged free text doesn't add it. Equipment lists stay admin-only (warranty prints on
-  documents; inventory groups by exact text).
+- **Only an admin adds options** (Dropdown Lists screen, `catalog:manage`). The customer form can only
+  pick an active option: dealer, district, city and bank use a search-and-pick box
+  (`components/ComboBox.jsx`: typing filters; text that isn't an option goes back to the last value),
+  the rest are selects. The server refuses anything else with a 422 (`check_choices`).
 - The form offers only the chosen district's cities; picking a city with no district fills the district.
 - Customers store a make/dealer's *text* (and capacity/watt as numbers matched through the item's text), so items are never renamed/deleted — only hidden (`active: false`). The form always keeps a customer's current value as an option.
-- The server checks every equipment choice field against active items (`services/catalog_rules.py`); a customer may keep its current value unchanged — one later hidden, or one that was never in the list (old data) — since the edit form sends every field back.
+- The server checks every choice field against active items (`services/catalog_rules.py`); a customer may keep its current value unchanged — one later hidden, or one that was never in the list (old data) — since the edit form sends every field back.
 - Values are normalised (`"7 kW"`, `"550"`) because inventory groups stock by exact text.
 - Frontend reads them via `useCatalog()` (`context/CatalogContext.jsx`); there are no hard-coded option lists.
 
@@ -158,8 +156,8 @@ UNIQUE across customers: CONSUMER_NO, CONSUMER_PHONE, CONSUMER_AADHAR, CONSUMER_
   `GET /api/customers/check-unique?field=&value=` on blur only for a new value (cached; skipped for
   the customer's own saved value), and saves with a single request, marking the 409's `fields`.
 INVERTER_MAKE, PANEL_COMPANY                   — active catalog item (exact text)
-DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — open catalog lists (any text;
-  new values join the list). BANK_LOAN = the bank the solar loan is from; null = no bank loan
+DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — active catalog items (only an admin
+  adds options). BANK_LOAN = the bank the solar loan is from; null = no bank loan
   (no amount is tracked)
 NAME_CHANGE (bool, false by default)           — tick box: the consumer's name has changed
 SYSTEM_COST, AGREEMENT_SYSTEM_COST             — whole rupees (int)
