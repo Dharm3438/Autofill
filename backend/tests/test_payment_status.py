@@ -43,6 +43,18 @@ class ReceivedPaymentTest(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 ReceivedPayment(**bad)
 
+    def test_mode_and_cheque_details(self):
+        self.assertIsNone(ReceivedPayment(amount=1).mode)  # entries from before modes
+        p = ReceivedPayment(amount=1, mode="cheque", cheque_no=" 123456 ", cheque_bank="SBI")
+        self.assertEqual((p.cheque_no, p.cheque_bank), ("123456", "SBI"))
+        # Cheque details are dropped for any other mode.
+        p = ReceivedPayment(amount=1, mode="cash", cheque_no="123456", cheque_bank="SBI")
+        self.assertEqual((p.cheque_no, p.cheque_bank), (None, None))
+        for bad in ({"mode": "card"}, {"mode": "cheque"}, {"mode": "cheque", "cheque_no": "1"},
+                    {"mode": "cheque", "cheque_bank": "SBI"}):
+            with self.assertRaises(ValidationError):
+                ReceivedPayment(amount=1, **bad)
+
 
 if __name__ == "__main__":
     unittest.main()

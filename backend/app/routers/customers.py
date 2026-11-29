@@ -20,7 +20,9 @@ router = APIRouter(prefix="/customers", tags=["customers"])
 # (signing_token is a bearer credential for the customer's signing page).
 _INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest", "r2_prefix")
 # Only for users who work on installations / payments.
-_INSTALLATION_FIELDS = ("installation_steps", "received_payments")
+_INSTALLATION_FIELDS = ("installation_steps",)
+# Only for users who may see payments (admin).
+_PAYMENT_FIELDS = ("received_payments",)
 # Only for users who work on documents.
 _DOCUMENT_FIELDS = ("doc_status", "signing_status", "uploads", "AGREEMENT_SYSTEM_COST")
 # Customer data fields that only document users may write. Silently dropped for
@@ -44,6 +46,9 @@ def customer_to_out(c: dict, user: dict) -> dict:
         out.pop(f, None)
     if P.INSTALLATIONS_READ not in perms:
         for f in _INSTALLATION_FIELDS:
+            out.pop(f, None)
+    if P.PAYMENTS_MANAGE not in perms:
+        for f in _PAYMENT_FIELDS:
             out.pop(f, None)
     if P.DOCUMENTS_MANAGE not in perms:
         for f in _DOCUMENT_FIELDS:

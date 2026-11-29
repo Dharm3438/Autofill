@@ -166,7 +166,12 @@ def _summary_from_group(doc: dict | None) -> dict:
     }
 
 
-def _overview_row(c: dict) -> dict:
+def _payment_fields(c: dict, user: dict) -> dict:
+    """payment_info for users allowed to see payments, nothing for anyone else."""
+    return payment_info(c) if has_perm(user, P.PAYMENTS_MANAGE) else {}
+
+
+def _overview_row(c: dict, user: dict) -> dict:
     steps = merge_steps(c.get("installation_steps"))
     return {
         "id": str(c["_id"]),
@@ -182,7 +187,7 @@ def _overview_row(c: dict) -> dict:
         "NO_OF_PANEL": c.get("NO_OF_PANEL"),
         "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
         **_summarize(steps),
-        **payment_info(c),
+        **_payment_fields(c, user),
     }
 
 
@@ -221,6 +226,9 @@ async def installations_overview(
     `total` is the number of rows after every filter, for the pager.
     """
     if fetch_all and not has_perm(user, P.INSTALLATIONS_PRINT):
+        raise HTTPException(status_code=403, detail="You don't have access to this")
+    # Payment filters / the money sort reveal payment data: admins only.
+    if (payment or sort == "money_ahead") and not has_perm(user, P.PAYMENTS_MANAGE):
         raise HTTPException(status_code=403, detail="You don't have access to this")
     db = get_db()
     try:
@@ -276,7 +284,7 @@ async def installations_overview(
 
     return {
         "success": True,
-        "data": [_overview_row(c) for c in raw_rows],
+        "data": [_overview_row(c, user) for c in raw_rows],
         "total": count_docs[0]["n"] if count_docs else 0,
         "page": 1 if fetch_all else page,
         "limit": None if fetch_all else limit,
@@ -286,7 +294,7 @@ async def installations_overview(
 
 
 @router.get("/{customer_id}")
-async def get_installation(customer_id: str, _=Depends(require(P.INSTALLATIONS_READ))):
+async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATIONS_READ))):
     db = get_db()
     c = await db.customers.find_one({"_id": parse_object_id(customer_id)})
     if not c:
@@ -300,7 +308,7 @@ async def get_installation(customer_id: str, _=Depends(require(P.INSTALLATIONS_R
             "INVERTER_SR_NO": c.get("INVERTER_SR_NO") or "",
             "INSTALLATION_DATE": c.get("INSTALLATION_DATE") or "",
             **_summarize(steps),
-            **payment_info(c),
+            **_payment_fields(c, user),
         },
     }
 
@@ -346,7 +354,7 @@ async def update_installation_serials(
 async def update_installation_payment(
     customer_id: str,
     body: PaymentUpdate,
-    _=Depends(require(P.INSTALLATIONS_WRITE)),
+    _=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
 ):
     db = get_db()
     c = await db.customers.find_one({"_id": parse_object_id(customer_id)})

@@ -4,26 +4,57 @@ import { getInstallation, updateInstallationStep, updateInstallationGroup, updat
 import toast from 'react-hot-toast'
 
 import { fmtDate, fmtINR as fmtINRBlank } from '../utils/format'
+import { useCatalog } from '../context/CatalogContext'
 
 const fmtINR = (n) => fmtINRBlank(n || 0)
 
 // Amounts are whole rupees: "1500.6" → 1501.
 const toRupees = (v) => Math.round(parseFloat(v)) || 0
 
+// How a payment was made — values match the server's ReceivedPayment.mode.
+const PAY_MODES = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'online', label: 'Online' },
+  { value: 'cheque', label: 'Cheque' },
+]
+
 // Map server received_payments → editable form rows.
 const toRows = (entries) =>
   (entries || []).map((p) => ({
     amount: p.amount != null ? String(p.amount) : '',
     date: p.date || '',
+    mode: p.mode || '',
+    cheque_no: p.cheque_no || '',
+    cheque_bank: p.cheque_bank || '',
   }))
 
+const hasAmount = (r) => r.amount !== '' && !Number.isNaN(parseFloat(r.amount))
+
+// Rows → the server's entries (empty rows dropped; cheque details only for cheques).
+const toEntries = (rows) =>
+  rows.filter(hasAmount).map((r) => {
+    const cheque = r.mode === 'cheque'
+    return {
+      amount: toRupees(r.amount),
+      date: r.date || null,
+      mode: r.mode || null,
+      cheque_no: cheque ? r.cheque_no.trim() || null : null,
+      cheque_bank: cheque ? r.cheque_bank.trim() || null : null,
+    }
+  })
+
 // Stable serialization for dirty-checking (ignores empty rows).
-const serializeRows = (rows) =>
-  JSON.stringify(
-    rows
-      .filter((r) => r.amount !== '' && !Number.isNaN(parseFloat(r.amount)))
-      .map((r) => ({ amount: toRupees(r.amount), date: r.date || null }))
-  )
+const serializeRows = (rows) => JSON.stringify(toEntries(rows))
+
+// What's missing before a row can be saved: a mode for newly added rows (old
+// entries from before modes existed may have none), and cheque details.
+function rowProblem(r) {
+  if (!hasAmount(r)) return ''
+  if (r.isNew && !r.mode) return 'choose how it was paid'
+  if (r.mode === 'cheque' && !r.cheque_no.trim()) return 'enter the cheque number'
+  if (r.mode === 'cheque' && !r.cheque_bank.trim()) return 'enter the bank name'
+  return ''
+}
 
 // Shown alphabetically in the "Done by" list so names are easy to find.
 const TEAM = [
@@ -109,7 +140,8 @@ function SaveButton({ onClick, saving }) {
   )
 }
 
-export default function InstallationModal({ customer, onClose, onChanged }) {
+export default function InstallationModal({ customer, canPayments = false, onClose, onChanged }) {
+  const { values: catalogValues } = useCatalog()
   const [steps, setSteps] = useState([])      // server truth (with labels)
   const [edits, setEdits] = useState({})      // step key -> { status, completed_date, performed_by }
   const [groupEdits, setGroupEdits] = useState({})  // group key -> { completed_date, performed_by } (shared)
@@ -284,7 +316,7 @@ export default function InstallationModal({ customer, onClose, onChanged }) {
   }
 
   function addPayRow() {
-    setPayRows((rows) => [...rows, { amount: '', date: today() }])
+    setPayRows((rows) => [...rows, { amount: '', date: today(), mode: '', cheque_no: '', cheque_bank: '', isNew: true }])
   }
 
   function updatePayRow(i, field, value) {
@@ -296,9 +328,12 @@ export default function InstallationModal({ customer, onClose, onChanged }) {
   }
 
   async function savePayment() {
-    const entries = payRows
-      .filter((r) => r.amount !== '' && !Number.isNaN(parseFloat(r.amount)))
-      .map((r) => ({ amount: toRupees(r.amount), date: r.date || null }))
+    const bad = payRows.findIndex((r) => rowProblem(r))
+    if (bad !== -1) {
+      toast.error(`Payment ${bad + 1}: ${rowProblem(payRows[bad])}`)
+      return
+    }
+    const entries = toEntries(payRows)
     setSavingPay(true)
     try {
       const res = await updateInstallationPayment(customer.id, { received_payments: entries })
@@ -475,8 +510,8 @@ export default function InstallationModal({ customer, onClose, onChanged }) {
           </button>
         </div>
 
-        {/* Payment */}
-        {!loading && (
+        {/* Payment — admin only (the server sends no payment data to anyone else) */}
+        {!loading && canPayments && (
           <div className="px-6 pt-6">
             <div className="rounded-xl border border-gray-200 bg-gray-50/60 dark:border-white/10 dark:bg-white/5 p-4">
               <div className="flex items-center gap-2 mb-3">
@@ -506,7 +541,8 @@ export default function InstallationModal({ customer, onClose, onChanged }) {
               ) : (
                 <div className="space-y-2">
                   {payRows.map((row, i) => (
-                    <div key={i} className="flex items-center gap-2">
+                    <div key={i} className="rounded-lg border border-gray-200/70 dark:border-white/5 p-2 space-y-2">
+                    <div className="flex items-center gap-2">
                       <label className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] flex-1 min-w-0">
                         <span className="text-xs text-gray-400 flex-shrink-0">₹</span>
                         <input
@@ -537,7 +573,51 @@ export default function InstallationModal({ customer, onClose, onChanged }) {
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
+                    {/* Mode of payment */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {PAY_MODES.map((m) => {
+                        const on = row.mode === m.value
+                        return (
+                          <button
+                            key={m.value}
+                            type="button"
+                            onClick={() => updatePayRow(i, 'mode', m.value)}
+                            className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${on ? 'border-[#1a3a2a] bg-[#1a3a2a] text-white dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-white/10 dark:bg-[#16201b] dark:text-gray-300 dark:hover:bg-white/10'}`}
+                          >
+                            {m.label}
+                          </button>
+                        )
+                      })}
+                      {!row.mode && (
+                        <span className={`text-xs ${row.isNew ? 'text-amber-600 dark:text-amber-400' : 'text-gray-400 dark:text-gray-500 italic'}`}>
+                          {row.isNew ? 'Choose how it was paid' : 'Mode not recorded'}
+                        </span>
+                      )}
+                    </div>
+                    {row.mode === 'cheque' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          placeholder="Cheque number"
+                          value={row.cheque_no}
+                          onChange={(ev) => updatePayRow(i, 'cheque_no', ev.target.value)}
+                          className="px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/30"
+                        />
+                        <input
+                          type="text"
+                          list="pay-bank-options"
+                          placeholder="Bank name"
+                          value={row.cheque_bank}
+                          onChange={(ev) => updatePayRow(i, 'cheque_bank', ev.target.value)}
+                          className="px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/30"
+                        />
+                      </div>
+                    )}
+                    </div>
                   ))}
+                  <datalist id="pay-bank-options">
+                    {catalogValues('bank').map((b) => <option key={b} value={b} />)}
+                  </datalist>
                 </div>
               )}
 

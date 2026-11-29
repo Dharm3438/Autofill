@@ -34,6 +34,7 @@ class P:
     INVENTORY_MANAGE = "inventory:manage"      # view inventory + set stock (admin only)
     INSTALLATIONS_PRINT = "installations:print"  # print the Installations report (admin only)
     SALES_VIEW = "sales:view"                  # Sales page: totals, dealers, outstanding (admin only)
+    PAYMENTS_MANAGE = "payments:manage"        # see / record received payments (admin only)
 
 
 ALL_PERMISSIONS = frozenset(v for k, v in vars(P).items() if not k.startswith("_"))
@@ -61,7 +62,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 ROLE_LABELS = {
     "admin": "Admin",
     "data_entry": "Data Entry",
-    "installation": "Installation & Payment",
+    "installation": "Installation",
     "documents": "Document Generation",
 }
 
