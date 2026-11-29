@@ -89,6 +89,26 @@ class OverviewTest(unittest.TestCase):
     def names(self, res):
         return [r["CONSUMER_NAME"] for r in res["data"]]
 
+    def test_progress_ties_latest_date_first(self):
+        # Same progress: portal date, else application date, latest first;
+        # no date at all goes last; name only breaks exact ties.
+        self.add("old_portal", SUBSIDY_APP_DATE="2025-03-01")
+        self.add("new_portal", SUBSIDY_APP_DATE="2026-10-15", CONSUMER_APP_DATE="2024-01-01")
+        self.add("app_only", CONSUMER_APP_DATE="2026-06-01")
+        self.add("no_date")
+        self.add("b_same", SUBSIDY_APP_DATE="2025-03-01")
+        self.add("ahead", done=KEYS[:1], CONSUMER_APP_DATE="2020-01-01")
+        self.assertEqual(self.names(self.overview()),
+                         ["ahead", "new_portal", "app_only", "b_same", "old_portal", "no_date"])
+
+    def test_money_ahead_ties_latest_date_first(self):
+        self.add("old", SUBSIDY_APP_DATE="2025-01-01", **paid(50))
+        self.add("new", CONSUMER_APP_DATE="2026-09-01", **paid(50))
+        self.add("none", **paid(50))
+        self.add("unpaid_new", SUBSIDY_APP_DATE="2026-11-01", **paid(0))
+        self.assertEqual(self.names(self.overview(sort="money_ahead")),
+                         ["new", "old", "none", "unpaid_new"])
+
     def test_sorted_by_progress_then_name_case_insensitive(self):
         self.add("charlie", done=KEYS[:2])
         self.add("Bravo", done=KEYS[:2])
