@@ -101,7 +101,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + payments (no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + payments (no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -206,6 +206,17 @@ submitted_at, ip_address
 - `PUT  /api/auth/me/username`
 - `POST /api/auth/me/email`          — `{email, password}`: emails a code (new or current address)
 - `POST /api/auth/me/email/confirm`  — `{code}`: sets the email + marks it verified
+
+### Sales (admin only, `sales:view`)
+- `GET /api/sales/summary?period=month|quarter|fy|last_fy|all|custom[&from&to][&dealer][&district]` — `routers/sales.py`.
+  Two MongoDB aggregations (a `$facet` over sales in the period + payments by payment date) return only
+  totals, top-N lists and a monthly series (~4 KB before gzip, whatever the customer count). Never return
+  customer documents from it; add a facet instead. The page (`pages/SalesPage.jsx`) keeps answers for the
+  visit and draws its chart in plain SVG (no chart library).
+- A sale counts on CONSUMER_APP_DATE, else the India day of `created_at`. Money is SYSTEM_COST.
+  FY = 1 April–31 March; running periods compare with the same stretch of the previous period.
+- Tests: `backend/tests/test_sales.py` (needs `pip install mongomock`; mongomock lacks `$substrCP` and
+  `$dateToString` timezones, so the pipeline uses `$substr` and tests give every customer an app date).
 
 ### Users (admin only)
 - `GET /api/users`                   — list users + available roles

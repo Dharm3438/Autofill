@@ -17,6 +17,7 @@ export const PERM = {
   CATALOG_MANAGE: 'catalog:manage',
   INVENTORY_MANAGE: 'inventory:manage',
   INSTALLATIONS_PRINT: 'installations:print',
+  SALES_VIEW: 'sales:view',
 }
 
 export const CUSTOMERS_VIEW = [PERM.CUSTOMERS_READ_ALL, PERM.CUSTOMERS_READ_OWN]
