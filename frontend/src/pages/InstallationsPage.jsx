@@ -8,7 +8,6 @@ import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationStats from '../components/InstallationStats'
 import InstallationModal from '../components/InstallationModal'
 import InventorySidebar from '../components/InventorySidebar'
-import PaymentDueBox from '../components/PaymentDueBox'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import toast from 'react-hot-toast'
 
@@ -628,17 +627,12 @@ export default function InstallationsPage() {
 
         </div>{/* /list column */}
 
-        {/* Sidebar (admin only): inventory + Request payment — sticky on desktop
-            (scrolls inside itself when taller than the screen), stacked below on mobile */}
-        {(showInventory || canPayments) && (
+        {/* Inventory sidebar (admin only) — sticky on desktop (scrolls inside
+            itself when taller than the screen), stacked below on mobile */}
+        {showInventory && (
           <aside className="lg:w-80 xl:w-96 flex-shrink-0">
             <div className="lg:sticky lg:top-8 lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto space-y-4">
-              {showInventory && (
-                <InventorySidebar refreshSignal={inventoryRefresh} onOpenCustomer={setManageCustomer} />
-              )}
-              {canPayments && (
-                <PaymentDueBox refreshSignal={inventoryRefresh} onOpenCustomer={setManageCustomer} />
-              )}
+              <InventorySidebar refreshSignal={inventoryRefresh} onOpenCustomer={setManageCustomer} />
             </div>
           </aside>
         )}

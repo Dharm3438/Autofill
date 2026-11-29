@@ -159,6 +159,25 @@ class CatalogRouterTest(unittest.TestCase):
             run(catalog.update_catalog_item(str(dealer["_id"]), CatalogItemUpdate(warranty="5"), _=None))
         self.assertEqual(ctx.exception.status_code, 400)
 
+    def test_dealer_phone(self):
+        item = run(catalog.add_catalog_item(
+            CatalogItemCreate(type="dealer", value="Phone Dealer", phone="+91 98765-43210"), user=self.admin))["data"]
+        self.assertEqual(item["phone"], "9876543210")
+        upd = lambda body: run(catalog.update_catalog_item(item["id"], CatalogItemUpdate(**body), _=None))["data"]
+        self.assertEqual(upd({"phone": "09123456789"})["phone"], "9123456789")
+        self.assertIsNone(upd({"phone": ""})["phone"])   # cleared
+        with self.assertRaises(HTTPException) as ctx:
+            upd({"phone": "12345"})
+        self.assertEqual(ctx.exception.status_code, 400)
+        # Only dealers carry a phone.
+        utl = next(d for d in self.db.catalog_items.docs
+                   if d["type"] == "panel_company" and d["value"] == "UTL")
+        with self.assertRaises(HTTPException):
+            run(catalog.update_catalog_item(str(utl["_id"]), CatalogItemUpdate(phone="9876543210"), _=None))
+        types = {t["key"]: t for t in run(catalog.list_catalog(_=None))["data"]["types"]}
+        self.assertTrue(types["dealer"]["has_phone"])
+        self.assertFalse(types["bank"]["has_phone"])
+
     def test_unknown_id_404(self):
         for bad in ("nope", str(ObjectId())):
             with self.assertRaises(HTTPException) as ctx:

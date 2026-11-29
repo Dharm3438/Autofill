@@ -14,6 +14,7 @@ from ..models.catalog import (
     CatalogItemCreate,
     CatalogItemUpdate,
     item_to_out,
+    normalize_phone,
     normalize_value,
     normalize_warranty,
     sort_key,
@@ -58,7 +59,7 @@ async def list_catalog(_=Depends(require(*_READERS, any_of=True))):
     types = [
         {
             "key": k, "label": v["label"], "format": v["format"], "has_warranty": v["warranty"],
-            "parent": v.get("parent"),
+            "parent": v.get("parent"), "has_phone": bool(v.get("phone")),
         }
         for k, v in CATALOG_TYPES.items()
     ]
@@ -72,6 +73,7 @@ async def add_catalog_item(body: CatalogItemCreate, user=Depends(require(P.CATAL
         value = normalize_value(body.type, body.value)
         warranty = normalize_warranty(body.warranty) if CATALOG_TYPES[body.type]["warranty"] else None
         parent = await _parent_value(db, body.type, body.parent)
+        phone = normalize_phone(body.phone) if CATALOG_TYPES[body.type].get("phone") else None
     except ValueError as e:
         raise _bad(e)
 
@@ -99,6 +101,8 @@ async def add_catalog_item(body: CatalogItemCreate, user=Depends(require(P.CATAL
         doc["warranty"] = warranty
     if parent:
         doc["parent"] = parent
+    if phone:
+        doc["phone"] = phone
     try:
         res = await db.catalog_items.insert_one(doc)
     except DuplicateKeyError:  # lost a race with an identical add
@@ -113,7 +117,7 @@ async def update_catalog_item(
     body: CatalogItemUpdate,
     _=Depends(require(P.CATALOG_MANAGE)),
 ):
-    """Change an item's warranty or switch it on/off. Values can't be renamed:
+    """Change an item's warranty, district or phone, or switch it on/off. Values can't be renamed:
     customers store the text itself, so a rename would orphan their value."""
     db = get_db()
     oid = parse_object_id(item_id)
@@ -136,6 +140,14 @@ async def update_catalog_item(
             raise HTTPException(status_code=400, detail="This list has no district")
         try:
             update["parent"] = await _parent_value(db, doc["type"], body.parent)
+        except ValueError as e:
+            raise _bad(e)
+
+    if body.phone is not None:
+        if not CATALOG_TYPES.get(doc["type"], {}).get("phone"):
+            raise HTTPException(status_code=400, detail="This list has no phone number")
+        try:
+            update["phone"] = normalize_phone(body.phone)
         except ValueError as e:
             raise _bad(e)
 

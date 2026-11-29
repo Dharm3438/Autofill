@@ -14,6 +14,8 @@ option:
     "Polycab" / "polycab" duplicates.
   • `warranty` exists only on makes (inverter / panel) and auto-fills the
     customer's guarantee field when that make is picked.
+  • `phone` exists only on dealers: a 10-digit mobile number, used by the
+    Request payments page to WhatsApp the dealer.
   • `parent` exists only on cities: the district (its text) the city is in, so
     the form can offer just that district's cities.
   • Only an admin adds options (the Dropdown Lists screen). The customer form
@@ -43,7 +45,8 @@ CatalogType = Literal[
 # Order here is the tab order in the admin screen.
 #   parent: items carry a `parent` value taken from this list
 CATALOG_TYPES: dict[str, dict] = {
-    "dealer":            {"label": "Dealers",             "format": "text", "warranty": False},
+    "dealer":            {"label": "Dealers",             "format": "text", "warranty": False,
+                          "phone": True},
     "district":          {"label": "Districts",           "format": "text", "warranty": False},
     "city":              {"label": "Cities",              "format": "text", "warranty": False,
                           "parent": "district"},
@@ -209,6 +212,21 @@ def normalize_warranty(raw) -> str:
     return f"{int(m.group(1))} YEAR"
 
 
+def normalize_phone(raw) -> Optional[str]:
+    """A dealer's mobile: 10 digits (spaces, dashes and a leading +91 / 0 are
+    dropped). Blank → None."""
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if not digits:
+        return None
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) != 10:
+        raise ValueError("Enter a 10-digit mobile number")
+    return digits
+
+
 def value_key(value: str) -> str:
     return value.lower()
 
@@ -232,6 +250,8 @@ def item_to_out(doc: dict) -> dict:
         out["warranty"] = doc.get("warranty") or ""
     if CATALOG_TYPES.get(doc["type"], {}).get("parent"):
         out["parent"] = doc.get("parent")
+    if CATALOG_TYPES.get(doc["type"], {}).get("phone"):
+        out["phone"] = doc.get("phone")
     return out
 
 
@@ -240,9 +260,11 @@ class CatalogItemCreate(BaseModel):
     value: str
     warranty: Optional[str] = None
     parent: Optional[str] = None  # cities: the district
+    phone: Optional[str] = None   # dealers: 10-digit mobile
 
 
 class CatalogItemUpdate(BaseModel):
     warranty: Optional[str] = None
     active: Optional[bool] = None
     parent: Optional[str] = None  # cities: the district ("" clears it)
+    phone: Optional[str] = None   # dealers: 10-digit mobile ("" clears it)
