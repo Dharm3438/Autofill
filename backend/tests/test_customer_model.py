@@ -57,8 +57,8 @@ class ValidationTest(unittest.TestCase):
         self.assertIsNone(c["INSTALLATION_CITY"])
 
     def test_pin_code(self):
-        self.assertEqual(CustomerCreate(PIN_CODE=" 425 001 ").to_store()["PIN_CODE"], "425001")
-        for bad in ("42500", "4250011", "025001", "42500A"):
+        self.assertEqual(CustomerCreate(PIN_CODE=" 425001 ").to_store()["PIN_CODE"], "425001")
+        for bad in ("42500", "4250011", "025001", "42500A", "425 001"):
             self.assertIn("PIN_CODE", errors(PIN_CODE=bad))
 
     def test_name_change_is_a_yes_no(self):
@@ -74,13 +74,29 @@ class ValidationTest(unittest.TestCase):
         self.assertIn("CONSUMER_APP_DATE", errors(CONSUMER_APP_DATE="05-03-2026"))
         self.assertIn("SUBSIDY_APP_DATE", errors(SUBSIDY_APP_DATE="2026-02-30"))
 
-    def test_ids_normalised(self):
-        c = CustomerCreate(CONSUMER_PHONE="+91 98765-43210", CONSUMER_AADHAR="1234 5678 9012",
-                           CONSUMER_NO=" 0123 4567 ").to_store()
-        self.assertEqual((c["CONSUMER_PHONE"], c["CONSUMER_AADHAR"], c["CONSUMER_NO"]),
-                         ("9876543210", "123456789012", "01234567"))
-        self.assertIn("CONSUMER_PHONE", errors(CONSUMER_PHONE="12345"))
-        self.assertIn("CONSUMER_AADHAR", errors(CONSUMER_AADHAR="1234"))
+    def test_ids_are_digits_only_and_exact_length(self):
+        c = CustomerCreate(CONSUMER_PHONE="9876543210", CONSUMER_AADHAR="1234 5678 9012",
+                           CONSUMER_NO="012345678901", CONSUMER_APP_NO="12345678").to_store()
+        self.assertEqual((c["CONSUMER_PHONE"], c["CONSUMER_AADHAR"], c["CONSUMER_NO"], c["CONSUMER_APP_NO"]),
+                         ("9876543210", "123456789012", "012345678901", "12345678"))
+        for bad in ("12345", "98765432101", "+919876543210", "98765 43210", "98765-43210", "98765432a0"):
+            self.assertIn("CONSUMER_PHONE", errors(CONSUMER_PHONE=bad), bad)
+        for bad in ("1234", "1234567890123", "1234-5678-9012", "12345678901A"):
+            self.assertIn("CONSUMER_AADHAR", errors(CONSUMER_AADHAR=bad), bad)
+        for bad in ("12345678901", "1234567890123", "119762079493-U2", "1197 6207 9493", "11976207949A"):
+            self.assertIn("CONSUMER_NO", errors(CONSUMER_NO=bad), bad)
+        for bad in ("1234567", "123456789", "APP-1", "1234 5678", "NP-MHSED26-17119171"):
+            self.assertIn("CONSUMER_APP_NO", errors(CONSUMER_APP_NO=bad), bad)
+
+    def test_email_must_be_valid(self):
+        self.assertEqual(CustomerCreate(CONSUMER_EMAIL="ram@example.com").to_store()["CONSUMER_EMAIL"],
+                         "ram@example.com")
+        for bad in ("ram", "ram@", "@example.com", "ram@example", "ram example@x.com"):
+            self.assertIn("CONSUMER_EMAIL", errors(CONSUMER_EMAIL=bad), bad)
+
+    def test_subsidy_app_no_is_upper_case(self):
+        self.assertEqual(CustomerCreate(SUBSIDY_APP_NO=" np-mhsed26-17119171 ").to_store()["SUBSIDY_APP_NO"],
+                         "NP-MHSED26-17119171")
 
     def test_serials_comma_separated(self):
         c = CustomerCreate(INVERTER_SR_NO="A1,A2 ,\n A3,, ").to_store()
@@ -222,7 +238,7 @@ class ValidationMessageTest(unittest.TestCase):
             app.dependency_overrides.clear()
         self.assertEqual(res.status_code, 422)
         self.assertEqual(res.json()["detail"],
-                         "Phone must be a 10-digit mobile number; System Cost must be a whole number")
+                         "Phone must be a 10-digit mobile number (numbers only); System Cost must be a whole number")
 
 
 @unittest.skipIf(mongomock is None, "mongomock not installed")

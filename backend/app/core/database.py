@@ -55,11 +55,20 @@ async def _ensure_indexes():
         print("MongoDB indexes ensured")
     except Exception as e:
         print(f"Index creation warning: {e}")
-    try:
-        # Separate so existing duplicates (old data) only skip this one index.
-        await db.customers.create_index("CONSUMER_NO", unique=True)
-    except Exception as e:
-        print(f"Unique CONSUMER_NO index not created (duplicate consumer numbers exist?): {e}")
+    # Separate so existing duplicates (old data) only skip that one index.
+    # The others are unique only when filled in (imported customers may not
+    # have them yet).
+    for field, kwargs in (
+        ("CONSUMER_NO", {}),
+        ("CONSUMER_PHONE", {"partialFilterExpression": {"CONSUMER_PHONE": {"$type": "string"}}}),
+        ("CONSUMER_AADHAR", {"partialFilterExpression": {"CONSUMER_AADHAR": {"$type": "string"}}}),
+        ("CONSUMER_APP_NO", {"partialFilterExpression": {"CONSUMER_APP_NO": {"$type": "string"}}}),
+        ("SUBSIDY_APP_NO", {"partialFilterExpression": {"SUBSIDY_APP_NO": {"$type": "string"}}}),
+    ):
+        try:
+            await db.customers.create_index(field, unique=True, **kwargs)
+        except Exception as e:
+            print(f"Unique {field} index not created (duplicate values exist?): {e}")
     await _migrate_user_roles()
     await _setup_auth_collections()
     await rename_catalog_values(db)

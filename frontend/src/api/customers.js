@@ -15,9 +15,11 @@ export const updateCustomer = (id, data) =>
 export const deleteCustomer = (id) =>
   api.delete(`/customers/${id}`)
 
-export const checkConsumerNo = (consumer_no, exclude_id = null) =>
-  api.get('/customers/check-consumer-no', {
-    params: { consumer_no, ...(exclude_id && { exclude_id }) },
+// Is this value already used by another customer? field: consumer_no |
+// phone | aadhaar | app_no | subsidy_app_no. Answers only yes/no.
+export const checkUnique = (field, value, exclude_id = null) =>
+  api.get('/customers/check-unique', {
+    params: { field, value, ...(exclude_id && { exclude_id }) },
   })
 
 // Filled one-page Customer Details PDF, for printing.

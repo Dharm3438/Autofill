@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { X, UserPlus, Pencil } from 'lucide-react'
-import { createCustomer, updateCustomer, checkConsumerNo } from '../api/customers'
+import { createCustomer, updateCustomer, checkUnique } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
@@ -9,12 +9,20 @@ import ComboBox from './ComboBox'
 import {
   SECTIONS, EMPTY, NUMERIC, NUMBER_INPUT, toForm, toPayload, selectOptions as catalogOptions,
   comboOptions, cityDistrict, isNewListValue,
+  FIELD_RULES, cleanInput, storedValue, fieldError, inputAttrs,
 } from '../utils/customerFields'
 
 export default function CustomerModal({ customer, onClose, onSaved }) {
   const [form, setForm] = useState(EMPTY)
   const [loading, setLoading] = useState(false)
-  const [consumerNoError, setConsumerNoError] = useState('')
+  // Problems shown under each field: { CONSUMER_NO: 'Must be exactly 12 digits…' }
+  const [errors, setErrors] = useState({})
+  // Last "already used?" answer per field: { CONSUMER_PHONE: { value, problem } }.
+  // Leaving a field again with the same value reuses it instead of asking again.
+  const uniqueAnswers = useRef({})
+  // The latest form values, for code that finishes after an await.
+  const formRef = useRef(form)
+  useEffect(() => { formRef.current = form })
   const isEdit = Boolean(customer)
   const { can } = useAuth()
   const { values: catalogValues, warrantyFor, items: catalogItems, refresh: refreshCatalog } = useCatalog()
@@ -26,6 +34,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   }, [customer])
 
   function set(key, val) {
+    if (errors[key]) setErrors(e => ({ ...e, [key]: '' }))
     setForm(f => {
       const next = { ...f, [key]: val }
       // A new district drops a city that's listed under a different district.
@@ -59,20 +68,57 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     return ''
   }
 
-  async function handleConsumerNoBlur() {
-    const val = form.CONSUMER_NO.trim()
-    if (!val) { setConsumerNoError(''); return }
-    try {
-      const res = await checkConsumerNo(val, isEdit ? customer.id : null)
-      setConsumerNoError(res.data.exists ? 'This consumer number already exists in the system.' : '')
-    } catch {
-      setConsumerNoError('')
+  const duplicateMessage = key => `This ${FIELD_RULES[key].name} already belongs to another customer`
+
+  // On leaving a field: its format (no request), then — for the unique fields
+  // only — whether another customer already has it. No request when the value
+  // is blank or badly formatted, already checked, or (editing) still this
+  // customer's own saved value.
+  async function handleBlur(key) {
+    const rule = FIELD_RULES[key]
+    if (!rule) return
+    const format = fieldError(key, form[key])
+    const v = storedValue(key, form[key])
+    if (format || !rule.unique || !v || (isEdit && v === storedValue(key, customer[key]))) {
+      setErrors(e => ({ ...e, [key]: format }))
+      return
     }
+    const cached = uniqueAnswers.current[key]
+    if (cached?.value === v) {
+      setErrors(e => ({ ...e, [key]: cached.problem }))
+      return
+    }
+    let problem = ''
+    try {
+      const res = await checkUnique(rule.unique, v, isEdit ? customer.id : null)
+      problem = res.data.exists ? duplicateMessage(key) : ''
+      uniqueAnswers.current[key] = { value: v, problem }
+    } catch {
+      // Can't tell right now; the save checks again anyway.
+    }
+    // Only if the box still holds what was checked (typing may have moved on).
+    if (storedValue(key, formRef.current[key]) === v) setErrors(e => ({ ...e, [key]: problem }))
+  }
+
+  // Mark these fields in red (and only these: a save is the latest word),
+  // say so, and put the cursor in the first one.
+  function showProblems(found, message = 'Please fix the highlighted fields') {
+    setErrors(found)
+    toast.error(message)
+    document.getElementById(`field-${Object.keys(found)[0]}`)?.focus()
   }
 
   async function handleSubmit(e) {
     e.preventDefault()
-    if (consumerNoError) return
+    // Formats are checked here (no request). "Already used" is checked by the
+    // save itself: the server looks at all unique fields in one query and,
+    // if any clash, answers 409 with their names (handled below).
+    const keys = sections.flatMap(sec => sec.fields.map(f => f.key)).filter(k => FIELD_RULES[k])
+    const found = Object.fromEntries(keys.map(k => [k, fieldError(k, form[k])]).filter(([, p]) => p))
+    if (Object.keys(found).length) {
+      showProblems(found)
+      return
+    }
     setLoading(true)
     // Only send document fields when they're on screen, so other roles never
     // submit them (a blank value would otherwise mean "clear it").
@@ -94,7 +140,14 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
       // The saved customer, so the list can update that row without refetching.
       onSaved(res.data?.data)
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Something went wrong')
+      const clashing = err.response?.status === 409 ? err.response.data?.fields : null
+      if (clashing?.length) {
+        const found = Object.fromEntries(clashing.filter(k => FIELD_RULES[k]).map(k => [k, duplicateMessage(k)]))
+        clashing.forEach(k => { uniqueAnswers.current[k] = { value: storedValue(k, form[k]), problem: found[k] } })
+        showProblems(found, err.response.data.detail)
+      } else {
+        toast.error(err.response?.data?.detail || 'Something went wrong')
+      }
     } finally {
       setLoading(false)
     }
@@ -195,25 +248,28 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                         ) : (
                           <>
                             <input
+                              id={`field-${field.key}`}
                               type={field.kind === 'date' ? 'date' : NUMERIC[field.kind] ? 'number' : field.type || 'text'}
                               {...(NUMBER_INPUT[field.kind] || {})}
+                              {...inputAttrs(field.key)}
                               {...(field.input || {})}
                               required={field.required}
                               readOnly={field.derived}
                               value={field.derived ? derivedPreview(field.key) : form[field.key]}
-                              onChange={field.derived ? undefined : e => set(field.key, e.target.value)}
-                              onBlur={field.key === 'CONSUMER_NO' ? handleConsumerNoBlur : undefined}
+                              onChange={field.derived ? undefined : e => set(field.key, cleanInput(field.key, e.target.value))}
+                              onBlur={() => handleBlur(field.key)}
                               placeholder={field.hint || ''}
+                              aria-invalid={Boolean(errors[field.key])}
                               className={
                                 field.derived
                                   ? readOnlyCls
-                                  : field.key === 'CONSUMER_NO' && consumerNoError
+                                  : errors[field.key]
                                     ? `${inputCls} border-red-400 dark:border-red-500 focus:border-red-400 dark:focus:border-red-500`
                                     : inputCls
                               }
                             />
-                            {field.key === 'CONSUMER_NO' && consumerNoError && (
-                              <p className="mt-1 text-xs text-red-500 dark:text-red-400">{consumerNoError}</p>
+                            {errors[field.key] && (
+                              <p className="mt-1 text-xs text-red-500 dark:text-red-400">{errors[field.key]}</p>
                             )}
                           </>
                         )}

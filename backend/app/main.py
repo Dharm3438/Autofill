@@ -118,6 +118,9 @@ async def log_auth_rejections(request: Request, exc: StarletteHTTPException):
             f"auth {request.method} {path} -> {exc.status_code}: {exc.detail} "
             f"(ip={rate_limit.client_ip(request)} xff={xff})"
         )
+    fields = getattr(exc, "fields", None)  # routers/customers.DuplicateFields
+    if fields:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "fields": fields})
     return await http_exception_handler(request, exc)
 
 

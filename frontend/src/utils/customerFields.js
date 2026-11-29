@@ -26,18 +26,15 @@ export const SECTIONS = [
     // Two per row, in this order.
     fields: [
       { key: 'CONSUMER_NAME',    label: 'Consumer Name',    required: true },
-      { key: 'CONSUMER_NO',      label: 'Consumer No',      required: true },
+      { key: 'CONSUMER_NO',      label: 'Consumer No',      required: true, hint: '12 digits' },
       { key: 'CONSUMER_ADDRESS', label: 'Address',          required: true, span: 2 },
-      {
-        key: 'PIN_CODE', label: 'Pin Code', required: true, hint: '6 digits',
-        input: { inputMode: 'numeric', maxLength: 6, pattern: '[1-9][0-9]{5}', title: 'A 6-digit pin code' },
-      },
+      { key: 'PIN_CODE', label: 'Pin Code', required: true, hint: '6 digits' },
       { key: 'SANCTIONED_CAPACITY', label: 'Sanctioned Capacity (kW)', kind: 'kw' },
       { key: 'CONSUMER_PHONE',   label: 'Phone',            required: true, type: 'tel', hint: '10-digit mobile number' },
-      { key: 'CONSUMER_AADHAR',  label: 'Aadhaar Number',   required: true, hint: '12 digits' },
-      { key: 'CONSUMER_EMAIL',   label: 'Email',            type: 'email' },
+      { key: 'CONSUMER_AADHAR',  label: 'Aadhaar Number',   required: true, hint: 'xxxx xxxx xxxx' },
+      { key: 'CONSUMER_EMAIL',   label: 'Email',            type: 'email', hint: 'name@example.com' },
       { key: 'DEALER_NAME',      label: 'Dealer Name',      required: true, type: 'combo', catalog: 'dealer' },
-      { key: 'CONSUMER_APP_NO',     label: 'Application No' },
+      { key: 'CONSUMER_APP_NO',     label: 'Application No', hint: '8 digits' },
       { key: 'CONSUMER_APP_DATE',   label: 'Application Date', kind: 'date' },
       { key: 'SUBSIDY_APP_NO',      label: 'Subsidy Portal Application No' },
       { key: 'SUBSIDY_APP_DATE',    label: 'Subsidy Portal Application Date', kind: 'date' },
@@ -110,12 +107,82 @@ export const ALL_FIELDS = SECTIONS.flatMap((s) => s.fields.map((f) => ({ ...f, d
 export const EMPTY = ALL_FIELDS.reduce((acc, f) => ({ ...acc, [f.key]: f.kind === 'check' ? false : '' }), {})
 export const NUMERIC = { money: true, kw: true, count: true }
 
+// Format rules for the id fields. The server enforces the same ones
+// (backend/app/models/customer.py) plus uniqueness (customers router).
+//   digits — exactly this many digits, nothing else (typing anything else is ignored)
+//   groups — shown as "xxxx xxxx xxxx" while typing (Aadhaar); saved without spaces
+//   upper  — saved in capitals
+//   unique — the /customers/check-unique field name: no two customers may share it
+export const FIELD_RULES = {
+  CONSUMER_NO:     { digits: 12, unique: 'consumer_no', name: 'consumer number' },
+  PIN_CODE:        { digits: 6, first: /^[1-9]/, name: 'pin code' },
+  CONSUMER_PHONE:  { digits: 10, unique: 'phone', name: 'phone number' },
+  CONSUMER_AADHAR: { digits: 12, groups: true, unique: 'aadhaar', name: 'Aadhaar number' },
+  CONSUMER_APP_NO: { digits: 8, unique: 'app_no', name: 'application number' },
+  SUBSIDY_APP_NO:  { upper: true, unique: 'subsidy_app_no', name: 'subsidy portal application number' },
+  CONSUMER_EMAIL:  { email: true },
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/
+
+const groupAadhaar = (digits) => digits.replace(/(\d{4})(?=\d)/g, '$1 ')
+
+// What the box shows after a keystroke or paste: digits only (capped),
+// Aadhaar grouped, capitals where needed. Other fields are untouched.
+export function cleanInput(key, raw) {
+  const rule = FIELD_RULES[key]
+  const text = String(raw ?? '')
+  if (!rule) return text
+  if (rule.digits) {
+    let digits = text.replace(/\D/g, '')
+    // A pasted "+91 98765 43210" or "098765 43210" is the 10-digit number, not its first 10 digits.
+    if (key === 'CONSUMER_PHONE') {
+      if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2)
+      else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1)
+    }
+    digits = digits.slice(0, rule.digits)
+    return rule.groups ? groupAadhaar(digits) : digits
+  }
+  return rule.upper ? text.toUpperCase() : text
+}
+
+// The value as the server stores it (no spaces in digit fields, capitals).
+export function storedValue(key, value) {
+  const rule = FIELD_RULES[key]
+  const v = String(value ?? '').trim()
+  if (!rule) return v
+  if (rule.digits) return v.replace(/\s+/g, '')
+  return rule.upper ? v.toUpperCase() : v
+}
+
+// The format problem with a field's value, or '' (blank is fine here —
+// required fields are checked by the browser).
+export function fieldError(key, value) {
+  const rule = FIELD_RULES[key]
+  const v = storedValue(key, value)
+  if (!rule || !v) return ''
+  if (rule.digits) {
+    if (!/^\d+$/.test(v) || v.length !== rule.digits) return `Must be exactly ${rule.digits} digits (numbers only)`
+    if (rule.first && !rule.first.test(v)) return 'Enter a valid pin code'
+  }
+  if (rule.email && !EMAIL_RE.test(v)) return 'Enter a valid email address'
+  return ''
+}
+
+// <input> attributes for the id fields (numeric keyboard on phones, max length).
+export function inputAttrs(key) {
+  const rule = FIELD_RULES[key]
+  if (!rule?.digits) return {}
+  return { inputMode: 'numeric', autoComplete: 'off', maxLength: rule.groups ? rule.digits + Math.floor((rule.digits - 1) / 4) : rule.digits }
+}
+
 // A saved customer → form values (strings, or booleans for tick boxes).
 export function toForm(customer) {
   const form = { ...EMPTY }
   for (const f of ALL_FIELDS) {
     const v = customer?.[f.key]
     form[f.key] = f.kind === 'check' ? v === true : v == null ? '' : String(v)
+    if (FIELD_RULES[f.key]?.groups && form[f.key]) form[f.key] = groupAadhaar(form[f.key].replace(/\s+/g, ''))
   }
   return form
 }
@@ -133,7 +200,7 @@ export function toPayload(form, includeDocuments) {
   for (const f of ALL_FIELDS) {
     if (f.derived || (f.documentsOnly && !includeDocuments)) continue
     if (f.kind === 'check') { payload[f.key] = form[f.key] === true; continue }
-    const v = String(form[f.key] ?? '').trim()
+    const v = storedValue(f.key, form[f.key])
     payload[f.key] = NUMERIC[f.kind] ? (v === '' ? null : Number(v)) : v
   }
   return payload
