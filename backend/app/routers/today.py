@@ -9,7 +9,8 @@ installation checklist, the stock on hand and (for panels) the money received:
   painting       structure done, colour pending             — colour person
   wiring         structure done, wiring group or inverter
                  pending (the same team does both)          — wiring & fitting team
-  panels         wiring group + inverter done, panels pending — wiring & fitting team
+  panels         structure done, panels pending; ready once wiring group +
+                 inverter are in (otherwise shown as blocked)   — wiring & fitting team
   office         panels done, DCR / RTS / documents pending — office
   net_meter      documents uploaded, net meter pending      — wiring team or anyone
   subsidy        net meter installed, subsidy not received  — follow up with dealer / customer
@@ -28,14 +29,15 @@ sees "waiting for office to clear payment" instead.
 The answer is compact: one small record per customer plus row ids per job; no
 customer documents, so it stays small however many customers there are.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..core.database import get_db
 from ..core.localtime import BUSINESS_TZ, local_today
-from ..core.permissions import P, has_perm, require
+from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.installation import (
     SUBSIDY_STEP,
     group_step_keys,
@@ -45,6 +47,23 @@ from ..models.installation import (
 )
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
+from ..models.work_plan import (
+    JOB_ACTIONS,
+    JOB_TEAM,
+    MISS_REASONS,
+    PLAN_DAYS_AHEAD,
+    PLAN_TEAMS,
+    PlanItemCreate,
+    PlanOrder,
+    PlanResult,
+    action_steps,
+    annotate_today,
+    effective_status,
+    parse_day,
+    review_window,
+    what_label,
+)
+from .installations import change_steps
 from .inventory import _demand_lines, stock_on_hand
 
 router = APIRouter(prefix="/today", tags=["today"])
@@ -204,10 +223,19 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             r["wiring_done"] = [k for k in WIRING_KEYS if k in done]
             r["wiring_date"] = _latest(*(done[k] for k in WIRING_KEYS if k in done))
             wiring_rows.append(r)
-        elif "panels" not in done:
-            r = row("panels", _latest(*(done[k] for k in WIRING_KEYS), done["inverter"]))
+        if "panels" not in done:
+            # Everyone still to get panels is on the Panels list; those still
+            # waiting for wiring / the inverter show it as a blocker.
+            fitted = not wiring_left and "inverter" in done
+            since = _latest(*(done[k] for k in WIRING_KEYS), done["inverter"]) if fitted else structure_on
+            r = row("panels", since, since_what="since wiring" if fitted else "since structure")
             r["_eq"], r["_due"], r["_cost"] = eq, due, cost
             r["_own"], r["_received"] = cost - subsidy_for_kw(kw), received
+            r["_fitted"] = fitted
+            if wiring_left:
+                note(r, "bad", "Wiring not done yet")
+            if "inverter" not in done:
+                note(r, "bad", "Inverter not installed yet")
             if "cement_grouting" not in done:
                 note(r, "warn", "Grouting not done yet")
             if "painting" not in done:
@@ -258,19 +286,23 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
                 r["actions"].append("inverter")
         if not r["actions"]:
             r["ready"] = False
-    for r in sorted(panel_rows, key=order):
-        eq, due = r.pop("_eq"), r.pop("_due")
+    # Panels: customers with wiring + inverter in get the stock first, then
+    # the rest are checked against what is left (they only show the warning).
+    for r in sorted(panel_rows, key=lambda r: (not r["_fitted"], order(r))):
+        eq, due, fitted = r.pop("_eq"), r.pop("_due"), r.pop("_fitted")
         cost, own, received = r.pop("_cost"), r.pop("_own"), r.pop("_received")
         line = eq["panel"]
+        blockers = []
         if due:
-            r["ready"] = False
-            r["notes"].insert(0, {"tone": "bad", "text": (
+            blockers.append(
                 f"Collect ₹{fmt_inr(due)} first (their share ₹{fmt_inr(own)}, received ₹{fmt_inr(received)})"
-                if show_money else "Waiting for office to clear payment")})
-        elif line and left.get(line[:3], 0) < line[3]:
+                if show_money else "Waiting for office to clear payment")
+        if line and left.get(line[:3], 0) < line[3]:
+            blockers.append(f"Need {line[3]} × {line_label(*line[:3])}, {max(left.get(line[:3], 0), 0)} in stock")
+        if blockers or not fitted:
             r["ready"] = False
-            r["notes"].insert(0, {"tone": "bad", "text": (
-                f"Need {line[3]} × {line_label(*line[:3])}, {max(left.get(line[:3], 0), 0)} in stock")})
+            for i, text in enumerate(blockers):
+                r["notes"].insert(i, {"tone": "bad", "text": text})
         else:
             if line:
                 left[line[:3]] -= line[3]
@@ -281,6 +313,10 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             else:
                 r["notes"].insert(0, {"tone": "ok", "text": "Paid · panels in stock" if cost else "Panels in stock"})
             r["actions"].append("panels")
+
+    # Ready ones first, then the longest waiting.
+    for job in JOBS:
+        rows[job].sort(key=lambda r: (not r["ready"], order(r)))
 
     data = {
         "today": today.isoformat(),
@@ -319,4 +355,220 @@ async def today_board(user=Depends(require(P.TODAY_VIEW))):
         show_order=has_perm(user, P.INVENTORY_MANAGE),
     )
     data["on_hold"] = await db.customers.count_documents({"on_hold": {"$ne": None}})
+
+    # Phase 2: which rows are already planned, or were missed.
+    today = local_today()
+    since = (today - timedelta(days=30)).isoformat()
+    items = [it async for it in db.plan_items.find({"date": {"$gte": since}})]
+    done_by_customer = {str(c["_id"]): _done_keys(c) for c in customers}
+    annotate_today(data, items, done_by_customer, today)
+    data["plan_teams"] = PLAN_TEAMS
     return {"success": True, "data": data}
+
+
+# ── Phase 2: team day plans ──────────────────────────────────────────────────
+
+def _done_keys(c: dict) -> set:
+    return {s["key"] for s in merge_steps(c.get("installation_steps")) if s.get("status") == "done"}
+
+
+_BRIEF = {"CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "INSTALLATION_CITY": 1,
+          "INSTALLATION_DISTRICT": 1, "SOLAR_CAPACITY": 1, "installation_steps": 1}
+
+
+async def _customers_for(db, items: list) -> dict:
+    ids = list({it["customer_id"] for it in items})
+    oids = [ObjectId(i) for i in ids if ObjectId.is_valid(i)]
+    return {str(c["_id"]): c async for c in db.customers.find({"_id": {"$in": oids}}, _BRIEF)}
+
+
+def _item_out(it: dict, c: Optional[dict], today: date) -> dict:
+    status, reason = effective_status(it, _done_keys(c) if c else set(), today)
+    c = c or {}
+    return {
+        "id": str(it["_id"]), "date": it["date"], "team": it["team"], "job": it["job"],
+        "customer_id": it["customer_id"], "actions": it.get("actions") or [],
+        "what": what_label(it.get("actions") or []), "order": it.get("order", 0),
+        "status": status, "reason": reason,
+        # True when someone pressed Done / Couldn't do (Undo is offered).
+        "recorded": (it.get("status") or "planned") != "planned",
+        "result_by_name": it.get("result_by_name"),
+        "planned_by_name": it.get("planned_by_name"),
+        "customer": {
+            "name": c.get("CONSUMER_NAME") or "(deleted customer)", "phone": c.get("CONSUMER_PHONE") or None,
+            "dealer": c.get("DEALER_NAME") or None, "city": c.get("INSTALLATION_CITY") or None,
+            "district": c.get("INSTALLATION_DISTRICT") or None, "kw": c.get("SOLAR_CAPACITY"),
+        },
+    }
+
+
+def _day_or_400(value: str) -> date:
+    try:
+        return parse_day(value)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Date must be YYYY-MM-DD")
+
+
+@router.get("/plan")
+async def get_plan(date_: str = Query(alias="date"), _=Depends(require(P.TODAY_VIEW))):
+    """One day's plan: every team's items in visit order, with their status."""
+    db = get_db()
+    day = _day_or_400(date_).isoformat()
+    items = [it async for it in db.plan_items.find({"date": day})]
+    people = await _customers_for(db, items)
+    today = local_today()
+    out = [_item_out(it, people.get(it["customer_id"]), today) for it in items]
+    out.sort(key=lambda i: (i["team"], i["order"], i["id"]))
+    return {"success": True, "data": {
+        "date": day, "today": today.isoformat(), "teams": PLAN_TEAMS,
+        "reasons": MISS_REASONS, "items": out,
+    }}
+
+
+@router.post("/plan")
+async def add_plan_item(body: PlanItemCreate, user=Depends(require(P.TODAY_VIEW))):
+    """Put one job on a team's list for a day (today up to PLAN_DAYS_AHEAD ahead)."""
+    db = get_db()
+    today = local_today()
+    day = parse_day(body.date)
+    if day < today or day > today + timedelta(days=PLAN_DAYS_AHEAD):
+        raise HTTPException(status_code=400, detail=f"Plan today or up to {PLAN_DAYS_AHEAD} days ahead")
+    if body.job not in JOB_TEAM:
+        raise HTTPException(status_code=400, detail="This job can't be planned")
+    if not set(body.actions) <= JOB_ACTIONS[body.job]:
+        raise HTTPException(status_code=400, detail="Those steps don't belong to this job")
+    c = await db.customers.find_one({"_id": parse_object_id(body.customer_id)}, {"on_hold": 1, "CONSUMER_NAME": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    if c.get("on_hold"):
+        raise HTTPException(status_code=409, detail="This customer is on hold")
+    async for other in db.plan_items.find({
+        "customer_id": body.customer_id, "job": body.job, "date": {"$gte": today.isoformat()},
+        "status": {"$nin": ["done", "missed"]},
+    }):
+        raise HTTPException(status_code=409, detail=f"Already planned for {other['date']}")
+    team = JOB_TEAM[body.job]
+    order = await db.plan_items.count_documents({"date": day.isoformat(), "team": team})
+    doc = {
+        "date": day.isoformat(), "team": team, "customer_id": body.customer_id, "job": body.job,
+        "actions": list(body.actions), "order": order, "status": "planned", "reason": None,
+        "planned_by": str(user["_id"]), "planned_by_name": user.get("name") or user.get("username"),
+        "planned_at": datetime.now(timezone.utc).isoformat(),
+    }
+    res = await db.plan_items.insert_one(doc)
+    return {"success": True, "data": {"id": str(res.inserted_id), "team": team},
+            "message": f"Added to {next(t['name'] for t in PLAN_TEAMS if t['key'] == team)}"}
+
+
+@router.put("/plan/order")
+async def order_plan(body: PlanOrder, _=Depends(require(P.TODAY_VIEW))):
+    """Set a team's visit order for a day: `ids` first to last."""
+    db = get_db()
+    day = _day_or_400(body.date).isoformat()
+    for i, item_id in enumerate(body.ids):
+        await db.plan_items.update_one(
+            {"_id": parse_object_id(item_id), "date": day, "team": body.team}, {"$set": {"order": i}})
+    return {"success": True, "data": None}
+
+
+@router.delete("/plan/{item_id}")
+async def remove_plan_item(item_id: str, _=Depends(require(P.TODAY_VIEW))):
+    db = get_db()
+    it = await db.plan_items.find_one({"_id": parse_object_id(item_id)})
+    if not it:
+        raise HTTPException(status_code=404, detail="Not found")
+    if it.get("status") == "done":
+        raise HTTPException(status_code=409, detail="This job is done. Undo it first.")
+    await db.plan_items.delete_one({"_id": it["_id"]})
+    return {"success": True, "data": None, "message": "Removed from the plan"}
+
+
+@router.put("/plan/{item_id}/result")
+async def set_plan_result(item_id: str, body: PlanResult,
+                          user=Depends(require(P.TODAY_VIEW, P.INSTALLATIONS_WRITE))):
+    """Done (ticks the job's checklist steps with today's date), Couldn't do
+    (with a reason), or back to planned (Undo: puts the steps back)."""
+    db = get_db()
+    it = await db.plan_items.find_one({"_id": parse_object_id(item_id)})
+    if not it:
+        raise HTTPException(status_code=404, detail="Not found")
+    now = datetime.now(timezone.utc).isoformat()
+    who = user.get("name") or user.get("username")
+    current = it.get("status") or "planned"
+    update = {}
+
+    if body.status == "done":
+        if current == "done":
+            raise HTTPException(status_code=409, detail="Already done")
+        today = local_today().isoformat()
+        c = await db.customers.find_one({"_id": parse_object_id(it["customer_id"])}, {"installation_steps": 1})
+        if not c:
+            raise HTTPException(status_code=404, detail="Customer not found")
+        done_now = _done_keys(c)
+        changes = {}
+        for a in it.get("actions") or []:
+            keys = action_steps(a)
+            # A step group shares one date, so all its members get today.
+            group = a.startswith("group:")
+            for k in keys:
+                if group or k not in done_now:
+                    changes[k] = {"status": "done", "completed_date": today}
+        before = await change_steps(db, it["customer_id"], changes) if changes else {}
+        update = {"status": "done", "reason": None, "before": before,
+                  "result_by_name": who, "result_at": now}
+    elif body.status == "missed":
+        reason = (body.reason or "").strip()
+        if not reason:
+            raise HTTPException(status_code=400, detail="Say why it couldn't be done")
+        if current == "done":
+            raise HTTPException(status_code=409, detail="This job is done. Undo it first.")
+        update = {"status": "missed", "reason": reason, "result_by_name": who, "result_at": now}
+    else:
+        if current == "done" and it.get("before"):
+            await change_steps(db, it["customer_id"], it["before"])
+        update = {"status": "planned", "reason": None, "before": None,
+                  "result_by_name": None, "result_at": None}
+
+    await db.plan_items.update_one({"_id": it["_id"]}, {"$set": update})
+    it.update(update)
+    c = await db.customers.find_one({"_id": parse_object_id(it["customer_id"])}, _BRIEF)
+    return {"success": True, "data": _item_out(it, c, local_today())}
+
+
+@router.get("/review")
+async def review(date_: str = Query(alias="date"), _=Depends(require(P.TODAY_VIEW))):
+    """How a day went: per team planned / done / missed (with reasons), the
+    7 days up to it, and the most common reasons in the 30 days up to it."""
+    db = get_db()
+    day = _day_or_400(date_)
+    month_start = (day - timedelta(days=29)).isoformat()
+    items = [it async for it in db.plan_items.find({"date": {"$gte": month_start, "$lte": day.isoformat()}})]
+    people = await _customers_for(db, items)
+    today = local_today()
+    rows = [_item_out(it, people.get(it["customer_id"]), today) for it in items]
+
+    teams = []
+    for t in PLAN_TEAMS:
+        mine = [r for r in rows if r["date"] == day.isoformat() and r["team"] == t["key"]]
+        teams.append({
+            "key": t["key"], "name": t["name"], "planned": len(mine),
+            "done": sum(r["status"] == "done" for r in mine),
+            "missed": [{"name": r["customer"]["name"], "city": r["customer"]["city"], "what": r["what"],
+                        "reason": r["reason"], "customer_id": r["customer_id"]}
+                       for r in mine if r["status"] == "missed"],
+            "open": sum(r["status"] == "planned" for r in mine),
+        })
+    first, last = review_window(day)
+    week = [r for r in rows if first <= r["date"] <= last]
+    reasons: dict = {}
+    for r in rows:
+        if r["status"] == "missed" and r["reason"]:
+            reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
+    return {"success": True, "data": {
+        "date": day.isoformat(), "today": today.isoformat(), "teams": teams,
+        "day": {"planned": sum(t["planned"] for t in teams), "done": sum(t["done"] for t in teams),
+                "missed": sum(len(t["missed"]) for t in teams)},
+        "week": {"from": first, "to": last, "planned": len(week),
+                 "done": sum(r["status"] == "done" for r in week)},
+        "reasons": sorted(({"reason": k, "count": v} for k, v in reasons.items()), key=lambda x: -x["count"]),
+    }}

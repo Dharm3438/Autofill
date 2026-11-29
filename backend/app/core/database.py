@@ -53,6 +53,9 @@ async def _ensure_indexes():
         )
         # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
         await db.catalog_items.create_index([("type", 1), ("key", 1)], unique=True)
+        # Today page plans: one day's lists, and a customer's planned jobs.
+        await db.plan_items.create_index([("date", 1), ("team", 1)])
+        await db.plan_items.create_index("customer_id")
         print("MongoDB indexes ensured")
     except Exception as e:
         print(f"Index creation warning: {e}")
