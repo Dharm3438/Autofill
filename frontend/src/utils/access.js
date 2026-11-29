@@ -20,6 +20,7 @@ export const PERM = {
   SALES_VIEW: 'sales:view',
   PAYMENTS_MANAGE: 'payments:manage',
   CUSTOMERS_HOLD: 'customers:hold',
+  TODAY_VIEW: 'today:view',
 }
 
 export const CUSTOMERS_VIEW = [PERM.CUSTOMERS_READ_ALL, PERM.CUSTOMERS_READ_OWN]
