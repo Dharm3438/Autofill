@@ -261,7 +261,7 @@ class RoleMatrixTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             run(installations_overview(
                 search="", status="", pending_step="", done_step="", payment="",
-                dealer="", sort="progress", page=1, limit=10, fetch_all=True,
+                dealer="", category="", sort="progress", page=1, limit=10, fetch_all=True,
                 user=make_user("installation"),
             ))
         self.assertEqual(ctx.exception.status_code, 403)
@@ -317,7 +317,7 @@ class CustomerScopeTest(unittest.TestCase):
         self.db.customers.docs.append({"_id": ObjectId(), "CONSUMER_NAME": "Legacy", "signing_token": "secret"})
 
     def _list(self, user, search=""):
-        return run(customers.list_customers(search=search, page=1, limit=100, sort="newest", user=user))
+        return run(customers.list_customers(search=search, page=1, limit=100, sort="newest", category="", user=user))
 
     def test_data_entry_lists_only_own(self):
         res = self._list(self.alice)
@@ -429,9 +429,9 @@ class HardeningTest(unittest.TestCase):
         database.db = seeded_db()
         admin = make_user("admin")
         run(customers.create_customer(_body("Plain Name", "N1"), user=admin))
-        res = run(customers.list_customers(search="(", page=1, limit=10, sort="newest", user=admin))
+        res = run(customers.list_customers(search="(", page=1, limit=10, sort="newest", category="", user=admin))
         self.assertEqual(res["total"], 0)
-        res = run(customers.list_customers(search=".*", page=1, limit=10, sort="newest", user=admin))
+        res = run(customers.list_customers(search=".*", page=1, limit=10, sort="newest", category="", user=admin))
         self.assertEqual(res["total"], 0)  # ".*" must not match everything
 
     def test_cross_site_writes_blocked(self):

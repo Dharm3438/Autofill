@@ -172,6 +172,15 @@ installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY
 doc_status (none/generating/complete), signing_status (none/sent/signed),
 signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_at
 ```
+- `customer_category`: "new" (created in the app; set by the server) or "old" (installed before the
+  app, imported from the government portal list). Missing counts as new (`category_query` in
+  `models/customer.py`). Customers and Installations take `?category=new|old`; Sales leaves old out.
+- Portal import (`backend/scripts/import_portal.py run --xlsx ... --as <admin> [--dry-run]`, `undo --batch`):
+  matches by consumer-number digits (stored numbers may carry a suffix like "-U2") or mobile, only fills
+  empty fields on matches, writes a review report to `backups/`. Imported customers carry `import_batch`
+  and a `portal` sub-document; the edit form doesn't demand required fields they never had
+  (`missing_required_fields(..., current=)`). Old customers get the first 14 steps done; Subsidy
+  Received only when the portal says Disbursed. Tests: `backend/tests/test_import_portal.py`.
 - Blank values are stored as `null`, never `""`.
 - Meter details (testing date, receipt no., generation meter make/no.) are no longer collected —
   the Meter Testing Letter was retired. Old customers may still carry those keys; nothing reads them.
@@ -323,6 +332,11 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   (`export [--with-files]`, `delete --backup DIR`, `import --backup DIR [--dry-run]`).
   Backups go to `backend/backups/` (gitignored — they contain customer data). Import
   converts old free-text values to the typed format.
+- Before any bulk change (import, migration) take an exact snapshot with `backend/scripts/db_backup.py`
+  (`backup`, `verify --backup DIR [--db NAME]`, `restore --backup DIR [--target-db NAME_test]`,
+  `drop-test-db`). Restore replaces customers, signing_submissions, inventory and catalog_items
+  (users only with `--include-users`), snapshots the live state first, and asks for RESTORE.
+  No R2 files. Tests: `backend/tests/test_db_backup.py`.
 - PDF conversion uses LibreOffice headless (`libreoffice --headless --convert-to pdf`) — works on Windows and Linux.
 - Generated files stored in Cloudflare R2 (S3-compatible). Never commit customer data.
 - Render's free plan includes 5 GB/month of outbound bandwidth for the whole workspace (answers

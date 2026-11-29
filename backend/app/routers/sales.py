@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..core.database import get_db
 from ..core.localtime import local_today
+from ..models.customer import category_query
 from ..core.permissions import P, require
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -395,7 +396,9 @@ async def sales_summary(
         raise HTTPException(status_code=400, detail=f"Unknown period: {period}")
     start, end, prev_start, prev_end = period_range(period, local_today(), from_, to)
 
-    match = {}
+    # Old customers (installed before the app, imported from the portal list)
+    # are left out of Sales for now.
+    match = category_query("new")
     if dealer:
         match["DEALER_NAME"] = dealer
     if district:
