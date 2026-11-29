@@ -59,7 +59,7 @@ class CustomerSheetTest(unittest.TestCase):
             "NAME_CHANGE": True,
         }
         pdf = build_customer_details_pdf(customer)
-        self.assertIn("Shree Solar", _row_text(pdf, "Managed By:"))
+        self.assertIn("Shree Solar", _row_text(pdf, "Attended By:"))
         mobile = _row_text(pdf, "Mobile No")
         self.assertIn("9876543210", mobile)
         self.assertIn("431001", mobile)

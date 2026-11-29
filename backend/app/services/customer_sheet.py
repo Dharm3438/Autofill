@@ -6,7 +6,7 @@ customer_details_template.pdf) with a customer's data so the admin can print
 it. Values are written straight onto the original PDF, so the letterhead and
 table layout stay exactly as designed (no DOCX round-trip, no LibreOffice).
 
-Filled: "Managed By:" (dealer), the first table (customer details, incl.
+Filled: "Attended By:" (dealer), the first table (customer details, incl.
 pin code, bank loan and a tick when the name changed) and the "Total System
 Cost" row of the amount table. The installation checklist and payment rows are
 left blank for writing by hand. Any blank field leaves its cell blank.
@@ -50,9 +50,9 @@ _ROWS = {
     "bank":    (364.1, 386.6),          # row 12: Bank Loan / Name Change
 }
 
-# "Managed By:" line above the table: the dealer name goes after the label.
-_MANAGED_BY_X = (106.7, 558.0)
-_MANAGED_BY_ROW = (64.0, 82.0)
+# "Attended By:" line above the table: the dealer name goes after the label.
+_ATTENDED_BY_X = (104.7, 558.0)
+_ATTENDED_BY_ROW = (64.0, 82.0)
 
 # Right-half cells that already carry a printed label ("Pincode:", "Date:");
 # the value is written just after where the label ends.
@@ -154,7 +154,7 @@ def build_customer_details_pdf(customer: dict) -> bytes:
         page = doc[0]
         R = _ROWS
 
-        _write(page, *_MANAGED_BY_X, _MANAGED_BY_ROW, _s(customer, "DEALER_NAME"))
+        _write(page, *_ATTENDED_BY_X, _ATTENDED_BY_ROW, _s(customer, "DEALER_NAME"))
         _write(page, *_FULL, R["name"], _s(customer, "CONSUMER_NAME"))
         _write(page, *_FULL, R["address"], _s(customer, "CONSUMER_ADDRESS"))
         _write(page, *_LEFT, R["mobile"], _s(customer, "CONSUMER_PHONE"))
