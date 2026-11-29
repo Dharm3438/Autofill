@@ -90,5 +90,37 @@ class InventoryUrgentTest(unittest.TestCase):
         self.assertEqual(self.panel_line()["shortfall"], 0)
 
 
+    def line_customers(self, category="panel", company="UTL", spec="540"):
+        return run(inventory.inventory_line_customers(
+            category=category, company=company, spec=spec, _=None))["data"]
+
+    def test_line_customers_urgent_first_then_by_amount(self):
+        self.add("Small", pay(5_000), DEALER_NAME="Sai Solar")
+        self.add("Big", pay(80_000), DEALER_NAME="Om Traders")
+        self.add("Limit", pay(25_000))
+        self.add("Zero")
+        self.add("Fitted", pay(90_000), done=["panels"])
+        self.add("Held", pay(90_000), on_hold={"reason": "waiting"})
+        self.add("Other watt", pay(90_000), PANEL_WATT=550)
+        data = self.line_customers()
+        self.assertEqual(data["label"], "UTL · 540 W")
+        rows = data["customers"]
+        self.assertEqual([r["name"] for r in rows], ["Big", "Limit", "Small", "Zero"])
+        self.assertEqual([r["urgent"] for r in rows], [True, True, False, False])
+        big = rows[0]
+        self.assertEqual((big["dealer"], big["qty"], big["received"]), ("Om Traders", 6, 80_000))
+        self.assertIsNone(rows[1]["dealer"])
+        self.assertEqual(big["steps_done"], 0)
+        self.assertGreater(big["steps_total"], 0)
+        # Exactly the line's Need: 4 customers × 6 panels.
+        self.assertEqual(sum(r["qty"] for r in rows), self.panel_line()["required"])
+
+    def test_line_customers_for_inverter_line(self):
+        self.add("A", pay(30_000))
+        self.add("B", pay(30_000), done=["inverter"])
+        rows = self.line_customers("inverter", "Growatt", "3 kW")["customers"]
+        self.assertEqual([(r["name"], r["qty"]) for r in rows], [("A", 1)])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -214,7 +214,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - Inventory (`models/inventory.py`) tracks only solar panels and inverters. The card shows per line
   **Need** (not installed, not on hold), **Urgent** (the part of Need whose customers have received
   payments adding up to ≥ `URGENT_MIN_RECEIVED` = ₹25,000, any mode incl. a bank loan once entered) and
-  **In stock**. `shortfall` (red row, "order N") = Urgent − In stock. Tests: `backend/tests/test_inventory_urgent.py`.
+  **In stock**. `shortfall` (red row, "order N") = Urgent − In stock. Clicking a line opens a side panel
+  (`components/InventoryLineCustomers.jsx`, `GET /api/inventory/line-customers?category&company&spec`) with
+  its customers in Urgent / Not paid enough tabs (name, dealer, qty, received, step N of M; highest paid
+  first); a name opens that installation. Tests: `backend/tests/test_inventory_urgent.py`.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
   SYSTEM_COST is the real price for payments and must never appear in a template.
 - Payment status / paid % are **not stored**: `payment_info()` (Python) and
