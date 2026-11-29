@@ -8,7 +8,7 @@ import { apiError, usernameProblem } from '../utils/authForm'
 const ROLE_HINTS = {
   admin: 'Everything, including user management',
   data_entry: 'Add customers and edit only their own',
-  installation: 'Installation steps and payments for all customers',
+  installation: 'Installation steps for all customers (payments are admin-only)',
   documents: 'Generate, upload, print and send documents; edit customers',
 }
 

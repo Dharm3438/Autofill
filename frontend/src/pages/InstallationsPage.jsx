@@ -211,10 +211,14 @@ export default function InstallationsPage() {
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
-  const [sortBy, setSortBy] = useState(loadSort)
+  const [savedSort, setSortBy] = useState(loadSort)
   const { values: catalogValues } = useCatalog()
   // Inventory (stock levels + editing) is admin-only; installers see just the list.
   const { can } = useAuth()
+  // Payments (amounts, the ₹ circle, payment filter, money sort) are admin-only.
+  const canPayments = can(PERM.PAYMENTS_MANAGE)
+  // A remembered money sort from an admin session falls back for everyone else.
+  const sortBy = !canPayments && savedSort === 'money_ahead' ? 'progress' : savedSort
   const showInventory = can(PERM.INVENTORY_MANAGE)
   // Printing the report is admin-only too.
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
@@ -241,14 +245,14 @@ export default function InstallationsPage() {
     status: statusFilter,
     pending_step: pendingStep,
     done_step: doneStep,
-    payment: paymentFilter,
+    payment: canPayments ? paymentFilter : '',
     dealer: dealerFilter,
     category: searching ? '' : categoryFilter,
     date_from: dateFrom,
     date_to: dateTo,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, sortBy])
+    searching, dateFrom, dateTo, sortBy, canPayments])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -424,6 +428,7 @@ export default function InstallationsPage() {
               <option key={s.key} value={s.key}>Done: {s.label}</option>
             ))}
           </select>
+          {canPayments && (
           <select
             value={paymentFilter}
             onChange={changeFilter(setPaymentFilter)}
@@ -434,6 +439,7 @@ export default function InstallationsPage() {
               <option key={value} value={value}>{label}</option>
             ))}
           </select>
+          )}
           <div className="flex items-center gap-2" title="Date the application was made on the government portal">
             <span className="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">Portal date</span>
             <input
@@ -469,7 +475,7 @@ export default function InstallationsPage() {
             title={SORT_HINT[sortBy]}
             className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
           >
-            {Object.entries(SORT_LABEL).map(([value, label]) => (
+            {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_ahead').map(([value, label]) => (
               <option key={value} value={value} title={SORT_HINT[value]}>{label}</option>
             ))}
           </select>
@@ -528,7 +534,7 @@ export default function InstallationsPage() {
                           )}
                           <p>{[c.CONSUMER_NO, c.INSTALLATION_CITY, c.CONSUMER_PHONE].filter(Boolean).join(' · ') || '—'}</p>
                           <EquipmentLine customer={c} />
-                          <PaymentLine customer={c} showGap={sortBy === 'money_ahead'} />
+                          {canPayments && <PaymentLine customer={c} showGap={sortBy === 'money_ahead'} />}
                         </div>
 
                         {/* At-a-glance status circles — red = pending, green = done */}
@@ -552,7 +558,7 @@ export default function InstallationsPage() {
                               </span>
                             )
                           })}
-                          <PaymentCircle customer={c} />
+                          {canPayments && <PaymentCircle customer={c} />}
                         </div>
                       </div>
 
@@ -620,6 +626,7 @@ export default function InstallationsPage() {
       {manageCustomer && (
         <InstallationModal
           customer={manageCustomer}
+          canPayments={canPayments}
           onClose={() => setManageCustomer(null)}
           onChanged={() => { fetchData(); setInventoryRefresh((n) => n + 1) }}
         />

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional, List, Literal
 
 from .customer import IsoDay, Serials, Text
@@ -227,9 +227,28 @@ PAYMENT_EXPRESSIONS = (
 )
 
 
+PAYMENT_MODES = ("cash", "online", "cheque")
+
+
 class ReceivedPayment(BaseModel):
     amount: int = Field(ge=0)  # whole rupees
     date: IsoDay = None
+    # How it was paid. Optional: entries saved before modes existed have none.
+    mode: Optional[Literal["cash", "online", "cheque"]] = None
+    # Cheque payments only (required then; cleared for any other mode).
+    cheque_no: Text = None
+    cheque_bank: Text = None
+
+    @model_validator(mode="after")
+    def _cheque_details(self):
+        if self.mode == "cheque":
+            missing = [label for label, v in (("cheque number", self.cheque_no), ("bank name", self.cheque_bank)) if not v]
+            if missing:
+                raise ValueError(f"A cheque payment needs the {' and '.join(missing)}")
+        else:
+            self.cheque_no = None
+            self.cheque_bank = None
+        return self
 
 
 class PaymentUpdate(BaseModel):

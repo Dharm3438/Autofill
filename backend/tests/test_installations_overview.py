@@ -40,13 +40,16 @@ class _AsyncCursor:
 
 
 class _AsyncCollection:
-    """Just enough of motor's collection API for the overview endpoint."""
+    """Just enough of motor's collection API for the overview / detail endpoints."""
 
     def __init__(self, coll):
         self._coll = coll
 
     def aggregate(self, pipeline):
         return _AsyncCursor(self._coll.aggregate(pipeline))
+
+    async def find_one(self, *args, **kwargs):
+        return self._coll.find_one(*args, **kwargs)
 
 
 class _AsyncDB:
@@ -78,10 +81,10 @@ class OverviewTest(unittest.TestCase):
             {"CONSUMER_NAME": name, "DEALER_NAME": dealer, "installation_steps": _steps(done), **extra}
         )
 
-    def overview(self, **kw):
+    def overview(self, roles=("admin",), **kw):
         params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="", date_from="", date_to="", sort="progress", page=1, limit=20, fetch_all=False)
         params.update(kw)
-        return run(installations.installations_overview(**params, user={"roles": ["admin"]}))
+        return run(installations.installations_overview(**params, user={"roles": list(roles)}))
 
     def names(self, res):
         return [r["CONSUMER_NAME"] for r in res["data"]]
@@ -174,6 +177,21 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(len(row["steps"]), len(KEYS))
         self.assertEqual(row["payment_status"], "due")
         self.assertEqual(row["paid_percent"], 20)
+
+    def test_payments_hidden_from_installers(self):
+        from fastapi import HTTPException
+        self.add("payer", SYSTEM_COST=100000, received_payments=[{"amount": 20000, "date": "2026-01-01"}])
+        row = self.overview(roles=["installation"])["data"][0]
+        for key in ("total_payment", "received_payment", "received_payments", "payment_status", "paid_percent"):
+            self.assertNotIn(key, row)
+        for kw in ({"payment": "due"}, {"sort": "money_ahead"}):
+            with self.assertRaises(HTTPException) as ctx:
+                self.overview(roles=["installation"], **kw)
+            self.assertEqual(ctx.exception.status_code, 403)
+        detail = run(installations.get_installation(str(self.raw.customers.find_one()["_id"]),
+                                                    user={"roles": ["installation"]}))["data"]
+        self.assertNotIn("received_payments", detail)
+        self.assertNotIn("total_payment", detail)
 
     def test_done_step_filter(self):
         self.add("has_first", done=KEYS[:1])
