@@ -49,6 +49,8 @@ export default function CustomersPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState(loadSort)
+  // '' = all, 'new', 'old' (installed before the app; imported from the portal list)
+  const [category, setCategory] = useState('')
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
@@ -77,7 +79,7 @@ export default function CustomersPage() {
     const id = ++requestIdRef.current
     setLoading(true)
     try {
-      const res = await getCustomers({ search: debouncedSearch, page, limit: LIMIT, sort })
+      const res = await getCustomers({ search: debouncedSearch, page, limit: LIMIT, sort, category })
       if (id !== requestIdRef.current) return
       const count = res.data.total
       // A delete can empty the last page — step back instead of showing nothing.
@@ -93,7 +95,7 @@ export default function CustomersPage() {
     } finally {
       if (id === requestIdRef.current) setLoading(false)
     }
-  }, [debouncedSearch, page, sort])
+  }, [debouncedSearch, page, sort, category])
 
   useEffect(() => {
     fetchCustomers()
@@ -182,6 +184,16 @@ export default function CustomersPage() {
               className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-800 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 transition-all shadow-sm"
             />
           </div>
+          <select
+            value={category}
+            onChange={(e) => { setCategory(e.target.value); setPage(1) }}
+            aria-label="Old or new customers"
+            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+          >
+            <option value="">All customers</option>
+            <option value="new">New customers</option>
+            <option value="old">Old customers</option>
+          </select>
           <select
             value={sort}
             onChange={(e) => { setSort(e.target.value); saveSort(e.target.value); setPage(1) }}

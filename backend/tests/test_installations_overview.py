@@ -79,7 +79,7 @@ class OverviewTest(unittest.TestCase):
         )
 
     def overview(self, **kw):
-        params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", sort="progress", page=1, limit=20, fetch_all=False)
+        params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="", sort="progress", page=1, limit=20, fetch_all=False)
         params.update(kw)
         return run(installations.installations_overview(**params, user={"roles": ["admin"]}))
 

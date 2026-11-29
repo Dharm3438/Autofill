@@ -86,17 +86,44 @@ REQUIRED_CUSTOMER_FIELDS = (
 )
 
 
-def missing_required_fields(data: dict, partial: bool = False) -> List[str]:
+def missing_required_fields(data: dict, partial: bool = False, current: Optional[dict] = None) -> List[str]:
     """
     Labels of required fields that are blank (None) in `data`.
     partial=True (updates): `data` holds only the fields that were sent, so an
     omitted field is fine but one sent blank is not.
+    current (updates of imported customers, see is_imported): the stored
+    customer. Imported records arrive without most required fields, and the
+    edit form sends every field back, so for them a field only counts as
+    missing if it is being blanked after holding a value.
     """
     return [
         field_label(key)
         for key in REQUIRED_CUSTOMER_FIELDS
         if (key in data if partial else True) and data.get(key) is None
+        and (current is None or current.get(key) is not None)
     ]
+
+
+# ── Old / new customers ───────────────────────────────────────────────────────
+# customer_category: "old" = installed before the app existed (imported from the
+# government portal list: only payments and subsidy are tracked); "new" = every
+# other customer. Set by the server (never by the form). A customer without the
+# field counts as new.
+CUSTOMER_CATEGORIES = ("new", "old")
+
+
+def category_query(category: str) -> dict:
+    """Mongo filter for a category ("" = no filter). Raises ValueError if unknown."""
+    if not category:
+        return {}
+    if category not in CUSTOMER_CATEGORIES:
+        raise ValueError(f"Unknown category: {category}")
+    return {"customer_category": "old"} if category == "old" else {"customer_category": {"$ne": "old"}}
+
+
+def is_imported(customer: dict) -> bool:
+    """Added by scripts/import_portal.py (may lack required fields)."""
+    return bool(customer.get("import_batch"))
 
 
 # ── Field types ───────────────────────────────────────────────────────────────

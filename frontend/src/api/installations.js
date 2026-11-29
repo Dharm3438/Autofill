@@ -1,6 +1,6 @@
 import api from './client'
 
-// params: { search, status, pending_step, done_step, payment, dealer, page, limit }
+// params: { search, status, pending_step, done_step, payment, dealer, category (new|old), page, limit }
 // (payment: paid | due | no_cost) — one page,
 // sorted by completion then name. Pass { all: true } instead of page/limit to
 // get every filtered row (used by Print).

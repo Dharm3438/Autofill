@@ -286,7 +286,7 @@ class ListSortTest(unittest.TestCase):
 
     def names(self, sort):
         from test_permissions import run, make_user
-        res = run(self.customers.list_customers(search="", page=1, limit=10, sort=sort, user=make_user("admin")))
+        res = run(self.customers.list_customers(search="", page=1, limit=10, sort=sort, category="", user=make_user("admin")))
         return [c["CONSUMER_NAME"] for c in res["data"]]
 
     def test_sorts(self):

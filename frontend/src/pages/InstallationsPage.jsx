@@ -200,6 +200,8 @@ export default function InstallationsPage() {
   const [doneStep, setDoneStep] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [dealerFilter, setDealerFilter] = useState('')
+  // '' = all, 'new', 'old' (installed before the app; imported from the portal list)
+  const [categoryFilter, setCategoryFilter] = useState('')
   const [sortBy, setSortBy] = useState(loadSort)
   const { values: catalogValues } = useCatalog()
   // Inventory (stock levels + editing) is admin-only; installers see just the list.
@@ -232,8 +234,9 @@ export default function InstallationsPage() {
     done_step: doneStep,
     payment: paymentFilter,
     dealer: dealerFilter,
+    category: categoryFilter,
     sort: sortBy,
-  }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, sortBy])
+  }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, categoryFilter, sortBy])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -299,6 +302,7 @@ export default function InstallationsPage() {
         filters: [
           { label: 'Search', value: debouncedSearch },
           { label: 'Dealer', value: dealerFilter },
+          { label: 'Customers', value: { new: 'New', old: 'Old' }[categoryFilter] || '' },
           { label: 'Status', value: STATUS_LABEL[statusFilter] || '' },
           { label: 'Pending step', value: stepLabel(pendingStep) },
           { label: 'Done step', value: stepLabel(doneStep) },
@@ -353,6 +357,16 @@ export default function InstallationsPage() {
               className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-800 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 transition-all shadow-sm"
             />
           </div>
+          <select
+            value={categoryFilter}
+            onChange={changeFilter(setCategoryFilter)}
+            aria-label="Old or new customers"
+            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+          >
+            <option value="">All customers</option>
+            <option value="new">New customers</option>
+            <option value="old">Old customers</option>
+          </select>
           <select
             value={dealerFilter}
             onChange={changeFilter(setDealerFilter)}

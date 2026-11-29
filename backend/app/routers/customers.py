@@ -5,7 +5,9 @@ from fastapi import APIRouter, HTTPException, Depends, Query, Response, status
 from pymongo.errors import DuplicateKeyError
 from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
-from ..models.customer import CustomerCreate, CustomerUpdate, missing_required_fields, derived_fields
+from ..models.customer import (
+    CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
+)
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
 from ..services.catalog_rules import Catalog, add_new_items, check_choices, new_items
 from ..models.installation import default_installation_steps
@@ -75,8 +77,8 @@ LIST_SORTS = {
 _NAME_COLLATION = {"locale": "en", "strength": 2}
 
 
-def _require_fields(data: dict, partial: bool = False) -> None:
-    missing = missing_required_fields(data, partial=partial)
+def _require_fields(data: dict, partial: bool = False, current: dict | None = None) -> None:
+    missing = missing_required_fields(data, partial=partial, current=current)
     if missing:
         raise HTTPException(
             status_code=422,
@@ -90,13 +92,17 @@ async def list_customers(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
     sort: str = Query(default="newest"),
+    category: str = Query(default=""),   # new | old (see category_query)
     user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
 ):
     sort_spec = LIST_SORTS.get(sort)
     if sort_spec is None:
         raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")
+    try:
+        query = category_query(category)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db = get_db()
-    query = {}
     if search:
         query["$or"] = [
             {"CONSUMER_NAME": {"$regex": re.escape(search), "$options": "i"}},
@@ -151,6 +157,7 @@ async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS
         "installation_steps": default_installation_steps(),
         "received_payments": [],
         "INSTALLATION_DATE": None,
+        "customer_category": "new",
         "signing_token": None,
         "r2_prefix": None,
         "created_by": str(user["_id"]),
@@ -203,7 +210,6 @@ async def customer_details_sheet(customer_id: str, _=Depends(require(P.DOCUMENTS
 async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(require(P.CUSTOMERS_UPDATE))):
     # Only the fields the request sent; one sent blank (null) clears it.
     update_data = _strip_document_fields(body.to_store(only_sent=True), user)
-    _require_fields(update_data, partial=True)
     db = get_db()
     oid = parse_object_id(customer_id)
     # Scope check first: a customer outside this user's scope is a 404, and the
@@ -211,6 +217,9 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
     current = await db.customers.find_one(scoped(user, {"_id": oid}))
     if not current:
         raise HTTPException(status_code=404, detail="Customer not found")
+    # Imported customers start without most required fields: only refuse
+    # blanking one that already has a value (see missing_required_fields).
+    _require_fields(update_data, partial=True, current=current if is_imported(current) else None)
 
     catalog = await Catalog.load(db)
     check_choices(catalog, update_data, current)

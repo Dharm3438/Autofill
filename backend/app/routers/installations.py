@@ -23,6 +23,7 @@ from ..models.installation import (
 from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
+from ..models.customer import category_query
 
 router = APIRouter(prefix="/installations", tags=["installations"])
 
@@ -188,6 +189,7 @@ async def installations_overview(
     done_step: str = Query(default=""),       # a step key already done
     payment: str = Query(default=""),         # paid | due | no_cost
     dealer: str = Query(default=""),          # exact dealer name to filter by
+    category: str = Query(default=""),        # new | old (see category_query)
     sort: str = Query(default="progress"),    # progress | money_ahead
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=OVERVIEW_PAGE_SIZE_MAX),
@@ -206,14 +208,17 @@ async def installations_overview(
                     have paid but whose work hasn't caught up come first; ties
                     go to the higher paid %, then name
 
-    `summary` counts ALL customers matching search/dealer (before the status,
+    `summary` counts ALL customers matching search/dealer/category (before the status,
     step and payment filters) so the dashboard totals stay meaningful.
     `total` is the number of rows after every filter, for the pager.
     """
     if fetch_all and not has_perm(user, P.INSTALLATIONS_PRINT):
         raise HTTPException(status_code=403, detail="You don't have access to this")
     db = get_db()
-    query = {}
+    try:
+        query = category_query(category)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if search:
         query["$or"] = [
             {"CONSUMER_NAME": {"$regex": re.escape(search), "$options": "i"}},
