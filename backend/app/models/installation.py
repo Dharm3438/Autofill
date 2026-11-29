@@ -265,6 +265,37 @@ class SerialsUpdate(BaseModel):
     INVERTER_SR_NO: Serials = None
 
 
+# ── On hold ───────────────────────────────────────────────────────────────────
+# An admin can put a customer "on hold" (not replying, not following up…) to
+# take them out of the New / Old installation lists. Stored as a separate
+# `on_hold` sub-document ({since, by, by_name, reason}; absent = not on hold),
+# NOT as a customer_category value: the category flips between new and old
+# whenever a step is ticked (category_for_steps), which would silently drop
+# the hold. Taking a customer off hold removes the field, so they land back in
+# whichever of New / Old their steps say.
+INSTALLATION_CATEGORIES = ("new", "old", "on_hold")
+
+
+def hold_query(category: str) -> dict:
+    """The on-hold part of the Installations category filter ("" = everyone):
+    New / Old leave on-hold customers out; "on_hold" shows only them."""
+    if category == "on_hold":
+        return {"on_hold": {"$ne": None}}
+    if category in ("new", "old"):
+        return {"on_hold": None}   # matches a missing field or null
+    return {}
+
+
+class HoldUpdate(BaseModel):
+    on_hold: bool
+    reason: Optional[str] = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _clean_reason(self):
+        self.reason = (self.reason or "").strip() or None
+        return self
+
+
 def compute_serials_update(body: "SerialsUpdate") -> dict:
     """Build the $set fields for a serials update (comma-separated, cleaned)."""
     return {"INVERTER_SR_NO": body.INVERTER_SR_NO}

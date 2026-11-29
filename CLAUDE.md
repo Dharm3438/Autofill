@@ -101,7 +101,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -191,6 +191,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   consumer no, subsidy portal no, app no). Both also take `date_from`/`date_to` on the portal
   application date (SUBSIDY_APP_DATE, indexed) and sort `portal_date_desc|asc`. Sales leaves out only
   imported old customers (app sales stay after they turn old).
+- **On hold** (Installations page only, admin only — `customers:hold`): "Put on hold" under Manage
+  (optional reason) sets `on_hold: {since, by, by_name, reason}`; "Take off hold" removes the field.
+  A separate field, not a `customer_category` value, because ticking steps rewrites the category.
+  On the Installations overview `category=new|old` leaves on-hold customers out, `category=on_hold`
+  lists them (403 for non-admins), All/search show everyone with an "On hold" badge (who/why only
+  for admins). On-hold customers don't count toward inventory demand. The Customers page and Sales
+  ignore it. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
 - Portal import (`backend/scripts/import_portal.py run --xlsx ... --as <admin> [--dry-run]`, `undo --batch`):
   matches by consumer-number digits (stored numbers may carry a suffix like "-U2") or mobile, only fills
   empty fields on matches, writes a review report to `backups/`. Imported customers carry `import_batch`

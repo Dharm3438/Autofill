@@ -12,6 +12,8 @@ from ..models.installation import (
     compute_overall_status,
     compute_installation_date,
     category_for_steps,
+    hold_query,
+    HoldUpdate,
     payment_info,
     PAYMENT_EXPRESSIONS,
     PAYMENT_STATUSES,
@@ -54,6 +56,7 @@ _OVERVIEW_FIELDS = (
     "INSTALLATION_CITY", "INVERTER_MAKE", "INVERTER_CAPACITY",
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
+    "on_hold",
 )
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
@@ -171,6 +174,15 @@ def _payment_fields(c: dict, user: dict) -> dict:
     return payment_info(c) if has_perm(user, P.PAYMENTS_MANAGE) else {}
 
 
+def _hold_fields(c: dict, user: dict) -> dict:
+    """Everyone sees whether a customer is on hold; who / when / why only admins."""
+    hold = c.get("on_hold")
+    out = {"on_hold": bool(hold)}
+    if hold and has_perm(user, P.CUSTOMERS_HOLD):
+        out["hold"] = {k: hold.get(k) for k in ("since", "by_name", "reason")}
+    return out
+
+
 def _overview_row(c: dict, user: dict) -> dict:
     steps = merge_steps(c.get("installation_steps"))
     return {
@@ -188,6 +200,7 @@ def _overview_row(c: dict, user: dict) -> dict:
         "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
         **_summarize(steps),
         **_payment_fields(c, user),
+        **_hold_fields(c, user),
     }
 
 
@@ -199,7 +212,7 @@ async def installations_overview(
     done_step: str = Query(default=""),       # a step key already done
     payment: str = Query(default=""),         # paid | due | no_cost
     dealer: str = Query(default=""),          # exact dealer name to filter by
-    category: str = Query(default=""),        # new | old (see category_query)
+    category: str = Query(default=""),        # new | old | on_hold (see hold_query)
     date_from: str = Query(default=""),       # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
     sort: str = Query(default="progress"),    # progress | money_ahead
@@ -230,9 +243,17 @@ async def installations_overview(
     # Payment filters / the money sort reveal payment data: admins only.
     if (payment or sort == "money_ahead") and not has_perm(user, P.PAYMENTS_MANAGE):
         raise HTTPException(status_code=403, detail="You don't have access to this")
+    # The On Hold list is admin-only (everyone else just doesn't see them in New / Old).
+    if category == "on_hold" and not has_perm(user, P.CUSTOMERS_HOLD):
+        raise HTTPException(status_code=403, detail="You don't have access to this")
     db = get_db()
     try:
-        query = {**category_query(category), **portal_date_query(date_from, date_to), **search_query(search)}
+        query = {
+            **(category_query(category) if category != "on_hold" else {}),
+            **hold_query(category),
+            **portal_date_query(date_from, date_to),
+            **search_query(search),
+        }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if dealer:
@@ -347,6 +368,40 @@ async def update_installation_serials(
             "customer_id": customer_id,
             "INVERTER_SR_NO": fields["INVERTER_SR_NO"],
         },
+    }
+
+
+@router.put("/{customer_id}/hold")
+async def update_installation_hold(
+    customer_id: str,
+    body: HoldUpdate,
+    user=Depends(require(P.INSTALLATIONS_READ, P.CUSTOMERS_HOLD)),
+):
+    """Put a customer on hold (with an optional reason) or take them off it.
+    On hold = left out of the New / Old installation lists and of inventory
+    demand; their steps, payments and documents are untouched."""
+    db = get_db()
+    oid = parse_object_id(customer_id)
+    c = await db.customers.find_one({"_id": oid}, {"_id": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    now = datetime.now(timezone.utc).isoformat()
+    if body.on_hold:
+        hold = {
+            "since": now,
+            "by": str(user["_id"]),
+            "by_name": user.get("name") or user.get("username"),
+            "reason": body.reason,
+        }
+        update = {"$set": {"on_hold": hold, "updated_at": now}}
+    else:
+        hold = None
+        update = {"$unset": {"on_hold": ""}, "$set": {"updated_at": now}}
+    await db.customers.update_one({"_id": oid}, update)
+    return {
+        "success": True,
+        "data": {"customer_id": customer_id, **_hold_fields({"on_hold": hold}, user)},
+        "message": "Customer put on hold" if body.on_hold else "Customer taken off hold",
     }
 
 

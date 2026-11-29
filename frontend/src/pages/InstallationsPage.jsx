@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Wrench, Search, RefreshCw, Settings2, Printer } from 'lucide-react'
+import { Wrench, Search, RefreshCw, Settings2, Printer, PauseCircle, PlayCircle } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
@@ -8,6 +8,7 @@ import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationStats from '../components/InstallationStats'
 import InstallationModal from '../components/InstallationModal'
 import InventorySidebar from '../components/InventorySidebar'
+import HoldDialog from '../components/HoldDialog'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import toast from 'react-hot-toast'
 
@@ -206,7 +207,8 @@ export default function InstallationsPage() {
   const [paymentFilter, setPaymentFilter] = useState('')
   const [dealerFilter, setDealerFilter] = useState('')
   // '' = all, 'new' (work still to do: the default), 'old' (work done, or
-  // installed before the app). A search ignores it and looks at everyone.
+  // installed before the app), 'on_hold' (admin only; left out of New and Old).
+  // A search ignores it and looks at everyone.
   const [categoryFilter, setCategoryFilter] = useState('new')
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
@@ -222,6 +224,9 @@ export default function InstallationsPage() {
   const showInventory = can(PERM.INVENTORY_MANAGE)
   // Printing the report is admin-only too.
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
+  // On hold: only admins move customers there and see that list.
+  const canHold = can(PERM.CUSTOMERS_HOLD)
+  const [holdCustomer, setHoldCustomer] = useState(null)
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [manageCustomer, setManageCustomer] = useState(null)
@@ -247,12 +252,12 @@ export default function InstallationsPage() {
     done_step: doneStep,
     payment: canPayments ? paymentFilter : '',
     dealer: dealerFilter,
-    category: searching ? '' : categoryFilter,
+    category: searching || (!canHold && categoryFilter === 'on_hold') ? '' : categoryFilter,
     date_from: dateFrom,
     date_to: dateTo,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, sortBy, canPayments])
+    searching, dateFrom, dateTo, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -318,7 +323,7 @@ export default function InstallationsPage() {
         filters: [
           { label: 'Search', value: debouncedSearch },
           { label: 'Dealer', value: dealerFilter },
-          { label: 'Customers', value: searching ? '' : { new: 'New', old: 'Old' }[categoryFilter] || '' },
+          { label: 'Customers', value: searching ? '' : { new: 'New', old: 'Old', on_hold: 'On hold' }[categoryFilter] || '' },
           { label: 'Portal date', value: dateFrom || dateTo
             ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '' },
           { label: 'Status', value: STATUS_LABEL[statusFilter] || '' },
@@ -386,6 +391,7 @@ export default function InstallationsPage() {
             <option value="">All customers</option>
             <option value="new">New customers</option>
             <option value="old">Old customers</option>
+            {canHold && <option value="on_hold">On hold</option>}
           </select>
           <select
             value={dealerFilter}
@@ -524,7 +530,18 @@ export default function InstallationsPage() {
                           <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${STATUS_BADGE[c.overall_status]}`}>
                             {STATUS_LABEL[c.overall_status]}
                           </span>
+                          {c.on_hold && (
+                            <span
+                              title={c.hold?.reason ? `On hold: ${c.hold.reason}` : 'On hold'}
+                              className="text-xs font-medium px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/20"
+                            >
+                              On hold
+                            </span>
+                          )}
                         </div>
+                        {c.hold?.reason && (
+                          <p className="mt-0.5 text-xs text-sky-700 dark:text-sky-300">Hold reason: {c.hold.reason}</p>
+                        )}
                         <div className="mt-0.5 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
                           {c.DEALER_NAME && (
                             <p>Dealer: <span className="text-gray-600 dark:text-gray-300">{c.DEALER_NAME}</span></p>
@@ -574,6 +591,16 @@ export default function InstallationsPage() {
                           <Settings2 className="w-4 h-4" />
                           Manage
                         </button>
+                        {canHold && (
+                          <button
+                            onClick={() => setHoldCustomer(c)}
+                            title={c.on_hold ? 'Put back in the New / Old list' : 'Take out of the New / Old lists (not replying, not following up…)'}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-[#1a3a2a] dark:text-gray-400 dark:hover:text-emerald-400"
+                          >
+                            {c.on_hold ? <PlayCircle className="w-3.5 h-3.5" /> : <PauseCircle className="w-3.5 h-3.5" />}
+                            {c.on_hold ? 'Take off hold' : 'Put on hold'}
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -628,6 +655,14 @@ export default function InstallationsPage() {
           customer={manageCustomer}
           canPayments={canPayments}
           onClose={() => setManageCustomer(null)}
+          onChanged={() => { fetchData(); setInventoryRefresh((n) => n + 1) }}
+        />
+      )}
+
+      {holdCustomer && (
+        <HoldDialog
+          customer={holdCustomer}
+          onClose={() => setHoldCustomer(null)}
           onChanged={() => { fetchData(); setInventoryRefresh((n) => n + 1) }}
         />
       )}

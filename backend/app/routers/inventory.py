@@ -76,8 +76,9 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
             agg[key] = {"required": 0, "consumed": 0, "base_stock": 0}
         return agg[key]
 
+    # On-hold customers may never go ahead: they don't reserve stock.
     cursor = db.customers.find(
-        {},
+        {"on_hold": None},
         {
             "NO_OF_PANEL": 1, "PANEL_COMPANY": 1, "PANEL_WATT": 1,
             "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
