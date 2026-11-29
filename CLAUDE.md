@@ -101,7 +101,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`). **data_entry**: create customers, list/view/edit only ones they created (`created_by`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -228,7 +228,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (imported old ones) are left out. The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
   one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
-- **Today page** (`/today`, `installations:read`; `pages/TodayPage.jsx`, `GET /api/today` in
+- **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not an imported old
   one and without Subsidy Received lands on each job list it can be worked on now: Structure (nothing
   done) → Cement grouting / Colour / Wiring & inverter (all once the structure is up) → Panels (wiring

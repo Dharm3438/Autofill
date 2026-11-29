@@ -47,7 +47,7 @@ export default function App() {
               <Route path="/installations" element={<Page perm={PERM.INSTALLATIONS_READ}><InstallationsPage /></Page>} />
               <Route path="/sales" element={<Page perm={PERM.SALES_VIEW}><SalesPage /></Page>} />
               <Route path="/payments" element={<Page perm={PERM.PAYMENTS_MANAGE}><PaymentsPage /></Page>} />
-              <Route path="/today" element={<Page perm={PERM.INSTALLATIONS_READ}><TodayPage /></Page>} />
+              <Route path="/today" element={<Page perm={PERM.TODAY_VIEW}><TodayPage /></Page>} />
               <Route path="/users" element={<Page perm={PERM.USERS_MANAGE}><UsersPage /></Page>} />
               <Route path="*" element={<HomeRedirect />} />
             </Routes>

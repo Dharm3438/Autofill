@@ -1,4 +1,4 @@
-"""Today page: what each team can do now (`installations:read`).
+"""Today page: what each team can do now (`today:view`, admin only for now).
 
 Every active customer (not on hold, subsidy not received yet) is placed on the
 list of each job that can be done for them today, worked out from the
@@ -309,7 +309,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
 
 
 @router.get("")
-async def today_board(user=Depends(require(P.INSTALLATIONS_READ))):
+async def today_board(user=Depends(require(P.TODAY_VIEW))):
     db = get_db()
     customers = [c async for c in db.customers.find(TODAY_QUERY, TODAY_FIELDS)]
     stock = await stock_on_hand(db)

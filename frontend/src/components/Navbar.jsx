@@ -34,7 +34,7 @@ export default function Navbar() {
     { path: '/installations', Icon: Wrench, label: 'Installations', perm: PERM.INSTALLATIONS_READ },
     { path: '/sales', Icon: TrendingUp, label: 'Sales', perm: PERM.SALES_VIEW },
     { path: '/payments', Icon: HandCoins, label: 'Request payments', perm: PERM.PAYMENTS_MANAGE },
-    { path: '/today', Icon: ListChecks, label: 'Today', perm: PERM.INSTALLATIONS_READ },
+    { path: '/today', Icon: ListChecks, label: 'Today', perm: PERM.TODAY_VIEW },
     { path: '/users', Icon: ShieldCheck, label: 'Users', perm: PERM.USERS_MANAGE },
   ].filter((l) => can(l.perm))
 

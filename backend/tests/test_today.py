@@ -201,7 +201,13 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual([p["name"] for p in d["customers"].values()], ["Active"])
         self.assertEqual(d["on_hold"], 1)
         self.assertIn("collect", d)
-        self.assertNotIn("collect", self.call("installation"))
+        self.assertNotIn("collect", self.call("documents", "installation"))
+
+    def test_admin_only(self):
+        from app.core.permissions import P, has_perm
+        self.assertTrue(has_perm(self.make_user("admin"), P.TODAY_VIEW))
+        for role in ("installation", "data_entry", "documents"):
+            self.assertFalse(has_perm(self.make_user(role), P.TODAY_VIEW), role)
 
     def test_uses_stock_on_hand(self):
         self.raw.inventory.insert_one({"category": "panel", "company": "Waaree", "spec": "550", "stock": 10})
