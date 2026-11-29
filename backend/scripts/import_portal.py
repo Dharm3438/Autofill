@@ -24,8 +24,9 @@ Is it already in the app? A row matches a customer when the consumer number's
 digits match (the app often stores a suffix: "119762079493-U2" matches
 119762079493) or the mobile number matches.
   • Matched rows are never overwritten: only empty fields are filled (app no,
-    app date, capacity, district, city), the category is set if it has none,
-    and the portal details are refreshed.
+    app date, capacity, district, city), and the portal details are refreshed.
+    Every customer already in the app is tagged "new" (the portal status only
+    decides old/new for the customers this script adds).
   • Matched, but the name, mobile or consumer number differs → still matched,
     and listed on the report's "Needs review" sheet to fix by hand.
   • Number and mobile point at two different customers, or the mobile is shared
@@ -293,7 +294,8 @@ def plan(rows: list[dict], customers: list[dict], catalog: Catalog) -> dict:
         if not no_hits:
             flags.append("Consumer number differs")
         entry["fill"] = {f: fields[f] for f in FILL_IF_EMPTY if match.get(f) is None and fields.get(f) is not None}
-        entry["set_category"] = None if match.get("customer_category") else entry["category"]
+        # Customers already in the app are "new" whatever the portal says: the app tracks them fully.
+        entry["set_category"] = None if match.get("customer_category") else "new"
         result["update"].append(entry)
         if flags:
             result["review"].append({**entry, "reasons": flags + ["Matched and updated; check by hand"]})
@@ -345,6 +347,14 @@ def _new_catalog_items(the_plan, catalog: Catalog) -> list[dict]:
 
 def apply(db, the_plan, catalog: Catalog, user: dict, batch: str) -> dict:
     now = datetime.now(timezone.utc).isoformat()
+    # Same as the server's startup tagging (core/database.tag_customer_categories),
+    # so every customer already in the app is "new" even before a deploy has run it.
+    # Kept by undo: it's the permanent state either way.
+    unmatched = db.customers.update_many(
+        {"customer_category": {"$exists": False},
+         "_id": {"$nin": [e["customer"]["_id"] for e in the_plan["update"]]}},
+        {"$set": {"customer_category": "new"}},
+    ).modified_count
     docs = [new_customer_doc(e, catalog, user, batch, now) for e in the_plan["insert"]]
     if docs:
         db.customers.insert_many(docs, ordered=True)
@@ -355,7 +365,8 @@ def apply(db, the_plan, catalog: Catalog, user: dict, batch: str) -> dict:
             set_["customer_category"] = e["set_category"]
         # What undo needs to put back exactly: earlier values (null included)
         # and which of the changed keys didn't exist before.
-        changed = [k for k in set_ if k != "portal"]
+        # (The "new" tag isn't undone: every app customer keeps it, like the startup tagging.)
+        changed = [k for k in set_ if k not in ("portal", "customer_category")]
         history = {"batch": batch, "at": now,
                    "previous": {k: c[k] for k in changed if k in c},
                    "absent": [k for k in changed if k not in c],
@@ -372,7 +383,8 @@ def apply(db, the_plan, catalog: Catalog, user: dict, batch: str) -> dict:
             "created_by": str(user["_id"]), "created_at": now, "updated_at": now,
         })
         added += 1
-    return {"inserted": len(docs), "updated": len(the_plan["update"]), "catalog_added": added}
+    return {"inserted": len(docs), "updated": len(the_plan["update"]), "catalog_added": added,
+            "tagged_new": unmatched}
 
 
 def undo(db, batch: str, confirm: bool = True) -> dict:
@@ -521,7 +533,7 @@ def run(db, xlsx: Path, username: str, dry_run: bool, batch: str, report: Path,
         raise SystemExit("Cancelled — nothing was written.")
     done = apply(db, the_plan, catalog, user, batch)
     print(f"Done (batch {batch}): added {done['inserted']} customers, updated {done['updated']}, "
-          f"added {done['catalog_added']} dropdown items.")
+          f"added {done['catalog_added']} dropdown items, tagged {done['tagged_new']} other app customers as new.")
     return {"plan": the_plan, **done}
 
 

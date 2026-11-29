@@ -64,6 +64,7 @@ async def _ensure_indexes():
     await _setup_auth_collections()
     await rename_catalog_values(db)
     await seed_catalog(db)
+    await tag_customer_categories(db)
 
 
 async def seed_catalog(database):
@@ -146,6 +147,22 @@ async def rename_catalog_values(database, renames=RENAMED_VALUES):
                         print(f"Renamed {field} {old!r} to {new!r} on {n} customer(s)")
     except Exception as e:
         print(f"Catalog rename warning: {e}")
+
+
+async def tag_customer_categories(database) -> int:
+    """Every customer carries customer_category. Customers created in the app
+    before the field existed are "new"; imported ones (scripts/import_portal.py)
+    arrive with their own "new"/"old". Idempotent; runs on every startup."""
+    try:
+        result = await database.customers.update_many(
+            {"customer_category": {"$exists": False}}, {"$set": {"customer_category": "new"}}
+        )
+        if result.modified_count:
+            print(f"Tagged {result.modified_count} customers as new")
+        return result.modified_count
+    except Exception as e:
+        print(f"Customer category tagging warning: {e}")
+        return 0
 
 
 async def _migrate_user_roles():
