@@ -1,12 +1,13 @@
-import { useId, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Plus, X } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ChevronDown, X } from 'lucide-react'
 
-// A text box with a searchable list under it, for the "open" option lists
-// (dealer, district, city, bank). The typed text is the value: pick an option,
-// or type something new — it's added to the list for everyone when the
-// customer is saved (the server does that). Text that matches an option apart
-// from capitals / spaces snaps to the option's spelling when the box loses
-// focus, so "jalgaon" is saved as "Jalgaon".
+// A searchable pick-list for long option lists (dealer, district, city, bank).
+// Typing only filters the list: the value must be one of the options. Only an
+// admin adds options (Dropdown Lists screen), and the server refuses anything
+// else. Text that matches an option apart from capitals / spaces snaps to the
+// option's spelling when the box loses focus ("jalgaon" → "Jalgaon"); any other
+// text goes back to the last chosen value (or the value the customer already
+// had, which old data may hold even if it isn't an option).
 
 const norm = (s) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 
@@ -47,9 +48,8 @@ export default function ComboBox({
   onPick,             // called with the option text when one is chosen from the list
   options,            // option texts (already filtered to what should be offered)
   required = false,
-  placeholder = 'Type or pick…',
+  placeholder = 'Search or pick…',
   emptyLabel,         // shown when blank, e.g. "None" for Bank Loan
-  newHint = 'New — added to the list when you save',
   autoFocus = false,
   className = '',
 }) {
@@ -60,6 +60,14 @@ export default function ComboBox({
   const [dropUp, setDropUp] = useState(false)
 
   const text = value ?? ''
+  // The last accepted value: what the box goes back to when the typed text
+  // isn't an option. Starts as the value it was opened with.
+  const committedRef = useRef(text)
+  // A value set from outside while the box isn't being typed in (e.g. picking
+  // a city fills the district) is accepted as-is.
+  useEffect(() => {
+    if (inputRef.current !== document.activeElement) committedRef.current = text
+  }, [text])
   const q = norm(text)
   const exact = options.find((o) => norm(o) === q)
 
@@ -71,9 +79,9 @@ export default function ComboBox({
     return { rows: closeMatches(text, options), suggestions: true }
   }, [q, text, options])
 
-  // The "Add …" row comes last when the text isn't an option yet.
-  const showAdd = Boolean(q) && !exact
-  const count = rows.length + (showAdd ? 1 : 0)
+  // Typed text that isn't an option (and isn't the value the box started with).
+  const unknown = Boolean(q) && !exact && norm(committedRef.current) !== q
+  const count = rows.length
 
   function openList() {
     // Open upwards when the box sits near the bottom of the scrolling form.
@@ -89,6 +97,7 @@ export default function ComboBox({
   }
 
   function choose(option) {
+    committedRef.current = option
     onChange(option)
     onPick?.(option)
     setOpen(false)
@@ -102,10 +111,13 @@ export default function ComboBox({
       if (!count) return
       const step = e.key === 'ArrowDown' ? 1 : -1
       setActive((i) => (i + step + count) % count)
-    } else if (e.key === 'Enter' && open && active >= 0) {
-      e.preventDefault() // don't submit the form
-      if (active < rows.length) choose(rows[active])
-      else setOpen(false) // "Add …": keep the typed text
+    } else if (e.key === 'Enter') {
+      // Never submit the form from here: Enter picks the highlighted option
+      // (or the only / exact match) and otherwise does nothing.
+      e.preventDefault()
+      if (open && active >= 0 && active < rows.length) choose(rows[active])
+      else if (exact) choose(exact)
+      else if (open && rows.length === 1 && !suggestions) choose(rows[0])
     } else if (e.key === 'Escape' && open) {
       e.stopPropagation()
       setOpen(false)
@@ -115,8 +127,15 @@ export default function ComboBox({
   function onBlur() {
     setOpen(false)
     setActive(-1)
-    if (exact && exact !== text) onChange(exact)
-    else if (text !== text.trim().replace(/\s+/g, ' ')) onChange(text.trim().replace(/\s+/g, ' '))
+    if (!q) {
+      committedRef.current = ''
+      if (text !== '') onChange('')
+    } else if (exact) {
+      committedRef.current = exact
+      if (exact !== text) onChange(exact)
+    } else if (text !== committedRef.current) {
+      onChange(committedRef.current) // not an option: back to the last accepted value
+    }
   }
 
   return (
@@ -148,7 +167,7 @@ export default function ComboBox({
             aria-label="Clear"
             title={emptyLabel ? `Clear (${emptyLabel})` : 'Clear'}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => { onChange(''); inputRef.current?.focus() }}
+            onClick={() => { committedRef.current = ''; onChange(''); inputRef.current?.focus() }}
             className="p-1 rounded text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
           >
             <X className="w-3.5 h-3.5" />
@@ -195,25 +214,15 @@ export default function ComboBox({
               {o}
             </li>
           ))}
-          {showAdd && (
-            <li
-              role="option"
-              aria-selected={active === rows.length}
-              onClick={() => setOpen(false)}
-              onMouseEnter={() => setActive(rows.length)}
-              className={`flex items-center gap-1.5 px-3 py-2 cursor-pointer border-t border-gray-100 dark:border-white/10 text-[#1a3a2a] dark:text-emerald-400 ${
-                active === rows.length ? 'bg-[#1a3a2a]/10 dark:bg-emerald-500/15' : ''
-              }`}
-            >
-              <Plus className="w-3.5 h-3.5 flex-shrink-0" />
-              <span className="truncate">Add “{text.trim()}”</span>
-            </li>
-          )}
         </ul>
       )}
 
-      {showAdd && !open && (
-        <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">{newHint}</p>
+      {unknown && open && (
+        <p className={`absolute z-20 left-0 right-0 px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-[#2a2416] text-[11px] text-amber-700 dark:text-amber-300 shadow ${
+          dropUp ? 'bottom-full mb-1' : 'top-full mt-1'
+        } ${count > 0 ? 'hidden' : ''}`}>
+          Not in the list. Pick an option — an admin can add a missing one.
+        </p>
       )}
     </div>
   )

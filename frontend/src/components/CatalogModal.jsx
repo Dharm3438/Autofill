@@ -246,7 +246,6 @@ export default function CatalogModal({ onClose }) {
             <p className="text-[11px] text-gray-400 dark:text-gray-500">
               {HELP[type.format] || ''}
               {type.has_warranty && 'The warranty auto-fills the guarantee when this make is picked. '}
-              {type.open && 'Anyone filling the customer form can also add to this list by typing a new value. '}
               Options can’t be renamed or deleted: customers keep the exact text. Hide an option to stop offering it.
             </p>
           </form>

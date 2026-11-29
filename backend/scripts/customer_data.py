@@ -46,7 +46,6 @@ from pydantic import ValidationError  # noqa: E402
 
 from app.models.customer import CustomerCreate, derived_fields  # noqa: E402
 from app.models.installation import compute_installation_date, merge_steps  # noqa: E402
-from app.models.catalog import OPEN_TYPES  # noqa: E402
 from app.services.catalog_rules import CHOICE_FIELDS, Catalog  # noqa: E402
 
 COLLECTIONS = ("customers", "signing_submissions", "inventory")
@@ -180,9 +179,7 @@ def convert_customer(raw: dict, catalog: Catalog) -> tuple[dict, dict]:
             continue
         item = catalog.find(list_type, value)
         if item is None:
-            # Open lists (dealer, district, city, bank) take any value.
-            if list_type not in OPEN_TYPES:
-                issues.setdefault("not_in_catalog", {})[field] = value
+            issues.setdefault("not_in_catalog", {})[field] = value
         elif isinstance(value, str):
             doc[field] = item["value"]
 

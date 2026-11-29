@@ -16,11 +16,9 @@ option:
     customer's guarantee field when that make is picked.
   • `parent` exists only on cities: the district (its text) the city is in, so
     the form can offer just that district's cities.
-  • "Open" lists (dealer, district, city, bank) also grow from the customer
-    form: a value typed there that isn't in the list yet is added when the
-    customer is saved (services/catalog_rules.py). Equipment lists stay
-    admin-only — a make's warranty prints on documents and inventory groups
-    stock by the exact capacity / watt text.
+  • Only an admin adds options (the Dropdown Lists screen). The customer form
+    can only pick an active option (services/catalog_rules.py) — nobody else
+    can grow a list by typing a new value.
 
 Values are normalised to one format ("7 kW", "550") because the inventory panel
 groups stock by the exact text — "7kw" and "7 kW" would otherwise split into
@@ -43,21 +41,18 @@ CatalogType = Literal[
 ]
 
 # Order here is the tab order in the admin screen.
-#   open:   the customer form may add new values (see module docstring)
 #   parent: items carry a `parent` value taken from this list
 CATALOG_TYPES: dict[str, dict] = {
-    "dealer":            {"label": "Dealers",             "format": "text", "warranty": False, "open": True},
-    "district":          {"label": "Districts",           "format": "text", "warranty": False, "open": True},
-    "city":              {"label": "Cities",              "format": "text", "warranty": False, "open": True,
+    "dealer":            {"label": "Dealers",             "format": "text", "warranty": False},
+    "district":          {"label": "Districts",           "format": "text", "warranty": False},
+    "city":              {"label": "Cities",              "format": "text", "warranty": False,
                           "parent": "district"},
-    "bank":              {"label": "Banks",               "format": "text", "warranty": False, "open": True},
-    "inverter_make":     {"label": "Inverter Makes",      "format": "text", "warranty": True,  "open": False},
-    "inverter_capacity": {"label": "Inverter Capacities", "format": "kw",   "warranty": False, "open": False},
-    "panel_company":     {"label": "Panel Companies",     "format": "text", "warranty": True,  "open": False},
-    "panel_watt":        {"label": "Panel Watts",         "format": "watt", "warranty": False, "open": False},
+    "bank":              {"label": "Banks",               "format": "text", "warranty": False},
+    "inverter_make":     {"label": "Inverter Makes",      "format": "text", "warranty": True},
+    "inverter_capacity": {"label": "Inverter Capacities", "format": "kw",   "warranty": False},
+    "panel_company":     {"label": "Panel Companies",     "format": "text", "warranty": True},
+    "panel_watt":        {"label": "Panel Watts",         "format": "watt", "warranty": False},
 }
-
-OPEN_TYPES = frozenset(t for t, v in CATALOG_TYPES.items() if v["open"])
 
 # Districts and their cities (talukas), from the company's list of the five
 # districts it works in. Chhatrapati Sambhajinagar (formerly Aurangabad) is

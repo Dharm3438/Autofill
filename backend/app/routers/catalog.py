@@ -58,7 +58,7 @@ async def list_catalog(_=Depends(require(*_READERS, any_of=True))):
     types = [
         {
             "key": k, "label": v["label"], "format": v["format"], "has_warranty": v["warranty"],
-            "open": v["open"], "parent": v.get("parent"),
+            "parent": v.get("parent"),
         }
         for k, v in CATALOG_TYPES.items()
     ]

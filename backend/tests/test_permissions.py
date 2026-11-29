@@ -364,7 +364,7 @@ class CustomerScopeTest(unittest.TestCase):
         self.assertEqual(stored["doc_status"], "none")
 
     def test_documents_can_update_any(self):
-        run(customers.update_customer(self.b1["id"], CustomerUpdate(INSTALLATION_CITY="Surat"), user=self.docs))
+        run(customers.update_customer(self.b1["id"], CustomerUpdate(INSTALLATION_CITY="Bhusawal"), user=self.docs))
 
     def test_malformed_id_is_404(self):
         with self.assertRaises(HTTPException) as ctx:
