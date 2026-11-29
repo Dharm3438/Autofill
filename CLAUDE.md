@@ -184,7 +184,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - `customer_category`: every customer has one. "new" = created in the app (set on create; the 54
   customers from before the field were tagged once on 2026-11-29) or already in the app when the portal
   list was imported; "old" = installed before the app, added by the import. Missing would count as new
-  (`category_query` in `models/customer.py`). Customers and Installations take `?category=new|old`; Sales leaves old out.
+  (`category_query` in `models/customer.py`). A customer turns "old" once every work step (all 14 but
+  Subsidy Received) is done, and back to "new" if one is un-ticked (`category_for_steps`, applied in
+  installations `_save_steps`). Customers and Installations take `?category=new|old` and both pages
+  default to New; a search ignores the category and looks at everyone (`search_query`: name, phone,
+  consumer no, subsidy portal no, app no). Both also take `date_from`/`date_to` on the portal
+  application date (SUBSIDY_APP_DATE, indexed) and sort `portal_date_desc|asc`. Sales leaves out only
+  imported old customers (app sales stay after they turn old).
 - Portal import (`backend/scripts/import_portal.py run --xlsx ... --as <admin> [--dry-run]`, `undo --batch`):
   matches by consumer-number digits (stored numbers may carry a suffix like "-U2") or mobile, only fills
   empty fields on matches, writes a review report to `backups/`. Imported customers carry `import_batch`
