@@ -123,6 +123,36 @@ def category_query(category: str) -> dict:
     return {"customer_category": "old"} if category == "old" else {"customer_category": {"$ne": "old"}}
 
 
+# What the Customers and Installations search box looks in.
+SEARCH_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "SUBSIDY_APP_NO", "CONSUMER_APP_NO")
+
+
+def search_query(text: str) -> dict:
+    """Mongo filter for the search box ("" = no filter): the text anywhere in
+    the name, phone, consumer no, subsidy portal app no or application no,
+    ignoring case. Typed as literal text (regex characters escaped)."""
+    text = (text or "").strip()
+    if not text:
+        return {}
+    pattern = {"$regex": re.escape(text), "$options": "i"}
+    return {"$or": [{f: pattern} for f in SEARCH_FIELDS]}
+
+
+def portal_date_query(date_from: str = "", date_to: str = "") -> dict:
+    """Mongo filter on the portal application date (SUBSIDY_APP_DATE, from the
+    government portal list), both ends included. Raises ValueError for a date
+    that isn't YYYY-MM-DD."""
+    cond = {}
+    for op, value in (("$gte", date_from), ("$lte", date_to)):
+        if not value:
+            continue
+        try:
+            cond[op] = date.fromisoformat(value).isoformat()
+        except ValueError:
+            raise ValueError(f"Date must be YYYY-MM-DD: {value}")
+    return {"SUBSIDY_APP_DATE": cond} if cond else {}
+
+
 def is_imported(customer: dict) -> bool:
     """Added by scripts/import_portal.py (may lack required fields)."""
     return bool(customer.get("import_batch"))

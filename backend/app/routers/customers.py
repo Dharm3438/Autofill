@@ -7,6 +7,7 @@ from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..models.customer import (
     CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
+    portal_date_query, search_query,
 )
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
 from ..services.catalog_rules import Catalog, add_new_items, check_choices, new_items
@@ -71,6 +72,9 @@ LIST_SORTS = {
     "cost_desc":     [("SYSTEM_COST", -1), ("_id", -1)],
     "cost_asc":      [("SYSTEM_COST", 1), ("_id", 1)],
     "capacity_desc": [("SOLAR_CAPACITY", -1), ("_id", -1)],
+    # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
+    "portal_date_desc": [("SUBSIDY_APP_DATE", -1), ("_id", -1)],
+    "portal_date_asc":  [("SUBSIDY_APP_DATE", 1), ("_id", 1)],
 }
 
 # Names sort case-insensitively (English, case-insensitive collation).
@@ -93,23 +97,19 @@ async def list_customers(
     limit: int = Query(default=20, ge=1, le=100),
     sort: str = Query(default="newest"),
     category: str = Query(default=""),   # new | old (see category_query)
+    date_from: str = Query(default=""),  # portal application date range, YYYY-MM-DD
+    date_to: str = Query(default=""),
     user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
 ):
     sort_spec = LIST_SORTS.get(sort)
     if sort_spec is None:
         raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")
     try:
-        query = category_query(category)
+        # Different keys (customer_category / SUBSIDY_APP_DATE / $or), so they merge.
+        query = {**category_query(category), **portal_date_query(date_from, date_to), **search_query(search)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     db = get_db()
-    if search:
-        query["$or"] = [
-            {"CONSUMER_NAME": {"$regex": re.escape(search), "$options": "i"}},
-            {"CONSUMER_APP_NO": {"$regex": re.escape(search), "$options": "i"}},
-            {"SUBSIDY_APP_NO": {"$regex": re.escape(search), "$options": "i"}},
-            {"CONSUMER_PHONE": {"$regex": re.escape(search), "$options": "i"}},
-        ]
     query = scoped(user, query)
 
     total = await db.customers.count_documents(query)

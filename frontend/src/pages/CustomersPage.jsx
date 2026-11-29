@@ -18,6 +18,8 @@ const SORTS = {
   cost_desc: 'Sort: System cost (highest)',
   cost_asc: 'Sort: System cost (lowest)',
   capacity_desc: 'Sort: Solar capacity (largest)',
+  portal_date_desc: 'Sort: Portal date (latest)',
+  portal_date_asc: 'Sort: Portal date (earliest)',
 }
 
 // Remembered per browser; storage can be unavailable (private window).
@@ -47,10 +49,15 @@ export default function CustomersPage() {
   // Debounced copy of `search` — the input updates `search` on every keystroke,
   // but we only hit the backend (an unindexed regex scan) once typing settles.
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const searching = debouncedSearch.trim() !== ''
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState(loadSort)
-  // '' = all, 'new', 'old' (installed before the app; imported from the portal list)
-  const [category, setCategory] = useState('')
+  // '' = all, 'new' (work still to do: the default), 'old' (work done, or
+  // installed before the app). A search ignores it and looks at everyone.
+  const [category, setCategory] = useState('new')
+  // Portal application date range (YYYY-MM-DD), '' = open.
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
@@ -79,7 +86,10 @@ export default function CustomersPage() {
     const id = ++requestIdRef.current
     setLoading(true)
     try {
-      const res = await getCustomers({ search: debouncedSearch, page, limit: LIMIT, sort, category })
+      const res = await getCustomers({
+        search: debouncedSearch, page, limit: LIMIT, sort,
+        category: searching ? '' : category, date_from: dateFrom, date_to: dateTo,
+      })
       if (id !== requestIdRef.current) return
       const count = res.data.total
       // A delete can empty the last page — step back instead of showing nothing.
@@ -95,7 +105,7 @@ export default function CustomersPage() {
     } finally {
       if (id === requestIdRef.current) setLoading(false)
     }
-  }, [debouncedSearch, page, sort, category])
+  }, [debouncedSearch, page, sort, category, searching, dateFrom, dateTo])
 
   useEffect(() => {
     fetchCustomers()
@@ -173,20 +183,22 @@ export default function CustomersPage() {
         </div>
 
         {/* Search + sort */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-5">
-          <div className="relative flex-1">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-5">
+          <div className="relative flex-1 sm:min-w-[16rem]">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search by name, app no, or phone…"
+              placeholder="Search all customers: name, phone, consumer no, subsidy no…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-800 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 transition-all shadow-sm"
             />
           </div>
           <select
-            value={category}
+            value={searching ? '' : category}
             onChange={(e) => { setCategory(e.target.value); setPage(1) }}
+            disabled={searching}
+            title={searching ? 'Searching looks at all customers' : undefined}
             aria-label="Old or new customers"
             className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
           >
@@ -194,6 +206,35 @@ export default function CustomersPage() {
             <option value="new">New customers</option>
             <option value="old">Old customers</option>
           </select>
+          <div className="flex items-center gap-2" title="Date the application was made on the government portal">
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">Portal date</span>
+            <input
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => { setDateFrom(e.target.value); setPage(1) }}
+              aria-label="Portal date from"
+              className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            />
+            <span className="text-xs text-gray-400">to</span>
+            <input
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => { setDateTo(e.target.value); setPage(1) }}
+              aria-label="Portal date to"
+              className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            />
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => { setDateFrom(''); setDateTo(''); setPage(1) }}
+                className="text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
           <select
             value={sort}
             onChange={(e) => { setSort(e.target.value); saveSort(e.target.value); setPage(1) }}

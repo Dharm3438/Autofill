@@ -130,6 +130,15 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(t["outstanding"], 150000)
         self.assertEqual(t["due_customers"], 1)
 
+    def test_imported_old_customers_are_left_out_but_finished_app_sales_stay(self):
+        self.add("App, work finished", "2026-06-01", cost=100000, customer_category="old",
+                 payments=[(10000, "2026-06-02")])
+        self.add("Imported new", "2026-06-01", cost=50000, customer_category="new", import_batch="b1")
+        self.add("Imported old", "2026-06-01", cost=70000, customer_category="old", import_batch="b1",
+                 payments=[(70000, "2026-06-02")])
+        t = self.summary()["totals"]
+        self.assertEqual((t["customers"], t["sales_value"], t["received"]), (2, 150000, 10000))
+
     def test_overpayment_does_not_reduce_outstanding(self):
         self.add("Over", "2026-06-01", cost=100000, payments=[(120000, "2026-06-02")])
         self.add("Due", "2026-06-01", cost=100000, payments=[(40000, "2026-06-02")])

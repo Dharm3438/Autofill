@@ -46,6 +46,7 @@ async def _ensure_indexes():
         await db.signing_submissions.create_index("customer_id")
         await db.customers.create_index("created_at")
         await db.customers.create_index("created_by")
+        await db.customers.create_index("SUBSIDY_APP_DATE")  # portal date filter + sort
         # One base-stock document per equipment combination.
         await db.inventory.create_index(
             [("category", 1), ("company", 1), ("spec", 1)], unique=True

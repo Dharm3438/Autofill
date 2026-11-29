@@ -62,7 +62,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
   const canEdit   = can(PERM.CUSTOMERS_UPDATE)
   const canDelete = can(PERM.CUSTOMERS_DELETE)
   const hasDocActions = showDocs || canUpload || canSign
-  const colCount = 4 + (showDocs ? 2 : 0)
+  const colCount = 5 + (showDocs ? 2 : 0)
 
   // Latest row-patch callback for the polling intervals, so they never call a
   // stale one and the polling effect doesn't restart when it changes.
@@ -381,6 +381,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           <thead>
             <tr className="bg-gray-50 dark:bg-white/5 border-b-2 border-gray-100 dark:border-white/10">
               <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Name</th>
+              <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Portal Date</th>
               <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">App No</th>
               <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Phone</th>
               {showDocs && <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Docs</th>}
@@ -407,6 +408,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
                       {c.CONSUMER_NAME}
                     </button>
                   </td>
+                  <td className="px-5 py-4 text-gray-600 dark:text-gray-300 whitespace-nowrap">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</td>
                   <td className="px-5 py-4 text-gray-500 dark:text-gray-400 font-mono text-xs">{c.CONSUMER_APP_NO || '—'}</td>
                   <td className="px-5 py-4 text-gray-600 dark:text-gray-300">{c.CONSUMER_PHONE}</td>
                   {showDocs && <td className="px-5 py-4">{docBadge(c)}</td>}
@@ -447,6 +449,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
 
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
               {c.CONSUMER_APP_NO && <span className="font-mono">#{c.CONSUMER_APP_NO}</span>}
+              {c.SUBSIDY_APP_DATE && <span>Portal {fmtDate(c.SUBSIDY_APP_DATE)}</span>}
               {c.CONSUMER_PHONE && <span>{c.CONSUMER_PHONE}</span>}
             </div>
 
