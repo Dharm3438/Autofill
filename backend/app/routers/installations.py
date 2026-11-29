@@ -56,7 +56,7 @@ _OVERVIEW_FIELDS = (
     "INSTALLATION_CITY", "INVERTER_MAKE", "INVERTER_CAPACITY",
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
-    "on_hold",
+    "CONSUMER_APP_DATE", "on_hold",
 )
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
@@ -65,9 +65,11 @@ _TOTAL_STEPS = len(_STEP_KEY_LIST)
 OVERVIEW_PAGE_SIZE_MAX = 100
 
 # Overview sort orders. Each ends in name then _id so paging is stable.
+# Progress and money ahead break ties latest-first on _date_sort (portal date,
+# else application date); customers with neither date come last in their group.
 SORTS = {
-    "progress": {"_done_count": -1, "_name_sort": 1, "_id": 1},
-    "money_ahead": {"_money_ahead": -1, "paid_percent": -1, "_name_sort": 1, "_id": 1},
+    "progress": {"_done_count": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
+    "money_ahead": {"_money_ahead": -1, "paid_percent": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
     # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
     "portal_date_desc": {"SUBSIDY_APP_DATE": -1, "_name_sort": 1, "_id": 1},
     "portal_date_asc": {"SUBSIDY_APP_DATE": 1, "_name_sort": 1, "_id": 1},
@@ -84,6 +86,8 @@ def _overview_base_pipeline(query: dict) -> list:
       _done_count  — len(_done_keys)
       _status      — not_started / in_progress / completed
       _name_sort   — lower-cased name, for a case-insensitive A→Z tiebreak
+      _date_sort   — SUBSIDY_APP_DATE, else CONSUMER_APP_DATE ("YYYY-MM-DD", so
+                     text order is date order), for the latest-first tiebreak
       paid_percent, payment_status — from SYSTEM_COST and received_payments
                      (see PAYMENT_EXPRESSIONS; nothing payment-related is stored)
       _money_ahead — paid % minus work-done %, for the "money ahead of work"
@@ -117,6 +121,7 @@ def _overview_base_pipeline(query: dict) -> list:
         {"$addFields": {
             "_done_count": {"$size": "$_done_keys"},
             "_name_sort": {"$toLower": {"$ifNull": ["$CONSUMER_NAME", ""]}},
+            "_date_sort": {"$ifNull": ["$SUBSIDY_APP_DATE", "$CONSUMER_APP_DATE"]},
         }},
         *({"$addFields": stage} for stage in PAYMENT_EXPRESSIONS),
         {"$addFields": {

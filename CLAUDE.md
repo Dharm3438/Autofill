@@ -189,7 +189,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   installations `_save_steps`). Customers and Installations take `?category=new|old` and both pages
   default to New; a search ignores the category and looks at everyone (`search_query`: name, phone,
   consumer no, subsidy portal no, app no). Both also take `date_from`/`date_to` on the portal
-  application date (SUBSIDY_APP_DATE, indexed) and sort `portal_date_desc|asc`. Sales leaves out only
+  application date (SUBSIDY_APP_DATE, indexed) and sort `portal_date_desc|asc`. On Installations the
+  Progress and Money-ahead sorts break ties latest-first on the portal date, else CONSUMER_APP_DATE
+  (`_date_sort`; no date = last), then name. Sales leaves out only
   imported old customers (app sales stay after they turn old).
 - **On hold** (Installations page only, admin only — `customers:hold`): the last section of Manage.
   "Put on hold…" → optional reason → Confirm sets `on_hold: {since, by, by_name, reason}`; only

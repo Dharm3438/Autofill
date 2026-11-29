@@ -43,8 +43,8 @@ const SORT_LABEL = {
   portal_date_asc: 'Sort: Portal date (earliest)',
 }
 const SORT_HINT = {
-  progress: 'Most steps done first',
-  money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first',
+  progress: 'Most steps done first; equal progress shows the latest portal (else application) date first',
+  money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first; ties show the latest portal (else application) date first',
   portal_date_desc: 'Most recent government portal application first',
   portal_date_asc: 'Oldest government portal application first',
 }
