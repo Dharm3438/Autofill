@@ -179,7 +179,7 @@ class RoundTripTest(unittest.TestCase):
         database.db = _AsyncDB(self.db)
         res = run(installations.installations_overview(
             search="", status="", pending_step="", done_step="", payment="due", dealer="",
-            sort="money_ahead", page=1, limit=20, fetch_all=False, _=None))
+            sort="money_ahead", page=1, limit=20, fetch_all=False, user={"roles": ["admin"]}))
         self.assertEqual(res["total"], 2)
         self.assertAlmostEqual(res["data"][0]["paid_percent"], 100 * 50000 / 150000)
 
