@@ -228,6 +228,20 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (imported old ones) are left out. The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
   one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
+- **Today page** (`/today`, `installations:read`; `pages/TodayPage.jsx`, `GET /api/today` in
+  `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not an imported old
+  one and without Subsidy Received lands on each job list it can be worked on now: Structure (nothing
+  done) → Cement grouting / Colour / Wiring & inverter (all once the structure is up) → Panels (wiring
+  group + inverter done) → Office (panels done; DCR → RTS → documents) → Net meter (documents uploaded;
+  wiring team or anyone) → Subsidy follow-up (net meter done). Grouting/colour never block, only warn.
+  Panels are blocked until their own share (SYSTEM_COST − subsidy) is fully received and the stock
+  covers them; an inverter needs one in stock; stock (`inventory.stock_on_hand`) goes to the longest
+  waiting first. Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
+  work started, no step done in more than `STUCK_DAYS` = 10 days, net meter not in; "Day N of 30" counts
+  from the structure (`TARGET_DAYS`). Admins also get Order today (`inventory:manage`: panels/inverters
+  short for customers whose structure is up) and Collect before panels (`payments:manage`); without
+  `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Mark done uses the
+  installations step/group endpoints (with Undo). Tests: `backend/tests/test_today.py`.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
   SYSTEM_COST is the real price for payments and must never appear in a template.
 - Payment status / paid % are **not stored**: `payment_info()` (Python) and

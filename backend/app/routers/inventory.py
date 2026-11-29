@@ -86,12 +86,11 @@ def _customer_demand(c: dict):
     return _demand_lines(c, step_done), received, steps
 
 
-@router.get("/overview")
-async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
-    """Aggregate required vs. available stock for every equipment combination."""
-    db = get_db()
-
-    # Accumulate demand keyed by (category, company, spec).
+async def line_totals(db) -> dict:
+    """Per equipment line (category, company, spec): required / urgent /
+    consumed demand from customers (on-hold ones left out) plus the base stock
+    entered. In stock = base_stock − consumed. Used by the Inventory card and
+    the Today page."""
     agg: dict = {}
 
     def bucket(category, company, spec):
@@ -117,6 +116,19 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
     async for doc in db.inventory.find({}):
         b = bucket(doc.get("category"), doc.get("company"), doc.get("spec"))
         b["base_stock"] = int(doc.get("stock") or 0)
+    return agg
+
+
+async def stock_on_hand(db) -> dict:
+    """{(category, company, spec): units in stock right now}."""
+    return {k: v["base_stock"] - v["consumed"] for k, v in (await line_totals(db)).items()}
+
+
+@router.get("/overview")
+async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
+    """Aggregate required vs. available stock for every equipment combination."""
+    db = get_db()
+    agg = await line_totals(db)
 
     # Shape into per-category lists.
     grouped = {cat: [] for cat in CATEGORIES}

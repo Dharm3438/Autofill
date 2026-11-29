@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 import { logout } from '../api/auth'
-import { LogOut, LayoutDashboard, Users, Wrench, ShieldCheck, Sun, Moon, Menu, X, UserCog, TrendingUp, HandCoins } from 'lucide-react'
+import { LogOut, LayoutDashboard, Users, Wrench, ShieldCheck, Sun, Moon, Menu, X, UserCog, TrendingUp, HandCoins, ListChecks } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { PERM, CUSTOMERS_VIEW } from '../utils/access'
 
@@ -34,6 +34,7 @@ export default function Navbar() {
     { path: '/installations', Icon: Wrench, label: 'Installations', perm: PERM.INSTALLATIONS_READ },
     { path: '/sales', Icon: TrendingUp, label: 'Sales', perm: PERM.SALES_VIEW },
     { path: '/payments', Icon: HandCoins, label: 'Request payments', perm: PERM.PAYMENTS_MANAGE },
+    { path: '/today', Icon: ListChecks, label: 'Today', perm: PERM.INSTALLATIONS_READ },
     { path: '/users', Icon: ShieldCheck, label: 'Users', perm: PERM.USERS_MANAGE },
   ].filter((l) => can(l.perm))
 
