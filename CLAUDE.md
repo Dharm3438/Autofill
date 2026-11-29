@@ -207,7 +207,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - Blank values are stored as `null`, never `""`.
 - Meter details (testing date, receipt no., generation meter make/no.) are no longer collected —
   the Meter Testing Letter was retired. Old customers may still carry those keys; nothing reads them.
-- Inventory (`models/inventory.py`) tracks only solar panels and inverters.
+- Inventory (`models/inventory.py`) tracks only solar panels and inverters. The card shows per line
+  **Need** (not installed, not on hold), **Urgent** (the part of Need whose customers have received
+  payments adding up to ≥ `URGENT_MIN_RECEIVED` = ₹25,000, any mode incl. a bank loan once entered) and
+  **In stock**. `shortfall` (red row, "order N") = Urgent − In stock. Tests: `backend/tests/test_inventory_urgent.py`.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
   SYSTEM_COST is the real price for payments and must never appear in a template.
 - Payment status / paid % are **not stored**: `payment_info()` (Python) and

@@ -4,6 +4,10 @@ Two quantities are surfaced per equipment combination on the installation page:
 
   • required  — pending demand: units needed by customers whose matching
                 installation step is NOT yet done.
+  • urgent    — the part of `required` for customers who have paid at least
+                URGENT_MIN_RECEIVED (sum of received payments, any mode — a bank
+                loan counts once its money is entered). These are the units to
+                order now; `shortfall` is measured against them.
   • in_stock  — units physically on hand right now = the base stock you
                 entered minus what's already been consumed by customers whose
                 matching step IS done. So completing a customer's panel or
@@ -26,6 +30,10 @@ CATEGORY_STEP = {
     "inverter": "inverter",
 }
 CATEGORIES = tuple(CATEGORY_STEP.keys())
+
+# A customer whose received payments add up to at least this many rupees counts
+# as "urgent": their equipment should be ordered now.
+URGENT_MIN_RECEIVED = 25_000
 
 CATEGORY_LABEL = {
     "panel": "Solar Panels",

@@ -3,12 +3,13 @@ from datetime import datetime, timezone
 
 from ..core.database import get_db
 from ..core.permissions import P, require
-from ..models.installation import merge_steps
+from ..models.installation import merge_steps, payment_info
 from ..models.catalog import normalize_value as catalog_text
 from ..models.inventory import (
     CATEGORIES,
     CATEGORY_STEP,
     CATEGORY_LABEL,
+    URGENT_MIN_RECEIVED,
     StockUpdate,
     line_label,
     stock_key,
@@ -73,7 +74,7 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
     def bucket(category, company, spec):
         key = (category, _clean(company), _clean(spec))
         if key not in agg:
-            agg[key] = {"required": 0, "consumed": 0, "base_stock": 0}
+            agg[key] = {"required": 0, "urgent": 0, "consumed": 0, "base_stock": 0}
         return agg[key]
 
     # On-hold customers may never go ahead: they don't reserve stock.
@@ -82,12 +83,13 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
         {
             "NO_OF_PANEL": 1, "PANEL_COMPANY": 1, "PANEL_WATT": 1,
             "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
-            "installation_steps": 1,
+            "installation_steps": 1, "received_payments.amount": 1,
         },
     )
     async for c in cursor:
         steps = merge_steps(c.get("installation_steps"))
         status_by_key = {s["key"]: s.get("status") for s in steps}
+        urgent = payment_info(c)["received_payment"] >= URGENT_MIN_RECEIVED
         step_done = {
             cat: status_by_key.get(step) == "done"
             for cat, step in CATEGORY_STEP.items()
@@ -98,6 +100,8 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
                 b["consumed"] += qty
             else:
                 b["required"] += qty
+                if urgent:
+                    b["urgent"] += qty
 
     # Fold in the base stock the user has entered (may include combinations with
     # no current demand — e.g. pre-stocked items).
@@ -117,18 +121,19 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
             "spec": spec,
             "label": line_label(category, company, spec),
             "required": v["required"],
+            "urgent": v["urgent"],
             "consumed": v["consumed"],
             "base_stock": v["base_stock"],
             "in_stock": in_stock,
-            "shortfall": max(v["required"] - in_stock, 0),
+            # Units to order now: urgent (paid) demand the stock can't cover.
+            "shortfall": max(v["urgent"] - in_stock, 0),
         })
 
-    # Sort each category by need: most-required first so the admin sees which
-    # items are in highest demand at a glance. Ties break by shortfall (the
-    # more short, the higher) and then by name for a stable order.
+    # Sort each category by what to order: biggest shortfall first, then most
+    # urgent, then most needed overall, then by name for a stable order.
     for cat in grouped:
         grouped[cat].sort(
-            key=lambda r: (-r["required"], -r["shortfall"], r["label"].lower())
+            key=lambda r: (-r["shortfall"], -r["urgent"], -r["required"], r["label"].lower())
         )
 
     categories = [
@@ -138,13 +143,16 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
     totals = {
         cat: {
             "required": sum(r["required"] for r in grouped[cat]),
+            "urgent": sum(r["urgent"] for r in grouped[cat]),
             "in_stock": sum(r["in_stock"] for r in grouped[cat]),
             "shortfall": sum(r["shortfall"] for r in grouped[cat]),
         }
         for cat in CATEGORIES
     }
 
-    return {"success": True, "data": {"categories": categories, "totals": totals}}
+    return {"success": True, "data": {
+        "categories": categories, "totals": totals, "urgent_min_received": URGENT_MIN_RECEIVED,
+    }}
 
 
 @router.put("/stock")
