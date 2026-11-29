@@ -71,9 +71,19 @@ class PeriodTest(unittest.TestCase):
             self.r("custom", from_="nope", to="2026-01-01")
 
     def test_sale_date_falls_back_to_india_day_of_creation(self):
-        fallback = sales.SALE_DATE["$ifNull"]
-        self.assertEqual(fallback[0], "$CONSUMER_APP_DATE")
-        self.assertEqual(fallback[1]["$dateToString"]["timezone"], "+05:30")
+        # created_at is ISO text (customers.py stores datetime.isoformat()), not a
+        # BSON date: $dateToString on it failed the whole page in production.
+        # mongomock can't run timezones, so check the expression's shape.
+        app_date, created = sales.SALE_DATE["$ifNull"]
+        self.assertEqual(app_date, "$CONSUMER_APP_DATE")
+        by_type = {b["case"]["$eq"][1]: b["then"] for b in created["$switch"]["branches"]}
+        self.assertEqual(set(by_type), {"date", "string"})
+        text = by_type["string"]["$dateToString"]
+        self.assertEqual(text["timezone"], "+05:30")
+        parsed = text["date"]["$dateFromString"]
+        self.assertEqual(parsed["timezone"], "UTC")
+        self.assertIsNone(parsed["onError"])
+        self.assertIsNone(created["$switch"]["default"])
 
     def test_only_admin_sees_sales(self):
         holders = [r for r, perms in ROLE_PERMISSIONS.items() if P.SALES_VIEW in perms]
