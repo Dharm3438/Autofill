@@ -32,6 +32,7 @@ class P:
     USERS_MANAGE = "users:manage"
     CATALOG_MANAGE = "catalog:manage"          # add dealers / equipment options
     INVENTORY_MANAGE = "inventory:manage"      # view inventory + set stock (admin only)
+    INSTALLATIONS_PRINT = "installations:print"  # print the Installations report (admin only)
 
 
 ALL_PERMISSIONS = frozenset(v for k, v in vars(P).items() if not k.startswith("_"))

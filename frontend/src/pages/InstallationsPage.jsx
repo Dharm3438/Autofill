@@ -12,7 +12,7 @@ import { printInstallations, openPrintWindow } from '../utils/printInstallations
 import toast from 'react-hot-toast'
 
 // Rows per page — same as the Customers page.
-const PAGE_SIZE = 20
+const PAGE_SIZE = 10
 
 const STATUS_BADGE = {
   completed: 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20',
@@ -205,6 +205,8 @@ export default function InstallationsPage() {
   // Inventory (stock levels + editing) is admin-only; installers see just the list.
   const { can } = useAuth()
   const showInventory = can(PERM.INVENTORY_MANAGE)
+  // Printing the report is admin-only too.
+  const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [manageCustomer, setManageCustomer] = useState(null)
@@ -412,15 +414,17 @@ export default function InstallationsPage() {
               <option key={value} value={value} title={SORT_HINT[value]}>{label}</option>
             ))}
           </select>
-          <button
-            onClick={handlePrint}
-            disabled={loading || printing || total === 0}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#1a3a2a] text-white text-sm font-semibold rounded-xl hover:bg-[#2d5a3d] transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
-            title="Print the list shown below (filters applied)"
-          >
-            {printing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-            <span className="hidden sm:inline">Print</span>
-          </button>
+          {canPrint && (
+            <button
+              onClick={handlePrint}
+              disabled={loading || printing || total === 0}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#1a3a2a] text-white text-sm font-semibold rounded-xl hover:bg-[#2d5a3d] transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
+              title="Print the list shown below (filters applied)"
+            >
+              {printing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+              <span className="hidden sm:inline">Print</span>
+            </button>
+          )}
         </div>
 
         {/* List */}
