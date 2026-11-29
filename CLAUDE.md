@@ -160,7 +160,8 @@ PANEL_WATT (int, must be in the catalog), NO_OF_PANEL (int)
 CONSUMER_APP_DATE, SUBSIDY_APP_DATE            — "YYYY-MM-DD", validated
 CONSUMER_APP_NO, SUBSIDY_APP_NO (subsidy portal application; only on the Customer
   Details sheet — documents use CONSUMER_APP_NO/DATE), DISCOM_REGISTERED_OFFICE — text
-PIN_CODE, BANK_LOAN and NAME_CHANGE aren't printed anywhere yet.
+PIN_CODE, BANK_LOAN and NAME_CHANGE print only on the Customer Details sheet (a tick for NAME_CHANGE);
+  DEALER_NAME prints there as "Managed By:".
 INVERTER_SR_NO                                 — comma-separated text ("A1, A2, A3"); set on the customer
   form (Solar System) or the Installations page. Panel serial numbers are no longer collected
   (old customers may still carry PANEL_SR_NO; nothing reads it).

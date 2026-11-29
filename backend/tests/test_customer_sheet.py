@@ -49,6 +49,28 @@ class CustomerSheetTest(unittest.TestCase):
         self.assertIn("APP-5678", app)
         self.assertIn("22-11-2026", app)
 
+    def test_dealer_pin_code_bank_and_name_change(self):
+        customer = {
+            "CONSUMER_NAME": "Test",
+            "DEALER_NAME": "Shree Solar",
+            "CONSUMER_PHONE": "9876543210",
+            "PIN_CODE": "431001",
+            "BANK_LOAN": "State Bank of India",
+            "NAME_CHANGE": True,
+        }
+        pdf = build_customer_details_pdf(customer)
+        self.assertIn("Shree Solar", _row_text(pdf, "Managed By:"))
+        mobile = _row_text(pdf, "Mobile No")
+        self.assertIn("9876543210", mobile)
+        self.assertIn("431001", mobile)
+        self.assertIn("State Bank of India", _row_text(pdf, "Bank Loan"))
+
+        def drawings(pdf):
+            return len(fitz.open(stream=pdf, filetype="pdf")[0].get_drawings())
+
+        unticked = build_customer_details_pdf({**customer, "NAME_CHANGE": False})
+        self.assertEqual(drawings(pdf), drawings(unticked) + 1)   # the tick
+
     def test_documents_never_use_subsidy_fields(self):
         for doc_type, fields in required_fields_by_document().items():
             self.assertFalse({"SUBSIDY_APP_NO", "SUBSIDY_APP_DATE"} & set(fields), doc_type)
