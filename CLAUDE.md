@@ -215,12 +215,23 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   lists them (403 for non-admins), All/search show everyone with an "On hold" badge (who/why only
   for admins). On-hold customers don't count toward inventory demand. The Customers page and Sales
   ignore it. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
-- Portal import (`backend/scripts/import_portal.py run --xlsx ... --as <admin> [--dry-run]`, `undo --batch`):
-  matches by consumer-number digits (stored numbers may carry a suffix like "-U2") or mobile, only fills
-  empty fields on matches, writes a review report to `backups/`. Imported customers carry `import_batch`
-  and a `portal` sub-document; the edit form doesn't demand required fields they never had
+- Portal import (`backend/scripts/import_portal.py run --file ... --as <admin> [--dry-run]`, `undo --batch`):
+  reads either portal file, told apart by its columns: the application list (`My_Applications_List.xlsx`,
+  real mobiles) or the MIS export (`Vendor_My_Applications_List_*.csv`, `scripts/portal_mis.py`; mobile/email
+  masked, never read). Matches by consumer-number digits (stored numbers may carry a suffix like "-U2"),
+  portal application no (SUBSIDY_APP_NO) or mobile; only fills empty fields on matches (the MIS adds
+  address, SANCTIONED_CAPACITY = proposed kW, panel make/watt/count, inverter make/kW, BANK_LOAN for active
+  loans only; never SOLAR_CAPACITY on a match), gives done-but-undated steps the portal's date (Inverter +
+  Panels ← installation date, Net Meter ← inspection date, Subsidy Received ← disbursed date; never ticks or
+  un-ticks a step), adds missing makes/watts/kW to the dropdowns (makes with 30/10 YEAR warranty), takes a
+  full `db_backup` first, and writes a report to `backups/` (Data problems sheet = fix by hand). Imported
+  customers carry `import_batch`; every portal customer carries `portal` (MIS: every portal date, status,
+  registration no, installed/existing kW, `subsidy_amount`, `panel_lines`, `panel_serials`) and `loan` (all
+  loan fields; loan money is never added to received_payments). `portal`, `loan`, `import_history` are
+  never sent to the browser. The edit form doesn't demand required fields imported customers never had
   (`missing_required_fields(..., current=)`). Old customers get the first 14 steps done; Subsidy
-  Received only when the portal says Disbursed. Tests: `backend/tests/test_import_portal.py`.
+  Received only when the portal says Disbursed. Tests: `backend/tests/test_import_portal.py`,
+  `backend/tests/test_import_mis.py`.
 - Blank values are stored as `null`, never `""`.
 - Meter details (testing date, receipt no., generation meter make/no.) are no longer collected —
   the Meter Testing Letter was retired. Old customers may still carry those keys; nothing reads them.
@@ -235,8 +246,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
   customer in one stage: **before_panels** (Solar Wiring done, panels not) and **installed** (panels done) owe
   their own share `SYSTEM_COST − subsidy − received`; **balance** (Subsidy Received done) owes
-  `SYSTEM_COST − received`. Subsidy is never stored: `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
-  + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). Customers without SYSTEM_COST
+  `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
+  when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
+  + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Customers without SYSTEM_COST
   (imported old ones) are left out. The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
   one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.

@@ -18,7 +18,10 @@ router = APIRouter(prefix="/customers", tags=["customers"])
 
 # Never sent to the browser — the UI doesn't use them and they're sensitive
 # (signing_token is a bearer credential for the customer's signing page).
-_INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest", "r2_prefix")
+_INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest", "r2_prefix",
+                    # Portal import data (timeline, panel serials, loan, undo history):
+                    # kept for the backend, not used by the UI, and large.
+                    "portal", "loan", "import_history")
 # Only for users who work on installations / payments.
 _INSTALLATION_FIELDS = ("installation_steps",)
 # Only for users who may see payments (admin).

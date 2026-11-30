@@ -242,6 +242,15 @@ def subsidy_for_kw(kw) -> int:
     return int(round(amount))
 
 
+def customer_subsidy(customer: dict) -> int:
+    """The subsidy a customer gets: the portal's own amount (portal.subsidy_amount,
+    filled by the portal MIS import) when there is one, else subsidy_for_kw(SOLAR_CAPACITY)."""
+    amount = (customer.get("portal") or {}).get("subsidy_amount")
+    if isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0:
+        return int(amount)
+    return subsidy_for_kw(customer.get("SOLAR_CAPACITY"))
+
+
 # Request payments stages, in the order the money is asked for.
 #   before_panels — wiring done, panels not installed: ask for their own share
 #                   now, so their panels can be ordered.
@@ -258,14 +267,14 @@ def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
       • Subsidy Received done → "balance": SYSTEM_COST − received.
       • else panels installed → "installed": own share − received.
       • else Solar Wiring done → "before_panels": own share − received.
-    Own share = SYSTEM_COST − subsidy (subsidy_for_kw(SOLAR_CAPACITY)).
+    Own share = SYSTEM_COST − subsidy (customer_subsidy: the portal's amount, else from SOLAR_CAPACITY).
     Customers without a system cost (e.g. imported old ones) are left out."""
     total = customer.get("SYSTEM_COST") or 0
     if total <= 0:
         return None
     done = {s["key"]: s for s in steps if s.get("status") == "done"}
     received = payment_info(customer)["received_payment"]
-    subsidy = subsidy_for_kw(customer.get("SOLAR_CAPACITY"))
+    subsidy = customer_subsidy(customer)
     own_share = max(total - subsidy, 0)
     if SUBSIDY_STEP in done:
         stage, target, step = "balance", total, SUBSIDY_STEP

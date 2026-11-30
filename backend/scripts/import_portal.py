@@ -1,14 +1,21 @@
 """
-Add the government portal's application list (My_Applications_List.xlsx) to the app.
+Add the government portal's lists to the app. Two files are understood (told
+apart by their columns); each fills what it has, so import them one after the other:
+
+  • My_Applications_List.xlsx — the plain application list. Has real mobile numbers.
+  • Vendor_My_Applications_List_*.csv (the "MIS" export) — equipment, every
+    portal date, loan, subsidy amount, panel serials; mobile/email are masked.
+    What it writes where: see scripts/portal_mis.py.
 
 Every portal row becomes a customer unless it is already in the app. Run from
 backend/ with the venv active (needs `pip install openpyxl`):
 
     # 1. Dry run: writes a report, changes nothing. Read the report.
-    python scripts/import_portal.py run --xlsx C:\\path\\My_Applications_List.xlsx --as <admin username> --dry-run
+    python scripts/import_portal.py run --file C:\\path\\Vendor_My_Applications_List.csv --as <admin username> --dry-run
 
-    # 2. The real run: takes a fresh database backup first, then asks you to type IMPORT.
-    python scripts/import_portal.py run --xlsx C:\\path\\My_Applications_List.xlsx --as <admin username>
+    # 2. The real run: takes a full database backup first (every collection,
+    #    users included), then asks you to type IMPORT.
+    python scripts/import_portal.py run --file C:\\path\\Vendor_My_Applications_List.csv --as <admin username>
 
     # Undo one run (removes the customers it added and clears what it filled in):
     python scripts/import_portal.py undo --batch portal-20261129-170000
@@ -22,9 +29,12 @@ Old / new (customer_category):
 
 Is it already in the app? A row matches a customer when the consumer number's
 digits match (the app often stores a suffix: "119762079493-U2" matches
-119762079493) or the mobile number matches.
+119762079493), the portal application number matches, or the mobile matches.
   • Matched rows are never overwritten: only empty fields are filled (subsidy
-    portal app no/date, app date, capacity, district, city), and the portal details are refreshed.
+    portal app no/date, app date, capacity, district, city, mobile; from the MIS
+    also address, sanctioned capacity, panel/inverter details, loan bank), the
+    portal details (and the MIS loan) are refreshed, and checklist steps that are
+    done but have no date get the portal's date. Steps are never ticked or un-ticked.
     Customers already in the app are "new" (tagged once on 2026-11-29; one
     still untagged is tagged new here). The portal status only decides old/new
     for the customers this script adds.
@@ -38,7 +48,8 @@ required fields the portal list doesn't have (address, Aadhaar, equipment, cost�
 Fill those in when you have them; nothing is invented.
 
 The report (an .xlsx under backups/, which is gitignored: it holds customer
-data) has sheets: Summary, To add, Already in app, Needs review, Region not mapped.
+data) has sheets: Summary, To add, Already in app, Needs review, Data problems,
+Region not mapped. Nothing on "Data problems" is changed by the import: fix by hand.
 """
 import argparse
 import os
@@ -57,7 +68,10 @@ from app.models.customer import CustomerCreate, derived_fields  # noqa: E402
 from app.models.installation import INSTALLATION_STEPS, compute_installation_date  # noqa: E402
 from app.services.catalog_rules import Catalog  # noqa: E402
 
-NEW_STATUSES = {"Upload Agreement (Pending)", "Installation (Pending)"}
+import portal_mis  # noqa: E402
+
+# Compared without the list's "(Pending)" suffix (the MIS file has none).
+NEW_STATUSES = {"Upload Agreement", "Installation"}
 SUBSIDY_DONE_STATUSES = {"Subsidy Disbursal (Disbursed)"}
 SUBSIDY_STEP = "subsidy_received"
 IMPORTED_BY = "Portal import"
@@ -117,7 +131,15 @@ SUB_DIVISIONS = {
 
 # Fields a matched customer gets from the portal only when they're empty.
 FILL_IF_EMPTY = ("SUBSIDY_APP_NO", "SUBSIDY_APP_DATE", "CONSUMER_APP_DATE", "SOLAR_CAPACITY",
-                 "INSTALLATION_DISTRICT", "INSTALLATION_CITY")
+                 "INSTALLATION_DISTRICT", "INSTALLATION_CITY", "CONSUMER_PHONE",
+                 # From the MIS file only:
+                 "CONSUMER_ADDRESS", "SANCTIONED_CAPACITY", "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
+                 "INVERTER_MAKE", "INVERTER_CAPACITY", "BANK_LOAN")
+# Filling any of these changes the calculated fields (panel total, guarantees).
+DERIVED_INPUTS = {"PANEL_WATT", "NO_OF_PANEL", "PANEL_COMPANY", "INVERTER_MAKE"}
+# Which customer field each dropdown list feeds (for the MIS equipment items).
+LIST_FIELD = {"panel_company": "PANEL_COMPANY", "inverter_make": "INVERTER_MAKE",
+              "panel_watt": "PANEL_WATT", "inverter_capacity": "INVERTER_CAPACITY"}
 
 _TITLES = {"SHRI", "SHREE", "SHRIMATI", "SMT", "SAU", "SOU", "KUM", "MR", "MRS", "MS", "LATE"}
 
@@ -141,13 +163,18 @@ def phone_digits(value) -> str:
     return d[-10:] if len(d) >= 10 else d
 
 
+def app_no_key(value) -> str:
+    """'NP/178016/2023' and 'np-178016-2023' compare equal."""
+    return re.sub(r"[^0-9A-Z]", "", str(value or "").upper())
+
+
 def portal_date(value) -> str | None:
-    """'28-11-26' (DD-MM-YY) → '2026-11-28'."""
+    """'28-11-26' (DD-MM-YY) → '2026-11-28'; also the MIS forms ('16-MAR-2024', '2026-03-16')."""
     if isinstance(value, datetime):
         return value.date().isoformat()
     m = re.fullmatch(r"\s*(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})\s*", str(value or ""))
     if not m:
-        return None
+        return portal_mis.mis_date(value)
     d, mo, y = (int(x) for x in m.groups())
     y = y + 2000 if y < 100 else y
     try:
@@ -156,43 +183,84 @@ def portal_date(value) -> str | None:
         return None
 
 
-def read_rows(xlsx: Path) -> list[dict]:
+def _table(path: Path) -> list[list]:
+    """The first sheet of an .xlsx, or a .csv, as rows of values."""
+    if path.suffix.lower() == ".csv":
+        import csv
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            return [list(r) for r in csv.reader(f)]
     import warnings
     import openpyxl
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # "Workbook contains no default style"
-        ws = openpyxl.load_workbook(xlsx, read_only=True, data_only=True).worksheets[0]
-    rows = list(ws.iter_rows(values_only=True))
+        ws = openpyxl.load_workbook(path, read_only=True, data_only=True).worksheets[0]
+    return [list(r) for r in ws.iter_rows(values_only=True)]
+
+
+def read_rows(path: Path) -> list[dict]:
+    """The rows of either portal file (see the module docstring)."""
+    rows = _table(path)
     header = [str(h or "").strip() for h in rows[0]]
+    if portal_mis.is_mis(header):
+        missing = [h for h in portal_mis.MIS_HEADERS.values() if h not in header]
+        if missing:
+            raise SystemExit(f"{path} is missing MIS column(s): {', '.join(missing)}")
+        return [portal_mis.read_row(dict(zip(header, r)), n)
+                for n, r in enumerate(rows[1:], start=2) if any(str(v or "").strip() for v in r)]
     missing = [h for h in HEADERS.values() if h not in header]
     if missing:
-        raise SystemExit(f"{xlsx} is missing column(s): {', '.join(missing)}")
+        raise SystemExit(f"{path} is missing column(s): {', '.join(missing)}")
     ix = {k: header.index(h) for k, h in HEADERS.items()}
     out = []
     for n, r in enumerate(rows[1:], start=2):
         if not any(r):
             continue
-        out.append({"excel_row": n, **{k: (r[i].strip() if isinstance(r[i], str) else r[i]) for k, i in ix.items()}})
+        out.append({"excel_row": n, "source": "list", "mis": None,
+                    **{k: (r[i].strip() if isinstance(r[i], str) else r[i]) for k, i in ix.items()}})
     return out
 
 
+def status_base(status) -> str:
+    """'Upload Agreement (Pending)' → 'Upload Agreement'."""
+    return re.sub(r"\s*\(.*\)\s*$", "", str(status or "")).strip()
+
+
 def row_category(row) -> str:
-    return "new" if row["status"] in NEW_STATUSES else "old"
+    return "new" if status_base(row["status"]) in NEW_STATUSES else "old"
 
 
-def installation_steps(category: str, status: str) -> list[dict]:
+def subsidy_done(row) -> bool:
+    """Has the portal paid the subsidy? The list says so in its status, the MIS with a date."""
+    if row.get("mis"):
+        return bool(portal_mis.mis_date(row["mis"].get("subsidy_disbursed_on")))
+    return row["status"] in SUBSIDY_DONE_STATUSES
+
+
+def date_steps(steps: list[dict], dates: dict) -> list[dict]:
+    """Copy of `steps` where a step that is done but has no date gets its portal date."""
+    out = []
+    for s in steps:
+        s = dict(s)
+        if s.get("status") == "done" and not s.get("completed_date") and dates.get(s.get("key")):
+            s["completed_date"] = dates[s["key"]]
+        out.append(s)
+    return out
+
+
+def installation_steps(category: str, status: str, paid: bool | None = None) -> list[dict]:
+    paid = status in SUBSIDY_DONE_STATUSES if paid is None else paid
     steps = []
     for s in INSTALLATION_STEPS:
-        done = category == "old" and (s["key"] != SUBSIDY_STEP or status in SUBSIDY_DONE_STATUSES)
+        done = category == "old" and (s["key"] != SUBSIDY_STEP or paid)
         steps.append({"key": s["key"], "status": "done" if done else "pending",
                       "completed_date": None, "performed_by": IMPORTED_BY if done else None})
     return steps
 
 
-def customer_fields(row, catalog: Catalog) -> tuple[dict, list[str]]:
+def customer_fields(row, catalog: Catalog) -> tuple[dict, list[str], list[dict]]:
     """The customer data fields for a row, validated like the customer form.
-    Returns (fields, problems): a value that won't validate is left empty and
-    named in problems."""
+    Returns (fields, problems, dropdown items they need): a value that won't
+    validate is left empty and named in problems."""
     district, city = SUB_DIVISIONS.get(row["sub_division"], (None, None))
     raw = {
         "CONSUMER_NAME": re.sub(r"\s+", " ", str(row["name"] or "")).strip(),
@@ -212,12 +280,15 @@ def customer_fields(row, catalog: Catalog) -> tuple[dict, list[str]]:
         item = catalog.find(list_type, raw[field])
         if item:
             raw[field] = item["value"]
-    problems = []
+    problems, new_items = [], []
+    if row.get("mis"):
+        extra, problems, new_items = portal_mis.customer_fill(row["mis"], catalog)
+        raw.update(extra)
     if row["submitted_on"] and not raw["CONSUMER_APP_DATE"]:
         problems.append(f"Submitted On {row['submitted_on']!r} is not a date")
     while True:
         try:
-            return CustomerCreate(**raw).to_store(), problems
+            return CustomerCreate(**raw).to_store(), problems, new_items
         except Exception as e:  # pydantic ValidationError: blank the bad field(s), keep the rest
             bad = {err["loc"][0] for err in getattr(e, "errors", lambda: [])() if err.get("loc")}
             if not bad - {None}:
@@ -228,6 +299,15 @@ def customer_fields(row, catalog: Catalog) -> tuple[dict, list[str]]:
 
 
 def portal_details(row, batch: str, now: str) -> dict:
+    """The `portal` sub-document. From the MIS it is merged over the customer's
+    current one (the list's reverification/duplicate flags stay)."""
+    if row.get("mis"):
+        return {
+            "status": row["status"], "app_no": row["app_no"], "circle": row["circle"],
+            "division": row["division"], "sub_division": row["sub_division"],
+            **portal_mis.portal_doc(row["mis"]),
+            "batch": batch, "synced_at": now, "source": "mis",
+        }
     return {
         "status": row["status"],
         "app_no": row["app_no"],
@@ -247,29 +327,39 @@ def plan(rows: list[dict], customers: list[dict], catalog: Catalog) -> dict:
     """Decide what happens to every row. `customers` = every customer in the DB."""
     by_no = defaultdict(list)
     by_phone = defaultdict(list)
+    by_app = defaultdict(list)
     for c in customers:
         if d := consumer_digits(c.get("CONSUMER_NO")):
             by_no[d].append(c)
         if p := phone_digits(c.get("CONSUMER_PHONE")):
             by_phone[p].append(c)
-    # The same number/mobile twice in the list would make two rows claim one customer.
-    no_count = Counter(consumer_digits(r["consumer_no"]) for r in rows)
-    phone_count = Counter(phone_digits(r["phone"]) for r in rows)
+        if a := app_no_key(c.get("SUBSIDY_APP_NO")):
+            by_app[a].append(c)
+    # The same number/mobile twice in the list would make two rows claim one
+    # customer. Blank (or masked) values don't count.
+    no_count = Counter(d for r in rows if (d := consumer_digits(r["consumer_no"])))
+    phone_count = Counter(p for r in rows if (p := phone_digits(r["phone"])))
 
     result = {"insert": [], "update": [], "review": [], "unmapped": []}
     for row in rows:
-        fields, problems = customer_fields(row, catalog)
-        entry = {"row": row, "fields": fields, "category": row_category(row), "problems": problems}
+        fields, problems, new_items = customer_fields(row, catalog)
+        mis = row.get("mis")
+        entry = {"row": row, "fields": fields, "category": row_category(row), "problems": problems,
+                 "new_items": new_items,
+                 "step_dates": portal_mis.step_dates(mis) if mis else {},
+                 "loan": portal_mis.loan_doc(mis) if mis else None}
         if row["sub_division"] not in SUB_DIVISIONS:
             result["unmapped"].append(entry)
-        no, phone = consumer_digits(row["consumer_no"]), phone_digits(row["phone"])
+        no, phone, app = consumer_digits(row["consumer_no"]), phone_digits(row["phone"]), app_no_key(row["app_no"])
         reasons = []
-        if no_count[no] > 1:
+        if no and no_count[no] > 1:
             reasons.append("Consumer number appears more than once in the portal list")
-        if phone_count[phone] > 1:
+        if phone and phone_count[phone] > 1:
             reasons.append("Mobile number appears more than once in the portal list")
-        no_hits, phone_hits = by_no.get(no, []), by_phone.get(phone, [])
-        ids = {c["_id"] for c in no_hits + phone_hits}
+        no_hits = by_no.get(no, []) if no else []
+        phone_hits = by_phone.get(phone, []) if phone else []
+        app_hits = by_app.get(app, []) if app else []
+        ids = {c["_id"] for c in no_hits + phone_hits + app_hits}
 
         if not ids and fields.get("CONSUMER_NO") is None:
             entry["reasons"] = reasons + ["Consumer number isn't 12 digits: not added, add by hand"]
@@ -286,22 +376,37 @@ def plan(rows: list[dict], customers: list[dict], catalog: Catalog) -> dict:
             entry["reasons"] = reasons + ([
                 "Matches more than one customer in the app: "
                 + "; ".join(f"{c.get('CONSUMER_NAME')} ({c.get('CONSUMER_NO')}, {c.get('CONSUMER_PHONE')})"
-                            for c in {c['_id']: c for c in no_hits + phone_hits}.values())
+                            for c in {c['_id']: c for c in no_hits + phone_hits + app_hits}.values())
             ] if len(ids) > 1 else []) + ["Nothing changed: fix by hand"]
             result["review"].append(entry)
             continue
 
-        match = (no_hits or phone_hits)[0]
+        match = (no_hits or app_hits or phone_hits)[0]
         entry["customer"] = match
-        entry["matched_by"] = " + ".join(x for x, hit in (("consumer no", no_hits), ("mobile", phone_hits)) if hit)
+        entry["matched_by"] = " + ".join(x for x, hit in (
+            ("consumer no", no_hits), ("application no", app_hits), ("mobile", phone_hits)) if hit)
         flags = []
         if name_key(match.get("CONSUMER_NAME")) != name_key(fields["CONSUMER_NAME"]):
             flags.append("Name differs")
-        if not phone_hits:
+        if phone and not phone_hits:
             flags.append("Mobile differs")
         if not no_hits:
             flags.append("Consumer number differs")
         entry["fill"] = {f: fields[f] for f in FILL_IF_EMPTY if match.get(f) is None and fields.get(f) is not None}
+        # Dropdown items only for the values actually filled in.
+        entry["new_items"] = [i for i in new_items if i["type"] not in LIST_FIELD
+                              or _same_choice(i, entry["fill"].get(LIST_FIELD[i["type"]]))]
+        app_kw, portal_kw = match.get("SOLAR_CAPACITY"), row.get("capacity")
+        try:
+            if app_kw is not None and portal_kw is not None and abs(float(app_kw) - float(portal_kw)) > 0.01:
+                problems.append(f"Solar capacity: app {app_kw} kW, portal proposed {portal_kw} kW"
+                                + (" (the app value looks wrong)" if float(app_kw) > 100 else ""))
+        except (TypeError, ValueError):
+            pass
+        # Steps already done get the portal's date when they have none.
+        steps = match.get("installation_steps") or []
+        dated = date_steps(steps, entry["step_dates"])
+        entry["dated_steps"] = dated if dated != steps else None
         # Customers already in the app are "new" whatever the portal says: the app tracks them fully.
         entry["set_category"] = None if match.get("customer_category") else "new"
         result["update"].append(entry)
@@ -310,11 +415,21 @@ def plan(rows: list[dict], customers: list[dict], catalog: Catalog) -> dict:
     return result
 
 
+def _same_choice(item: dict, value) -> bool:
+    """Is dropdown `item` the value a customer field is being filled with?"""
+    if value is None:
+        return False
+    try:
+        return value_key(normalize_value(item["type"], item["value"])) == value_key(normalize_value(item["type"], value))
+    except ValueError:
+        return False
+
+
 # ── writing ───────────────────────────────────────────────────────────────────
 
 def new_customer_doc(entry, catalog: Catalog, user: dict, batch: str, now: str) -> dict:
     fields, row, category = entry["fields"], entry["row"], entry["category"]
-    steps = installation_steps(category, row["status"])
+    steps = date_steps(installation_steps(category, row["status"], subsidy_done(row)), entry.get("step_dates") or {})
     return {
         **fields,
         **derived_fields(fields, catalog.warranty_years),
@@ -329,6 +444,7 @@ def new_customer_doc(entry, catalog: Catalog, user: dict, batch: str, now: str) 
         "customer_category": category,
         "import_batch": batch,
         "portal": portal_details(row, batch, now),
+        **({"loan": entry["loan"]} if entry.get("loan") else {}),
         "created_by": str(user["_id"]),
         "created_by_name": user.get("name"),
         "updated_by": str(user["_id"]),
@@ -350,17 +466,58 @@ def _new_catalog_items(the_plan, catalog: Catalog) -> list[dict]:
             items[("district", value_key(district))] = {"type": "district", "value": district}
         if city and not catalog.find("city", city):
             items[("city", value_key(city))] = {"type": "city", "value": city, "parent": district}
+    # Equipment from the MIS file (a new make starts with a default warranty).
+    for e in the_plan["insert"] + the_plan["update"]:
+        for item in e.get("new_items") or []:
+            try:
+                value = normalize_value(item["type"], item["value"])
+            except ValueError:
+                continue
+            if not catalog.find(item["type"], value):
+                items.setdefault((item["type"], value_key(value)), {**item, "value": value})
     return list(items.values())
+
+
+def _add_catalog_items(db, the_plan, catalog: Catalog, user: dict, batch: str, now: str) -> int:
+    added = 0
+    for item in _new_catalog_items(the_plan, catalog):
+        if db.catalog_items.find_one({"type": item["type"], "key": value_key(item["value"])}):
+            continue
+        db.catalog_items.insert_one({
+            "type": item["type"], "value": normalize_value(item["type"], item["value"]),
+            "key": value_key(item["value"]), "active": True, "import_batch": batch,
+            **({"parent": item["parent"]} if item.get("parent") else {}),
+            **({"warranty": item["warranty"]} if item.get("warranty") else {}),
+            "created_by": str(user["_id"]), "created_at": now, "updated_at": now,
+        })
+        added += 1
+    return added
 
 
 def apply(db, the_plan, catalog: Catalog, user: dict, batch: str) -> dict:
     now = datetime.now(timezone.utc).isoformat()
+    # Dropdown items first, so a new make's warranty feeds the guarantees below.
+    added = _add_catalog_items(db, the_plan, catalog, user, batch, now)
+    catalog = Catalog(list(db.catalog_items.find({})))
     docs = [new_customer_doc(e, catalog, user, batch, now) for e in the_plan["insert"]]
     if docs:
         db.customers.insert_many(docs, ordered=True)
     for e in the_plan["update"]:
         c = e["customer"]
-        set_ = {**e["fill"], "portal": portal_details(e["row"], batch, now), "updated_at": now}
+        portal = portal_details(e["row"], batch, now)
+        if e["row"].get("mis"):
+            portal = {**(c.get("portal") or {}), **portal}
+        set_ = {**e["fill"], "portal": portal, "updated_at": now}
+        if DERIVED_INPUTS & e["fill"].keys():
+            derived = derived_fields({**c, **e["fill"]}, catalog.warranty_years)
+            set_.update({k: v for k, v in derived.items() if c.get(k) != v})
+        if e.get("dated_steps"):
+            set_["installation_steps"] = e["dated_steps"]
+            installed = compute_installation_date(e["dated_steps"])
+            if installed != c.get("INSTALLATION_DATE"):
+                set_["INSTALLATION_DATE"] = installed
+        if e.get("loan") and e["loan"] != c.get("loan"):
+            set_["loan"] = e["loan"]
         if e["set_category"]:
             set_["customer_category"] = e["set_category"]
         # What undo needs to put back exactly: earlier values (null included)
@@ -372,17 +529,6 @@ def apply(db, the_plan, catalog: Catalog, user: dict, batch: str) -> dict:
                    "absent": [k for k in changed if k not in c],
                    "previous_portal": c.get("portal")}
         db.customers.update_one({"_id": c["_id"]}, {"$set": set_, "$push": {"import_history": history}})
-    added = 0
-    for item in _new_catalog_items(the_plan, catalog):
-        if db.catalog_items.find_one({"type": item["type"], "key": value_key(item["value"])}):
-            continue
-        db.catalog_items.insert_one({
-            "type": item["type"], "value": normalize_value(item["type"], item["value"]),
-            "key": value_key(item["value"]), "active": True, "import_batch": batch,
-            **({"parent": item["parent"]} if item.get("parent") else {}),
-            "created_by": str(user["_id"]), "created_at": now, "updated_at": now,
-        })
-        added += 1
     return {"inserted": len(docs), "updated": len(the_plan["update"]), "catalog_added": added}
 
 
@@ -417,7 +563,7 @@ def undo(db, batch: str, confirm: bool = True) -> dict:
 
 # ── report ────────────────────────────────────────────────────────────────────
 
-def write_report(the_plan, path: Path, batch: str) -> Path:
+def write_report(the_plan, path: Path, batch: str, catalog: Catalog | None = None) -> Path:
     import openpyxl
     from openpyxl.styles import Font, PatternFill
 
@@ -445,22 +591,30 @@ def write_report(the_plan, path: Path, batch: str) -> Path:
     summary = wb.active
     summary.title = "Summary"
     cat = Counter(e["category"] for e in ins)
-    subsidy_done = sum(1 for e in ins if e["category"] == "old" and e["row"]["status"] in SUBSIDY_DONE_STATUSES)
+    paid = sum(1 for e in ins if e["category"] == "old" and subsidy_done(e["row"]))
+    fills = Counter(f for e in upd for f in e["fill"])
+    new_items = _new_catalog_items(the_plan, catalog or Catalog([]))
     for line in [
         ("Batch", batch),
         ("Portal rows", len(ins) + len(upd) + sum(1 for e in rev if "customer" not in e)),
         ("To add", len(ins)),
         ("  new", cat["new"]),
         ("  old", cat["old"]),
-        ("  old with subsidy received", subsidy_done),
+        ("  old with subsidy received", paid),
         ("Already in app (fill empty fields only)", len(upd)),
         ("Needs review", len(rev)),
         ("  of which not touched at all", sum(1 for e in rev if "customer" not in e)),
         ("Region not mapped (district/city left empty)", len(the_plan["unmapped"])),
-        ("Rows with a value that didn't validate", sum(1 for e in ins + upd if e["problems"])),
+        ("Rows with a data problem (see Data problems)", sum(1 for e in ins + upd if e["problems"])),
+        ("Step dates filled in (customers)", sum(1 for e in upd if e.get("dated_steps"))),
+        ("Loan details saved (customers)", sum(1 for e in ins + upd if e.get("loan"))),
+        ("Dropdown items to add", len(new_items)),
+        ("", ""),
+        ("Empty fields filled on customers already in the app:", ""),
+        *((f"  {f}", n) for f, n in sorted(fills.items())),
     ]:
         summary.append(line)
-    summary.column_dimensions["A"].width = 48
+    summary.column_dimensions["A"].width = 52
 
     base = ["Excel row", "Category", "Portal status", "Application No", "Consumer No", "Name", "Mobile",
             "kW", "District", "City"]
@@ -470,14 +624,43 @@ def write_report(the_plan, path: Path, batch: str) -> Path:
         return [r["excel_row"], e["category"], r["status"], r["app_no"], r["consumer_no"], f["CONSUMER_NAME"],
                 r["phone"], f["SOLAR_CAPACITY"], f["INSTALLATION_DISTRICT"], f["INSTALLATION_CITY"]]
 
+    def step_dates_added(e):
+        before = {s.get("key"): s.get("completed_date") for s in e["customer"].get("installation_steps") or []}
+        return ", ".join(f"{s['key']} {s['completed_date']}" for s in e.get("dated_steps") or []
+                         if s.get("completed_date") and not before.get(s["key"])) or "-"
+
     sheet("To add", base + ["Subsidy step", "Problems"],
-          [basics(e) + [("done" if e["row"]["status"] in SUBSIDY_DONE_STATUSES else "pending")
+          [basics(e) + [("done" if subsidy_done(e["row"]) else "pending")
                         if e["category"] == "old" else "pending", "; ".join(e["problems"])] for e in ins])
     sheet("Already in app", base + ["Matched by", "App: name", "App: consumer no", "App: mobile",
-                                    "Fills in", "Sets category"],
+                                    "Fills in", "Step dates added", "Sets category"],
           [basics(e) + [e["matched_by"], e["customer"].get("CONSUMER_NAME"), e["customer"].get("CONSUMER_NO"),
-                        e["customer"].get("CONSUMER_PHONE"), ", ".join(sorted(e["fill"])) or "-",
-                        e["set_category"] or "(keeps its own)"] for e in upd])
+                        e["customer"].get("CONSUMER_PHONE"),
+                        ", ".join(f"{k}={v}" for k, v in sorted(e["fill"].items())) or "-",
+                        step_dates_added(e), e["set_category"] or "(keeps its own)"] for e in upd])
+    # One place for everything to check by hand. The import changes none of it.
+    problems = []
+    for e in rev:
+        for reason in e["reasons"]:
+            if reason in ("Matched and updated; check by hand", "Nothing changed: fix by hand"):
+                continue
+            problems.append([reason] + basics(e) + [(e.get("customer") or {}).get("CONSUMER_NAME")])
+    for e in ins + upd:
+        for p in e["problems"]:
+            problems.append([p] + basics(e) + [(e.get("customer") or {}).get("CONSUMER_NAME")])
+    sheet("Data problems", ["Problem"] + base + ["App: name"], problems, fill=yellow)
+    sheet("Dropdown items to add", ["List", "Value", "Warranty", "District (cities)"],
+          [[i["type"], i["value"], i.get("warranty"), i.get("parent")] for i in new_items])
+    if any(e["row"].get("mis") for e in ins + upd):
+        mapping = Counter()
+        for e in ins + upd:
+            mis = e["row"].get("mis") or {}
+            for ln in portal_mis.panel_lines(mis):
+                mapping[("Panel make", ln["make_text"], ln["make"] or "(not mapped)")] += 1
+            if t := portal_mis.text(mis.get("inverter_make")):
+                mapping[("Inverter make", t, portal_mis.map_make(t, portal_mis.INVERTER_MAKES) or "(not mapped)")] += 1
+        sheet("Make mapping", ["Kind", "Portal text", "App value", "Rows"],
+              [[*k, n] for k, n in sorted(mapping.items(), key=lambda kv: (kv[0][0], -kv[1]))])
     sheet("Needs review", ["Reason"] + base + ["App: name", "App: consumer no", "App: mobile"],
           [["; ".join(e["reasons"])] + basics(e) + (
               [e["customer"].get("CONSUMER_NAME"), e["customer"].get("CONSUMER_NO"), e["customer"].get("CONSUMER_PHONE")]
@@ -509,11 +692,13 @@ def find_user(db, username: str) -> dict:
 
 def run(db, xlsx: Path, username: str, dry_run: bool, batch: str, report: Path,
         confirm: bool = True, backup_dir: Path | None = None) -> dict:
+    """`xlsx`: either portal file (.xlsx or .csv)."""
     user = find_user(db, username)
     rows = read_rows(xlsx)
     catalog = Catalog(list(db.catalog_items.find({})))
     the_plan = plan(rows, list(db.customers.find({})), catalog)
-    write_report(the_plan, report, batch)
+    write_report(the_plan, report, batch, catalog)
+    print(f"File type: {'MIS export' if rows and rows[0].get('mis') else 'application list'}.")
     cat = Counter(e["category"] for e in the_plan["insert"])
     print(f"{len(rows)} portal rows. To add: {len(the_plan['insert'])} ({cat['new']} new, {cat['old']} old). "
           f"Already in app: {len(the_plan['update'])}. Needs review: {len(the_plan['review'])}. "
@@ -540,7 +725,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="import the portal list (use --dry-run first)")
-    r.add_argument("--xlsx", type=Path, required=True)
+    r.add_argument("--file", "--xlsx", dest="file", type=Path, required=True,
+                   help="My_Applications_List.xlsx or the MIS Vendor_My_Applications_List_*.csv")
     r.add_argument("--as", dest="username", required=True, help="admin username recorded as the creator")
     r.add_argument("--dry-run", action="store_true")
     r.add_argument("--batch", default=f"portal-{datetime.now():%Y%m%d-%H%M%S}")
@@ -552,7 +738,7 @@ def main():
     db = _client()["solar_docs"]
     if args.cmd == "run":
         report = args.report or BACKEND_DIR / "backups" / f"{args.batch}{'-dry-run' if args.dry_run else ''}-report.xlsx"
-        run(db, args.xlsx, args.username, args.dry_run, args.batch, report)
+        run(db, args.file, args.username, args.dry_run, args.batch, report)
     else:
         undo(db, args.batch)
 

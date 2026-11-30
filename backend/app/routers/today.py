@@ -45,7 +45,7 @@ from ..models.installation import (
     group_step_keys,
     merge_steps,
     payment_info,
-    subsidy_for_kw,
+    customer_subsidy,
 )
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
@@ -117,6 +117,7 @@ TODAY_FIELDS = {
     "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
     "SYSTEM_COST": 1, "received_payments.amount": 1,
     "installation_steps": 1, "CONSUMER_APP_DATE": 1, "created_at": 1,
+    "portal.subsidy_amount": 1,
 }
 
 
@@ -216,14 +217,15 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         # Money: their own share (cost − subsidy) must be in before panels.
         cost = c.get("SYSTEM_COST") or 0
         received = payment_info(c)["received_payment"]
-        due = max(cost - subsidy_for_kw(kw) - received, 0) if cost > 0 else 0
+        subsidy = customer_subsidy(c)
+        due = max(cost - subsidy - received, 0) if cost > 0 else 0
 
         if "panels" not in done:
             if eq["panel"]:
                 need[eq["panel"][:3]] = need.get(eq["panel"][:3], 0) + eq["panel"][3]
                 need_who[eq["panel"][:3]] = need_who.get(eq["panel"][:3], 0) + 1
             if due and show_money:
-                collect.append({"id": cid, "due": due, "own_share": cost - subsidy_for_kw(kw),
+                collect.append({"id": cid, "due": due, "own_share": cost - subsidy,
                                 "received": received,
                                 "panels_next": all(k in done for k in WIRING_KEYS) and "inverter" in done})
         if "inverter" not in done and eq["inverter"]:
@@ -252,7 +254,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             # block them. Missing wiring / inverter is just a reminder.
             r = row("panels", structure_on, since_what="since structure")
             r["_eq"], r["_due"], r["_cost"] = eq, due, cost
-            r["_own"], r["_received"] = cost - subsidy_for_kw(kw), received
+            r["_own"], r["_received"] = cost - subsidy, received
             if wiring_left:
                 note(r, "warn", "Wiring not done yet")
             if "inverter" not in done:
@@ -273,7 +275,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         if "net_meter" in done:
             r = row("subsidy", done["net_meter"] or None, actions=[SUBSIDY_STEP])
             if show_money:
-                note(r, "warn", f"₹{fmt_inr(subsidy_for_kw(kw))} subsidy expected")
+                note(r, "warn", f"₹{fmt_inr(subsidy)} subsidy expected")
         if "net_meter" not in done:
             # Latest date; on the same day, the later step in the checklist.
             order_of = {s["key"]: i for i, s in enumerate(steps)}
