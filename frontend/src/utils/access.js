@@ -21,6 +21,7 @@ export const PERM = {
   PAYMENTS_MANAGE: 'payments:manage',
   CUSTOMERS_HOLD: 'customers:hold',
   TODAY_VIEW: 'today:view',
+  QUOTATIONS_MANAGE: 'quotations:manage',
 }
 
 export const CUSTOMERS_VIEW = [PERM.CUSTOMERS_READ_ALL, PERM.CUSTOMERS_READ_OWN]

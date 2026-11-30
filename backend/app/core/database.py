@@ -56,6 +56,7 @@ async def _ensure_indexes():
         # Today page plans: one day's lists, and a customer's planned jobs.
         await db.plan_items.create_index([("date", 1), ("team", 1)])
         await db.plan_items.create_index("customer_id")
+        await db.quotations.create_index("created_at")  # Quotations page: newest first
         print("MongoDB indexes ensured")
     except Exception as e:
         print(f"Index creation warning: {e}")

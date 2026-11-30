@@ -37,6 +37,7 @@ class P:
     PAYMENTS_MANAGE = "payments:manage"        # see / record received payments (admin only)
     CUSTOMERS_HOLD = "customers:hold"          # put customers on hold / see the On Hold list (admin only)
     TODAY_VIEW = "today:view"                  # Today page: each team's jobs (admin only for now)
+    QUOTATIONS_MANAGE = "quotations:manage"    # Quotations page: make / share price quotations (admin only)
 
 
 ALL_PERMISSIONS = frozenset(v for k, v in vars(P).items() if not k.startswith("_"))
