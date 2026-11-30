@@ -14,7 +14,7 @@ import {
 
 const JOB_LABEL = {
   structure: 'Structure', grouting: 'Grouting', painting: 'Colour', wiring: 'Wiring',
-  panels: 'Panels', office: 'Office', net_meter: 'Net meter',
+  inverter: 'Inverter', panels: 'Panels', office: 'Office', net_meter: 'Net meter',
 }
 const ACTION_SHORT = {
   structure: 'Structure', cement_grouting: 'Grouting', painting: 'Colour', 'group:wiring': 'Wiring',

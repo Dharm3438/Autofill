@@ -90,10 +90,10 @@ class PlacementTest(unittest.TestCase):
         ])
         self.assertEqual(jobs_of(d, "New"), ["structure"])
         # Grouting, colour and wiring can all start once the structure is up.
-        self.assertEqual(jobs_of(d, "Structure up"), ["grouting", "painting", "panels", "wiring"])
+        self.assertEqual(jobs_of(d, "Structure up"), ["grouting", "inverter", "painting", "panels", "wiring"])
         self.assertFalse(row_of(d, "panels", "Structure up")["ready"])
-        self.assertEqual(jobs_of(d, "Wired"), ["panels", "wiring"])
-        self.assertEqual(row_of(d, "wiring", "Wired")["actions"], ["inverter"])
+        self.assertEqual(jobs_of(d, "Wired"), ["inverter", "panels"])
+        self.assertEqual(row_of(d, "inverter", "Wired")["actions"], ["inverter"])
         self.assertEqual(jobs_of(d, "Panels next"), ["panels"])
         self.assertEqual(jobs_of(d, "Installed"), ["office"])
         self.assertEqual(row_of(d, "office", "Installed")["actions"], ["dcr_ready"])
@@ -167,10 +167,42 @@ class PanelsGateTest(unittest.TestCase):
             customer("Both left", on("2026-11-25", "structure")),
             customer("Inverter left", on("2026-11-25", "structure", *WIRING)),
         ], stock={PANEL: 0, INVERTER: 0})
-        both, inv = row_of(d, "wiring", "Both left"), row_of(d, "wiring", "Inverter left")
-        self.assertEqual((both["ready"], both["actions"]), (True, ["group:wiring"]))
-        self.assertEqual((inv["ready"], inv["actions"]), (False, []))
-        self.assertIn("No Growatt · 3 kW inverter in stock", [n["text"] for n in inv["notes"]])
+        wiring = row_of(d, "wiring", "Both left")
+        self.assertEqual((wiring["ready"], wiring["actions"], wiring["notes"]), (True, ["group:wiring"], []))
+        self.assertNotIn("Inverter left", [d["customers"][r["id"]]["name"] for r in d["jobs"]["wiring"]])
+        for name in ("Both left", "Inverter left"):
+            inv = row_of(d, "inverter", name)
+            self.assertEqual((inv["ready"], inv["actions"]), (False, []))
+            self.assertIn("No Growatt · 3 kW inverter in stock", [n["text"] for n in inv["notes"]])
+
+    def test_inverter_stock_goes_to_the_longest_waiting(self):
+        d = board([
+            customer("Newer", on("2026-11-25", "structure")),
+            customer("Older", on("2026-11-10", "structure", *WIRING)),
+        ], stock={PANEL: 0, INVERTER: 1})
+        older, newer = row_of(d, "inverter", "Older"), row_of(d, "inverter", "Newer")
+        self.assertEqual((older["ready"], older["actions"]), (True, ["inverter"]))
+        self.assertEqual(older["notes"][0], {"tone": "ok", "text": "Growatt · 3 kW in stock"})
+        self.assertFalse(newer["ready"])
+        self.assertEqual(d["jobs"]["inverter"][0]["id"], older["id"])   # ready first
+
+    def test_inverter_without_make_can_still_be_ticked(self):
+        r = row_of(board([customer("No make", on("2026-11-25", "structure"), INVERTER_MAKE=None)]),
+                   "inverter", "No make")
+        self.assertEqual((r["ready"], r["actions"]), (True, ["inverter"]))
+        self.assertEqual(r["notes"][0]["text"], "Inverter make not set")
+
+    def test_left_lists_the_work_still_to_do(self):
+        d = board([
+            customer("Structure up", on("2026-11-25", "structure")),
+            customer("Panels next", SITE_DONE),
+            customer("Meter in", {s["key"]: "2026-11-01" for s in INSTALLATION_STEPS[:-1]}),
+        ])
+        left = {p["name"]: p["left"] for p in d["customers"].values()}
+        self.assertEqual(left["Structure up"], ["Colour", "Grouting", "Wiring", "Inverter", "Panels",
+                                                "DCR", "RTS", "Documents", "Net meter"])
+        self.assertEqual(left["Panels next"], ["Panels", "DCR", "RTS", "Documents", "Net meter"])
+        self.assertEqual(left["Meter in"], [])
 
     def test_order_counts_everyone_whose_structure_is_up(self):
         d = board([customer("A", on("2026-11-25", "structure")), customer("B", on("2026-11-25", "structure")),
@@ -318,10 +350,23 @@ class PlanTest(EndpointTest):
 
     def test_wiring_done_ticks_the_whole_group(self):
         cid = self.insert("Up", on("2026-11-20", "structure"))
-        item = self.add(cid, job="wiring", actions=["group:wiring", "inverter"])
+        item = self.add(cid, job="wiring", actions=["group:wiring"])
         self.result(item, "done")
         s = self.steps_of(cid)
-        self.assertTrue(all(s[k]["status"] == "done" for k in WIRING + ["inverter"]))
+        self.assertTrue(all(s[k]["status"] == "done" for k in WIRING))
+        self.assertEqual(s["inverter"]["status"], "pending")
+
+    def test_inverter_is_its_own_job_for_the_fitting_team(self):
+        from fastapi import HTTPException
+        cid = self.insert("Up", on("2026-11-20", "structure"))
+        with self.assertRaises(HTTPException) as e:
+            self.add(cid, job="wiring", actions=["group:wiring", "inverter"])
+        self.assertEqual(e.exception.status_code, 400)
+        self.add(cid, job="wiring", actions=["group:wiring"])
+        item = self.add(cid, job="inverter", actions=["inverter"])
+        self.assertEqual(sorted(i["team"] for i in self.plan()), ["fitting", "fitting"])
+        self.result(item, "done")
+        self.assertEqual(self.steps_of(cid)["inverter"]["status"], "done")
 
     def test_missed_and_not_marked(self):
         cid = self.insert("New")
