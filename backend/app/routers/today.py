@@ -10,14 +10,15 @@ installation checklist, the stock on hand and (for panels) the money received:
   wiring         structure done, wiring group pending       — wiring & fitting team
   inverter       structure done, inverter pending; ready when one is in stock
                  (otherwise shown as blocked)               — wiring & fitting team
-  panels         structure done, panels pending; ready once wiring group +
-                 inverter are in (otherwise shown as blocked)   — wiring & fitting team
+  panels         structure done, panels pending; ready once their own share is
+                 paid and the stock covers them (wiring / inverter not
+                 needed first, only a warning)                — wiring & fitting team
   office         panels done, DCR / RTS / documents pending — office
   net_meter      documents uploaded, net meter pending      — wiring team or anyone
   subsidy        net meter installed, subsidy not received  — follow up with dealer / customer
   stuck          work started, no step done in STUCK_DAYS days (before the net meter)
 
-Grouting and colour never block anything (they show as a warning on panels).
+Grouting, colour, wiring and the inverter never block panels (only a warning).
 Panels are blocked until the customer's own share (SYSTEM_COST − subsidy) is
 fully received, and until the stock can cover them. An inverter needs one in
 stock. Stock goes to the longest-waiting customers first.
@@ -247,18 +248,15 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             r["_eq"] = eq
             inverter_rows.append(r)
         if "panels" not in done:
-            # Everyone still to get panels is on the Panels list; those still
-            # waiting for wiring / the inverter show it as a blocker.
-            fitted = not wiring_left and "inverter" in done
-            since = _latest(*(done[k] for k in WIRING_KEYS), done["inverter"]) if fitted else structure_on
-            r = row("panels", since, since_what="since wiring" if fitted else "since structure")
+            # Panels can go up once the structure is: only payment and stock
+            # block them. Missing wiring / inverter is just a reminder.
+            r = row("panels", structure_on, since_what="since structure")
             r["_eq"], r["_due"], r["_cost"] = eq, due, cost
             r["_own"], r["_received"] = cost - subsidy_for_kw(kw), received
-            r["_fitted"] = fitted
             if wiring_left:
-                note(r, "bad", "Wiring not done yet")
+                note(r, "warn", "Wiring not done yet")
             if "inverter" not in done:
-                note(r, "bad", "Inverter not installed yet")
+                note(r, "warn", "Inverter not installed yet")
             if "cement_grouting" not in done:
                 note(r, "warn", "Grouting not done yet")
             if "painting" not in done:
@@ -305,10 +303,10 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         else:
             r["notes"].append({"tone": "warn", "text": "Inverter make not set"})
             r["actions"].append("inverter")
-    # Panels: customers with wiring + inverter in get the stock first, then
-    # the rest are checked against what is left (they only show the warning).
-    for r in sorted(panel_rows, key=lambda r: (not r["_fitted"], order(r))):
-        eq, due, fitted = r.pop("_eq"), r.pop("_due"), r.pop("_fitted")
+    # Panels: paid customers take the stock, longest waiting first; unpaid
+    # ones are only checked against what is left (they don't hold stock).
+    for r in sorted(panel_rows, key=lambda r: (bool(r["_due"]), order(r))):
+        eq, due = r.pop("_eq"), r.pop("_due")
         cost, own, received = r.pop("_cost"), r.pop("_own"), r.pop("_received")
         line = eq["panel"]
         blockers = []
@@ -318,7 +316,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
                 if show_money else "Waiting for office to clear payment")
         if line and left.get(line[:3], 0) < line[3]:
             blockers.append(f"Need {line[3]} × {line_label(*line[:3])}, {max(left.get(line[:3], 0), 0)} in stock")
-        if blockers or not fitted:
+        if blockers:
             r["ready"] = False
             for i, text in enumerate(blockers):
                 r["notes"].insert(i, {"tone": "bad", "text": text})

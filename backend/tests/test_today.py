@@ -131,20 +131,33 @@ class PanelsGateTest(unittest.TestCase):
         self.assertEqual(paid["actions"], ["panels"])
         self.assertEqual([(c["due"], c["panels_next"]) for c in d["collect"]], [(1, True)])
 
-    def test_panels_list_shows_what_is_still_missing(self):
-        d = board([customer("Inverter left", on("2026-11-25", "structure", *WIRING), received=PAID)],
-                  stock={PANEL: 0, INVERTER: 0})
-        r = row_of(d, "panels", "Inverter left")
-        self.assertEqual((r["ready"], r["actions"], r["since_what"]), (False, [], "since structure"))
-        self.assertEqual([n["text"] for n in r["notes"] if n["tone"] == "bad"],
-                         ["Need 6 × Waaree · 550 W, 0 in stock", "Inverter not installed yet"])
-
-    def test_waiting_customers_do_not_take_panel_stock(self):
-        older_not_fitted = on("2026-11-01", "structure")
-        d = board([customer("Not fitted", older_not_fitted, received=PAID), customer("Fitted", SITE_DONE, received=PAID)],
+    def test_panels_need_only_the_structure_payment_and_stock(self):
+        d = board([customer("Structure only", on("2026-11-25", "structure"), received=PAID)],
                   stock={PANEL: 6, INVERTER: 0})
-        self.assertTrue(row_of(d, "panels", "Fitted")["ready"])
-        self.assertEqual(d["jobs"]["panels"][0]["id"], row_of(d, "panels", "Fitted")["id"])   # ready first
+        r = row_of(d, "panels", "Structure only")
+        self.assertEqual((r["ready"], r["actions"], r["since_what"]), (True, ["panels"], "since structure"))
+        # Wiring / inverter left is only a reminder.
+        self.assertEqual([n["text"] for n in r["notes"] if n["tone"] == "warn"],
+                         ["Wiring not done yet", "Inverter not installed yet",
+                          "Grouting not done yet", "Colour not done yet"])
+
+    def test_panels_list_shows_what_is_still_missing(self):
+        d = board([customer("No stock", on("2026-11-25", "structure"), received=PAID - 1)],
+                  stock={PANEL: 0, INVERTER: 0})
+        r = row_of(d, "panels", "No stock")
+        self.assertEqual((r["ready"], r["actions"]), (False, []))
+        self.assertEqual([n["text"] for n in r["notes"] if n["tone"] == "bad"],
+                         ["Collect ₹1 first (their share ₹1,02,000, received ₹1,01,999)",
+                          "Need 6 × Waaree · 550 W, 0 in stock"])
+
+    def test_unpaid_customers_do_not_take_panel_stock(self):
+        d = board([customer("Unpaid older", on("2026-11-01", "structure")),
+                    customer("Paid newer", on("2026-11-25", "structure"), received=PAID)],
+                  stock={PANEL: 6, INVERTER: 0})
+        self.assertTrue(row_of(d, "panels", "Paid newer")["ready"])
+        self.assertEqual(d["jobs"]["panels"][0]["id"], row_of(d, "panels", "Paid newer")["id"])   # ready first
+        unpaid = row_of(d, "panels", "Unpaid older")
+        self.assertIn("Need 6 × Waaree · 550 W, 0 in stock", [n["text"] for n in unpaid["notes"]])
 
     def test_grouting_and_colour_only_warn(self):
         done = {k: v for k, v in SITE_DONE.items() if k not in ("cement_grouting", "painting")}
@@ -154,7 +167,7 @@ class PanelsGateTest(unittest.TestCase):
                          ["Grouting not done yet", "Colour not done yet"])
 
     def test_stock_goes_to_the_longest_waiting(self):
-        older = {**SITE_DONE, **on("2026-11-10", *WIRING, "inverter")}
+        older = on("2026-11-10", "structure")
         d = board([customer("Newer", SITE_DONE, received=PAID), customer("Older", older, received=PAID)],
                   stock={PANEL: 8, INVERTER: 0})
         self.assertTrue(row_of(d, "panels", "Older")["ready"])
