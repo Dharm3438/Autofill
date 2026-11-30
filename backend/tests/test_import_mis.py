@@ -255,6 +255,27 @@ class MisImportTest(unittest.TestCase):
                  for c in self.db.customers.find()}
         self.assertEqual(again, first)
 
+    def test_list_import_after_mis_keeps_the_mis_details(self):
+        import openpyxl
+        from test_import_portal import HEADER as LIST_HEADER, row as list_row
+        self._run()
+        xlsx = self.tmp / "list.xlsx"
+        wb = openpyxl.Workbook()
+        wb.active.append(LIST_HEADER)
+        wb.active.append(list_row("119510038794", "A B C", "9665691319", "Subsidy Disbursal (Disbursed)",
+                                  app="NP/1/2024"))
+        wb.save(xlsx)
+        ip.run(self.db, xlsx, "boss", False, "l1", self.tmp / "l1.xlsx", confirm=False,
+               backup_dir=self.tmp / "backup-l1")
+        portal = self.db.customers.find_one({"CONSUMER_NO": "119510038794"})["portal"]
+        self.assertEqual(portal["subsidy_amount"], 78000)
+        self.assertEqual(portal["panel_serials"], ["S1", "S2", "S3", "S4", "S5", "S6"])
+        self.assertEqual(portal["installed_on"], "2026-08-17")
+        self.assertEqual((portal["status"], portal["source"]), ("Subsidy Disbursal (Disbursed)", "list"))
+        # Undo of the list run puts the MIS version back exactly.
+        ip.undo(self.db, "l1", confirm=False)
+        self.assertEqual(self.db.customers.find_one({"CONSUMER_NO": "119510038794"})["portal"]["source"], "mis")
+
     def test_api_hides_portal_and_loan(self):
         from app.routers.customers import customer_to_out
         self._run()

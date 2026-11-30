@@ -299,8 +299,9 @@ def customer_fields(row, catalog: Catalog) -> tuple[dict, list[str], list[dict]]
 
 
 def portal_details(row, batch: str, now: str) -> dict:
-    """The `portal` sub-document. From the MIS it is merged over the customer's
-    current one (the list's reverification/duplicate flags stay)."""
+    """The `portal` sub-document. On a matched customer it is merged over the
+    current one, so the list keeps the MIS details and the MIS keeps the list's
+    reverification/duplicate flags."""
     if row.get("mis"):
         return {
             "status": row["status"], "app_no": row["app_no"], "circle": row["circle"],
@@ -318,6 +319,7 @@ def portal_details(row, batch: str, now: str) -> dict:
         "duplicate": str(row["duplicate"] or "").lower() == "yes",
         "batch": batch,
         "synced_at": now,
+        "source": "list",
     }
 
 
@@ -504,9 +506,9 @@ def apply(db, the_plan, catalog: Catalog, user: dict, batch: str) -> dict:
         db.customers.insert_many(docs, ordered=True)
     for e in the_plan["update"]:
         c = e["customer"]
-        portal = portal_details(e["row"], batch, now)
-        if e["row"].get("mis"):
-            portal = {**(c.get("portal") or {}), **portal}
+        # Merged, never replaced: each file keeps what the other one stored
+        # (the list's flags, the MIS dates / serials / subsidy amount).
+        portal = {**(c.get("portal") or {}), **portal_details(e["row"], batch, now)}
         set_ = {**e["fill"], "portal": portal, "updated_at": now}
         if DERIVED_INPUTS & e["fill"].keys():
             derived = derived_fields({**c, **e["fill"]}, catalog.warranty_years)
