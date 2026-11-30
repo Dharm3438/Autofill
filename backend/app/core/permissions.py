@@ -114,6 +114,9 @@ def customer_scope(user: dict) -> dict:
     """
     Mongo filter limiting which customers this user can see/edit.
       • read_all → no restriction
+      • read_own + installations:read → no restriction: they already see every
+        customer on the Installations page, so the Customers page shows (and
+        lets them edit) everyone too
       • read_own → only customers they created
       • neither  → matches nothing
     Applied inside the query itself, so a customer outside the scope is a plain
@@ -122,34 +125,11 @@ def customer_scope(user: dict) -> dict:
     granted = user_permissions(user)
     if P.CUSTOMERS_READ_ALL in granted:
         return {}
+    if P.CUSTOMERS_READ_OWN in granted and P.INSTALLATIONS_READ in granted:
+        return {}
     if P.CUSTOMERS_READ_OWN in granted:
         return {"created_by": str(user["_id"])}
     return {"_id": {"$exists": False}}
-
-
-def customer_read_scope(user: dict) -> dict:
-    """
-    Mongo filter for which customers this user may LIST and VIEW on the
-    Customers page. Same as customer_scope, except that someone who also works
-    on installations (installations:read) sees every customer there, as they
-    already do on the Installations page — otherwise a data_entry +
-    installation user saw customers on Installations that were missing from
-    Customers. Editing stays limited by customer_scope (see can_edit_customer).
-    """
-    granted = user_permissions(user)
-    if P.CUSTOMERS_READ_OWN in granted and P.INSTALLATIONS_READ in granted:
-        return {}
-    return customer_scope(user)
-
-
-def can_edit_customer(user: dict, customer: dict) -> bool:
-    """May this user edit this customer? (customers:update within customer_scope)"""
-    granted = user_permissions(user)
-    if P.CUSTOMERS_UPDATE not in granted:
-        return False
-    if P.CUSTOMERS_READ_ALL in granted:
-        return True
-    return P.CUSTOMERS_READ_OWN in granted and customer.get("created_by") == str(user["_id"])
 
 
 def parse_object_id(value: str) -> ObjectId:

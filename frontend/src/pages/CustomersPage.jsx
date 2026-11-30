@@ -42,8 +42,7 @@ export default function CustomersPage() {
   const canManageCatalog = can(PERM.CATALOG_MANAGE)
   const [showCatalog, setShowCatalog] = useState(false)
   // Data-entry users only ever receive their own customers from the API —
-  // unless they also work on installations, then they see everyone (as on the
-  // Installations page) but can edit only their own.
+  // unless they also work on installations (see customer_scope).
   const ownOnly = !can(PERM.CUSTOMERS_READ_ALL) && !can(PERM.INSTALLATIONS_READ)
   const [customers, setCustomers] = useState([])
   const [total, setTotal] = useState(0)
