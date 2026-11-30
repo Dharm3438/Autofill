@@ -621,7 +621,7 @@ export default function InstallationsPage() {
                           )}
                           <p>{[c.CONSUMER_NO, c.INSTALLATION_CITY, c.CONSUMER_PHONE].filter(Boolean).join(' · ') || '—'}</p>
                           <EquipmentLine customer={c} />
-                          <MissingLine customer={c} labelOf={fieldLabel} onFill={canEditCustomers ? openFill : null} />
+                          <MissingLine customer={c} labelOf={fieldLabel} onFill={canEditCustomers && c.can_edit !== false ? openFill : null} />
                           {canPayments && <PaymentLine customer={c} showGap={sortBy === 'money_ahead'} />}
                         </div>
 

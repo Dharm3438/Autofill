@@ -3,7 +3,7 @@ from typing import Optional
 import re
 from fastapi import APIRouter, HTTPException, Depends, Query, status
 from ..core.database import get_db
-from ..core.permissions import P, require, has_perm, parse_object_id
+from ..core.permissions import P, require, can_edit_customer, has_perm, parse_object_id
 from ..models.installation import (
     INSTALLATION_STEPS,
     STEP_KEYS,
@@ -59,7 +59,7 @@ _OVERVIEW_FIELDS = (
     "INSTALLATION_CITY", "INVERTER_MAKE", "INVERTER_CAPACITY",
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
-    "CONSUMER_APP_DATE", "on_hold",
+    "CONSUMER_APP_DATE", "on_hold", "created_by",
 )
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
@@ -225,6 +225,7 @@ def _overview_row(c: dict, user: dict) -> dict:
         "NO_OF_PANEL": c.get("NO_OF_PANEL"),
         "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
         "missing_fields": c.get("_missing") or [],
+        "can_edit": can_edit_customer(user, c),   # the "Fill in" button
         **_summarize(steps),
         **_payment_fields(c, user),
         **_hold_fields(c, user),
