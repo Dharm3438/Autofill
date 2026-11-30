@@ -6,6 +6,18 @@ A full-stack web application to manage solar installation customers, auto-genera
 
 ---
 
+## Git workflow (always follow)
+
+- Never commit or push to `main`.
+- For every feature or fix: `git checkout main && git pull origin main`, then
+  `git checkout -b <short-feature-name>` from that fresh main.
+- Commit on the branch, push it, and open a PR into `main` with `gh pr create`,
+  filling in `.github/pull_request_template.md`.
+- If the session starts on `main` with uncommitted changes, move them to a new
+  branch before committing.
+
+---
+
 ## Tech Stack
 
 | Layer | Technology |
