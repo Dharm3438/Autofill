@@ -88,6 +88,21 @@ REQUIRED_CUSTOMER_FIELDS = (
 )
 
 
+# Every field a customer's record should end up with (the form's order). The
+# Installations page filters and sorts on the ones still blank, so the office
+# can fill them in. Left out: email and bank loan (optional), name change (a
+# tick box), inverter serial no (only known after installation), the agreement
+# cost (documents only) and everything the server derives.
+EXPECTED_CUSTOMER_FIELDS = (
+    "CONSUMER_NAME", "CONSUMER_NO", "CONSUMER_ADDRESS", "PIN_CODE", "SANCTIONED_CAPACITY",
+    "CONSUMER_PHONE", "CONSUMER_AADHAR", "DEALER_NAME",
+    "CONSUMER_APP_NO", "CONSUMER_APP_DATE", "SUBSIDY_APP_NO", "SUBSIDY_APP_DATE",
+    "INVERTER_MAKE", "INVERTER_CAPACITY", "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
+    "SOLAR_CAPACITY",
+    "INSTALLATION_DISTRICT", "INSTALLATION_CITY", "DISCOM_REGISTERED_OFFICE", "SYSTEM_COST",
+)
+
+
 def missing_required_fields(data: dict, partial: bool = False, current: Optional[dict] = None) -> List[str]:
     """
     Labels of required fields that are blank (None) in `data`.

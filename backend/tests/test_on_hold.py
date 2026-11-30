@@ -50,7 +50,7 @@ class OnHoldTest(unittest.TestCase):
 
     def overview(self, user=None, **kw):
         params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="",
-                      date_from="", date_to="", sort="progress", page=1, limit=20, fetch_all=False)
+                      date_from="", date_to="", missing="", sort="progress", page=1, limit=20, fetch_all=False)
         params.update(kw)
         return run(installations.installations_overview(**params, user=user or self.admin))["data"]
 

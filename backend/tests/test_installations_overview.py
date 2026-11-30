@@ -82,7 +82,7 @@ class OverviewTest(unittest.TestCase):
         )
 
     def overview(self, roles=("admin",), **kw):
-        params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="", date_from="", date_to="", sort="progress", page=1, limit=20, fetch_all=False)
+        params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="", date_from="", date_to="", missing="", sort="progress", page=1, limit=20, fetch_all=False)
         params.update(kw)
         return run(installations.installations_overview(**params, user={"roles": list(roles)}))
 
@@ -289,6 +289,40 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(first + second, ["c4", "c3", "c2", "c1"])
         res = self.overview(sort="money_ahead", status="not_started", fetch_all=True)
         self.assertEqual(self.names(res), ["c4", "c3", "c2", "c1", "c0"])
+
+    def full(self):
+        """Every expected field filled in."""
+        from app.models.customer import EXPECTED_CUSTOMER_FIELDS
+        return {k: 1 for k in EXPECTED_CUSTOMER_FIELDS if k not in ("CONSUMER_NAME", "DEALER_NAME")}
+
+    def test_rows_list_missing_fields_in_form_order(self):
+        self.add("complete", **self.full())
+        self.add("gaps", **{**self.full(), "PIN_CODE": None, "DISCOM_REGISTERED_OFFICE": "", "SUBSIDY_APP_NO": None})
+        rows = {r["CONSUMER_NAME"]: r for r in self.overview()["data"]}
+        self.assertEqual(rows["complete"]["missing_fields"], [])
+        self.assertEqual(rows["gaps"]["missing_fields"], ["PIN_CODE", "SUBSIDY_APP_NO", "DISCOM_REGISTERED_OFFICE"])
+
+    def test_missing_filter_any_and_by_field(self):
+        self.add("complete", **self.full())
+        self.add("no_pin", **{**self.full(), "PIN_CODE": None})
+        self.add("bare")  # only name + dealer
+        self.assertEqual(sorted(self.names(self.overview(missing="any"))), ["bare", "no_pin"])
+        self.assertEqual(sorted(self.names(self.overview(missing="PIN_CODE"))), ["bare", "no_pin"])
+        self.assertEqual(self.names(self.overview(missing="CONSUMER_ADDRESS")), ["bare"])
+        res = self.overview(missing="any")
+        self.assertIn({"key": "PIN_CODE", "label": "Pin Code"}, res["expected_fields"])
+
+    def test_missing_sort_most_blank_first(self):
+        self.add("complete", done=KEYS[:5], **self.full())
+        self.add("one_gap", **{**self.full(), "PIN_CODE": None})
+        self.add("bare")
+        self.assertEqual(self.names(self.overview(sort="missing_desc")), ["bare", "one_gap", "complete"])
+
+    def test_unknown_missing_field_rejected(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as ctx:
+            self.overview(missing="AGREEMENT_SYSTEM_COST")
+        self.assertEqual(ctx.exception.status_code, 400)
 
     def test_unknown_sort_rejected(self):
         from fastapi import HTTPException
