@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, ChevronRight } from 'lucide-react'
+import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, ChevronRight, ChevronDown } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday } from '../api/today'
 import { updateInstallationStep, updateInstallationGroup } from '../api/installations'
@@ -94,6 +94,7 @@ export default function TodayPage() {
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
   const [showMessage, setShowMessage] = useState(false)
   const [manageCustomer, setManageCustomer] = useState(null)
+  const [closedCities, setClosedCities] = useState(() => new Set())   // `${team}|${city}` folded away
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -173,6 +174,25 @@ export default function TodayPage() {
   }
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
+  const cityGroups = byCity(rows, (r) => people[r.id]?.city)
+  const cityKey = (city) => `${current.id}|${city}`
+  const allClosed = cityGroups.length > 0 && cityGroups.every(([city]) => closedCities.has(cityKey(city)))
+  function toggleCity(city) {
+    setClosedCities((prev) => {
+      const next = new Set(prev)
+      if (next.has(cityKey(city))) next.delete(cityKey(city)); else next.add(cityKey(city))
+      return next
+    })
+  }
+  function toggleAllCities() {
+    setClosedCities((prev) => {
+      const next = new Set(prev)
+      for (const [city] of cityGroups) {
+        if (allClosed) next.delete(cityKey(city)); else next.add(cityKey(city))
+      }
+      return next
+    })
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#0e1512]">
@@ -375,13 +395,30 @@ export default function TodayPage() {
                 )}
 
                 <div className="px-4 sm:px-5 pb-4">
+                  {cityGroups.length > 1 && (
+                    <div className="flex justify-end pt-3 -mb-1">
+                      <button onClick={toggleAllCities} className={`text-xs font-semibold ${muted} hover:text-gray-800 dark:hover:text-gray-200`}>
+                        {allClosed ? 'Expand all towns' : 'Collapse all towns'}
+                      </button>
+                    </div>
+                  )}
                   {rows.length === 0 ? (
                     <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
-                  ) : byCity(rows, (r) => people[r.id]?.city).map(([city, items]) => (
+                  ) : cityGroups.map(([city, items]) => {
+                    const closed = closedCities.has(cityKey(city))
+                    return (
                     <div key={city}>
-                      <p className="pt-3 pb-1 text-xs font-semibold text-[#1a3a2a] dark:text-emerald-400">
-                        {city} <span className={`font-normal ${muted}`}>· {people[items[0].id]?.district || ''} · {items.length}</span>
-                      </p>
+                      <button
+                        onClick={() => toggleCity(city)}
+                        aria-expanded={!closed}
+                        className="w-full pt-3 pb-1 flex items-center gap-1 text-left text-xs font-semibold text-[#1a3a2a] dark:text-emerald-400 hover:opacity-80"
+                      >
+                        {closed ? <ChevronRight className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
+                        <span>
+                          {city} <span className={`font-normal ${muted}`}>· {people[items[0].id]?.district || ''} · {items.length}</span>
+                        </span>
+                      </button>
+                      {!closed && (
                       <ul className="divide-y divide-gray-100 dark:divide-white/5">
                         {items.map((r) => (
                           <Row
@@ -398,8 +435,10 @@ export default function TodayPage() {
                           />
                         ))}
                       </ul>
+                      )}
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </section>
             </div>
@@ -444,6 +483,7 @@ function Row({ r, p, since, team, target, canWrite, busy, onDone, onOpen }) {
               <Phone className="w-3 h-3" />{p.phone}
             </a>
           )}
+          {p.consumer_no && <span className="tabular-nums">Consumer no {p.consumer_no}</span>}
         </p>
         <div className="flex flex-wrap gap-1.5 mt-1.5">
           {!r.ready && <span className={`${chip} ${TONE.bad}`}>Blocked</span>}

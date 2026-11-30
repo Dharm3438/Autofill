@@ -91,7 +91,7 @@ TODAY_QUERY = {
     "$or": [{"customer_category": {"$ne": "old"}}, {"import_batch": {"$exists": False}}],
 }
 TODAY_FIELDS = {
-    "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1,
+    "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "DEALER_NAME": 1,
     "INSTALLATION_CITY": 1, "INSTALLATION_DISTRICT": 1, "SOLAR_CAPACITY": 1,
     "PANEL_COMPANY": 1, "PANEL_WATT": 1, "NO_OF_PANEL": 1,
     "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
@@ -162,6 +162,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         people[cid] = {
             "name": c.get("CONSUMER_NAME") or "",
             "phone": c.get("CONSUMER_PHONE") or None,
+            "consumer_no": c.get("CONSUMER_NO") or None,
             "dealer": c.get("DEALER_NAME") or None,
             "city": c.get("INSTALLATION_CITY") or None,
             "district": c.get("INSTALLATION_DISTRICT") or None,
