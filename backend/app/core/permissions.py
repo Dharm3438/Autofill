@@ -127,6 +127,31 @@ def customer_scope(user: dict) -> dict:
     return {"_id": {"$exists": False}}
 
 
+def customer_read_scope(user: dict) -> dict:
+    """
+    Mongo filter for which customers this user may LIST and VIEW on the
+    Customers page. Same as customer_scope, except that someone who also works
+    on installations (installations:read) sees every customer there, as they
+    already do on the Installations page — otherwise a data_entry +
+    installation user saw customers on Installations that were missing from
+    Customers. Editing stays limited by customer_scope (see can_edit_customer).
+    """
+    granted = user_permissions(user)
+    if P.CUSTOMERS_READ_OWN in granted and P.INSTALLATIONS_READ in granted:
+        return {}
+    return customer_scope(user)
+
+
+def can_edit_customer(user: dict, customer: dict) -> bool:
+    """May this user edit this customer? (customers:update within customer_scope)"""
+    granted = user_permissions(user)
+    if P.CUSTOMERS_UPDATE not in granted:
+        return False
+    if P.CUSTOMERS_READ_ALL in granted:
+        return True
+    return P.CUSTOMERS_READ_OWN in granted and customer.get("created_by") == str(user["_id"])
+
+
 def parse_object_id(value: str) -> ObjectId:
     """Malformed ids are a 404, not a 500."""
     try:

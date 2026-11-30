@@ -385,6 +385,29 @@ class CustomerScopeTest(unittest.TestCase):
         stored = next(d for d in self.db.customers.docs if str(d["_id"]) == self.a1["id"])
         self.assertEqual(stored["created_by"], str(self.alice["_id"]))
 
+    # A data_entry + installation user sees everyone on Installations, so the
+    # Customers page shows everyone too — but they edit only their own.
+    def test_data_entry_with_installation_lists_all(self):
+        carol = make_user("data_entry", "installation")
+        mine = run(customers.create_customer(_body("Carol One", "C1"), user=carol))["data"]
+        res = self._list(carol)
+        self.assertEqual(res["total"], 4)
+        edit = {c["CONSUMER_NAME"]: c["can_edit"] for c in res["data"]}
+        self.assertEqual(edit, {"Carol One": True, "Alice One": False, "Bob One": False, "Legacy": False})
+        self.assertEqual(run(customers.get_customer(self.b1["id"], user=carol))["data"]["can_edit"], False)
+        self.assertTrue(run(customers.get_customer(mine["id"], user=carol))["data"]["can_edit"])
+
+    def test_data_entry_with_installation_cannot_update_others(self):
+        carol = make_user("data_entry", "installation")
+        with self.assertRaises(HTTPException) as ctx:
+            run(customers.update_customer(self.b1["id"], CustomerUpdate(CONSUMER_NAME="hacked"), user=carol))
+        self.assertEqual(ctx.exception.status_code, 404)
+
+    def test_can_edit_flag(self):
+        self.assertTrue(all(c["can_edit"] for c in self._list(self.admin)["data"]))
+        self.assertTrue(all(c["can_edit"] for c in self._list(self.docs)["data"]))
+        self.assertTrue(all(c["can_edit"] for c in self._list(self.alice)["data"]))
+
 
 # ── 4. User management guard rails ────────────────────────────────────────────
 
