@@ -35,6 +35,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     fields = {
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
         "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
+        "portal.subsidy_amount": 1,
     }
     customers = []
     async for c in db.customers.find(query, fields):
