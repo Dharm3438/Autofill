@@ -27,7 +27,9 @@ from ..models.installation import (
 from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
-from ..models.customer import category_query, portal_date_query, search_query
+from ..models.customer import (
+    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, search_query,
+)
 
 router = APIRouter(prefix="/installations", tags=["installations"])
 
@@ -74,7 +76,19 @@ SORTS = {
     # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
     "portal_date_desc": {"SUBSIDY_APP_DATE": -1, "_name_sort": 1, "_id": 1},
     "portal_date_asc": {"SUBSIDY_APP_DATE": 1, "_name_sort": 1, "_id": 1},
+    # Most blank customer fields first (see EXPECTED_CUSTOMER_FIELDS), so the
+    # office can work down the list filling them in.
+    "missing_desc": {"_missing_count": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
 }
+
+# The fields the "Missing field" filter offers, for the page's dropdown.
+EXPECTED_FIELD_OPTIONS = [{"key": k, "label": field_label(k)} for k in EXPECTED_CUSTOMER_FIELDS]
+
+# _missing: the expected fields that are absent, null or "" (in field order).
+_MISSING_FIELDS_EXPR = {"$concatArrays": [
+    {"$cond": [{"$eq": [{"$ifNull": [f"${k}", ""]}, ""]}, [k], []]}
+    for k in EXPECTED_CUSTOMER_FIELDS
+]}
 
 
 def _overview_base_pipeline(query: dict) -> list:
@@ -87,6 +101,7 @@ def _overview_base_pipeline(query: dict) -> list:
       _done_count  — len(_done_keys)
       _status      — not_started / in_progress / completed
       _name_sort   — lower-cased name, for a case-insensitive A→Z tiebreak
+      _missing     — EXPECTED_CUSTOMER_FIELDS that are blank; _missing_count its size
       _date_sort   — SUBSIDY_APP_DATE, else CONSUMER_APP_DATE ("YYYY-MM-DD", so
                      text order is date order), for the latest-first tiebreak
       paid_percent, payment_status — from SYSTEM_COST and received_payments
@@ -118,9 +133,14 @@ def _overview_base_pipeline(query: dict) -> list:
     }
     return [
         {"$match": query},
-        {"$project": {**{f: 1 for f in _OVERVIEW_FIELDS}, "_done_keys": done_keys}},
+        {"$project": {
+            **{f: 1 for f in _OVERVIEW_FIELDS},
+            "_done_keys": done_keys,
+            "_missing": _MISSING_FIELDS_EXPR,
+        }},
         {"$addFields": {
             "_done_count": {"$size": "$_done_keys"},
+            "_missing_count": {"$size": "$_missing"},
             "_name_sort": {"$toLower": {"$ifNull": ["$CONSUMER_NAME", ""]}},
             "_date_sort": {"$ifNull": ["$SUBSIDY_APP_DATE", "$CONSUMER_APP_DATE"]},
         }},
@@ -204,6 +224,7 @@ def _overview_row(c: dict, user: dict) -> dict:
         "PANEL_WATT": c.get("PANEL_WATT"),
         "NO_OF_PANEL": c.get("NO_OF_PANEL"),
         "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
+        "missing_fields": c.get("_missing") or [],
         **_summarize(steps),
         **_payment_fields(c, user),
         **_hold_fields(c, user),
@@ -221,6 +242,7 @@ async def installations_overview(
     category: str = Query(default=""),        # new | old | on_hold (see hold_query)
     date_from: str = Query(default=""),       # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
+    missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
     sort: str = Query(default="progress"),    # progress | money_ahead
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=OVERVIEW_PAGE_SIZE_MAX),
@@ -236,6 +258,7 @@ async def installations_overview(
     `sort`:
       progress    — most steps done first, then name (the default)
       portal_date_desc / portal_date_asc — by the portal application date
+      missing_desc — most blank customer fields first
       money_ahead — paid % minus work-done % (highest first), so customers who
                     have paid but whose work hasn't caught up come first; ties
                     go to the higher paid %, then name
@@ -291,6 +314,12 @@ async def installations_overview(
             row_filter["payment_status"] = payment
         else:
             match_nothing = True
+    if missing == "any":
+        row_filter["_missing_count"] = {"$gt": 0}
+    elif missing:
+        if missing not in EXPECTED_CUSTOMER_FIELDS:
+            raise HTTPException(status_code=400, detail=f"Unknown field: {missing}")
+        row_filter["_missing"] = missing
     if match_nothing:
         row_filter = {"_id": {"$exists": False}}
     filtered = base + ([{"$match": row_filter}] if row_filter else [])
@@ -317,6 +346,7 @@ async def installations_overview(
         "limit": None if fetch_all else limit,
         "summary": _summary_from_group(summary_docs[0] if summary_docs else None),
         "steps": INSTALLATION_STEPS,
+        "expected_fields": EXPECTED_FIELD_OPTIONS,
     }
 
 

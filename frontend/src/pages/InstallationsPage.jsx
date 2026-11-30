@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Wrench, Search, RefreshCw, Settings2, Printer } from 'lucide-react'
+import { Wrench, Search, RefreshCw, Settings2, Printer, PencilLine } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
+import { getCustomer } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
@@ -8,6 +9,7 @@ import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationStats from '../components/InstallationStats'
 import InstallationModal from '../components/InstallationModal'
 import InventorySidebar from '../components/InventorySidebar'
+import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import toast from 'react-hot-toast'
 
@@ -41,12 +43,14 @@ const SORT_LABEL = {
   money_ahead: 'Sort: Money ahead of work',
   portal_date_desc: 'Sort: Portal date (latest)',
   portal_date_asc: 'Sort: Portal date (earliest)',
+  missing_desc: 'Sort: Most missing fields',
 }
 const SORT_HINT = {
   progress: 'Most steps done first; equal progress shows the latest portal (else application) date first',
   money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first; ties show the latest portal (else application) date first',
   portal_date_desc: 'Most recent government portal application first',
   portal_date_asc: 'Oldest government portal application first',
+  missing_desc: 'Customers with the most blank customer details first, so they can be filled in',
 }
 
 // The chosen sort is remembered per browser (storage can be unavailable, e.g.
@@ -123,6 +127,30 @@ function panelCount(n) {
 
 // One line: "Inverter: Growatt · 5 kW | Panels: Waaree · 540 W · 10 panels".
 // A side with no data is left out; the whole line is hidden if both are empty.
+// "Missing (3): Pin Code, Application No, City" — the customer details still
+// blank (the server's list of fields every customer should have).
+function MissingLine({ customer: c, labelOf, onFill }) {
+  const missing = c.missing_fields || []
+  if (!missing.length) return null
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-amber-700 dark:text-amber-300">
+      <span>
+        Missing ({missing.length}): <span className="font-medium">{missing.map(labelOf).join(', ')}</span>
+      </span>
+      {onFill && (
+        <button
+          type="button"
+          onClick={() => onFill(c)}
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-200 dark:border-amber-500/30 dark:hover:bg-amber-500/20"
+        >
+          <PencilLine className="w-3 h-3" />
+          Fill in
+        </button>
+      )}
+    </p>
+  )
+}
+
 function EquipmentLine({ customer: c }) {
   const inverter = [c.INVERTER_MAKE, fmtKw(c.INVERTER_CAPACITY)].filter(Boolean).join(' · ')
   const panels = [c.PANEL_COMPANY, panelWatt(c.PANEL_WATT), panelCount(c.NO_OF_PANEL)].filter(Boolean).join(' · ')
@@ -212,6 +240,13 @@ export default function InstallationsPage() {
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  // '' = no filter, 'any' = some customer detail blank, else one field's key.
+  const [missingFilter, setMissingFilter] = useState('')
+  // [{key, label}] — the fields every customer should have (from the server).
+  const [expectedFields, setExpectedFields] = useState([])
+  // The customer whose details are open for filling in (full record).
+  const [editCustomer, setEditCustomer] = useState(null)
+  const [openingEdit, setOpeningEdit] = useState(false)
   const [savedSort, setSortBy] = useState(loadSort)
   const { values: catalogValues } = useCatalog()
   // Inventory (stock levels + editing) is admin-only; installers see just the list.
@@ -225,6 +260,8 @@ export default function InstallationsPage() {
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // On hold: only admins move customers there (in Manage) and see that list.
   const canHold = can(PERM.CUSTOMERS_HOLD)
+  // "Fill in" opens the customer form — only for users who may edit customers.
+  const canEditCustomers = can(PERM.CUSTOMERS_UPDATE)
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [manageCustomer, setManageCustomer] = useState(null)
@@ -253,9 +290,10 @@ export default function InstallationsPage() {
     category: searching || (!canHold && categoryFilter === 'on_hold') ? '' : categoryFilter,
     date_from: dateFrom,
     date_to: dateTo,
+    missing: missingFilter,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, sortBy, canPayments, canHold])
+    searching, dateFrom, dateTo, missingFilter, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -267,7 +305,7 @@ export default function InstallationsPage() {
     try {
       const res = await getInstallationOverview({ ...filterParams(), page, limit: PAGE_SIZE })
       if (id !== requestIdRef.current) return
-      const { data, total: count, summary: sum, steps } = res.data
+      const { data, total: count, summary: sum, steps, expected_fields: fields } = res.data
       // The current page can empty out (e.g. after Manage moves a customer to
       // another status under an active filter) — step back to the last page.
       const lastPage = Math.max(1, Math.ceil(count / PAGE_SIZE))
@@ -279,6 +317,7 @@ export default function InstallationsPage() {
       setTotal(count)
       setSummary(sum)
       setStepDefs(steps)
+      setExpectedFields(fields || [])
     } catch {
       if (id === requestIdRef.current) toast.error('Failed to load installation progress')
     } finally {
@@ -291,6 +330,25 @@ export default function InstallationsPage() {
   }, [fetchData])
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
+
+  const fieldLabel = useCallback(
+    (key) => expectedFields.find((f) => f.key === key)?.label || key,
+    [expectedFields],
+  )
+
+  // Load the full customer record and open the customer form to fill the gaps.
+  async function openFill(row) {
+    if (openingEdit) return
+    setOpeningEdit(true)
+    try {
+      const res = await getCustomer(row.id)
+      setEditCustomer(res.data.data)
+    } catch {
+      toast.error('Could not open this customer')
+    } finally {
+      setOpeningEdit(false)
+    }
+  }
 
   // A filter change shows its first page.
   function changeFilter(setter) {
@@ -328,6 +386,7 @@ export default function InstallationsPage() {
           { label: 'Pending step', value: stepLabel(pendingStep) },
           { label: 'Done step', value: stepLabel(doneStep) },
           { label: 'Payment', value: PAYMENT_LABEL[paymentFilter] || '' },
+          { label: 'Missing', value: missingFilter === 'any' ? 'Any customer detail' : missingFilter ? fieldLabel(missingFilter) : '' },
           { label: 'Sorted by', value: sortBy === 'progress' ? '' : SORT_LABEL[sortBy].replace('Sort: ', '') },
         ],
       })
@@ -444,6 +503,19 @@ export default function InstallationsPage() {
             ))}
           </select>
           )}
+          <select
+            value={missingFilter}
+            onChange={changeFilter(setMissingFilter)}
+            title="Customers whose details are not filled in yet"
+            aria-label="Missing customer details"
+            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+          >
+            <option value="">All details</option>
+            <option value="any">Missing: any detail</option>
+            {expectedFields.map((f) => (
+              <option key={f.key} value={f.key}>Missing: {f.label}</option>
+            ))}
+          </select>
           <div className="flex items-center gap-2" title="Date the application was made on the government portal">
             <span className="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">Portal date</span>
             <input
@@ -549,6 +621,7 @@ export default function InstallationsPage() {
                           )}
                           <p>{[c.CONSUMER_NO, c.INSTALLATION_CITY, c.CONSUMER_PHONE].filter(Boolean).join(' · ') || '—'}</p>
                           <EquipmentLine customer={c} />
+                          <MissingLine customer={c} labelOf={fieldLabel} onFill={canEditCustomers ? openFill : null} />
                           {canPayments && <PaymentLine customer={c} showGap={sortBy === 'money_ahead'} />}
                         </div>
 
@@ -638,6 +711,14 @@ export default function InstallationsPage() {
         )}
         </div>{/* /two-column */}
       </div>
+
+      {editCustomer && (
+        <CustomerModal
+          customer={editCustomer}
+          onClose={() => setEditCustomer(null)}
+          onSaved={() => { setEditCustomer(null); fetchData(); setInventoryRefresh((n) => n + 1) }}
+        />
+      )}
 
       {manageCustomer && (
         <InstallationModal
