@@ -313,12 +313,11 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         </button>
         )}
 
-        {hasDocActions && ((canEdit && c.can_edit !== false) || canDelete) && (
+        {hasDocActions && (canEdit || canDelete) && (
           <div className="w-px h-4 bg-gray-200 dark:bg-white/10 mx-1" />
         )}
 
-        {/* Some users see customers they can't edit (server sends can_edit). */}
-        {canEdit && c.can_edit !== false && (
+        {canEdit && (
         <button
           title="Edit"
           onClick={() => onEdit(c)}

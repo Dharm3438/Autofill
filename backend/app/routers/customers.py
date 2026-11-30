@@ -4,9 +4,7 @@ import re
 from fastapi import APIRouter, HTTPException, Depends, Query, Response, status
 from pymongo.errors import DuplicateKeyError
 from ..core.database import get_db
-from ..core.permissions import (
-    P, require, can_edit_customer, customer_read_scope, customer_scope, user_permissions, parse_object_id,
-)
+from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..models.customer import (
     CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
     portal_date_query, search_query,
@@ -49,8 +47,6 @@ def customer_to_out(c: dict, user: dict) -> dict:
     out["id"] = str(out.pop("_id"))
     for f in _INTERNAL_FIELDS:
         out.pop(f, None)
-    # Some users see customers they can't edit (see customer_read_scope).
-    out["can_edit"] = can_edit_customer(user, c)
     if P.INSTALLATIONS_READ not in perms:
         for f in _INSTALLATION_FIELDS:
             out.pop(f, None)
@@ -63,11 +59,9 @@ def customer_to_out(c: dict, user: dict) -> dict:
     return out
 
 
-def scoped(user: dict, query: dict, read: bool = False) -> dict:
-    """AND the caller's query with the user's scope: the edit scope
-    (customer_scope), or with read=True the wider list/view scope
-    (customer_read_scope)."""
-    scope = customer_read_scope(user) if read else customer_scope(user)
+def scoped(user: dict, query: dict) -> dict:
+    """AND the caller's query with the user's visibility scope."""
+    scope = customer_scope(user)
     if not scope:
         return query
     if not query:
@@ -124,7 +118,7 @@ async def list_customers(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     db = get_db()
-    query = scoped(user, query, read=True)
+    query = scoped(user, query)
 
     total = await db.customers.count_documents(query)
     cursor = db.customers.find(query).sort(sort_spec).skip((page - 1) * limit).limit(limit)
@@ -253,7 +247,7 @@ async def get_customer(
     user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
 ):
     db = get_db()
-    c = await db.customers.find_one(scoped(user, {"_id": parse_object_id(customer_id)}, read=True))
+    c = await db.customers.find_one(scoped(user, {"_id": parse_object_id(customer_id)}))
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     return {"success": True, "data": customer_to_out(c, user)}
