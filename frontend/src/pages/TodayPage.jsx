@@ -28,8 +28,11 @@ const TEAMS = [
     rule: 'Structure done, grouting not done. Can be done the same day as the structure.', since: 'since structure' },
   { id: 'painting', name: 'Colour / coating', who: 'Colour', section: 'Site work',
     rule: 'Structure done, colour not done. Can be done the same day as the structure.', since: 'since structure' },
-  { id: 'wiring', name: 'Wiring & inverter', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done. Wiring and inverter usually go in on the same visit. The inverter needs one in stock.',
+  { id: 'wiring', name: 'Wiring', who: 'Wiring & fitting team', section: 'Site work',
+    rule: 'Structure done, wiring not done. Never waits for stock. The inverter usually goes in on the same visit (see Inverter).',
+    since: 'since structure' },
+  { id: 'inverter', name: 'Inverter', who: 'Wiring & fitting team', section: 'Site work',
+    rule: 'Structure done, inverter not installed. Ready when one is in stock (longest waiting gets it first); the rest are blocked until stock comes in.',
     since: 'since structure' },
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
     rule: 'Ready once wiring and inverter are in, their share (cost − subsidy) is paid and the panels are in stock. Everyone else whose structure is up is listed as blocked, with what is missing.',
@@ -485,6 +488,11 @@ function Row({ r, p, since, team, target, canWrite, busy, onDone, onOpen }) {
           )}
           {p.consumer_no && <span className="tabular-nums">Consumer no {p.consumer_no}</span>}
         </p>
+        {p.left?.length > 0 && team.id !== 'structure' && (
+          <p className={`text-xs ${muted} mt-0.5`}>
+            <span className="font-medium">Left:</span> {p.left.join(' · ')}
+          </p>
+        )}
         <div className="flex flex-wrap gap-1.5 mt-1.5">
           {!r.ready && <span className={`${chip} ${TONE.bad}`}>Blocked</span>}
           {r.planned && <span className={`${chip} ${TONE.acc}`}>Planned {shortDate(r.planned.date)}</span>}

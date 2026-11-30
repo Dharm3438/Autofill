@@ -29,7 +29,7 @@ export const ACTION_LABEL = {
 }
 
 // The jobs that can go on a team's day plan (subsidy follow-up and Stuck can't).
-export const PLAN_JOBS = ['structure', 'grouting', 'painting', 'wiring', 'panels', 'office', 'net_meter']
+export const PLAN_JOBS = ['structure', 'grouting', 'painting', 'wiring', 'inverter', 'panels', 'office', 'net_meter']
 
 // "2026-11-30" → "Mon 30 Nov" (local date parts, never toISOString()).
 export function shortDate(iso) {

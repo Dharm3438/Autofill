@@ -7,8 +7,9 @@ installation checklist, the stock on hand and (for panels) the money received:
   structure      nothing started yet                        — structure team
   grouting       structure done, grouting pending           — grouting person
   painting       structure done, colour pending             — colour person
-  wiring         structure done, wiring group or inverter
-                 pending (the same team does both)          — wiring & fitting team
+  wiring         structure done, wiring group pending       — wiring & fitting team
+  inverter       structure done, inverter pending; ready when one is in stock
+                 (otherwise shown as blocked)               — wiring & fitting team
   panels         structure done, panels pending; ready once wiring group +
                  inverter are in (otherwise shown as blocked)   — wiring & fitting team
   office         panels done, DCR / RTS / documents pending — office
@@ -74,14 +75,32 @@ STUCK_DAYS = 10
 TARGET_DAYS = 30
 # A row's wait turns red after this many days.
 LATE_DAYS = {
-    "structure": 7, "grouting": 7, "painting": 7, "wiring": 7, "panels": 7,
+    "structure": 7, "grouting": 7, "painting": 7, "wiring": 7, "inverter": 7, "panels": 7,
     "office": 7, "net_meter": 14, "subsidy": 60,
 }
-JOBS = ("structure", "grouting", "painting", "wiring", "panels", "office", "net_meter", "subsidy", "stuck")
+JOBS = ("structure", "grouting", "painting", "wiring", "inverter", "panels", "office", "net_meter", "subsidy", "stuck")
 
 WIRING_GROUP = "wiring"
 WIRING_KEYS = tuple(group_step_keys(WIRING_GROUP))
 OFFICE_KEYS = ("dcr_ready", "rts_upload", "document_upload")
+# "Left:" line on each row: the work still to do, in checklist order (the
+# wiring group counts as one).
+LEFT_STEPS = (
+    ("structure", ("structure",)), ("painting", ("painting",)), ("grouting", ("cement_grouting",)),
+    ("wiring", WIRING_KEYS), ("inverter", ("inverter",)), ("panels", ("panels",)),
+    ("dcr", ("dcr_ready",)), ("rts", ("rts_upload",)), ("documents", ("document_upload",)),
+    ("net_meter", ("net_meter",)),
+)
+LEFT_LABEL = {
+    "structure": "Structure", "painting": "Colour", "grouting": "Grouting", "wiring": "Wiring",
+    "inverter": "Inverter", "panels": "Panels", "dcr": "DCR", "rts": "RTS",
+    "documents": "Documents", "net_meter": "Net meter",
+}
+
+
+def work_left(done) -> list:
+    """Labels of the work still to do before the subsidy (empty once the net meter is in)."""
+    return [LEFT_LABEL[k] for k, keys in LEFT_STEPS if not all(s in done for s in keys)]
 
 # Who can show up at all: not on hold, and not an imported pre-app customer
 # that is already "old" (same rule as Sales). Subsidy-received customers are
@@ -148,7 +167,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
     need = {}            # stock line → units needed by customers whose structure is up
     need_who = {}
     collect = []
-    wiring_rows, panel_rows = [], []
+    inverter_rows, panel_rows = [], []
 
     for c in customers:
         steps = merge_steps(c.get("installation_steps"))
@@ -170,6 +189,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             "day": None,   # days since structure, until the net meter is in
             "panels": (f"{c.get('NO_OF_PANEL')} × {line_label(*eq['panel'][:3])}" if eq["panel"] else None),
             "inverter": (line_label(*eq["inverter"][:3]) if eq["inverter"] else None),
+            "left": work_left(done),
         }
 
         def row(job, since, **extra):
@@ -215,15 +235,17 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             row("painting", structure_on, actions=["painting"])
 
         wiring_left = [k for k in WIRING_KEYS if k not in done]
-        if wiring_left or "inverter" not in done:
-            r = row("wiring", structure_on)
+        if wiring_left:
+            # Wiring never waits for stock.
+            row("wiring", structure_on, actions=["group:wiring"],
+                # For Undo: the group members already done, and their shared date.
+                wiring_done=[k for k in WIRING_KEYS if k in done],
+                wiring_date=_latest(*(done[k] for k in WIRING_KEYS if k in done)))
+        if "inverter" not in done:
+            # Usually fitted on the wiring visit, but it doesn't have to be.
+            r = row("inverter", structure_on)
             r["_eq"] = eq
-            r["_wiring_left"] = wiring_left
-            r["_inverter_left"] = "inverter" not in done
-            # For Undo: the group members already done, and their shared date.
-            r["wiring_done"] = [k for k in WIRING_KEYS if k in done]
-            r["wiring_date"] = _latest(*(done[k] for k in WIRING_KEYS if k in done))
-            wiring_rows.append(r)
+            inverter_rows.append(r)
         if "panels" not in done:
             # Everyone still to get panels is on the Panels list; those still
             # waiting for wiring / the inverter show it as a blocker.
@@ -269,24 +291,20 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         rows[job].sort(key=order)
 
     # Stock goes to the longest-waiting customers first: inverters on the
-    # wiring list, panels on the panels list (only once payment is in).
+    # inverter list, panels on the panels list (only once payment is in).
     left = dict(stock)
-    for r in sorted(wiring_rows, key=order):
-        if r.pop("_wiring_left"):
-            r["actions"].append("group:wiring")
-        eq = r.pop("_eq")
-        if r.pop("_inverter_left"):
-            line = eq["inverter"]
-            if line and left.get(line[:3], 0) >= 1:
-                left[line[:3]] -= 1
-                r["actions"].append("inverter")
-            elif line:
-                r["notes"].append({"tone": "bad", "text": f"No {line_label(*line[:3])} inverter in stock"})
-            else:
-                r["notes"].append({"tone": "warn", "text": "Inverter make not set"})
-                r["actions"].append("inverter")
-        if not r["actions"]:
+    for r in sorted(inverter_rows, key=order):
+        line = r.pop("_eq")["inverter"]
+        if line and left.get(line[:3], 0) >= 1:
+            left[line[:3]] -= 1
+            r["notes"].append({"tone": "ok", "text": f"{line_label(*line[:3])} in stock"})
+            r["actions"].append("inverter")
+        elif line:
             r["ready"] = False
+            r["notes"].append({"tone": "bad", "text": f"No {line_label(*line[:3])} inverter in stock"})
+        else:
+            r["notes"].append({"tone": "warn", "text": "Inverter make not set"})
+            r["actions"].append("inverter")
     # Panels: customers with wiring + inverter in get the stock first, then
     # the rest are checked against what is left (they only show the warning).
     for r in sorted(panel_rows, key=lambda r: (not r["_fitted"], order(r))):

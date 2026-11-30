@@ -28,7 +28,7 @@ PLAN_TEAMS = [
     {"key": "structure", "name": "Structure team", "capacity": 2, "jobs": ["structure"]},
     {"key": "grouting", "name": "Cement grouting", "capacity": 4, "jobs": ["grouting"]},
     {"key": "painting", "name": "Colour", "capacity": 4, "jobs": ["painting"]},
-    {"key": "fitting", "name": "Wiring & fitting team", "capacity": 3, "jobs": ["wiring", "panels"]},
+    {"key": "fitting", "name": "Wiring & fitting team", "capacity": 3, "jobs": ["wiring", "inverter", "panels"]},
     {"key": "net_meter", "name": "Net meter", "capacity": 3, "jobs": ["net_meter"],
      "who": "Wiring team or anyone free"},
     {"key": "office", "name": "Office", "capacity": 6, "jobs": ["office"]},
@@ -41,7 +41,10 @@ JOB_ACTIONS = {
     "structure": {"structure"},
     "grouting": {"cement_grouting"},
     "painting": {"painting"},
-    "wiring": {"group:wiring", "inverter"},
+    # Plans made before the inverter had its own list may still carry
+    # ["group:wiring", "inverter"] under "wiring"; they keep working.
+    "wiring": {"group:wiring"},
+    "inverter": {"inverter"},
     "panels": {"panels"},
     "office": {"dcr_ready", "rts_upload", "document_upload"},
     "net_meter": {"net_meter"},

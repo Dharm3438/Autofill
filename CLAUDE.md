@@ -243,7 +243,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not an imported old
   one and without Subsidy Received lands on each job list it can be worked on now: Structure (nothing
-  done) → Cement grouting / Colour / Wiring & inverter (all once the structure is up) → Panels (wiring
+  done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; wiring never waits
+  for stock, the inverter is ready only when one is in stock, else blocked) → Panels (wiring
   group + inverter done) → Office (panels done; DCR → RTS → documents) → Net meter (documents uploaded;
   wiring team or anyone) → Subsidy follow-up (net meter done). Grouting/colour never block, only warn.
   Panels has its own list: everyone with the structure up and panels not in; ready only once the wiring
@@ -253,12 +254,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   work started, no step done in more than `STUCK_DAYS` = 10 days, net meter not in; "Day N of 30" counts
   from the structure (`TARGET_DAYS`). Admins also get Order today (`inventory:manage`: panels/inverters
   short for customers whose structure is up) and Collect before panels (`payments:manage`); without
-  `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Mark done uses the
+  `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Each customer carries
+  `left` (`work_left`: the work still to do before the subsidy, wiring group as one), shown as a "Left:"
+  line on every row. Mark done uses the
   installations step/group endpoints (with Undo). Tests: `backend/tests/test_today.py`.
 - **Today page, Phase 2 — team day plans** (tabs Plan / Team's day / How it went; `components/today/*`,
   `models/work_plan.py`, `plan_items` collection, same `today:view`). The admin adds ready jobs to a team's
   list for today … +7 days (`POST /api/today/plan` `{date, customer_id, job, actions}`; teams and rough daily
-  capacity in `PLAN_TEAMS`: structure, grouting, painting, fitting = wiring + panels, net_meter, office),
+  capacity in `PLAN_TEAMS`: structure, grouting, painting, fitting = wiring + inverter + panels, net_meter, office),
   orders them (`PUT /api/today/plan/order`), removes them (`DELETE /api/today/plan/{id}`) and copies one
   WhatsApp message per team. Team's day: Done (`PUT /api/today/plan/{id}/result` `{status: done}`) ticks the
   job's checklist steps with today's date through `installations.change_steps` and keeps the old values in
