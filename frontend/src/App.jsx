@@ -14,6 +14,7 @@ import UsersPage from './pages/UsersPage'
 import SalesPage from './pages/SalesPage'
 import PaymentsPage from './pages/PaymentsPage'
 import TodayPage from './pages/TodayPage'
+import QuotationsPage from './pages/QuotationsPage'
 import WelcomePage from './pages/WelcomePage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import AccountPage from './pages/AccountPage'
@@ -48,6 +49,7 @@ export default function App() {
               <Route path="/sales" element={<Page perm={PERM.SALES_VIEW}><SalesPage /></Page>} />
               <Route path="/payments" element={<Page perm={PERM.PAYMENTS_MANAGE}><PaymentsPage /></Page>} />
               <Route path="/today" element={<Page perm={PERM.TODAY_VIEW}><TodayPage /></Page>} />
+              <Route path="/quotations" element={<Page perm={PERM.QUOTATIONS_MANAGE}><QuotationsPage /></Page>} />
               <Route path="/users" element={<Page perm={PERM.USERS_MANAGE}><UsersPage /></Page>} />
               <Route path="*" element={<HomeRedirect />} />
             </Routes>

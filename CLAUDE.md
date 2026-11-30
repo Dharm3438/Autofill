@@ -113,7 +113,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + the Quotations page (`quotations:manage`). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -286,6 +286,17 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   done; still open after its day = missed "Not marked". `/api/today` marks rows `planned` / `missed`.
   `GET /api/today/review?date=`: per team planned/done/missed for a day, 7-day total, 30-day reasons.
   `db_backup.py` includes `plan_items`. Tests: `backend/tests/test_today.py` (PlanTest).
+- **Quotations page** (`/quotations`, admin only — `quotations:manage`; `pages/QuotationsPage.jsx`,
+  `routers/quotations.py`, `models/quotation.py`, `quotations` collection). A price offer for a prospect
+  (not a customer). The admin fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
+  company/watt/count/type/warranty, units per month, total pay and subsidy (pre-filled from
+  `subsidyForKw`, the JS copy of `subsidy_for_kw`); price after subsidy is derived. The one-page PDF is
+  drawn **in the browser** with pdf-lib (`utils/quotationPdf.js`: company header, the fixed rows —
+  structure, DCDB/ACDB, cables, earthing, meter — and the payment/cancellation terms live there), with a
+  live preview. Download / Share (Web Share with the file, e.g. to WhatsApp on a phone) / WhatsApp
+  (opens wa.me with a message and downloads the PDF to attach) save the quotation first; saved ones
+  are listed (search name/mobile), reopened, edited or deleted. Standard PDF fonts: characters they
+  can't draw (Devanagari, ₹) are dropped. Tests: `backend/tests/test_quotations.py`.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
   SYSTEM_COST is the real price for payments and must never appear in a template.
 - Payment status / paid % are **not stored**: `payment_info()` (Python) and

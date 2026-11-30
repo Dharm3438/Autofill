@@ -10,7 +10,7 @@ from .core import rate_limit
 from .core.compression import JSONGZipMiddleware
 from .core.config import settings
 from .core.database import connect_db, close_db
-from .routers import auth, catalog, customers, documents, signing, uploads, installations, inventory, payments, sales, today, users
+from .routers import auth, catalog, customers, documents, signing, uploads, installations, inventory, payments, quotations, sales, today, users
 from .models.customer import field_label
 
 
@@ -133,6 +133,7 @@ app.include_router(uploads.router, prefix="/api")
 app.include_router(installations.router, prefix="/api")
 app.include_router(inventory.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
+app.include_router(quotations.router, prefix="/api")
 app.include_router(sales.router, prefix="/api")
 app.include_router(today.router, prefix="/api")
 app.include_router(users.router, prefix="/api")
