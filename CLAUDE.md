@@ -244,13 +244,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not an imported old
   one and without Subsidy Received lands on each job list it can be worked on now: Structure (nothing
   done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; wiring never waits
-  for stock, the inverter is ready only when one is in stock, else blocked) → Panels (wiring
-  group + inverter done) → Office (panels done; DCR → RTS → documents) → Net meter (documents uploaded;
-  wiring team or anyone) → Subsidy follow-up (net meter done). Grouting/colour never block, only warn.
-  Panels has its own list: everyone with the structure up and panels not in; ready only once the wiring
-  group + inverter are in, their own share (SYSTEM_COST − subsidy) is fully received and the stock
-  covers them — otherwise blocked with every missing thing listed; an inverter needs one in stock; stock (`inventory.stock_on_hand`) goes to the longest
-  waiting first. Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
+  for stock, the inverter is ready only when one is in stock, else blocked) → Panels (structure
+  up; wiring/inverter not needed first) → Office (panels done; DCR → RTS → documents) → Net meter (documents uploaded;
+  wiring team or anyone) → Subsidy follow-up (net meter done). Grouting/colour/wiring/inverter never block panels, only warn.
+  Panels has its own list: everyone with the structure up and panels not in; ready once their own share
+  (SYSTEM_COST − subsidy) is fully received and the stock covers them — otherwise blocked with what is
+  missing; an inverter needs one in stock; stock (`inventory.stock_on_hand`) goes to the longest
+  waiting first (for panels, paid customers first). Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
   work started, no step done in more than `STUCK_DAYS` = 10 days, net meter not in; "Day N of 30" counts
   from the structure (`TARGET_DAYS`). Admins also get Order today (`inventory:manage`: panels/inverters
   short for customers whose structure is up) and Collect before panels (`payments:manage`); without
