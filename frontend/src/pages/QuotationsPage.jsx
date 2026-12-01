@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, Download, MessageCircle, Save, Plus, Trash2, Search, RefreshCw } from 'lucide-react'
+import { FileText, Download, MessageCircle, Check, Save, Plus, Trash2, Search, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { listQuotations, createQuotation, updateQuotation, deleteQuotation } from '../api/quotations'
 import { useCatalog } from '../context/CatalogContext'
@@ -99,7 +99,7 @@ function waMessage(p) {
     `Subsidy (deposited in your account): Rs. ${p.subsidy.toLocaleString('en-IN')}/-`,
     `*Price after subsidy: Rs. ${(p.total_pay - p.subsidy).toLocaleString('en-IN')}/-*`,
     '',
-    'The quotation PDF is attached.',
+    'I am sending the quotation PDF in the next message.',
     '',
     COMPANY.name,
     '9021958595, 9860151533',
@@ -165,6 +165,7 @@ export default function QuotationsPage() {
   const [list, setList] = useState([])
   const [listLoading, setListLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const [messageSent, setMessageSent] = useState(false) // WhatsApp step 1 done
   const wide = useIsWide()
 
   const issue = problem(form)
@@ -211,7 +212,17 @@ export default function QuotationsPage() {
   }, [form.system_kw, subsidyTouched])
 
   // ── Actions ──
-  async function save({ quiet = false } = {}) {
+  // A save already on its way (e.g. WhatsApp step 1 while the server wakes
+  // up): a second tap joins it instead of creating the quotation twice.
+  const savingRef = useRef(null)
+  function save(opts) {
+    if (!savingRef.current) {
+      savingRef.current = doSave(opts).finally(() => { savingRef.current = null })
+    }
+    return savingRef.current
+  }
+
+  async function doSave({ quiet = false } = {}) {
     if (issue) { toast.error(issue); return null }
     if (!dirty && editingId) return payload
     setBusy(true)
@@ -237,42 +248,48 @@ export default function QuotationsPage() {
     downloadFile(await quotationPdfFile(p))
   }
 
-  // Opens the device's share menu with the PDF attached and the message as
-  // text: pick WhatsApp (or anything else), then the contact, then Send.
-  // Browsers allow the menu only within a few seconds of the tap, and saving
-  // can take longer while the server wakes up, so the save runs alongside the
-  // share instead of before it.
-  async function sharePdf() {
+  // WhatsApp takes two taps, because nothing free does it in one: a wa.me
+  // link opens the customer's chat by number (no saved contact needed) with
+  // the message, but can't carry a file; the share menu can carry the file,
+  // but can't pick the chat and WhatsApp drops its text.
+  //
+  // Step 1: open the chat with the message. Opened first, inside the click,
+  // so the browser doesn't block it as a pop-up; saved alongside.
+  async function sendMessage() {
+    if (issue) { toast.error(issue); return }
+    const p = payload
+    window.open(`https://wa.me/${waNumber(p.mobile)}?text=${encodeURIComponent(waMessage(p))}`, '_blank', 'noopener')
+    setMessageSent(true)
+    await save({ quiet: true })
+  }
+
+  // Step 2: the PDF. Where the browser can share files (phones; laptops with
+  // the WhatsApp app) the share menu opens with the file: the customer is at
+  // the top of WhatsApp's recent chats after step 1. Elsewhere it downloads,
+  // to drag into the chat. The menu must open within a few seconds of the
+  // tap, and a save can take longer while the server wakes up, so the save
+  // runs alongside the share instead of before it.
+  async function sendPdf() {
     if (issue) { toast.error(issue); return }
     const p = payload
     const saving = save({ quiet: true })
     try {
       const file = await quotationPdfFile(p)
-      await navigator.share({ files: [file], text: waMessage(p) })
+      if (canShareFiles) {
+        await navigator.share({ files: [file] })
+      } else {
+        downloadFile(file)
+        toast.success('PDF downloaded. Drag it into the WhatsApp chat.')
+      }
     } catch (err) {
-      if (err?.name === 'NotAllowedError') toast.error('Tap WhatsApp again to share the PDF.')
+      if (err?.name === 'NotAllowedError') toast.error('Tap Send PDF again.')
       else if (err?.name !== 'AbortError') toast.error("Couldn't open sharing. Use Download instead.")
     }
     await saving // shows its own error if the save failed
   }
 
-  // Where the browser can share files (phones; Windows / Mac laptops with the
-  // WhatsApp app), the PDF goes along with the message. Elsewhere a wa.me link
-  // can only carry text: open the chat with the message and download the PDF
-  // to attach. The chat is opened first, inside the click, so the browser
-  // doesn't block it as a pop-up.
-  async function handleWhatsApp() {
-    if (canShareFiles) { await sharePdf(); return }
-    if (issue) { toast.error(issue); return }
-    const p = payload
-    window.open(`https://wa.me/${waNumber(p.mobile)}?text=${encodeURIComponent(waMessage(p))}`, '_blank', 'noopener')
-    const ok = await save({ quiet: true })
-    if (!ok) return
-    downloadFile(await quotationPdfFile(p))
-    toast.success('PDF downloaded. Attach it in the WhatsApp chat.')
-  }
-
   function startNew() {
+    setMessageSent(false)
     setForm({ ...EMPTY, date: today() })
     setEditingId(null)
     setSavedJson(null)
@@ -280,6 +297,7 @@ export default function QuotationsPage() {
   }
 
   function open(q) {
+    setMessageSent(false)
     setForm(fromSaved(q))
     setEditingId(q.id)
     setSavedJson(JSON.stringify(toPayload(fromSaved(q))))
@@ -424,27 +442,46 @@ export default function QuotationsPage() {
             <button className={btnPrimary} disabled={busy || !!issue} onClick={handleDownload}>
               <Download className="w-4 h-4" /> Download PDF
             </button>
-            <button
-              className={`${btn} bg-[#25D366] text-white hover:bg-[#1ebe5b]`}
-              disabled={busy || !!issue}
-              onClick={handleWhatsApp}
-              title={canShareFiles
-                ? 'Send the PDF with the message: pick WhatsApp, then the contact'
-                : form.mobile ? `Open a WhatsApp chat with ${form.mobile}` : 'No mobile: WhatsApp will ask you to pick the contact'}
-            >
-              <MessageCircle className="w-4 h-4" /> WhatsApp
-            </button>
             <button className={btnGhost} disabled={busy || !!issue || (!dirty && !!editingId)} onClick={() => save()}>
               <Save className="w-4 h-4" /> {editingId && !dirty ? 'Saved' : 'Save'}
             </button>
             {issue && <span className="text-xs text-amber-700 dark:text-amber-300">{issue}</span>}
-            {!issue && (
-              <span className={`text-xs ${muted} basis-full`}>
-                {canShareFiles
-                  ? 'WhatsApp sends the PDF with the message: pick WhatsApp in the menu, then the customer, then Send.'
-                  : 'WhatsApp opens the chat with a message and downloads the PDF for you to attach. To send the PDF in one go, use the WhatsApp desktop app (Windows / Mac) or a phone.'}
-              </span>
-            )}
+
+            <div className="basis-full mt-2 pt-3 border-t border-gray-100 dark:border-white/5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 mb-2">
+                <MessageCircle className="w-4 h-4 text-[#25D366]" /> Send on WhatsApp
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  className={messageSent
+                    ? `${btn} border border-[#25D366] text-[#128C7E] dark:text-[#25D366] hover:bg-[#25D366]/10`
+                    : `${btn} bg-[#25D366] text-white hover:bg-[#1ebe5b]`}
+                  disabled={!!issue}
+                  onClick={sendMessage}
+                  title={form.mobile ? `Open the WhatsApp chat with ${form.mobile}` : 'No mobile: WhatsApp will ask you to pick the contact'}
+                >
+                  {messageSent ? <Check className="w-4 h-4" /> : <span className="font-bold">1</span>} Send message
+                </button>
+                <button
+                  className={messageSent
+                    ? `${btn} bg-[#25D366] text-white hover:bg-[#1ebe5b]`
+                    : `${btn} border border-[#25D366] text-[#128C7E] dark:text-[#25D366] hover:bg-[#25D366]/10`}
+                  disabled={!!issue}
+                  onClick={sendPdf}
+                >
+                  <span className="font-bold">2</span> Send PDF
+                </button>
+              </div>
+              {!issue && (
+                <p className={`text-xs ${muted} mt-2`}>
+                  {!messageSent
+                    ? `1 opens ${form.mobile ? "the customer's chat" : 'WhatsApp'} with the message — tap Send there. Then come back for 2.`
+                    : canShareFiles
+                      ? `Now tap Send PDF, pick WhatsApp, then ${form.customer_name.trim() || 'the customer'} at the top of the recent chats, and Send.`
+                      : 'Now tap Send PDF: it downloads the PDF to drag into the WhatsApp chat.'}
+                </p>
+              )}
+            </div>
           </div>
 
           <section className={`${card} p-4 sm:p-5`}>
