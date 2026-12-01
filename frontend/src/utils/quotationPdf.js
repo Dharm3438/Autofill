@@ -1,8 +1,8 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-
 // Draws the Rajlaxmi Agency quotation (one A4 page) in the browser with
 // pdf-lib, from a quotation's fields. Nothing goes through the server, so a
-// preview or a download costs no Render bandwidth.
+// preview or a download costs no Render bandwidth. pdf-lib is loaded only
+// when a PDF is first built (dynamic import), so it stays out of the main
+// bundle every other page downloads.
 //
 // Only the values in `q` change per quotation; every other line of the
 // template is the same for everyone and is written here.
@@ -21,13 +21,6 @@ export function subsidyForKw(kw) {
   if (!Number.isFinite(n) || n <= 0) return 0
   return Math.round(30000 * Math.min(n, 2) + 18000 * Math.max(Math.min(n, 3) - 2, 0))
 }
-
-const GREEN = rgb(0.125, 0.725, 0.494)
-const ROW_A = rgb(0.937, 0.937, 0.937)
-const ROW_B = rgb(0.882, 0.882, 0.882)
-const WHITE = rgb(1, 1, 1)
-const BLACK = rgb(0.1, 0.1, 0.1)
-const GREY = rgb(0.3, 0.3, 0.3)
 
 const num = (v) => String(Number(v))
 const money = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })
@@ -66,6 +59,14 @@ export function quotationFileName(q) {
 }
 
 export async function buildQuotationPdf(q) {
+  const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib')
+  const GREEN = rgb(0.125, 0.725, 0.494)
+  const ROW_A = rgb(0.937, 0.937, 0.937)
+  const ROW_B = rgb(0.882, 0.882, 0.882)
+  const WHITE = rgb(1, 1, 1)
+  const BLACK = rgb(0.1, 0.1, 0.1)
+  const GREY = rgb(0.3, 0.3, 0.3)
+
   const pdf = await PDFDocument.create()
   pdf.setTitle(`Quotation - ${q.customer_name}`)
   pdf.setAuthor(COMPANY.name)
