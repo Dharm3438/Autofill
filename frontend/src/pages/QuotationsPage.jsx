@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, Download, Share2, MessageCircle, Save, Plus, Trash2, Search, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { listQuotations, createQuotation, updateQuotation, deleteQuotation } from '../api/quotations'
@@ -6,7 +6,7 @@ import { useCatalog } from '../context/CatalogContext'
 import { apiError } from '../utils/authForm'
 import { fmtINR, fmtDate } from '../utils/format'
 import {
-  buildQuotationPdf, quotationPdfFile, subsidyForKw, COMPANY,
+  drawQuotationPreview, quotationPdfFile, subsidyForKw, COMPANY,
 } from '../utils/quotationPdf'
 
 // Admin Quotations page: fill in a prospect's details and the system offered,
@@ -117,8 +117,8 @@ function downloadFile(file) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-// The preview pane is shown only on wide screens (Tailwind `lg`). Below that
-// the PDF isn't built at all, so phones don't redo it on every pause.
+// Wide screens (Tailwind `lg`) show the preview beside the form; narrower
+// ones show it under the Price card.
 const WIDE_QUERY = '(min-width: 1024px)'
 function useIsWide() {
   const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.matchMedia(WIDE_QUERY).matches)
@@ -132,9 +132,9 @@ function useIsWide() {
   return wide
 }
 
-// Wait this long after the last change before rebuilding the preview: each
-// rebuild reloads the browser's PDF viewer, which costs more than the PDF.
-const PREVIEW_DELAY_MS = 600
+// Redraw the preview this long after the last change. Drawing on the canvas
+// takes a few milliseconds and builds no PDF, so this only skips mid-word redraws.
+const PREVIEW_DELAY_MS = 250
 
 const canShareFiles = (() => {
   try {
@@ -162,7 +162,6 @@ export default function QuotationsPage() {
   const [savedJson, setSavedJson] = useState(null) // payload as last saved
   const [subsidyTouched, setSubsidyTouched] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [previewUrl, setPreviewUrl] = useState(null)
   const [list, setList] = useState([])
   const [listLoading, setListLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -210,28 +209,6 @@ export default function QuotationsPage() {
     const kw = toNum(form.system_kw)
     setForm((f) => ({ ...f, subsidy: kw > 0 ? String(subsidyForKw(kw)) : '' }))
   }, [form.system_kw, subsidyTouched])
-
-  // ── Live preview (the real PDF) ──
-  useEffect(() => {
-    if (issue || !wide) { setPreviewUrl(null); return }
-    let url = null
-    let cancelled = false
-    const t = setTimeout(async () => {
-      try {
-        const bytes = await buildQuotationPdf(payload)
-        if (cancelled) return
-        url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
-        setPreviewUrl(url)
-      } catch {
-        if (!cancelled) setPreviewUrl(null)
-      }
-    }, PREVIEW_DELAY_MS)
-    return () => {
-      cancelled = true
-      clearTimeout(t)
-      if (url) setTimeout(() => URL.revokeObjectURL(url), 1000)
-    }
-  }, [payload, issue, wide])
 
   // ── Actions ──
   async function save({ quiet = false } = {}) {
@@ -430,6 +407,8 @@ export default function QuotationsPage() {
             </div>
           </section>
 
+          {!wide && <PreviewPane quotation={payload} issue={issue} />}
+
           <div className={`${card} p-4 flex flex-wrap items-center gap-2`}>
             <button className={btnPrimary} disabled={busy || !!issue} onClick={handleDownload}>
               <Download className="w-4 h-4" /> Download PDF
@@ -494,25 +473,61 @@ export default function QuotationsPage() {
           </section>
         </div>
 
-        {wide && <PreviewPane url={previewUrl} issue={issue} />}
+        {wide && <PreviewPane quotation={payload} issue={issue} sticky />}
       </div>
     </div>
   )
 }
 
-function PreviewPane({ url, issue }) {
+// The live preview: the quotation drawn on a canvas from the same layout as
+// the PDF (utils/quotationPdf.js). A canvas, not the PDF in an <iframe>,
+// because phone browsers can't show a PDF inside a page.
+function PreviewPane({ quotation, issue, sticky = false }) {
   return (
     <div className="min-w-0">
-      <div className={`${card} p-2 sticky top-20`}>
-        {url ? (
-          <iframe title="Quotation preview" src={`${url}#toolbar=0&view=FitH`} className="w-full h-[80vh] rounded-xl bg-white" />
-        ) : (
-          <div className={`h-[80vh] flex flex-col items-center justify-center text-center gap-2 ${muted}`}>
-            <FileText className="w-10 h-10 opacity-40" />
-            <p className="text-sm">{issue ? `${issue} to see the quotation.` : 'Preparing preview…'}</p>
+      <div className={`${card} p-2 ${sticky ? 'sticky top-20' : ''}`}>
+        {!sticky && (
+          <div className="flex items-baseline justify-between gap-2 px-2 pt-1 pb-2">
+            <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Preview</h2>
+            <span className={`text-[11px] ${muted}`}>Pinch to zoom</span>
           </div>
         )}
+        {issue ? (
+          <div className={`${sticky ? 'h-[80vh]' : 'py-10'} flex flex-col items-center justify-center text-center gap-2 ${muted}`}>
+            <FileText className="w-10 h-10 opacity-40" />
+            <p className="text-sm">{issue} to see the quotation.</p>
+          </div>
+        ) : (
+          <PreviewCanvas quotation={quotation} sticky={sticky} />
+        )}
       </div>
+    </div>
+  )
+}
+
+function PreviewCanvas({ quotation, sticky }) {
+  const canvasRef = useRef(null)
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const t = setTimeout(async () => {
+      try {
+        await drawQuotationPreview(canvasRef.current, quotation)
+        if (!cancelled) setReady(true)
+      } catch {
+        // Leave the last drawing (or the "Preparing" note) in place.
+      }
+    }, PREVIEW_DELAY_MS)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [quotation])
+
+  return (
+    <div className={`relative rounded-xl overflow-auto bg-white ${sticky ? 'max-h-[80vh]' : ''}`}>
+      <canvas ref={canvasRef} className="block w-full h-auto" style={{ aspectRatio: '595.28 / 841.89' }} aria-label="Quotation preview" role="img" />
+      {!ready && (
+        <div className={`absolute inset-0 flex items-center justify-center text-sm ${muted}`}>Preparing preview…</div>
+      )}
     </div>
   )
 }
