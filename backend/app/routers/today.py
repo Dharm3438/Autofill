@@ -532,7 +532,7 @@ async def set_plan_result(item_id: str, body: PlanResult,
             for k in keys:
                 if group or k not in done_now:
                     changes[k] = {"status": "done", "completed_date": today}
-        before = await change_steps(db, it["customer_id"], changes) if changes else {}
+        before = await change_steps(db, it["customer_id"], changes, user=user) if changes else {}
         update = {"status": "done", "reason": None, "before": before,
                   "result_by_name": who, "result_at": now}
     elif body.status == "missed":
@@ -544,7 +544,7 @@ async def set_plan_result(item_id: str, body: PlanResult,
         update = {"status": "missed", "reason": reason, "result_by_name": who, "result_at": now}
     else:
         if current == "done" and it.get("before"):
-            await change_steps(db, it["customer_id"], it["before"])
+            await change_steps(db, it["customer_id"], it["before"], user=user)
         update = {"status": "planned", "reason": None, "before": None,
                   "result_by_name": None, "result_at": None}
 

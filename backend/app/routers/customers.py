@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query, Response, status
 from pymongo.errors import DuplicateKeyError
 from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
+from ..services import activity
 from ..models.customer import (
     CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
     portal_date_query, search_query,
@@ -238,6 +239,7 @@ async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS
     except DuplicateKeyError as e:
         raise _duplicate_key_error(e)
     doc["_id"] = result.inserted_id
+    await activity.record("customer_created", user, customer=doc)
     return {"success": True, "data": customer_to_out(doc, user)}
 
 
@@ -303,13 +305,20 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
         raise HTTPException(status_code=404, detail="Customer not found")
 
     c = await db.customers.find_one({"_id": oid})
+    changed = sorted(k for k, v in update_data.items()
+                     if k not in ("updated_at", "updated_by") and current.get(k) != v)
+    if changed:
+        await activity.record("customer_updated", user, customer=c, detail={"fields": changed})
     return {"success": True, "data": customer_to_out(c, user)}
 
 
 @router.delete("/{customer_id}", status_code=status.HTTP_200_OK)
-async def delete_customer(customer_id: str, _=Depends(require(P.CUSTOMERS_DELETE))):
+async def delete_customer(customer_id: str, user=Depends(require(P.CUSTOMERS_DELETE))):
     db = get_db()
-    result = await db.customers.delete_one({"_id": parse_object_id(customer_id)})
+    oid = parse_object_id(customer_id)
+    c = await db.customers.find_one({"_id": oid}, {"CONSUMER_NAME": 1})
+    result = await db.customers.delete_one({"_id": oid})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Customer not found")
+    await activity.record("customer_deleted", user, customer=c)
     return {"success": True, "message": "Customer deleted"}

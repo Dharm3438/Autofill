@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..core.database import get_db
 from ..core.permissions import P, parse_object_id, require
 from ..models.quotation import QuotationIn, quotation_doc, quotation_out
+from ..services import activity
 
 router = APIRouter(prefix="/quotations", tags=["quotations"])
 
@@ -46,26 +47,35 @@ async def create_quotation(body: QuotationIn, user=Depends(require(P.QUOTATIONS_
     }
     result = await db_quotations().insert_one(doc)
     doc["_id"] = result.inserted_id
+    await activity.record("quotation_created", user, detail=_quote_detail(doc))
     return {"success": True, "data": quotation_out(doc), "message": "Quotation saved"}
 
 
 @router.put("/{quotation_id}")
-async def update_quotation(quotation_id: str, body: QuotationIn, _=Depends(require(P.QUOTATIONS_MANAGE))):
+async def update_quotation(quotation_id: str, body: QuotationIn, user=Depends(require(P.QUOTATIONS_MANAGE))):
     oid = parse_object_id(quotation_id)
     changes = {**quotation_doc(body), "updated_at": datetime.now(timezone.utc)}
     result = await db_quotations().update_one({"_id": oid}, {"$set": changes})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Quotation not found")
     doc = await db_quotations().find_one({"_id": oid})
+    await activity.record("quotation_updated", user, detail=_quote_detail(doc))
     return {"success": True, "data": quotation_out(doc), "message": "Quotation saved"}
 
 
 @router.delete("/{quotation_id}")
-async def delete_quotation(quotation_id: str, _=Depends(require(P.QUOTATIONS_MANAGE))):
-    result = await db_quotations().delete_one({"_id": parse_object_id(quotation_id)})
+async def delete_quotation(quotation_id: str, user=Depends(require(P.QUOTATIONS_MANAGE))):
+    oid = parse_object_id(quotation_id)
+    doc = await db_quotations().find_one({"_id": oid})
+    result = await db_quotations().delete_one({"_id": oid})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Quotation not found")
+    await activity.record("quotation_deleted", user, detail=_quote_detail(doc or {}))
     return {"success": True, "data": None, "message": "Quotation deleted"}
+
+
+def _quote_detail(doc: dict) -> dict:
+    return {"name": doc.get("customer_name"), "kw": doc.get("system_kw"), "total": doc.get("total_pay")}
 
 
 def db_quotations():

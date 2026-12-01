@@ -181,12 +181,12 @@ class ListsTest(unittest.TestCase):
         self.raw.customers.update_one({"CONSUMER_NAME": "Amit"},
                                       {"$set": {"installation_steps": steps(WORK_STEP_KEYS[:-1])}})
         last = WORK_STEP_KEYS[-1]
-        res = run(installations.update_installation_step(cid, last, InstallationStepUpdate(status="done"), _=None))
+        res = run(installations.update_installation_step(cid, last, InstallationStepUpdate(status="done"), user=None))
         self.assertEqual(res["data"]["customer_category"], "old")
         self.assertEqual(self.raw.customers.find_one({"CONSUMER_NAME": "Amit"})["customer_category"], "old")
         self.assertNotIn("Amit", self.overview(category="new"))
         # Subsidy still pending: that doesn't keep it New.
-        res = run(installations.update_installation_step(cid, last, InstallationStepUpdate(status="pending"), _=None))
+        res = run(installations.update_installation_step(cid, last, InstallationStepUpdate(status="pending"), user=None))
         self.assertEqual(res["data"]["customer_category"], "new")
         self.assertIn("Amit", self.overview(category="new"))
 

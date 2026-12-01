@@ -96,7 +96,7 @@ class OnHoldTest(unittest.TestCase):
         self.hold("Amit")
         cid = self.cid("Amit")
         for key in WORK_STEP_KEYS:
-            run(installations.update_installation_step(cid, key, InstallationStepUpdate(status="done"), _=None))
+            run(installations.update_installation_step(cid, key, InstallationStepUpdate(status="done"), user=None))
         doc = self.raw.customers.find_one({"CONSUMER_NAME": "Amit"})
         self.assertEqual(doc["customer_category"], "old")
         self.assertIsNotNone(doc["on_hold"])

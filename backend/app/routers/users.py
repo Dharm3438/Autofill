@@ -8,6 +8,7 @@ from ..core.permissions import (
     P, require, user_roles, VALID_ROLES, ROLE_LABELS, parse_object_id,
 )
 from ..models.user import UserAccessUpdate
+from ..services import activity
 from .auth import user_to_out
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -89,5 +90,12 @@ async def update_user_access(
         await db.users.update_one({"_id": oid}, {"$set": update})
     except DuplicateKeyError:
         raise HTTPException(status_code=400, detail="That email or username is already used by another account")
+    before = {k: target.get(k) for k in ("roles", "is_active")}
     target = await db.users.find_one({"_id": oid})
+    after = {k: target.get(k) for k in ("roles", "is_active")}
+    if before != after:
+        await activity.record("user_access_changed", current_user, detail={
+            "target": target.get("name") or target.get("username"),
+            "roles": target.get("roles") or [], "is_active": target.get("is_active") is not False,
+        })
     return {"success": True, "data": _user_row(target)}

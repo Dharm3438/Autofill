@@ -169,6 +169,8 @@ PUBLIC_ROUTES = {
     ("POST", "/api/auth/me/email"),
     ("POST", "/api/auth/me/email/confirm"),
     ("GET", "/api/health"),
+    # Called by the daily scheduler; authorised by the X-Digest-Key secret.
+    ("POST", "/api/digest/daily"),
     ("GET", "/api/signing/verify/{token}"),
     ("GET", "/api/signing/document/{token}/{key}"),
     ("POST", "/api/signing/send-otp/{token}"),

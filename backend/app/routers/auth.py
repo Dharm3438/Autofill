@@ -25,6 +25,7 @@ from ..core.config import settings
 from ..core.database import get_db
 from ..core.deps import get_current_user
 from ..core.permissions import user_permissions, user_roles
+from ..services import activity
 from ..core.security import (
     code_matches, create_access_token, hash_code, hash_password_async, new_code, verify_password_async,
 )
@@ -241,6 +242,7 @@ async def login(body: UserLogin, request: Request):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been disabled")
 
     await rate_limit.clear(db, acct_key)
+    await activity.record("login", user)
     return _signed_in(user)
 
 
@@ -328,6 +330,7 @@ async def register_verify(body: RegisterVerify):
         raise HTTPException(status_code=409, detail="That email or username was just registered. Please sign up again.")
 
     user = await db.users.find_one({"_id": result.inserted_id})
+    await activity.record("account_created", user)
     return _signed_in(user, "Account created")
 
 

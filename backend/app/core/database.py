@@ -57,6 +57,11 @@ async def _ensure_indexes():
         await db.plan_items.create_index([("date", 1), ("team", 1)])
         await db.plan_items.create_index("customer_id")
         await db.quotations.create_index("created_at")  # Quotations page: newest first
+        # Activity log (services/activity.py): the digest reads one day at a
+        # time; records expire after ACTIVITY_KEEP_DAYS.
+        from ..services.activity import ACTIVITY_KEEP_DAYS
+        await db.activity_log.create_index("day")
+        await db.activity_log.create_index("at", expireAfterSeconds=ACTIVITY_KEEP_DAYS * 86400)
         print("MongoDB indexes ensured")
     except Exception as e:
         print(f"Index creation warning: {e}")
