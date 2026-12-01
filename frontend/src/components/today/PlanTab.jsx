@@ -73,7 +73,8 @@ export default function PlanTab({ data, shown, reloadToday, onOpen }) {
     try {
       const res = await addPlanItem({ date: day, customer_id: r.id, job: r.job, actions: r.actions })
       toast.success(`${people[r.id]?.name}: ${res.data.message || 'added'}`)
-      await Promise.all([load(), reloadToday()])
+      // Only this customer's "planned" mark changes on the Today board.
+      await Promise.all([load(), reloadToday(r.id)])
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Couldn't add it")
     } finally {
@@ -85,7 +86,7 @@ export default function PlanTab({ data, shown, reloadToday, onOpen }) {
     setBusy(true)
     try {
       await removePlanItem(item.id)
-      await Promise.all([load(), reloadToday()])
+      await Promise.all([load(), reloadToday(item.customer_id)])
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Couldn't remove it")
     } finally {
@@ -98,12 +99,19 @@ export default function PlanTab({ data, shown, reloadToday, onOpen }) {
     const i = ids.indexOf(item.id)
     if (i <= 0) return
     ;[ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]
+    // Show the new order straight away; the server only stores it.
+    const rank = new Map(ids.map((id, n) => [id, n]))
+    setPlan((p) => ({
+      ...p,
+      items: p.items.map((it) => (rank.has(it.id) ? { ...it, order: rank.get(it.id) } : it))
+        .sort((a, b) => a.team.localeCompare(b.team) || a.order - b.order || a.id.localeCompare(b.id)),
+    }))
     setBusy(true)
     try {
       await orderPlan({ date: day, team: teamKey, ids })
-      await load()
     } catch {
       toast.error("Couldn't move it")
+      load()
     } finally {
       setBusy(false)
     }

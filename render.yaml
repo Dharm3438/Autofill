@@ -31,3 +31,8 @@ services:
         value: solar-docs
       - key: R2_PUBLIC_URL
         sync: false
+      # Signing pages load documents straight from R2 (free) instead of through
+      # the API (Render bills outbound bytes). Needs the bucket's CORS rule:
+      # python scripts/configure_r2_cors.py
+      - key: R2_PRESIGNED_REVIEW
+        value: "true"

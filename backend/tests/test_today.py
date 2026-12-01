@@ -418,3 +418,68 @@ class PlanTest(EndpointTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def splice(board_data, part):
+    """What the page does with a customer slice (TodayPage.jsx applySlice):
+    drop the customer's old rows and put the fresh ones at their position."""
+    import copy
+    out = copy.deepcopy(board_data)
+    cid = part["id"]
+    if part["customer"] is None:
+        out["customers"].pop(cid, None)
+    else:
+        out["customers"][cid] = part["customer"]
+    for job, rows in out["jobs"].items():
+        rows[:] = [r for r in rows if r["id"] != cid]
+        hit = part["jobs"].get(job)
+        if hit:
+            rows.insert(hit["at"], hit["row"])
+    if "collect" in part:
+        out["collect"] = [r for r in out["collect"] if r["id"] != cid]
+        if part["collect"]:
+            out["collect"].insert(part["collect"]["at"], part["collect"]["row"])
+    return out
+
+
+class CustomerSliceTest(unittest.TestCase):
+    """A change that isn't a stock step touches only that customer's rows, so
+    splicing their slice into the old board gives exactly the new board."""
+
+    def people(self):
+        tight = {PANEL: 12, INVERTER: 1}   # stock for the first in the queue only
+        return tight, [
+            customer("Asha", on("2026-11-01", "structure"), received=PAID),
+            customer("Bhim", on("2026-11-05", "structure", *WIRING)),
+            customer("Chetan", on("2026-11-10", "structure", "painting"), received=PAID),
+            customer("Dev", {**SITE_DONE, **on("2026-11-21", "panels", "dcr_ready")}),
+            customer("Esha"),
+        ]
+
+    def check(self, name, add_done):
+        stock, people = self.people()
+        before = board(people, stock)
+        target = next(c for c in people if c["CONSUMER_NAME"] == name)
+        done = {s["key"]: s["completed_date"] for s in target["installation_steps"] if s["status"] == "done"}
+        target["installation_steps"] = steps({**done, **add_done})
+        after = board(people, stock)
+        part = today_router.customer_slice(after, str(target["_id"]))
+        self.assertEqual(splice(before, part), after)
+
+    def test_non_stock_steps_splice_exactly(self):
+        self.check("Bhim", on("2026-11-28", "painting"))
+        self.check("Asha", on("2026-11-28", *WIRING))            # changes Asha's panel notes too
+        self.check("Chetan", on("2026-11-28", "cement_grouting"))
+        self.check("Dev", on("2026-11-28", "rts_upload"))
+        self.check("Dev", on("2026-11-28", "rts_upload", "document_upload", "net_meter", "subsidy_received"))
+
+    def test_stock_steps_are_the_ones_that_move_others(self):
+        self.assertEqual(set(today_router.STOCK_STEPS), {"structure", "inverter", "panels"})
+        stock, people = self.people()
+        before = board(people, stock)
+        asha = people[0]
+        asha["installation_steps"] = steps(on("2026-11-01", "structure", "inverter"))
+        after = board(people, stock)
+        # Asha no longer queues for an inverter, so Bhim (behind her) now gets
+        # the one in stock: someone else's row changed, a slice would be wrong.
+        self.assertNotEqual(splice(before, today_router.customer_slice(after, str(asha["_id"]))), after)

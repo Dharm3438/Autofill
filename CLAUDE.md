@@ -235,6 +235,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   agreement cost or derived ones). Each row lists its `missing_fields`; users with `customers:update` get
   a "Fill in" button that opens the customer form. Sales leaves out only
   imported old customers (app sales stay after they turn old).
+- `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
+  Print's `all=true` rows run separately to stay under the 16 MB document limit). `summary=false` /
+  `meta=false` leave out the counts / the step list + missing-field options: the page asks for the
+  counts only when search, dealer, category or dates change or a change was saved, and for the step
+  list once; `rows=false` = counts only (Dashboard). Row `steps` carry only key/status/date/who —
+  labels come from the step list. Customer endpoints read only the fields they use (projections;
+  the Customers list leaves out portal/loan/history, steps and payments). Tests:
+  `test_installations_overview.py`, `test_projections.py`.
 - **On hold** (Installations page only, admin only — `customers:hold`): the last section of Manage.
   "Put on hold…" → optional reason → Confirm sets `on_hold: {since, by, by_name, reason}`; only
   allowed while no step is done (the server answers 409 once work has started). "Take off hold"
@@ -298,7 +306,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Each customer carries
   `left` (`work_left`: the work still to do before the subsidy, wiring group as one), shown as a "Left:"
   line on every row. Mark done uses the
-  installations step/group endpoints (with Undo). Tests: `backend/tests/test_today.py`.
+  installations step/group endpoints (with Undo). After Mark done / Undo / a plan change only that
+  customer is refreshed: `GET /api/today/customer/{id}` (`customer_slice`) returns their rows with
+  their position in each list and the page splices them in (`applySlice` in `TodayPage.jsx`).
+  Structure, inverter and panels (`STOCK_STEPS`: they move the stock queue) and Manage reload the
+  whole board. Tests: `backend/tests/test_today.py`.
 - **Today page, Phase 2 — team day plans** (tabs Plan / Team's day / How it went; `components/today/*`,
   `models/work_plan.py`, `plan_items` collection, same `today:view`). The admin adds ready jobs to a team's
   list for today … +7 days (`POST /api/today/plan` `{date, customer_id, job, actions}`; teams and rough daily
@@ -514,9 +526,10 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
 - Render's free plan includes 5 GB/month of outbound bandwidth for the whole workspace (answers
   to browsers + data the server pushes to R2/MongoDB/Brevo; incoming data is free). Keep bytes off
   Render: `core/compression.py` gzips JSON/text answers only (PDFs and zips pass through), the CORS
-  check is cached 2 h (`max_age=7200`), the installation photo is stored at ≤1600 px and Aadhaar
-  photos at ≤1000 px. `R2_PRESIGNED_REVIEW=true` (after `python scripts/configure_r2_cors.py`) makes
-  the signing page load documents straight from R2. Tests: `backend/tests/test_bandwidth.py`.
+  check is cached 2 h (`max_age=7200`), the installation photo is shrunk in the browser to a 1280 px JPEG before upload
+  (`utils/shrinkImage.js`) and capped at ≤1280 px on the server too, and Aadhaar
+  photos at ≤1000 px. `R2_PRESIGNED_REVIEW=true` (set in `render.yaml` and on Render; needs
+  `python scripts/configure_r2_cors.py` once) makes the signing page load documents straight from R2. Tests: `backend/tests/test_bandwidth.py`.
 - Templates in `DOCS/` are committed to the repo (no customer data in them).
 - MongoDB Atlas free tier (M0) supports up to 512 MB — sufficient for metadata. Files stored in R2, not MongoDB.
 - Deployment: Frontend → Cloudflare Pages (static, no Functions), Backend → Render web service, DB → MongoDB Atlas.

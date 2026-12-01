@@ -364,9 +364,8 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
     return data
 
 
-@router.get("")
-async def today_board(user=Depends(require(P.TODAY_VIEW))):
-    db = get_db()
+async def _board(db, user) -> dict:
+    """The whole Today board for this user (see build_today), with plan marks."""
     customers = [c async for c in db.customers.find(TODAY_QUERY, TODAY_FIELDS)]
     stock = await stock_on_hand(db)
     data = build_today(
@@ -374,7 +373,6 @@ async def today_board(user=Depends(require(P.TODAY_VIEW))):
         show_money=has_perm(user, P.PAYMENTS_MANAGE),
         show_order=has_perm(user, P.INVENTORY_MANAGE),
     )
-    data["on_hold"] = await db.customers.count_documents({"on_hold": {"$ne": None}})
 
     # Phase 2: which rows are already planned, or were missed.
     today = local_today()
@@ -382,8 +380,54 @@ async def today_board(user=Depends(require(P.TODAY_VIEW))):
     items = [it async for it in db.plan_items.find({"date": {"$gte": since}})]
     done_by_customer = {str(c["_id"]): _done_keys(c) for c in customers}
     annotate_today(data, items, done_by_customer, today)
+    return data
+
+
+@router.get("")
+async def today_board(user=Depends(require(P.TODAY_VIEW))):
+    db = get_db()
+    data = await _board(db, user)
+    data["on_hold"] = await db.customers.count_documents({"on_hold": {"$ne": None}})
     data["plan_teams"] = PLAN_TEAMS
     return {"success": True, "data": data}
+
+
+# Steps whose change can move other customers' rows: the structure puts a
+# customer in the stock queue, and fitting an inverter or panels uses stock
+# that the next customers in the queue were waiting for. After those the page
+# reloads the whole board; after anything else only that customer changes.
+STOCK_STEPS = ("structure", "inverter", "panels")
+
+
+def customer_slice(data: dict, customer_id: str) -> dict:
+    """One customer's part of a board: their summary record, and for each job
+    list (and the collect list) their row with its position in the full list,
+    so the page can put it back exactly where a full reload would."""
+    def find(rows):
+        for i, r in enumerate(rows):
+            if r["id"] == customer_id:
+                return {"at": i, "row": r}
+        return None
+
+    out = {
+        "id": customer_id,
+        "customer": data["customers"].get(customer_id),
+        "jobs": {job: find(rows) for job, rows in data["jobs"].items()},
+    }
+    if "collect" in data:
+        out["collect"] = find(data["collect"])
+    return out
+
+
+@router.get("/customer/{customer_id}")
+async def today_customer(customer_id: str, user=Depends(require(P.TODAY_VIEW))):
+    """One customer's rows after a change that touches only them (a step that
+    isn't in STOCK_STEPS, or a plan added / removed / marked). The board is
+    worked out in full on the server — a row's place in the stock queue
+    depends on everyone — but only this customer's part is sent."""
+    parse_object_id(customer_id)
+    data = await _board(get_db(), user)
+    return {"success": True, "data": customer_slice(data, customer_id)}
 
 
 # ── Phase 2: team day plans ──────────────────────────────────────────────────

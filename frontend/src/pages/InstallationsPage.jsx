@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Wrench, Search, RefreshCw, Settings2, Printer, PencilLine } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { getCustomer } from '../api/customers'
@@ -299,11 +299,24 @@ export default function InstallationsPage() {
   // must not overwrite it).
   const requestIdRef = useRef(0)
 
-  const fetchData = useCallback(async () => {
+  // The summary counts depend only on these filters (and on saved changes), so
+  // they're asked for again only when one of them changes; paging, sorting and
+  // the row filters reuse the counts already shown. The step list and the
+  // missing-field options never change: asked for once.
+  const summaryKeyRef = useRef(null)
+  const metaLoadedRef = useRef(false)
+
+  // fresh: a change was saved, so the counts must be re-read too.
+  const fetchData = useCallback(async ({ fresh = false } = {}) => {
     const id = ++requestIdRef.current
     setLoading(true)
+    const params = filterParams()
+    const summaryKey = JSON.stringify([params.search, params.dealer, params.category, params.date_from, params.date_to])
+    const wantSummary = fresh || summaryKeyRef.current !== summaryKey
     try {
-      const res = await getInstallationOverview({ ...filterParams(), page, limit: PAGE_SIZE })
+      const res = await getInstallationOverview({
+        ...params, page, limit: PAGE_SIZE, summary: wantSummary, meta: !metaLoadedRef.current,
+      })
       if (id !== requestIdRef.current) return
       const { data, total: count, summary: sum, steps, expected_fields: fields } = res.data
       // The current page can empty out (e.g. after Manage moves a customer to
@@ -315,9 +328,15 @@ export default function InstallationsPage() {
       }
       setRows(data)
       setTotal(count)
-      setSummary(sum)
-      setStepDefs(steps)
-      setExpectedFields(fields || [])
+      if (sum) {
+        setSummary(sum)
+        summaryKeyRef.current = summaryKey
+      }
+      if (steps) {
+        setStepDefs(steps)
+        setExpectedFields(fields || [])
+        metaLoadedRef.current = true
+      }
     } catch {
       if (id === requestIdRef.current) toast.error('Failed to load installation progress')
     } finally {
@@ -330,6 +349,10 @@ export default function InstallationsPage() {
   }, [fetchData])
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
+
+  // Rows carry each step's key / status / date / who; the label and short code
+  // come from the step list (sent once).
+  const stepByKey = useMemo(() => new Map(stepDefs.map((s) => [s.key, s])), [stepDefs])
 
   const fieldLabel = useCallback(
     (key) => expectedFields.find((f) => f.key === key)?.label || key,
@@ -627,7 +650,7 @@ export default function InstallationsPage() {
 
                         {/* At-a-glance status circles — red = pending, green = done */}
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {orderedCircleSteps(c.steps).map((s) => {
+                          {orderedCircleSteps(c.steps.map((s) => ({ ...stepByKey.get(s.key), ...s }))).map((s) => {
                             const done = s.status === 'done'
                             const tip = done
                               ? `${s.label} — Done${[s.completed_date, s.performed_by].filter(Boolean).length ? ' (' + [s.completed_date, s.performed_by].filter(Boolean).join(' · ') + ')' : ''}`
@@ -716,7 +739,7 @@ export default function InstallationsPage() {
         <CustomerModal
           customer={editCustomer}
           onClose={() => setEditCustomer(null)}
-          onSaved={() => { setEditCustomer(null); fetchData(); setInventoryRefresh((n) => n + 1) }}
+          onSaved={() => { setEditCustomer(null); fetchData({ fresh: true }); setInventoryRefresh((n) => n + 1) }}
         />
       )}
 
@@ -726,7 +749,7 @@ export default function InstallationsPage() {
           canPayments={canPayments}
           canHold={canHold}
           onClose={() => setManageCustomer(null)}
-          onChanged={() => { fetchData(); setInventoryRefresh((n) => n + 1) }}
+          onChanged={() => { fetchData({ fresh: true }); setInventoryRefresh((n) => n + 1) }}
         />
       )}
 

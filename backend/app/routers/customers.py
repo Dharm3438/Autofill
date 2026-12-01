@@ -23,6 +23,11 @@ _INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest",
                     # Portal import data (timeline, panel serials, loan, undo history):
                     # kept for the backend, not used by the UI, and large.
                     "portal", "loan", "import_history")
+# Left out of the customer list query altogether: never sent (_INTERNAL_FIELDS)
+# or not shown on the Customers page (steps and payments live on Installations).
+# Atlas then sends only what the page uses, and nothing big sits in memory.
+# The edit form needs only the customer's own fields, which stay in.
+_LIST_EXCLUDED = {f: 0 for f in (*_INTERNAL_FIELDS, "installation_steps", "received_payments")}
 # Only for users who work on installations / payments.
 _INSTALLATION_FIELDS = ("installation_steps",)
 # Only for users who may see payments (admin).
@@ -122,7 +127,7 @@ async def list_customers(
     query = scoped(user, query)
 
     total = await db.customers.count_documents(query)
-    cursor = db.customers.find(query).sort(sort_spec).skip((page - 1) * limit).limit(limit)
+    cursor = db.customers.find(query, _LIST_EXCLUDED).sort(sort_spec).skip((page - 1) * limit).limit(limit)
     if sort == "name":
         cursor = cursor.collation(_NAME_COLLATION)
     customers = [customer_to_out(c, user) async for c in cursor]

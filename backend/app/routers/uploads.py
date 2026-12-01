@@ -59,8 +59,10 @@ async def _read_limited(file: UploadFile) -> bytes:
 
 # The installation photo is shown on screen and printed at most page-size, so a
 # full phone photo (4000 px, ~1.2 MB as a PDF) only costs bandwidth and storage
-# every time it is saved, previewed or zipped. 1600 px is plenty for A4.
-INSTALLATION_PHOTO_MAX_PX = 1600
+# every time it is saved, previewed or zipped. 1280 px is plenty for A4. The
+# browser shrinks it to this size before uploading (utils/shrinkImage.js); the
+# server still caps anything that arrives bigger.
+INSTALLATION_PHOTO_MAX_PX = 1280
 INSTALLATION_PHOTO_QUALITY = 80
 
 
@@ -69,6 +71,9 @@ def _image_to_pdf(raw: bytes) -> bytes:
     INSTALLATION_PHOTO_MAX_PX on its long side."""
     try:
         img = Image.open(io.BytesIO(raw))
+        # A big JPEG is decoded straight at reduced size (1/2, 1/4 or 1/8, never
+        # below the cap): far less memory and CPU than decoding all of it.
+        img.draft("RGB", (INSTALLATION_PHOTO_MAX_PX, INSTALLATION_PHOTO_MAX_PX))
         # Phones store the camera's rotation as an EXIF tag; apply it so the
         # photo isn't sideways once the tag is dropped by re-encoding.
         img = ImageOps.exif_transpose(img)
