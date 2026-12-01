@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, ChevronRight, ChevronDown } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { getToday } from '../api/today'
+import { getToday, getTodayCustomer } from '../api/today'
 import { updateInstallationStep, updateInstallationGroup } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
@@ -83,6 +83,30 @@ function whatsappText(team, rows, people, today) {
   return lines.join('\n')
 }
 
+// Marking these done can change other customers' rows: the structure puts a
+// customer in the stock queue, an inverter or panels use stock others wait for
+// (STOCK_STEPS in backend/app/routers/today.py).
+const STOCK_ACTIONS = ['structure', 'inverter', 'panels']
+
+// Put one customer's fresh rows (GET /today/customer/{id}) into the board:
+// drop their old rows and insert each new one at the position the server gave,
+// which is where a full reload would show it.
+function applySlice(prev, part) {
+  const id = part.id
+  const customers = { ...prev.customers }
+  if (part.customer) customers[id] = part.customer
+  else delete customers[id]
+  const place = (rows, hit) => {
+    const out = (rows || []).filter((r) => r.id !== id)
+    if (hit) out.splice(hit.at, 0, hit.row)
+    return out
+  }
+  const jobs = Object.fromEntries(Object.entries(prev.jobs).map(([job, rows]) => [job, place(rows, part.jobs?.[job])]))
+  const next = { ...prev, customers, jobs }
+  if ('collect' in part) next.collect = place(prev.collect, part.collect)
+  return next
+}
+
 export default function TodayPage() {
   const { can } = useAuth()
   const navigate = useNavigate()
@@ -114,6 +138,22 @@ export default function TodayPage() {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  // After a change for one customer, fetch only their rows and put them in
+  // place. Steps that use or queue for stock (STOCK_ACTIONS) can move other
+  // customers' rows too, so those reload the whole board.
+  const refreshCustomer = useCallback(async (id) => {
+    try {
+      const res = await getTodayCustomer(id)
+      setData((prev) => (prev ? applySlice(prev, res.data.data) : prev))
+    } catch {
+      await load()
+    }
+  }, [load])
+  const afterChange = useCallback(
+    (id, actions = []) => (actions.some((a) => STOCK_ACTIONS.includes(a)) ? load() : refreshCustomer(id)),
+    [load, refreshCustomer],
+  )
 
   function pickTab(id) { setTab(id); save('today.tab', id) }
   function pickTeam(id) { setTeam(id); setShowMessage(false); save('today.team', id) }
@@ -154,7 +194,7 @@ export default function TodayPage() {
       return
     }
     setBusy(null)
-    await load()
+    await afterChange(row.id, [action])
     toast((tt) => (
       <span className="flex items-center gap-3 text-sm">
         <span>{ACTION_LABEL[action]} for {name}.</span>
@@ -162,7 +202,7 @@ export default function TodayPage() {
           className="font-semibold underline"
           onClick={async () => {
             toast.dismiss(tt.id)
-            try { await undo(); toast.success('Undone'); load() } catch { toast.error("Couldn't undo. Fix it on the Installations page.") }
+            try { await undo(); toast.success('Undone'); afterChange(row.id, [action]) } catch { toast.error("Couldn't undo. Fix it on the Installations page.") }
           }}
         >
           Undo
@@ -260,9 +300,9 @@ export default function TodayPage() {
             <button onClick={load} className="font-semibold text-[#1a3a2a] dark:text-emerald-400 underline">Try again</button>
           </div>
         ) : tab === 'plan' ? (
-          <PlanTab data={data} shown={shown} reloadToday={load} onOpen={open} />
+          <PlanTab data={data} shown={shown} reloadToday={afterChange} onOpen={open} />
         ) : tab === 'day' ? (
-          <TeamDayTab data={data} canWrite={canWrite} reloadToday={load} onOpen={open} />
+          <TeamDayTab data={data} canWrite={canWrite} reloadToday={afterChange} onOpen={open} />
         ) : tab === 'review' ? (
           <ReviewTab data={data} onOpen={open} onPlan={() => pickTab('plan')} />
         ) : (

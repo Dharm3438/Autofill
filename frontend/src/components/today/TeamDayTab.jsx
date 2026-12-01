@@ -47,7 +47,9 @@ export default function TeamDayTab({ data, canWrite, reloadToday, onOpen }) {
       await setPlanResult(item.id, { status, reason })
       setAsking(null)
       if (status === 'done') toast.success(`${item.customer.name}: ${item.what} done`)
-      await Promise.all([load(), reloadToday()])
+      // Done / Undo tick or un-tick the job's steps; Couldn't do changes only
+      // the row's mark. Stock steps reload the whole Today board.
+      await Promise.all([load(), reloadToday(item.customer_id, status === 'missed' ? [] : item.actions)])
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Couldn't save. Try again.")
     } finally {
