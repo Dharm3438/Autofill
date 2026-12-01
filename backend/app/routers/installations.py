@@ -207,6 +207,18 @@ def _payment_fields(c: dict, user: dict) -> dict:
 _RECEIPT_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "CONSUMER_ADDRESS", "SOLAR_CAPACITY")
 
 
+# What each endpoint reads from the customer (Atlas sends only these): the
+# activity log needs CONSUMER_NAME; payment answers need SYSTEM_COST and the
+# payment list. Imported customers also carry large portal / loan data that
+# none of these use.
+_STEPS_READ = {"CONSUMER_NAME": 1, "installation_steps": 1}
+_PAYMENT_READ = {"CONSUMER_NAME": 1, "SYSTEM_COST": 1, "received_payments": 1}
+_DETAIL_READ = {
+    **{f: 1 for f in _RECEIPT_FIELDS}, **_STEPS_READ, **_PAYMENT_READ,
+    "INVERTER_SR_NO": 1, "INSTALLATION_DATE": 1, "on_hold": 1,
+}
+
+
 def _receipt_customer(c: dict, user: dict) -> dict:
     if not has_perm(user, P.PAYMENTS_MANAGE):
         return {}
@@ -366,7 +378,7 @@ async def installations_overview(
 @router.get("/{customer_id}")
 async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATIONS_READ))):
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)})
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _DETAIL_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     steps = merge_steps(c.get("installation_steps"))
@@ -398,7 +410,7 @@ async def update_installation_serials(
     here — it comes from the checklist's Inverter / Solar Panel Installation
     completion dates (see update_installation_step)."""
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)})
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"CONSUMER_NAME": 1, "INVERTER_SR_NO": 1})
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 
@@ -479,7 +491,7 @@ async def update_installation_payment(
     user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
 ):
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)})
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _PAYMENT_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 
@@ -519,7 +531,7 @@ async def number_payment_receipts(
     already have one keep it, so calling it again changes nothing."""
     db = get_db()
     oid = parse_object_id(customer_id)
-    c = await db.customers.find_one({"_id": oid})
+    c = await db.customers.find_one({"_id": oid}, _PAYMENT_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     stored = c.get("received_payments") or []
@@ -531,7 +543,7 @@ async def number_payment_receipts(
         if res.matched_count:
             c = {**c, "received_payments": entries}
         else:
-            c = await db.customers.find_one({"_id": oid})
+            c = await db.customers.find_one({"_id": oid}, _PAYMENT_READ)
     return {"success": True, "data": {"customer_id": customer_id, **payment_info(c)}}
 
 
@@ -544,7 +556,7 @@ async def mark_receipt_sent(
     """Record that a payment's receipt was sent to the customer (WhatsApp)."""
     db = get_db()
     oid = parse_object_id(customer_id)
-    c = await db.customers.find_one({"_id": oid})
+    c = await db.customers.find_one({"_id": oid}, _PAYMENT_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     entries = mark_sent(c.get("received_payments"), body.receipt_no)
@@ -566,7 +578,7 @@ async def update_installation_step(
         raise HTTPException(status_code=400, detail="Unknown installation step")
 
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)})
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _STEPS_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 
@@ -614,7 +626,7 @@ async def update_installation_group(
         raise HTTPException(status_code=400, detail="Unknown installation step group")
 
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)})
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _STEPS_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 
@@ -627,8 +639,7 @@ async def change_steps(db, customer_id: str, changes: dict, user: Optional[dict]
     """Set some checklist steps ({key: {status, completed_date, performed_by}})
     and save like a step save. Returns what those steps were before (for Undo),
     or None if the customer is gone. Used by the Today page's plans."""
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)},
-                                    {"installation_steps": 1, "CONSUMER_NAME": 1})
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _STEPS_READ)
     if not c:
         return None
     steps = merge_steps(c.get("installation_steps"))

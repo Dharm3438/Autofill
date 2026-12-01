@@ -281,8 +281,8 @@ class ListSortTest(unittest.TestCase):
                     raise StopAsyncIteration
 
         class Coll:
-            def find(self, q):
-                return Cursor(raw.customers.find(q))
+            def find(self, q, projection=None):
+                return Cursor(raw.customers.find(q, projection))
 
             async def count_documents(self, q):
                 return raw.customers.count_documents(q)
