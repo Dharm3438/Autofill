@@ -13,7 +13,7 @@
 export const COMPANY = {
   name: 'Rajlaxmi Agency',
   address: 'Ch.Shivaji Nagar, Hirapur Road, Beside Post Office Chalisgaon, 424101',
-  contact: 'Phone no - 9021958595,9860151533 GSTIN27CKFPK3379F1ZZ',
+  contact: 'Phone no - 9975701977 GSTIN27CKFPK3379F1ZZ',
 }
 
 // Our own header, the quotation form's starting point. Same as DEFAULT_HEADER in
