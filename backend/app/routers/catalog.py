@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
 from ..core.database import get_db
-from ..core.permissions import P, parse_object_id, require
+from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.catalog import (
     CATALOG_TYPES,
     CatalogItemCreate,
@@ -23,12 +23,17 @@ from ..models.catalog import (
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
 
-_READERS = (
+_FULL_READERS = (
     P.CUSTOMERS_CREATE,
     P.CUSTOMERS_UPDATE,
     P.INSTALLATIONS_READ,
     P.CATALOG_MANAGE,
 )
+_READERS = (*_FULL_READERS, P.QUOTATIONS_MANAGE)
+
+# What the Quotations form needs. Someone who can only make quotations (e.g.
+# a dealer) gets just these lists: not the dealers, their phones, or banks.
+QUOTATION_TYPES = ("inverter_make", "inverter_capacity", "panel_company", "panel_watt")
 
 
 def _bad(e: ValueError):
@@ -46,12 +51,15 @@ async def _parent_value(db, type_: str, raw) -> str | None:
 
 
 @router.get("")
-async def list_catalog(_=Depends(require(*_READERS, any_of=True))):
+async def list_catalog(user=Depends(require(*_READERS, any_of=True))):
     """All option lists, including inactive items (flagged `active: false`) so
-    the UI can still show a deactivated value that an old customer carries."""
+    the UI can still show a deactivated value that an old customer carries.
+    Quotation-only users get just the equipment lists (`QUOTATION_TYPES`)."""
     db = get_db()
-    items: dict[str, list] = {t: [] for t in CATALOG_TYPES}
-    async for doc in db.catalog_items.find({}):
+    full = any(has_perm(user, p) for p in _FULL_READERS)
+    shown = CATALOG_TYPES if full else {k: CATALOG_TYPES[k] for k in QUOTATION_TYPES}
+    items: dict[str, list] = {t: [] for t in shown}
+    async for doc in db.catalog_items.find({} if full else {"type": {"$in": list(QUOTATION_TYPES)}}):
         if doc.get("type") in items:
             items[doc["type"]].append(item_to_out(doc))
     for t, rows in items.items():
@@ -61,7 +69,7 @@ async def list_catalog(_=Depends(require(*_READERS, any_of=True))):
             "key": k, "label": v["label"], "format": v["format"], "has_warranty": v["warranty"],
             "parent": v.get("parent"), "has_phone": bool(v.get("phone")),
         }
-        for k, v in CATALOG_TYPES.items()
+        for k, v in shown.items()
     ]
     return {"success": True, "data": {"types": types, "items": items}}
 

@@ -20,6 +20,8 @@ from app.models.catalog import (  # noqa: E402
 from app.routers import catalog  # noqa: E402
 from test_permissions import FakeCollection, FakeDB, make_user, run  # noqa: E402
 
+ADMIN = make_user("admin")
+
 
 class CatalogDB(FakeDB):
     def __init__(self):
@@ -72,7 +74,7 @@ class SeedTest(unittest.TestCase):
 
     def test_seeds_defaults(self):
         run(database.seed_catalog(self.db))
-        res = run(catalog.list_catalog(_=None))
+        res = run(catalog.list_catalog(user=ADMIN))
         self.assertEqual(len(_items(res, "dealer")), len(DEFAULTS["dealer"]))
         polycab = next(i for i in _items(res, "inverter_make") if i["value"] == "Polycab")
         self.assertEqual(polycab["warranty"], "8 YEAR")
@@ -106,7 +108,7 @@ class CatalogRouterTest(unittest.TestCase):
     def test_admin_adds_capacity_in_canonical_form(self):
         item = self._add("inverter_capacity", "7kw")
         self.assertEqual(item["value"], "7 kW")
-        values = [i["value"] for i in _items(run(catalog.list_catalog(_=None)), "inverter_capacity")]
+        values = [i["value"] for i in _items(run(catalog.list_catalog(user=ADMIN)), "inverter_capacity")]
         self.assertEqual(values.index("7 kW"), values.index("6 kW") + 1)
 
     def test_make_needs_a_warranty(self):
@@ -144,7 +146,7 @@ class CatalogRouterTest(unittest.TestCase):
     def test_deactivate_keeps_item_listed_but_flagged(self):
         office = next(d for d in self.db.catalog_items.docs if d["value"] == "Office")
         run(catalog.update_catalog_item(str(office["_id"]), CatalogItemUpdate(active=False), _=None))
-        row = next(i for i in _items(run(catalog.list_catalog(_=None)), "dealer") if i["value"] == "Office")
+        row = next(i for i in _items(run(catalog.list_catalog(user=ADMIN)), "dealer") if i["value"] == "Office")
         self.assertFalse(row["active"])
 
     def test_update_warranty(self):
@@ -174,7 +176,7 @@ class CatalogRouterTest(unittest.TestCase):
                    if d["type"] == "panel_company" and d["value"] == "UTL")
         with self.assertRaises(HTTPException):
             run(catalog.update_catalog_item(str(utl["_id"]), CatalogItemUpdate(phone="9876543210"), _=None))
-        types = {t["key"]: t for t in run(catalog.list_catalog(_=None))["data"]["types"]}
+        types = {t["key"]: t for t in run(catalog.list_catalog(user=ADMIN))["data"]["types"]}
         self.assertTrue(types["dealer"]["has_phone"])
         self.assertFalse(types["bank"]["has_phone"])
 
@@ -183,6 +185,13 @@ class CatalogRouterTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx:
                 run(catalog.update_catalog_item(bad, CatalogItemUpdate(active=False), _=None))
             self.assertEqual(ctx.exception.status_code, 404)
+
+    def test_dealer_sees_only_the_quotation_lists(self):
+        data = run(catalog.list_catalog(user=make_user("dealer")))["data"]
+        self.assertEqual(set(data["items"]), set(catalog.QUOTATION_TYPES))
+        self.assertEqual({t["key"] for t in data["types"]}, set(catalog.QUOTATION_TYPES))
+        full = run(catalog.list_catalog(user=make_user("data_entry")))["data"]
+        self.assertIn("dealer", full["items"])
 
 
 class CatalogAccessTest(unittest.TestCase):
@@ -198,7 +207,7 @@ class CatalogAccessTest(unittest.TestCase):
 
     def test_every_working_role_can_read(self):
         dep = require(*catalog._READERS, any_of=True)
-        for role in ("admin", "data_entry", "installation", "documents"):
+        for role in ("admin", "data_entry", "installation", "documents", "dealer"):
             run(dep(user=make_user(role)))
         with self.assertRaises(HTTPException):
             run(dep(user=make_user()))  # pending user
@@ -303,7 +312,7 @@ class CityParentTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             run(catalog.update_catalog_item(str(bank["_id"]), CatalogItemUpdate(parent="Jalgaon"), _=None))
         self.assertEqual(ctx.exception.status_code, 400)
-        self.assertNotIn("parent", run(catalog.list_catalog(_=None))["data"]["items"]["bank"][0])
+        self.assertNotIn("parent", run(catalog.list_catalog(user=ADMIN))["data"]["items"]["bank"][0])
 
 
 if __name__ == "__main__":
