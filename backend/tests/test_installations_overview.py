@@ -46,6 +46,7 @@ class _AsyncCollection:
         self._coll = coll
 
     def aggregate(self, pipeline):
+        self.aggregations = getattr(self, "aggregations", 0) + 1
         return _AsyncCursor(self._coll.aggregate(pipeline))
 
     async def find_one(self, *args, **kwargs):
@@ -82,7 +83,8 @@ class OverviewTest(unittest.TestCase):
         )
 
     def overview(self, roles=("admin",), **kw):
-        params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="", date_from="", date_to="", missing="", sort="progress", page=1, limit=20, fetch_all=False)
+        params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="", date_from="", date_to="", missing="", sort="progress", page=1, limit=20, fetch_all=False,
+                      summary=True, meta=True, rows=True)
         params.update(kw)
         return run(installations.installations_overview(**params, user={"roles": list(roles)}))
 
@@ -323,6 +325,45 @@ class OverviewTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             self.overview(missing="AGREEMENT_SYSTEM_COST")
         self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_one_database_pass_per_page(self):
+        for i in range(5):
+            self.add(f"c{i}", done=KEYS[:i])
+        database.db.customers.aggregations = 0
+        res = self.overview(limit=2, page=2)
+        self.assertEqual(database.db.customers.aggregations, 1)
+        self.assertEqual(res["total"], 5)
+        self.assertEqual(len(res["data"]), 2)
+        self.assertEqual(res["summary"]["total_customers"], 5)
+
+    def test_summary_meta_and_rows_can_be_left_out(self):
+        for i in range(3):
+            self.add(f"c{i}", done=KEYS[:i])
+        full = self.overview()
+        lean = self.overview(summary=False, meta=False)
+        self.assertNotIn("summary", lean)
+        self.assertNotIn("steps", lean)
+        self.assertNotIn("expected_fields", lean)
+        self.assertEqual(lean["data"], full["data"])
+        self.assertEqual(lean["total"], full["total"])
+        counts = self.overview(rows=False)   # the Dashboard: counts only
+        self.assertEqual(counts["data"], [])
+        self.assertEqual(counts["summary"], full["summary"])
+        self.assertEqual(counts["steps"], full["steps"])
+
+    def test_row_steps_carry_only_per_customer_fields(self):
+        self.add("a", done=["structure"])
+        step = self.overview()["data"][0]["steps"][0]
+        self.assertEqual(set(step), {"key", "status", "completed_date", "performed_by"})
+        self.assertEqual((step["key"], step["status"]), ("structure", "done"))
+
+    def test_fetch_all_with_summary_and_filters(self):
+        for i in range(4):
+            self.add(f"c{i}", done=KEYS[:i])
+        res = self.overview(fetch_all=True, status="in_progress")
+        self.assertEqual(res["total"], 3)
+        self.assertEqual(len(res["data"]), 3)
+        self.assertEqual(res["summary"]["total_customers"], 4)
 
     def test_unknown_sort_rejected(self):
         from fastapi import HTTPException

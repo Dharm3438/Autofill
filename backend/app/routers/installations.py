@@ -234,6 +234,12 @@ def _hold_fields(c: dict, user: dict) -> dict:
     return out
 
 
+# A list row's steps carry only what changes per customer. Labels, short codes
+# and groups are the same for everyone: the page has them from `steps`
+# (INSTALLATION_STEPS), sent once. That is over a third of a row's bytes.
+_ROW_STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
+
+
 def _overview_row(c: dict, user: dict) -> dict:
     steps = merge_steps(c.get("installation_steps"))
     return {
@@ -251,6 +257,7 @@ def _overview_row(c: dict, user: dict) -> dict:
         "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
         "missing_fields": c.get("_missing") or [],
         **_summarize(steps),
+        "steps": [{k: st[k] for k in _ROW_STEP_FIELDS} for st in steps],
         **_payment_fields(c, user),
         **_hold_fields(c, user),
     }
@@ -274,6 +281,13 @@ async def installations_overview(
     # Print needs every filtered row; it asks for them explicitly, on demand.
     # Printing is admin-only, so only they may ask for every row.
     fetch_all: bool = Query(default=False, alias="all"),
+    # The page already has these and asks again only when they can change:
+    # summary = the counts (search / dealer / category / dates or a saved
+    # change), meta = the step list and missing-field options (first load).
+    # rows=false: the counts only (the Dashboard).
+    summary: bool = Query(default=True),
+    meta: bool = Query(default=True),
+    rows: bool = Query(default=True),
     user=Depends(require(P.INSTALLATIONS_READ)),
 ):
     """
@@ -347,32 +361,46 @@ async def installations_overview(
         row_filter["_missing"] = missing
     if match_nothing:
         row_filter = {"_id": {"$exists": False}}
-    filtered = base + ([{"$match": row_filter}] if row_filter else [])
+    row_match = [{"$match": row_filter}] if row_filter else []
 
     sort_spec = SORTS.get(sort)
     if sort_spec is None:
         # (`status` here is the query param, not the fastapi module.)
         raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")
-    rows_pipeline = filtered + [{"$sort": sort_spec}]
+    page_rows = row_match + [{"$sort": sort_spec}]
     if not fetch_all:
-        rows_pipeline += [{"$skip": (page - 1) * limit}, {"$limit": limit}]
+        page_rows += [{"$skip": (page - 1) * limit}, {"$limit": limit}]
 
-    summary_docs, count_docs, raw_rows = await asyncio.gather(
-        db.customers.aggregate(base + [_overview_summary_stage()]).to_list(length=1),
-        db.customers.aggregate(filtered + [{"$count": "n"}]).to_list(length=1),
-        db.customers.aggregate(rows_pipeline).to_list(length=None),
-    )
+    # One pass over the matching customers answers everything at once: the
+    # summary counts, the filtered total and the page of rows ($facet), in
+    # place of three separate aggregations each re-reading every customer.
+    facets = {"count": row_match + [{"$count": "n"}]}
+    if summary:
+        facets["summary"] = [_overview_summary_stage()]
+    if rows and not fetch_all:
+        facets["rows"] = page_rows
+    out = (await db.customers.aggregate(base + [{"$facet": facets}]).to_list(length=1) or [{}])[0]
+    if fetch_all:
+        # Print takes every row: a $facet answer must fit in one 16 MB
+        # document, so the full list streams from its own aggregation.
+        raw_rows = await db.customers.aggregate(base + page_rows).to_list(length=None)
+    else:
+        raw_rows = out.get("rows") or []
+    count_docs = out.get("count") or []
 
-    return {
+    result = {
         "success": True,
         "data": [_overview_row(c, user) for c in raw_rows],
         "total": count_docs[0]["n"] if count_docs else 0,
         "page": 1 if fetch_all else page,
         "limit": None if fetch_all else limit,
-        "summary": _summary_from_group(summary_docs[0] if summary_docs else None),
-        "steps": INSTALLATION_STEPS,
-        "expected_fields": EXPECTED_FIELD_OPTIONS,
     }
+    if summary:
+        result["summary"] = _summary_from_group((out.get("summary") or [None])[0])
+    if meta:
+        result["steps"] = INSTALLATION_STEPS
+        result["expected_fields"] = EXPECTED_FIELD_OPTIONS
+    return result
 
 
 @router.get("/{customer_id}")
