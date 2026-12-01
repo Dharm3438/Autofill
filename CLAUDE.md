@@ -71,7 +71,7 @@ A full-stack web application to manage solar installation customers, auto-genera
 ```
 _id, email (lower-case, unique), username (lower-case, unique; a-z 0-9 . _ -, 3-30, starts
 with a letter, never contains "@"), password_hash, name,
-roles[] (admin/data_entry/installation/documents), is_active, email_verified, email_verified_at,
+roles[] (admin/data_entry/installation/documents/dealer), is_active, email_verified, email_verified_at,
 token_version (int; in every JWT as "ver"), password_changed_at, created_at, updated_at
 ```
 
@@ -113,7 +113,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + the Quotations page (`quotations:manage`). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -303,9 +303,18 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `PUT /api/installations/{id}/receipts/sent` `{receipt_no}` sets the sent time (either WhatsApp step).
   `GET /api/installations/{id}` adds `receipt_customer` (name, phone, consumer no, address, kW) for payments
   users. Tests: `backend/tests/test_receipts.py`.
-- **Quotations page** (`/quotations`, admin only — `quotations:manage`; `pages/QuotationsPage.jsx`,
+- **Quotations page** (`/quotations`, every role — `quotations:manage`; `pages/QuotationsPage.jsx`,
   `routers/quotations.py`, `models/quotation.py`, `quotations` collection). A price offer for a prospect
-  (not a customer). The admin fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
+  (not a customer). Each user lists, edits and deletes only the quotations they made (`created_by`; someone
+  else's id is a 404). An admin (`quotations:all`) lists everyone's with "By …" and a Made by filter
+  (`?created_by=`, names from `GET /api/quotations/makers`); someone else's opens view only (fields locked,
+  no Save/Delete; Download/WhatsApp still work and save nothing; the server answers 403). Rows carry `mine`.
+  The header is per quotation: company name, address, mobile (default 9975701977), GSTIN (`DEFAULT_HEADER`
+  in `models/quotation.py` and `utils/quotationPdf.js`), remembered per device (`localStorage`
+  `quotation_header`); long names shrink and addresses wrap to 2 lines in the PDF. Rules (form + server):
+  customer and header mobiles 10 digits (required), system kW > 0 and ≤ 100 with ≤ 2 decimals, panels 1–99,
+  units / total pay / subsidy whole numbers; panel type is one of `PANEL_TYPES` (default Mono Bifacial Topcon
+  DCR). Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
   company/watt/count/type/warranty, units per month, total pay and subsidy (pre-filled from
   `subsidyForKw`, the JS copy of `subsidy_for_kw`); price after subsidy is derived. The one-page PDF is
   drawn **in the browser** with pdf-lib (`utils/quotationPdf.js`: company header, the fixed rows —

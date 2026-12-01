@@ -1,16 +1,35 @@
-// Draws the Rajlaxmi Agency quotation (one A4 page) in the browser with
+// Draws a quotation (one A4 page) in the browser with
 // pdf-lib, from a quotation's fields. Nothing goes through the server, so a
 // preview or a download costs no Render bandwidth. pdf-lib is loaded only
 // when a PDF is first built (dynamic import), so it stays out of the main
 // bundle every other page downloads.
 //
-// Only the values in `q` change per quotation; every other line of the
-// template is the same for everyone and is written here.
+// Only the values in `q` change per quotation (the header too: company name,
+// address, mobile and GSTIN, so a dealer can print their own); every other
+// line of the template is the same for everyone and is written here.
 
+// Our company as printed on payment receipts (utils/receiptImage.js).
+// Quotations print their own, editable header (below) instead.
 export const COMPANY = {
   name: 'Rajlaxmi Agency',
   address: 'Ch.Shivaji Nagar, Hirapur Road, Beside Post Office Chalisgaon, 424101',
-  contact: 'Phone no - 9021958595,9860151533 GSTIN27CKFPK3379F1ZZ',
+  contact: 'Phone no - 9975701977 GSTIN27CKFPK3379F1ZZ',
+}
+
+// Our own header, the quotation form's starting point. Same as DEFAULT_HEADER in
+// backend/app/models/quotation.py.
+export const DEFAULT_HEADER = {
+  company_name: 'Rajlaxmi Agency',
+  company_address: 'Ch.Shivaji Nagar, Hirapur Road, Beside Post Office Chalisgaon, 424101',
+  company_mobile: '9975701977',
+  company_gstin: '27CKFPK3379F1ZZ',
+}
+
+export function headerContact(q) {
+  return [
+    q.company_mobile ? `Phone no - ${q.company_mobile}` : '',
+    q.company_gstin ? `GSTIN ${q.company_gstin}` : '',
+  ].filter(Boolean).join('   ')
 }
 
 // PM Surya Ghar central subsidy — same rule as subsidy_for_kw in
@@ -111,12 +130,33 @@ function layoutQuotation(q, reg, bold) {
     return lines.length ? lines : ['']
   }
 
-  // ── Header band ──
+  // Largest size (≤ max) at which `s` fits in `width`.
+  const fitSize = (s, font, max, min, width) => {
+    const w = widthOf(s, font, max)
+    return w <= width ? max : Math.max(min, (max * width) / w)
+  }
+
+  // ── Header band ── (any company: long names shrink, long addresses wrap
+  // onto a second line, so the band always keeps its size.)
   const bandH = 102
+  const headW = W - 48
   page.drawRectangle({ x: 0, y: H - bandH, width: W, height: bandH, color: GREEN })
-  centered(COMPANY.name, W / 2, H - 46, { font: bold, size: 28, color: WHITE })
-  centered(COMPANY.address, W / 2, H - 70, { font: bold, size: 10.5, color: WHITE })
-  centered(COMPANY.contact, W / 2, H - 85, { font: bold, size: 10.5, color: WHITE })
+  const name = q.company_name || DEFAULT_HEADER.company_name
+  centered(name, W / 2, H - 44, { font: bold, size: fitSize(name, bold, 28, 14, headW), color: WHITE })
+  let addrSize = 10.5
+  let addr = q.company_address ? wrap(q.company_address, bold, addrSize, headW) : []
+  while (addr.length > 2 && addrSize > 7) {
+    addrSize -= 0.5
+    addr = wrap(q.company_address, bold, addrSize, headW)
+  }
+  addr = addr.slice(0, 2)
+  const contact = headerContact(q)
+  const lines = [...addr.map((l) => [l, addrSize]), ...(contact ? [[contact, fitSize(contact, bold, 10.5, 7, headW)]] : [])]
+  let hy = lines.length > 2 ? H - 64 : H - 70
+  for (const [l, size] of lines) {
+    centered(l, W / 2, hy, { font: bold, size, color: WHITE })
+    hy -= size + 3.5
+  }
 
   const L = 36
   const R = W - 36
@@ -242,7 +282,7 @@ async function newDoc() {
 export async function buildQuotationPdf(q) {
   const { lib, pdf, reg, bold } = await newDoc()
   pdf.setTitle(`Quotation - ${q.customer_name}`)
-  pdf.setAuthor(COMPANY.name)
+  pdf.setAuthor(q.company_name || DEFAULT_HEADER.company_name)
   const page = pdf.addPage([PAGE_W, PAGE_H])
   const color = (c) => lib.rgb(c[0], c[1], c[2])
   const fonts = { reg, bold }
