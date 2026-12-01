@@ -305,10 +305,10 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
         raise HTTPException(status_code=404, detail="Customer not found")
 
     c = await db.customers.find_one({"_id": oid})
-    changed = sorted(k for k, v in update_data.items()
-                     if k not in ("updated_at", "updated_by") and current.get(k) != v)
-    if changed:
-        await activity.record("customer_updated", user, customer=c, detail={"fields": changed})
+    changes = activity.field_changes(current, update_data, skip=("updated_at", "updated_by"))
+    if changes:
+        await activity.record("customer_updated", user, customer=c,
+                              detail={"fields": sorted(changes), "changes": changes})
     return {"success": True, "data": customer_to_out(c, user)}
 
 
@@ -316,9 +316,11 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
 async def delete_customer(customer_id: str, user=Depends(require(P.CUSTOMERS_DELETE))):
     db = get_db()
     oid = parse_object_id(customer_id)
-    c = await db.customers.find_one({"_id": oid}, {"CONSUMER_NAME": 1})
+    c = await db.customers.find_one({"_id": oid})
     result = await db.customers.delete_one({"_id": oid})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Customer not found")
-    await activity.record("customer_deleted", user, customer=c)
+    # The full record goes into the log, so a deleted customer can be looked up.
+    await activity.record("customer_deleted", user, customer=c,
+                          detail={"record": activity._plain({k: v for k, v in c.items() if k != "_id"})})
     return {"success": True, "message": "Customer deleted"}

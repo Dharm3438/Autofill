@@ -235,11 +235,14 @@ class RoleMatrixTest(unittest.TestCase):
 
     def test_data_entry(self):
         p = user_permissions(make_user("data_entry"))
-        self.assertEqual(p, {P.CUSTOMERS_READ_OWN, P.CUSTOMERS_CREATE, P.CUSTOMERS_UPDATE})
+        self.assertEqual(p, {P.CUSTOMERS_READ_OWN, P.CUSTOMERS_CREATE, P.CUSTOMERS_UPDATE, P.QUOTATIONS_MANAGE})
 
     def test_installation(self):
         p = user_permissions(make_user("installation"))
-        self.assertEqual(p, {P.INSTALLATIONS_READ, P.INSTALLATIONS_WRITE})
+        self.assertEqual(p, {P.INSTALLATIONS_READ, P.INSTALLATIONS_WRITE, P.QUOTATIONS_MANAGE})
+
+    def test_dealer_only_makes_quotations(self):
+        self.assertEqual(user_permissions(make_user("dealer")), {P.QUOTATIONS_MANAGE})
 
     def test_documents(self):
         p = user_permissions(make_user("documents"))

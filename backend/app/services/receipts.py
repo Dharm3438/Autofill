@@ -1,0 +1,81 @@
+"""Payment receipt numbers (RA/26-27/0001) and the "receipt sent" mark.
+
+Every received-payment entry gets a permanent receipt number the first time it
+is saved (or, for entries saved before receipts existed, the first time its
+receipt is opened). Numbers run per financial year (1 April - 31 March) of the
+payment date, from a counter in the `counters` collection, so they never repeat
+— a deleted payment's number is simply skipped.
+
+The payment form sends the whole list back on every save, so the server is
+what keeps numbers attached to the right entries: a number is kept only if
+this customer's stored entries already had it (once), and `receipt_sent_at`
+is always copied from the stored entry with that number.
+"""
+from datetime import date, datetime, timezone
+
+from pymongo import ReturnDocument
+
+from ..core.localtime import local_today
+
+RECEIPT_PREFIX = "RA"  # Rajlaxmi Agency
+
+
+def fy_label(day: date) -> str:
+    """Financial year of a day: 2026-12-01 -> "26-27", 2027-02-10 -> "26-27"."""
+    start = day.year if day.month >= 4 else day.year - 1
+    return f"{start % 100:02d}-{(start + 1) % 100:02d}"
+
+
+def _day(iso) -> date:
+    try:
+        return date.fromisoformat(iso) if iso else local_today()
+    except ValueError:
+        return local_today()
+
+
+async def next_receipt_no(db, day: date) -> str:
+    fy = fy_label(day)
+    doc = await db.counters.find_one_and_update(
+        {"_id": f"receipt:{fy}"},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return f"{RECEIPT_PREFIX}/{fy}/{doc['seq']:04d}"
+
+
+async def number_receipts(db, stored: list, entries: list) -> list:
+    """`entries` (as about to be stored) with receipt numbers kept / given.
+
+    `stored` is the customer's current list. A number the client sends back is
+    kept only if a stored entry has it and no earlier entry in this save has
+    claimed it; every other entry gets a fresh number.
+    """
+    known = {e.get("receipt_no"): e for e in stored or [] if e.get("receipt_no")}
+    used = set()
+    out = []
+    for e in entries:
+        e = dict(e)
+        no = e.get("receipt_no")
+        if no in known and no not in used:
+            e["receipt_sent_at"] = known[no].get("receipt_sent_at")
+        else:
+            no = await next_receipt_no(db, _day(e.get("date")))
+            e["receipt_sent_at"] = None
+        e["receipt_no"] = no
+        used.add(no)
+        out.append(e)
+    return out
+
+
+def mark_sent(entries: list, receipt_no: str) -> list | None:
+    """The list with that receipt marked sent now; None if no entry has it."""
+    now = datetime.now(timezone.utc).isoformat()
+    found = False
+    out = []
+    for e in entries or []:
+        if e.get("receipt_no") == receipt_no:
+            e = {**e, "receipt_sent_at": now}
+            found = True
+        out.append(e)
+    return out if found else None

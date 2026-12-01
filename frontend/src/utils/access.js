@@ -21,7 +21,8 @@ export const PERM = {
   PAYMENTS_MANAGE: 'payments:manage',
   CUSTOMERS_HOLD: 'customers:hold',
   TODAY_VIEW: 'today:view',
-  QUOTATIONS_MANAGE: 'quotations:manage',
+  QUOTATIONS_MANAGE: 'quotations:manage', // every role: make / edit / delete your own
+  QUOTATIONS_ALL: 'quotations:all',       // admin: see everyone's, view only
 }
 
 export const CUSTOMERS_VIEW = [PERM.CUSTOMERS_READ_ALL, PERM.CUSTOMERS_READ_OWN]
@@ -38,5 +39,6 @@ export function homePath(user) {
   if (hasPerm(user, PERM.DASHBOARD_VIEW)) return '/dashboard'
   if (hasPerm(user, CUSTOMERS_VIEW)) return '/customers'
   if (hasPerm(user, PERM.INSTALLATIONS_READ)) return '/installations'
+  if (hasPerm(user, PERM.QUOTATIONS_MANAGE)) return '/quotations' // e.g. a dealer
   return '/welcome'
 }

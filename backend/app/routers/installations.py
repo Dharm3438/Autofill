@@ -22,8 +22,10 @@ from ..models.installation import (
     InstallationStepUpdate,
     InstallationGroupUpdate,
     PaymentUpdate,
+    ReceiptSent,
     SerialsUpdate,
 )
+from ..services.receipts import mark_sent, number_receipts
 from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
@@ -201,6 +203,16 @@ def _payment_fields(c: dict, user: dict) -> dict:
     return payment_info(c) if has_perm(user, P.PAYMENTS_MANAGE) else {}
 
 
+# What a payment receipt prints about the customer (payments users only).
+_RECEIPT_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "CONSUMER_ADDRESS", "SOLAR_CAPACITY")
+
+
+def _receipt_customer(c: dict, user: dict) -> dict:
+    if not has_perm(user, P.PAYMENTS_MANAGE):
+        return {}
+    return {"receipt_customer": {k: c.get(k) for k in _RECEIPT_FIELDS}}
+
+
 def _hold_fields(c: dict, user: dict) -> dict:
     """Everyone sees whether a customer is on hold; who / when / why only admins."""
     hold = c.get("on_hold")
@@ -367,6 +379,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
             "INSTALLATION_DATE": c.get("INSTALLATION_DATE") or "",
             **_summarize(steps),
             **_payment_fields(c, user),
+            **_receipt_customer(c, user),
             **_hold_fields(c, user),
         },
     }
@@ -399,8 +412,9 @@ async def update_installation_serials(
             },
         },
     )
-    if fields.get("INVERTER_SR_NO") != c.get("INVERTER_SR_NO"):
-        await activity.record("serials_saved", user, customer=c)
+    changes = activity.field_changes(c, fields)
+    if changes:
+        await activity.record("serials_saved", user, customer=c, detail={"changes": changes})
 
     return {
         "success": True,
@@ -471,7 +485,9 @@ async def update_installation_payment(
 
     # Persist the full list of dated received-payment entries. The total is
     # SYSTEM_COST and is never written here; status / paid % are calculated.
-    entries = [p.model_dump() for p in body.received_payments]
+    # Each entry keeps (or gets) its permanent receipt number.
+    entries = await number_receipts(
+        db, c.get("received_payments"), [p.model_dump() for p in body.received_payments])
     merged = {**c, "received_payments": entries}
     await db.customers.update_one(
         {"_id": parse_object_id(customer_id)},
@@ -490,6 +506,53 @@ async def update_installation_payment(
         "success": True,
         "data": {"customer_id": customer_id, **payment_info(merged)},
     }
+
+
+@router.post("/{customer_id}/receipts")
+async def number_payment_receipts(
+    customer_id: str,
+    _=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+):
+    """Give receipt numbers to payments saved before receipts existed.
+
+    Called when a receipt is opened for an entry with no number; entries that
+    already have one keep it, so calling it again changes nothing."""
+    db = get_db()
+    oid = parse_object_id(customer_id)
+    c = await db.customers.find_one({"_id": oid})
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    stored = c.get("received_payments") or []
+    if any(not e.get("receipt_no") for e in stored):
+        entries = await number_receipts(db, stored, stored)
+        # Only if the list hasn't been saved from somewhere else meanwhile.
+        res = await db.customers.update_one(
+            {"_id": oid, "received_payments": stored}, {"$set": {"received_payments": entries}})
+        if res.matched_count:
+            c = {**c, "received_payments": entries}
+        else:
+            c = await db.customers.find_one({"_id": oid})
+    return {"success": True, "data": {"customer_id": customer_id, **payment_info(c)}}
+
+
+@router.put("/{customer_id}/receipts/sent")
+async def mark_receipt_sent(
+    customer_id: str,
+    body: ReceiptSent,
+    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+):
+    """Record that a payment's receipt was sent to the customer (WhatsApp)."""
+    db = get_db()
+    oid = parse_object_id(customer_id)
+    c = await db.customers.find_one({"_id": oid})
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    entries = mark_sent(c.get("received_payments"), body.receipt_no)
+    if entries is None:
+        raise HTTPException(status_code=404, detail="No payment has that receipt number")
+    await db.customers.update_one({"_id": oid}, {"$set": {"received_payments": entries}})
+    await activity.record("receipt_sent", user, customer=c, detail={"receipt_no": body.receipt_no})
+    return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
 
 
 @router.put("/{customer_id}/steps/{step_key}")
@@ -602,7 +665,7 @@ async def _save_steps(db, customer_id: str, steps: list,
     )
     if customer is not None:
         diff = activity.step_changes(merge_steps(customer.get("installation_steps")), steps)
-        if diff["done"] or diff["undone"]:
+        if diff["steps"]:
             await activity.record("steps_changed", user, customer=customer, customer_id=customer_id, detail=diff)
 
     return {

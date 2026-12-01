@@ -3,9 +3,10 @@ Activity log: one small record per thing a person does in the app (signed in,
 added a customer, ticked a step, entered a payment, made a quotation…).
 
 It feeds the super admin's daily digest email (services/daily_digest.py) and
-answers "who did what today". It is a log, not an audit trail: records are
-best-effort (a failed write never fails the user's request) and expire after
-ACTIVITY_KEEP_DAYS (TTL index on `at`, see core/database.py).
+is the app's history: who did what, when, and for edits the old and new
+values. Records are kept for good (no expiry) and never changed or deleted by
+the app. Writing one is best-effort: a failed write never fails the user's
+request.
 
 Record shape (collection `activity_log`):
     at           datetime (UTC) — when it happened
@@ -22,8 +23,6 @@ from datetime import datetime, timezone
 
 from ..core.database import get_db
 from ..core.localtime import BUSINESS_TZ
-
-ACTIVITY_KEEP_DAYS = 180
 
 # action → wording used in the digest
 ACTIONS = {
@@ -44,6 +43,19 @@ ACTIONS = {
     "quotation_updated": "Edited a quotation",
     "quotation_deleted": "Deleted a quotation",
     "user_access_changed": "Changed a user's access",
+    "receipt_sent": "Sent a payment receipt",
+    "file_deleted": "Removed an uploaded file",
+    "stock_set": "Set inventory stock",
+    "catalog_added": "Added a dropdown option",
+    "catalog_changed": "Changed a dropdown option",
+    "plan_added": "Planned a job",
+    "plan_removed": "Removed a planned job",
+    "plan_missed": "Marked a job not done",
+    "password_changed": "Changed their password",
+    "password_reset": "Reset their password",
+    "username_changed": "Changed their username",
+    "email_changed": "Changed their email",
+    "logout_all": "Signed out everywhere",
 }
 
 
@@ -64,6 +76,8 @@ async def record(
 ) -> None:
     """Write one activity record. Never raises: logging must not break the
     request it describes."""
+    if not isinstance(user, dict):  # e.g. tests calling a route without a user
+        user = None
     try:
         now = datetime.now(timezone.utc)
         if customer is not None and customer_id is None and customer.get("_id") is not None:
@@ -86,18 +100,46 @@ async def record(
         print(f"activity log write failed ({action}): {e}")
 
 
+def _plain(v):
+    """A value as stored in the log (dates and other objects as text)."""
+    if v is None or isinstance(v, (str, int, float, bool)):
+        return v
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    if isinstance(v, dict):
+        return {str(k): _plain(x) for k, x in v.items()}
+    return str(v)
+
+
+def field_changes(before: dict, after: dict, skip=()) -> dict:
+    """{field: {"from": old, "to": new}} for every field in `after` whose value
+    differs from `before` — the edit history of one save."""
+    return {
+        k: {"from": _plain(before.get(k)), "to": _plain(v)}
+        for k, v in after.items()
+        if k not in skip and before.get(k) != v
+    }
+
+
+_STEP_FIELDS = ("status", "completed_date", "performed_by")
+
+
 def step_changes(before: list, after: list) -> dict:
-    """Which checklist steps were ticked / un-ticked between two step lists
-    (as returned by merge_steps). Keys only; the digest adds the labels."""
-    old = {s["key"]: s.get("status") for s in before or []}
-    done, undone = [], []
+    """What changed in the checklist between two step lists (as returned by
+    merge_steps): keys ticked (`done`), un-ticked (`undone`), and for every
+    changed step its old and new status / date / done by (`steps`)."""
+    old = {s["key"]: s for s in before or []}
+    done, undone, steps = [], [], {}
     for s in after:
-        was = old.get(s["key"])
-        if s.get("status") == "done" and was != "done":
+        was = old.get(s["key"], {})
+        if s.get("status") == "done" and was.get("status") != "done":
             done.append(s["key"])
-        elif s.get("status") != "done" and was == "done":
+        elif s.get("status") != "done" and was.get("status") == "done":
             undone.append(s["key"])
-    return {"done": done, "undone": undone}
+        if any(was.get(f) != s.get(f) for f in _STEP_FIELDS):
+            steps[s["key"]] = {"from": {f: _plain(was.get(f)) for f in _STEP_FIELDS},
+                               "to": {f: _plain(s.get(f)) for f in _STEP_FIELDS}}
+    return {"done": done, "undone": undone, "steps": steps}
 
 
 def _payment_key(p: dict) -> tuple:
@@ -119,10 +161,18 @@ def payment_changes(before: list, after: list) -> dict:
     for p in added:
         m = p.get("mode") or "unknown"
         modes[m] = modes.get(m, 0) + int(p.get("amount") or 0)
+    removed = []
+    for p in before or []:
+        k = _payment_key(p)
+        if k in remaining:
+            remaining.remove(k)
+            removed.append(p)
     return {
+        "added": [_plain(p) for p in added],
+        "removed": [_plain(p) for p in removed],
         "added_count": len(added),
         "added_amount": sum(int(p.get("amount") or 0) for p in added),
         "added_by_mode": modes,
-        "removed_count": len(remaining),
-        "removed_amount": sum(int(k[0] or 0) for k in remaining),
+        "removed_count": len(removed),
+        "removed_amount": sum(int(p.get("amount") or 0) for p in removed),
     }

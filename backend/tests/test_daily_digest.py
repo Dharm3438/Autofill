@@ -69,6 +69,9 @@ class _Coll:
     async def count_documents(self, *a, **k):
         return self.sync.count_documents(*a, **k)
 
+    async def find_one_and_update(self, *a, **k):
+        return self.sync.find_one_and_update(*a, **k)
+
 
 class _DB:
     def __init__(self):
@@ -89,7 +92,23 @@ class PureHelpersTest(unittest.TestCase):
                   {"key": "wiring", "status": "done"}]
         after = [{"key": "structure", "status": "done"}, {"key": "panels", "status": "done"},
                  {"key": "wiring", "status": "pending"}]
-        self.assertEqual(activity.step_changes(before, after), {"done": ["panels"], "undone": ["wiring"]})
+        diff = activity.step_changes(before, after)
+        self.assertEqual((diff["done"], diff["undone"]), (["panels"], ["wiring"]))
+        self.assertEqual(diff["steps"]["wiring"]["from"]["status"], "done")
+        self.assertNotIn("structure", diff["steps"])
+
+    def test_step_date_edit_is_a_change(self):
+        before = [{"key": "panels", "status": "done", "completed_date": "2026-11-01"}]
+        after = [{"key": "panels", "status": "done", "completed_date": "2026-11-03"}]
+        diff = activity.step_changes(before, after)
+        self.assertEqual((diff["done"], diff["undone"]), ([], []))
+        self.assertEqual(diff["steps"]["panels"]["to"]["completed_date"], "2026-11-03")
+
+    def test_field_changes_keeps_old_and_new_values(self):
+        self.assertEqual(
+            activity.field_changes({"A": 1, "B": "x", "C": None}, {"A": 1, "B": "y", "C": date(2026, 1, 2), "T": 5},
+                                   skip=("T",)),
+            {"B": {"from": "x", "to": "y"}, "C": {"from": None, "to": "2026-01-02"}})
 
     def test_payment_changes_counts_new_and_removed_entries(self):
         a = {"amount": 10000, "date": "2026-11-30", "mode": "cash"}
@@ -97,8 +116,10 @@ class PureHelpersTest(unittest.TestCase):
         diff = activity.payment_changes([a], [a, b, dict(b)])
         self.assertEqual((diff["added_count"], diff["added_amount"]), (2, 10000))
         self.assertEqual(diff["added_by_mode"], {"online": 10000})
+        self.assertEqual(diff["added"], [b, b])
         diff = activity.payment_changes([a, b], [b])
         self.assertEqual((diff["added_count"], diff["removed_count"], diff["removed_amount"]), (0, 1, 10000))
+        self.assertEqual(diff["removed"], [a])
 
     def test_day_bounds_are_india_days(self):
         start, end = daily_digest.day_bounds(DAY)
@@ -222,8 +243,9 @@ class HooksTest(unittest.TestCase):
         run(installations.update_installation_step(cid, "structure", InstallationStepUpdate(status="done"), user=self.user))
         run(installations.update_installation_step(cid, "structure", InstallationStepUpdate(status="pending"), user=self.user))
         logs = self.logs("steps_changed")
-        self.assertEqual([l["detail"] for l in logs],
-                         [{"done": ["structure"], "undone": []}, {"done": [], "undone": ["structure"]}])
+        self.assertEqual([(l["detail"]["done"], l["detail"]["undone"]) for l in logs],
+                         [(["structure"], []), ([], ["structure"])])
+        self.assertEqual(logs[1]["detail"]["steps"]["structure"]["from"]["status"], "done")
         self.assertEqual((logs[0]["user_name"], logs[0]["customer_name"]), ("Ravi", "Asha"))
 
     def test_payment_entries_are_logged(self):
@@ -233,6 +255,15 @@ class HooksTest(unittest.TestCase):
         logs = self.logs("payment_saved")
         self.assertEqual(len(logs), 1)
         self.assertEqual((logs[0]["detail"]["added_count"], logs[0]["detail"]["added_amount"]), (1, 20000))
+        self.assertEqual(logs[0]["detail"]["added"][0]["mode"], "online")
+
+
+class KeptForGoodTest(unittest.TestCase):
+    def test_activity_log_has_no_expiry(self):
+        import inspect
+        src = inspect.getsource(database._ensure_indexes)
+        self.assertIn("_drop_activity_expiry", src)
+        self.assertNotIn("activity_log.create_index(\"at\", expireAfterSeconds", src)
 
 
 class EndpointTest(unittest.TestCase):

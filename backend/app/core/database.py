@@ -56,12 +56,15 @@ async def _ensure_indexes():
         # Today page plans: one day's lists, and a customer's planned jobs.
         await db.plan_items.create_index([("date", 1), ("team", 1)])
         await db.plan_items.create_index("customer_id")
-        await db.quotations.create_index("created_at")  # Quotations page: newest first
-        # Activity log (services/activity.py): the digest reads one day at a
-        # time; records expire after ACTIVITY_KEEP_DAYS.
-        from ..services.activity import ACTIVITY_KEEP_DAYS
+        await db.quotations.create_index("created_at")  # Quotations page: newest first (admin, all)
+        await db.quotations.create_index([("created_by", 1), ("created_at", -1)])  # your own, newest first
+        # Activity log (services/activity.py): kept for good (no expiry). The
+        # digest reads one day at a time; a person's / customer's history is
+        # read newest first.
         await db.activity_log.create_index("day")
-        await db.activity_log.create_index("at", expireAfterSeconds=ACTIVITY_KEEP_DAYS * 86400)
+        await db.activity_log.create_index([("customer_id", 1), ("at", -1)])
+        await db.activity_log.create_index([("user_id", 1), ("at", -1)])
+        await _drop_activity_expiry()
         print("MongoDB indexes ensured")
     except Exception as e:
         print(f"Index creation warning: {e}")
@@ -209,6 +212,15 @@ async def _migrate_user_emails(database) -> list[str]:
         print(f"WARNING: {email!r} differs only in letter case from another account; "
               "this user can't sign in by email until one of the two is changed (Users page).")
     return conflicts
+
+
+async def _drop_activity_expiry():
+    """An early version expired activity records after 180 days (a TTL index
+    on `at`). The log is now kept for good: drop that index if it exists."""
+    async for ix in db.activity_log.list_indexes():
+        if "expireAfterSeconds" in ix:
+            await db.activity_log.drop_index(ix["name"])
+            print(f"activity_log: dropped expiry index {ix['name']} (log is kept for good)")
 
 
 async def _setup_auth_collections():

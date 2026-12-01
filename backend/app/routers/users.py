@@ -90,12 +90,12 @@ async def update_user_access(
         await db.users.update_one({"_id": oid}, {"$set": update})
     except DuplicateKeyError:
         raise HTTPException(status_code=400, detail="That email or username is already used by another account")
-    before = {k: target.get(k) for k in ("roles", "is_active")}
+    before_all = dict(target)
     target = await db.users.find_one({"_id": oid})
-    after = {k: target.get(k) for k in ("roles", "is_active")}
-    if before != after:
+    changes = activity.field_changes(before_all, {k: target.get(k) for k in update if k != "updated_at"})
+    if changes:
         await activity.record("user_access_changed", current_user, detail={
-            "target": target.get("name") or target.get("username"),
-            "roles": target.get("roles") or [], "is_active": target.get("is_active") is not False,
+            "target_id": str(oid), "target": target.get("name") or target.get("username"),
+            "changes": changes,
         })
     return {"success": True, "data": _user_row(target)}

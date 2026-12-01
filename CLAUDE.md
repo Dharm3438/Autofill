@@ -71,7 +71,7 @@ A full-stack web application to manage solar installation customers, auto-genera
 ```
 _id, email (lower-case, unique), username (lower-case, unique; a-z 0-9 . _ -, 3-30, starts
 with a letter, never contains "@"), password_hash, name,
-roles[] (admin/data_entry/installation/documents), is_active, email_verified, email_verified_at,
+roles[] (admin/data_entry/installation/documents/dealer), is_active, email_verified, email_verified_at,
 token_version (int; in every JWT as "ver"), password_changed_at, created_at, updated_at
 ```
 
@@ -112,13 +112,18 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 - Auth tests: `backend/tests/test_auth.py`.
 
 ### Super admin, activity log & daily digest
-- **Activity log** (`services/activity.py`, collection `activity_log`, TTL 180 days, indexed by
-  `day` = India's day): `activity.record(action, user, customer=..., detail=...)` is called after
-  each write — login, account created, customer added/edited/deleted, steps ticked/un-ticked (diff
-  in `_save_steps`, also via Today plans), payment entries added/removed (`payment_changes`),
-  serials, hold, documents generated, uploads, signing link sent, customer signed, quotations,
-  user access changes. Best-effort: it never fails the request. Add a `record` call (and an
-  `ACTIONS` entry) to any new write endpoint.
+- **Activity log** (`services/activity.py`, collection `activity_log`) = the app's history, **kept
+  for good** (no TTL; startup drops the TTL index an early version had). Indexed by `day` (India's
+  day), `(customer_id, at)`, `(user_id, at)`. Each record: `at`, `day`, `action`, `user_id/name`,
+  `customer_id/name`, `detail`. `activity.record(...)` runs after every write except logout,
+  sign-up/forgot-password requests, OTP steps, plan re-ordering and the digest itself. Edits keep
+  **old → new values** (`field_changes`: customer edits, serials, quotation edits, dropdown option
+  changes, user access, username/email, stock); steps keep each changed step's status/date/done-by
+  before and after (`step_changes`, date-only edits too); payments keep the entries added/removed
+  (`payment_changes`); a deleted customer's full record is kept in `detail.record`. Never stores
+  passwords or codes. Best-effort: it never fails the request. Add a `record` call (and an
+  `ACTIONS` entry) to any new write endpoint. `db_backup.py backup` includes it; `restore` leaves it
+  alone unless named with `--collections`.
 - **Super admin** = `is_super_admin: true` on a user. Set only on the server:
   `python scripts/super_admin.py grant|revoke <email-or-username>` / `list`; the API can't set it.
 - **Daily digest** (`services/daily_digest.py`): one email per day to every active super admin —
@@ -132,7 +137,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + the Quotations page (`quotations:manage`). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -209,7 +214,8 @@ Derived by the server on every save (never sent by the client):
   INSTALLATION_DATE (from the Inverter / Solar Panel checklist steps)
 installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY-MM-DD",
   mode: cash|online|cheque|null (null = saved before modes; the form demands a mode for new
-  entries), cheque_no, cheque_bank (required for cheque, cleared otherwise)}; admin only),
+  entries), cheque_no, cheque_bank (required for cheque, cleared otherwise), receipt_no,
+  receipt_sent_at (both server-owned, see Payment receipts)}; admin only),
 doc_status (none/generating/complete), signing_status (none/sent/signed),
 signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_at
 ```
@@ -305,15 +311,49 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   done; still open after its day = missed "Not marked". `/api/today` marks rows `planned` / `missed`.
   `GET /api/today/review?date=`: per team planned/done/missed for a day, 7-day total, 30-day reasons.
   `db_backup.py` includes `plan_items`. Tests: `backend/tests/test_today.py` (PlanTest).
-- **Quotations page** (`/quotations`, admin only — `quotations:manage`; `pages/QuotationsPage.jsx`,
+- **Payment receipts** (admin only — same `payments:manage` as payments): each saved payment row on the
+  Installations Payment card has a Receipt button and a "✓ Receipt sent dd-mm-yyyy" mark; after saving a new
+  payment a bar offers "Send receipt". One receipt per payment, drawn **in the browser** as a JPG
+  (`utils/receiptImage.js`, canvas; ₹ and Marathi names draw with the system font) — no server bandwidth. Its
+  "Payments so far" list and Total / Received so far / Balance count the payments up to and including that
+  one (by date, then entry order), so resending an old receipt shows the old totals. Total = SYSTEM_COST
+  (no total/balance lines without one). The receipt window (`components/ReceiptModal.jsx`) sends it in two
+  WhatsApp steps like Quotations (`utils/share.js`): 1 opens wa.me/<CONSUMER_PHONE> with the message, 2 shares
+  the image (download elsewhere). Numbers `RA/26-27/0001`: per financial year of the payment date, from
+  `counters` (`receipt:<fy>`, `services/receipts.py`), never reused (a deleted payment's number is skipped).
+  The payment form sends rows back with their `receipt_no`; the server keeps a number only if this customer's
+  stored entry had it (once), gives others the next one, and always copies `receipt_sent_at` from the stored
+  entry. `POST /api/installations/{id}/receipts` numbers payments saved before receipts (on opening one);
+  `PUT /api/installations/{id}/receipts/sent` `{receipt_no}` sets the sent time (either WhatsApp step).
+  `GET /api/installations/{id}` adds `receipt_customer` (name, phone, consumer no, address, kW) for payments
+  users. Tests: `backend/tests/test_receipts.py`.
+- **Quotations page** (`/quotations`, every role — `quotations:manage`; `pages/QuotationsPage.jsx`,
   `routers/quotations.py`, `models/quotation.py`, `quotations` collection). A price offer for a prospect
-  (not a customer). The admin fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
+  (not a customer). Each user lists, edits and deletes only the quotations they made (`created_by`; someone
+  else's id is a 404). An admin (`quotations:all`) lists everyone's with "By …" and a Made by filter
+  (`?created_by=`, names from `GET /api/quotations/makers`); someone else's opens view only (fields locked,
+  no Save/Delete; Download/WhatsApp still work and save nothing; the server answers 403). Rows carry `mine`.
+  The header is per quotation: company name, address, mobile (default 9975701977), GSTIN (`DEFAULT_HEADER`
+  in `models/quotation.py` and `utils/quotationPdf.js`), remembered per device (`localStorage`
+  `quotation_header`); long names shrink and addresses wrap to 2 lines in the PDF. Rules (form + server):
+  customer and header mobiles 10 digits (required), system kW > 0 and ≤ 100 with ≤ 2 decimals, panels 1–99,
+  units / total pay / subsidy whole numbers; panel type is one of `PANEL_TYPES` (default Mono Bifacial Topcon
+  DCR). Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
   company/watt/count/type/warranty, units per month, total pay and subsidy (pre-filled from
   `subsidyForKw`, the JS copy of `subsidy_for_kw`); price after subsidy is derived. The one-page PDF is
   drawn **in the browser** with pdf-lib (`utils/quotationPdf.js`: company header, the fixed rows —
   structure, DCDB/ACDB, cables, earthing, meter — and the payment/cancellation terms live there), with a
-  live preview. Download / Share (Web Share with the file, e.g. to WhatsApp on a phone) / WhatsApp
-  (opens wa.me with a message and downloads the PDF to attach) save the quotation first; saved ones
+  live preview. The page is laid out once as drawing operations (`layoutQuotation`) that are replayed
+  into the PDF and onto a `<canvas>` for the preview (`drawQuotationPreview`; phones can't show a PDF in a
+  page), so the preview builds no PDF and shows on every screen (beside the form on `lg`, under Price below
+  it), 250 ms after the last change. pdf-lib is loaded on demand (dynamic import; the page itself is `lazy`
+  in `App.jsx`) so it stays out of the main bundle. Download saves the quotation first. WhatsApp is two taps, because nothing
+  free does it in one (a wa.me link opens the chat by number but can't carry a file; the share menu carries the
+  file but can't pick the chat, and WhatsApp drops its text): 1 · Send message opens wa.me/<mobile> with the
+  message (no saved contact needed); 2 · Send PDF opens the share menu with the file (`navigator.canShare`:
+  phones, laptops with the WhatsApp app; the customer is then at the top of recent chats), else downloads it.
+  Both save alongside (the share menu must open within seconds of the tap), and a second save joins one
+  already running; saved ones
   are listed (search name/mobile), reopened, edited or deleted. Standard PDF fonts: characters they
   can't draw (Devanagari, ₹) are dropped. Tests: `backend/tests/test_quotations.py`.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;

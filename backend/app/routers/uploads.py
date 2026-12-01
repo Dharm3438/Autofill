@@ -179,13 +179,14 @@ async def preview_upload_link(customer_id: str, kind: str, _=Depends(require(P.U
 
 
 @router.delete("/{customer_id}/{kind}")
-async def delete_upload(customer_id: str, kind: str, _=Depends(require(P.UPLOADS_MANAGE))):
+async def delete_upload(customer_id: str, kind: str, user=Depends(require(P.UPLOADS_MANAGE))):
     if kind not in UPLOAD_KINDS:
         raise HTTPException(status_code=404, detail="Unknown upload type")
     db = get_db()
-    await _get_customer(db, customer_id)
+    customer = await _get_customer(db, customer_id)
     key_suffix, flag = UPLOAD_KINDS[kind]
     key = storage.customer_prefix(customer_id) + key_suffix
     await asyncio.to_thread(storage.delete_prefix, key)
     await _set_upload_flag(db, customer_id, flag, False)
+    await activity.record("file_deleted", user, customer=customer, detail={"kind": flag})
     return {"success": True, "message": "Upload removed"}

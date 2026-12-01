@@ -10,8 +10,10 @@ import { PERM } from '../utils/access'
 
 const CatalogContext = createContext(null)
 
+// Quotation-only users (dealers) get just the equipment lists from the server.
 const READ_PERMS = [
   PERM.CUSTOMERS_CREATE, PERM.CUSTOMERS_UPDATE, PERM.INSTALLATIONS_READ, PERM.CATALOG_MANAGE,
+  PERM.QUOTATIONS_MANAGE,
 ]
 
 export function CatalogProvider({ children }) {
