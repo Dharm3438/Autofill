@@ -8,7 +8,15 @@
 // address, mobile and GSTIN, so a dealer can print their own); every other
 // line of the template is the same for everyone and is written here.
 
-// Our own header, the form's starting point. Same as DEFAULT_HEADER in
+// Our company as printed on payment receipts (utils/receiptImage.js).
+// Quotations print their own, editable header (below) instead.
+export const COMPANY = {
+  name: 'Rajlaxmi Agency',
+  address: 'Ch.Shivaji Nagar, Hirapur Road, Beside Post Office Chalisgaon, 424101',
+  contact: 'Phone no - 9021958595,9860151533 GSTIN27CKFPK3379F1ZZ',
+}
+
+// Our own header, the quotation form's starting point. Same as DEFAULT_HEADER in
 // backend/app/models/quotation.py.
 export const DEFAULT_HEADER = {
   company_name: 'Rajlaxmi Agency',

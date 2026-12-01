@@ -190,7 +190,8 @@ Derived by the server on every save (never sent by the client):
   INSTALLATION_DATE (from the Inverter / Solar Panel checklist steps)
 installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY-MM-DD",
   mode: cash|online|cheque|null (null = saved before modes; the form demands a mode for new
-  entries), cheque_no, cheque_bank (required for cheque, cleared otherwise)}; admin only),
+  entries), cheque_no, cheque_bank (required for cheque, cleared otherwise), receipt_no,
+  receipt_sent_at (both server-owned, see Payment receipts)}; admin only),
 doc_status (none/generating/complete), signing_status (none/sent/signed),
 signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_at
 ```
@@ -286,6 +287,22 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   done; still open after its day = missed "Not marked". `/api/today` marks rows `planned` / `missed`.
   `GET /api/today/review?date=`: per team planned/done/missed for a day, 7-day total, 30-day reasons.
   `db_backup.py` includes `plan_items`. Tests: `backend/tests/test_today.py` (PlanTest).
+- **Payment receipts** (admin only — same `payments:manage` as payments): each saved payment row on the
+  Installations Payment card has a Receipt button and a "✓ Receipt sent dd-mm-yyyy" mark; after saving a new
+  payment a bar offers "Send receipt". One receipt per payment, drawn **in the browser** as a JPG
+  (`utils/receiptImage.js`, canvas; ₹ and Marathi names draw with the system font) — no server bandwidth. Its
+  "Payments so far" list and Total / Received so far / Balance count the payments up to and including that
+  one (by date, then entry order), so resending an old receipt shows the old totals. Total = SYSTEM_COST
+  (no total/balance lines without one). The receipt window (`components/ReceiptModal.jsx`) sends it in two
+  WhatsApp steps like Quotations (`utils/share.js`): 1 opens wa.me/<CONSUMER_PHONE> with the message, 2 shares
+  the image (download elsewhere). Numbers `RA/26-27/0001`: per financial year of the payment date, from
+  `counters` (`receipt:<fy>`, `services/receipts.py`), never reused (a deleted payment's number is skipped).
+  The payment form sends rows back with their `receipt_no`; the server keeps a number only if this customer's
+  stored entry had it (once), gives others the next one, and always copies `receipt_sent_at` from the stored
+  entry. `POST /api/installations/{id}/receipts` numbers payments saved before receipts (on opening one);
+  `PUT /api/installations/{id}/receipts/sent` `{receipt_no}` sets the sent time (either WhatsApp step).
+  `GET /api/installations/{id}` adds `receipt_customer` (name, phone, consumer no, address, kW) for payments
+  users. Tests: `backend/tests/test_receipts.py`.
 - **Quotations page** (`/quotations`, every role — `quotations:manage`; `pages/QuotationsPage.jsx`,
   `routers/quotations.py`, `models/quotation.py`, `quotations` collection). A price offer for a prospect
   (not a customer). Each user lists, edits and deletes only the quotations they made (`created_by`; someone

@@ -19,7 +19,8 @@ export const updateInstallationHold = (customerId, data) =>
 export const updateInstallationStep = (customerId, stepKey, data) =>
   api.put(`/installations/${customerId}/steps/${stepKey}`, data)
 
-// data: { received_payments: [{ amount, date }] }
+// data: { received_payments: [{ amount, date, mode, cheque_no, cheque_bank, receipt_no }] }
+// (receipt_no: send back what the server gave; new entries get one)
 export const updateInstallationPayment = (customerId, data) =>
   api.put(`/installations/${customerId}/payment`, data)
 
@@ -34,3 +35,12 @@ export const updateInstallationSerials = (customerId, data) =>
 // data: { done_keys: string[], completed_date, performed_by }
 export const updateInstallationGroup = (customerId, groupKey, data) =>
   api.put(`/installations/${customerId}/groups/${groupKey}`, data)
+
+// Payment receipts (admin). Gives receipt numbers to payments saved before
+// receipts existed; returns the payment data like updateInstallationPayment.
+export const numberPaymentReceipts = (customerId) =>
+  api.post(`/installations/${customerId}/receipts`)
+
+// Records that a receipt was sent to the customer. data: { receipt_no }
+export const markReceiptSent = (customerId, receiptNo) =>
+  api.put(`/installations/${customerId}/receipts/sent`, { receipt_no: receiptNo })
