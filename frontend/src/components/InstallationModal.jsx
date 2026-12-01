@@ -1,11 +1,15 @@
 import { useState, useEffect, useRef } from 'react'
-import { X, Check, Loader2, Calendar, User, Save, IndianRupee, Plus, Trash2, Hash, CalendarCheck } from 'lucide-react'
-import { getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationPayment, updateInstallationSerials } from '../api/installations'
+import { X, Check, Loader2, Calendar, User, Save, IndianRupee, Plus, Trash2, Hash, CalendarCheck, Receipt } from 'lucide-react'
+import {
+  getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationPayment, updateInstallationSerials,
+  numberPaymentReceipts,
+} from '../api/installations'
 import toast from 'react-hot-toast'
 
 import { fmtDate, fmtINR as fmtINRBlank } from '../utils/format'
 import { useCatalog } from '../context/CatalogContext'
 import HoldSection from './HoldSection'
+import ReceiptModal from './ReceiptModal'
 
 const fmtINR = (n) => fmtINRBlank(n || 0)
 
@@ -27,6 +31,10 @@ const toRows = (entries) =>
     mode: p.mode || '',
     cheque_no: p.cheque_no || '',
     cheque_bank: p.cheque_bank || '',
+    // Kept so the server knows which saved entry this row is (its receipt
+    // number stays with it); the sent time is shown, never sent back.
+    receipt_no: p.receipt_no || null,
+    receipt_sent_at: p.receipt_sent_at || null,
   }))
 
 const hasAmount = (r) => r.amount !== '' && !Number.isNaN(parseFloat(r.amount))
@@ -41,6 +49,7 @@ const toEntries = (rows) =>
       mode: r.mode || null,
       cheque_no: cheque ? r.cheque_no.trim() || null : null,
       cheque_bank: cheque ? r.cheque_bank.trim() || null : null,
+      receipt_no: r.receipt_no || null,
     }
   })
 
@@ -155,6 +164,11 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [installationDate, setInstallationDate] = useState('')  // server-derived, read-only
   const [savingSerials, setSavingSerials] = useState(false)
   const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
+  const [payEntries, setPayEntries] = useState([])     // saved received_payments (receipts read these)
+  const [receiptCustomer, setReceiptCustomer] = useState(null)  // what a receipt prints about the customer
+  const [receiptFor, setReceiptFor] = useState(null)   // receipt_no open in the receipt window
+  const [newReceipt, setNewReceipt] = useState(null)   // receipt_no of a payment just added: offer to send it
+  const [openingReceipt, setOpeningReceipt] = useState(null)  // row index being numbered
   const changedRef = useRef(false)
   const savedRowsRef = useRef('')              // serialized snapshot of last-saved rows
   const savedSerialsRef = useRef('')           // JSON snapshot of last-saved serials
@@ -171,9 +185,8 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         received_payment: data.received_payment || 0,
         remaining_payment: data.remaining_payment || 0,
       })
-      const rows = toRows(data.received_payments)
-      setPayRows(rows)
-      savedRowsRef.current = serializeRows(rows)
+      applyPayEntries(data.received_payments)
+      setReceiptCustomer(data.receipt_customer || null)
       const sr = {
         INVERTER_SR_NO: data.INVERTER_SR_NO || '',
       }
@@ -330,6 +343,32 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     setPayRows((rows) => rows.filter((_, idx) => idx !== i))
   }
 
+  // Saved entries from the server -> the editable rows and the receipts.
+  function applyPayEntries(entries) {
+    const rows = toRows(entries)
+    setPayRows(rows)
+    setPayEntries(entries || [])
+    savedRowsRef.current = serializeRows(rows)
+  }
+
+  // Open a saved payment's receipt. Payments saved before receipts existed
+  // get their numbers first.
+  async function openReceipt(i) {
+    const row = payRows[i]
+    if (row.receipt_no) { setReceiptFor(row.receipt_no); return }
+    setOpeningReceipt(i)
+    try {
+      const res = await numberPaymentReceipts(customer.id)
+      const entries = res.data.data.received_payments || []
+      applyPayEntries(entries)
+      if (entries[i]?.receipt_no) setReceiptFor(entries[i].receipt_no)
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Couldn't open the receipt")
+    } finally {
+      setOpeningReceipt(null)
+    }
+  }
+
   async function savePayment() {
     const bad = payRows.findIndex((r) => rowProblem(r))
     if (bad !== -1) {
@@ -347,9 +386,10 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         received_payment: d.received_payment,
         remaining_payment: d.remaining_payment,
       })
-      const rows = toRows(d.received_payments)
-      setPayRows(rows)
-      savedRowsRef.current = serializeRows(rows)
+      const before = new Set(payEntries.map((e) => e.receipt_no).filter(Boolean))
+      const added = (d.received_payments || []).filter((e) => e.receipt_no && !before.has(e.receipt_no))
+      applyPayEntries(d.received_payments)
+      setNewReceipt(added.length ? added[added.length - 1].receipt_no : null)
       toast.success('Payment updated')
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Failed to update payment')
@@ -492,6 +532,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   }
 
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={handleClose}>
       <div
         className="bg-white dark:bg-[#16201b] rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto"
@@ -616,6 +657,25 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                         />
                       </div>
                     )}
+                    {/* Receipt — for saved payments only (it needs its number) */}
+                    {!payDirty && !row.isNew && hasAmount(row) && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100 dark:border-white/5">
+                        <span className="text-xs text-gray-400 dark:text-gray-500 truncate">
+                          {row.receipt_no && <span className="text-gray-500 dark:text-gray-400">{row.receipt_no} · </span>}
+                          {row.receipt_sent_at
+                            ? <span className="text-emerald-600 dark:text-emerald-400">✓ Receipt sent {fmtDate(row.receipt_sent_at.slice(0, 10))}</span>
+                            : 'Receipt not sent'}
+                        </span>
+                        <button
+                          onClick={() => openReceipt(i)}
+                          disabled={openingReceipt != null}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-lg border border-[#1a3a2a]/30 text-[#1a3a2a] dark:border-emerald-500/30 dark:text-emerald-400 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 disabled:opacity-50 flex-shrink-0 transition-colors"
+                        >
+                          {openingReceipt === i ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Receipt className="w-3.5 h-3.5" />}
+                          Receipt
+                        </button>
+                      </div>
+                    )}
                     </div>
                   ))}
                   <datalist id="pay-bank-options">
@@ -646,6 +706,25 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                   </button>
                 )}
               </div>
+              {payDirty && payRows.some((r) => !r.isNew) && (
+                <p className="mt-2 text-xs text-gray-400 dark:text-gray-500">Save to send receipts.</p>
+              )}
+              {!payDirty && newReceipt && payEntries.some((e) => e.receipt_no === newReceipt) && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#1a3a2a] text-white">
+                  <span className="text-xs">Payment saved. Send the customer a receipt?</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => { setReceiptFor(newReceipt); setNewReceipt(null) }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-[#1a3a2a] hover:bg-emerald-50"
+                    >
+                      <Receipt className="w-3.5 h-3.5" /> Send receipt
+                    </button>
+                    <button onClick={() => setNewReceipt(null)} className="p-1 rounded-md hover:bg-white/10" title="Not now">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -744,5 +823,17 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         </div>
       </div>
     </div>
+    {receiptFor && (
+      <ReceiptModal
+        customerId={customer.id}
+        receiptNo={receiptFor}
+        entries={payEntries}
+        customer={receiptCustomer || { CONSUMER_NAME: customer.CONSUMER_NAME, CONSUMER_PHONE: customer.CONSUMER_PHONE }}
+        total={pay.total_payment}
+        onSent={(d) => { changedRef.current = true; applyPayEntries(d.received_payments) }}
+        onClose={() => setReceiptFor(null)}
+      />
+    )}
+    </>
   )
 }

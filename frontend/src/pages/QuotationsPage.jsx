@@ -8,6 +8,7 @@ import { fmtINR, fmtDate } from '../utils/format'
 import {
   drawQuotationPreview, quotationPdfFile, subsidyForKw, COMPANY,
 } from '../utils/quotationPdf'
+import { canShareFile, downloadFile, openWhatsApp } from '../utils/share'
 
 // Admin Quotations page: fill in a prospect's details and the system offered,
 // see the real PDF as you type, then download it or share it on WhatsApp.
@@ -84,11 +85,6 @@ function fromSaved(q) {
   return Object.fromEntries(Object.keys(EMPTY).map((k) => [k, s(q[k])]))
 }
 
-function waNumber(phone) {
-  const d = (phone || '').replace(/\D/g, '')
-  return d.length === 10 ? `91${d}` : d
-}
-
 function waMessage(p) {
   return [
     `Namaste ${p.customer_name},`,
@@ -104,17 +100,6 @@ function waMessage(p) {
     COMPANY.name,
     '9021958595, 9860151533',
   ].join('\n')
-}
-
-function downloadFile(file) {
-  const url = URL.createObjectURL(file)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = file.name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 // Wide screens (Tailwind `lg`) show the preview beside the form; narrower
@@ -136,14 +121,7 @@ function useIsWide() {
 // takes a few milliseconds and builds no PDF, so this only skips mid-word redraws.
 const PREVIEW_DELAY_MS = 250
 
-const canShareFiles = (() => {
-  try {
-    return typeof navigator !== 'undefined' && !!navigator.canShare
-      && navigator.canShare({ files: [new File([''], 'q.pdf', { type: 'application/pdf' })] })
-  } catch {
-    return false
-  }
-})()
+const canShareFiles = canShareFile(new File([''], 'q.pdf', { type: 'application/pdf' }))
 
 function Field({ label, hint, children, className = '' }) {
   return (
@@ -258,7 +236,7 @@ export default function QuotationsPage() {
   async function sendMessage() {
     if (issue) { toast.error(issue); return }
     const p = payload
-    window.open(`https://wa.me/${waNumber(p.mobile)}?text=${encodeURIComponent(waMessage(p))}`, '_blank', 'noopener')
+    openWhatsApp(p.mobile, waMessage(p))
     setMessageSent(true)
     await save({ quiet: true })
   }
