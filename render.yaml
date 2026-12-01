@@ -19,6 +19,8 @@ services:
         value: Solar Docs Platform
       - key: FRONTEND_URL
         sync: false
+      - key: DIGEST_KEY
+        sync: false
       - key: R2_ACCOUNT_ID
         sync: false
       - key: R2_ACCESS_KEY_ID

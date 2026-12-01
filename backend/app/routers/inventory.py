@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Query
 from datetime import datetime, timezone
 
+from ..services import activity
 from ..core.database import get_db
 from ..core.permissions import P, require
 from ..models.installation import merge_steps, payment_info
@@ -177,10 +178,11 @@ async def inventory_overview(_=Depends(require(P.INVENTORY_MANAGE))):
 
 
 @router.put("/stock")
-async def set_stock(body: StockUpdate, _=Depends(require(P.INVENTORY_MANAGE))):
+async def set_stock(body: StockUpdate, user=Depends(require(P.INVENTORY_MANAGE))):
     """Upsert the base on-hand stock for one equipment combination."""
     db = get_db()
     key = stock_key(body.category, body.company, body.spec)
+    before = await db.inventory.find_one(key, {"stock": 1})
     await db.inventory.update_one(
         key,
         {
@@ -192,6 +194,9 @@ async def set_stock(body: StockUpdate, _=Depends(require(P.INVENTORY_MANAGE))):
         },
         upsert=True,
     )
+    old = (before or {}).get("stock")
+    if old != body.stock:
+        await activity.record("stock_set", user, detail={**key, "from": old, "to": body.stock})
     return {"success": True, "data": {**key, "stock": body.stock}}
 
 

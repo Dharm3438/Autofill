@@ -25,6 +25,7 @@ from ..core.config import settings
 from ..core.database import get_db
 from ..core.deps import get_current_user
 from ..core.permissions import user_permissions, user_roles
+from ..services import activity
 from ..core.security import (
     code_matches, create_access_token, hash_code, hash_password_async, new_code, verify_password_async,
 )
@@ -241,6 +242,7 @@ async def login(body: UserLogin, request: Request):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been disabled")
 
     await rate_limit.clear(db, acct_key)
+    await activity.record("login", user)
     return _signed_in(user)
 
 
@@ -255,6 +257,7 @@ async def logout():
 async def logout_all(current_user=Depends(get_current_user)):
     """Sign out every device: tokens carrying the old version stop working."""
     await get_db().users.update_one({"_id": current_user["_id"]}, {"$inc": {"token_version": 1}})
+    await activity.record("logout_all", current_user)
     return {"success": True, "message": "Signed out on all devices"}
 
 
@@ -328,6 +331,7 @@ async def register_verify(body: RegisterVerify):
         raise HTTPException(status_code=409, detail="That email or username was just registered. Please sign up again.")
 
     user = await db.users.find_one({"_id": result.inserted_id})
+    await activity.record("account_created", user)
     return _signed_in(user, "Account created")
 
 
@@ -378,6 +382,7 @@ async def reset_password(body: ResetPassword, background: BackgroundTasks):
     await db.users.update_one({"_id": user["_id"]}, {"$set": update, "$inc": {"token_version": 1}})
     await rate_limit.clear(db, f"login-fail:acct:{user['_id']}")
     background.add_task(_send_quietly, auth_emails.send_password_changed, user["email"], user["name"])
+    await activity.record("password_reset", user)
     return {"success": True, "message": "Password updated. Please sign in with your new password."}
 
 
@@ -399,6 +404,7 @@ async def change_password(body: ChangePassword, request: Request,
     )
     user = await db.users.find_one({"_id": current_user["_id"]})
     background.add_task(_send_quietly, auth_emails.send_password_changed, user["email"], user["name"])
+    await activity.record("password_changed", user)
     # A fresh token keeps THIS device signed in; all others are signed out.
     return _signed_in(user, "Password changed. Other devices have been signed out.", with_user=False)
 
@@ -419,6 +425,9 @@ async def set_username(body: UsernameUpdate, current_user=Depends(get_current_us
         except DuplicateKeyError:
             raise HTTPException(status_code=400, detail="That username is taken. Please choose another.")
     user = await db.users.find_one({"_id": current_user["_id"]})
+    if user.get("username") != current_user.get("username"):
+        await activity.record("username_changed", user, detail={
+            "from": current_user.get("username"), "to": user.get("username")})
     return {"success": True, "data": user_to_out(user), "message": "Username saved"}
 
 
@@ -468,4 +477,6 @@ async def confirm_email_change(body: EmailChangeConfirm, background: BackgroundT
     if old_email != new_email:
         background.add_task(_send_quietly, auth_emails.send_email_changed, old_email, current_user["name"], new_email)
     user = await db.users.find_one({"_id": current_user["_id"]})
+    if old_email != new_email:
+        await activity.record("email_changed", user, detail={"from": old_email, "to": new_email})
     return {"success": True, "data": user_to_out(user), "message": "Email verified"}

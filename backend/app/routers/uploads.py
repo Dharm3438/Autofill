@@ -20,7 +20,7 @@ from bson import ObjectId
 
 from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
-from ..services import storage
+from ..services import activity, storage
 from ..services.doc_generation import (
     DOWNLOAD_LINK_SECONDS,
     INSTALLATION_UPLOAD_KEY,
@@ -107,41 +107,44 @@ async def get_upload_status(customer_id: str, _=Depends(require(P.UPLOADS_MANAGE
 
 
 @router.post("/{customer_id}/installation")
-async def upload_installation(customer_id: str, file: UploadFile = File(...), _=Depends(require(P.UPLOADS_MANAGE))):
+async def upload_installation(customer_id: str, file: UploadFile = File(...), user=Depends(require(P.UPLOADS_MANAGE))):
     db = get_db()
-    await _get_customer(db, customer_id)
+    customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
     pdf = await asyncio.to_thread(_image_to_pdf, raw)
 
     key = storage.customer_prefix(customer_id) + INSTALLATION_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
     await _set_upload_flag(db, customer_id, "installation", True)
+    await activity.record("file_uploaded", user, customer=customer, detail={"kind": "installation"})
     return {"success": True, "message": "Installation photo uploaded"}
 
 
 @router.post("/{customer_id}/np-stamp")
-async def upload_np_stamp(customer_id: str, file: UploadFile = File(...), _=Depends(require(P.UPLOADS_MANAGE))):
+async def upload_np_stamp(customer_id: str, file: UploadFile = File(...), user=Depends(require(P.UPLOADS_MANAGE))):
     db = get_db()
-    await _get_customer(db, customer_id)
+    customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
     _ensure_pdf(raw)
 
     key = storage.customer_prefix(customer_id) + NP_STAMP_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, raw, key, "application/pdf")
     await _set_upload_flag(db, customer_id, "np_stamp", True)
+    await activity.record("file_uploaded", user, customer=customer, detail={"kind": "np_stamp"})
     return {"success": True, "message": "Stamped NP first page uploaded"}
 
 
 @router.post("/{customer_id}/dcr")
-async def upload_dcr(customer_id: str, file: UploadFile = File(...), _=Depends(require(P.UPLOADS_MANAGE))):
+async def upload_dcr(customer_id: str, file: UploadFile = File(...), user=Depends(require(P.UPLOADS_MANAGE))):
     db = get_db()
-    await _get_customer(db, customer_id)
+    customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
     _ensure_pdf(raw)
 
     key = storage.customer_prefix(customer_id) + DCR_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, raw, key, "application/pdf")
     await _set_upload_flag(db, customer_id, "dcr", True)
+    await activity.record("file_uploaded", user, customer=customer, detail={"kind": "dcr"})
     return {"success": True, "message": "DCR document uploaded"}
 
 
@@ -176,13 +179,14 @@ async def preview_upload_link(customer_id: str, kind: str, _=Depends(require(P.U
 
 
 @router.delete("/{customer_id}/{kind}")
-async def delete_upload(customer_id: str, kind: str, _=Depends(require(P.UPLOADS_MANAGE))):
+async def delete_upload(customer_id: str, kind: str, user=Depends(require(P.UPLOADS_MANAGE))):
     if kind not in UPLOAD_KINDS:
         raise HTTPException(status_code=404, detail="Unknown upload type")
     db = get_db()
-    await _get_customer(db, customer_id)
+    customer = await _get_customer(db, customer_id)
     key_suffix, flag = UPLOAD_KINDS[kind]
     key = storage.customer_prefix(customer_id) + key_suffix
     await asyncio.to_thread(storage.delete_prefix, key)
     await _set_upload_flag(db, customer_id, flag, False)
+    await activity.record("file_deleted", user, customer=customer, detail={"kind": flag})
     return {"success": True, "message": "Upload removed"}

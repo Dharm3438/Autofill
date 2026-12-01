@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
-from ..services import storage
+from ..services import activity, storage
 from bson import ObjectId
 
 from ..services.doc_generation import (
@@ -24,7 +24,7 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 async def generate_documents(
     customer_id: str,
     background_tasks: BackgroundTasks,
-    _=Depends(require(P.DOCUMENTS_MANAGE)),
+    user=Depends(require(P.DOCUMENTS_MANAGE)),
 ):
     db = get_db()
     customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
@@ -53,6 +53,7 @@ async def generate_documents(
     )
 
     background_tasks.add_task(_generate_task, customer_id, customer)
+    await activity.record("documents_generated", user, customer=customer)
 
     return {"success": True, "message": "Document generation started"}
 

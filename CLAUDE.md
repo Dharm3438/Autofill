@@ -111,6 +111,30 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   `python scripts/send_test_email.py you@example.com` (prints Brevo's error if it fails).
 - Auth tests: `backend/tests/test_auth.py`.
 
+### Super admin, activity log & daily digest
+- **Activity log** (`services/activity.py`, collection `activity_log`) = the app's history, **kept
+  for good** (no TTL; startup drops the TTL index an early version had). Indexed by `day` (India's
+  day), `(customer_id, at)`, `(user_id, at)`. Each record: `at`, `day`, `action`, `user_id/name`,
+  `customer_id/name`, `detail`. `activity.record(...)` runs after every write except logout,
+  sign-up/forgot-password requests, OTP steps, plan re-ordering and the digest itself. Edits keep
+  **old → new values** (`field_changes`: customer edits, serials, quotation edits, dropdown option
+  changes, user access, username/email, stock); steps keep each changed step's status/date/done-by
+  before and after (`step_changes`, date-only edits too); payments keep the entries added/removed
+  (`payment_changes`); a deleted customer's full record is kept in `detail.record`. Never stores
+  passwords or codes. Best-effort: it never fails the request. Add a `record` call (and an
+  `ACTIONS` entry) to any new write endpoint. `db_backup.py backup` includes it; `restore` leaves it
+  alone unless named with `--collections`.
+- **Super admin** = `is_super_admin: true` on a user. Set only on the server:
+  `python scripts/super_admin.py grant|revoke <email-or-username>` / `list`; the API can't set it.
+- **Daily digest** (`services/daily_digest.py`): one email per day to every active super admin —
+  tiles (customers added, steps done, payments ₹, quotations, new accounts, people working), a
+  per-person table with "No entries today" for idle staff, details, new accounts, 7-day trend.
+  `POST /api/digest/daily[?date=&force=true]` with header `X-Digest-Key: $DIGEST_KEY` (Render env;
+  unset = 503) sends it once per day (`digest_runs`). Called at 21:07 IST by
+  `.github/workflows/daily-digest.yml` (repository secret `DIGEST_KEY`; Render's sleep rules out an
+  in-app timer). Preview: `python scripts/super_admin.py digest [--date D]` writes
+  `backups/digest_<D>.html`; `--send [--force]` emails it. Tests: `backend/tests/test_daily_digest.py`.
+
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
 - **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
@@ -463,6 +487,7 @@ FROM_EMAIL=you@yourdomain.com      # must be a verified sender in Brevo
 FROM_NAME=Solar Docs Platform
 BASE_URL=http://localhost:8000
 FRONTEND_URL=http://localhost:5173
+DIGEST_KEY=                        # 32+ random chars; same value as the GitHub secret DIGEST_KEY
 ```
 
 Frontend (Cloudflare Pages project settings, Production + Preview; build fails without it):

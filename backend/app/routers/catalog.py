@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
+from ..services import activity
 from ..core.database import get_db
 from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.catalog import (
@@ -116,6 +117,8 @@ async def add_catalog_item(body: CatalogItemCreate, user=Depends(require(P.CATAL
     except DuplicateKeyError:  # lost a race with an identical add
         raise HTTPException(status_code=409, detail=f"“{value}” is already in {label}")
     doc["_id"] = res.inserted_id
+    await activity.record("catalog_added", user, detail={"type": body.type, "value": value,
+                                                         "warranty": warranty, "parent": parent, "phone": phone})
     return {"success": True, "data": item_to_out(doc), "message": f"Added {value}"}
 
 
@@ -123,7 +126,7 @@ async def add_catalog_item(body: CatalogItemCreate, user=Depends(require(P.CATAL
 async def update_catalog_item(
     item_id: str,
     body: CatalogItemUpdate,
-    _=Depends(require(P.CATALOG_MANAGE)),
+    user=Depends(require(P.CATALOG_MANAGE)),
 ):
     """Change an item's warranty, district or phone, or switch it on/off. Values can't be renamed:
     customers store the text itself, so a rename would orphan their value."""
@@ -160,7 +163,11 @@ async def update_catalog_item(
             raise _bad(e)
 
     if update:
+        changes = activity.field_changes(doc, update)
         update["updated_at"] = datetime.now(timezone.utc).isoformat()
         await db.catalog_items.update_one({"_id": oid}, {"$set": update})
+        if changes:
+            await activity.record("catalog_changed", user, detail={"type": doc["type"], "value": doc["value"],
+                                                                   "changes": changes})
         doc.update(update)
     return {"success": True, "data": item_to_out(doc)}

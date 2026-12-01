@@ -29,6 +29,7 @@ from ..services.receipts import mark_sent, number_receipts
 from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
+from ..services import activity
 from ..models.customer import (
     EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, search_query,
 )
@@ -388,7 +389,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
 async def update_installation_serials(
     customer_id: str,
     body: SerialsUpdate,
-    _=Depends(require(P.INSTALLATIONS_WRITE)),
+    user=Depends(require(P.INSTALLATIONS_WRITE)),
 ):
     """Save the inverter serial number(s) entered after installation
     (comma-separated). It can also be set on the customer form.
@@ -411,6 +412,9 @@ async def update_installation_serials(
             },
         },
     )
+    changes = activity.field_changes(c, fields)
+    if changes:
+        await activity.record("serials_saved", user, customer=c, detail={"changes": changes})
 
     return {
         "success": True,
@@ -436,7 +440,7 @@ async def update_installation_hold(
     hold is always allowed."""
     db = get_db()
     oid = parse_object_id(customer_id)
-    c = await db.customers.find_one({"_id": oid}, {"_id": 1, "installation_steps": 1, "on_hold": 1})
+    c = await db.customers.find_one({"_id": oid}, {"_id": 1, "installation_steps": 1, "on_hold": 1, "CONSUMER_NAME": 1})
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     if body.on_hold and not c.get("on_hold"):
@@ -458,6 +462,9 @@ async def update_installation_hold(
         hold = None
         update = {"$unset": {"on_hold": ""}, "$set": {"updated_at": now}}
     await db.customers.update_one({"_id": oid}, update)
+    if bool(body.on_hold) != bool(c.get("on_hold")):
+        await activity.record("hold_changed", user, customer=c,
+                              detail={"on_hold": bool(body.on_hold), "reason": body.reason if body.on_hold else None})
     return {
         "success": True,
         "data": {"customer_id": customer_id, **_hold_fields({"on_hold": hold}, user)},
@@ -469,7 +476,7 @@ async def update_installation_hold(
 async def update_installation_payment(
     customer_id: str,
     body: PaymentUpdate,
-    _=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
 ):
     db = get_db()
     c = await db.customers.find_one({"_id": parse_object_id(customer_id)})
@@ -491,6 +498,9 @@ async def update_installation_payment(
             },
         },
     )
+    diff = activity.payment_changes(c.get("received_payments") or [], entries)
+    if diff["added_count"] or diff["removed_count"]:
+        await activity.record("payment_saved", user, customer=c, detail=diff)
 
     return {
         "success": True,
@@ -529,7 +539,7 @@ async def number_payment_receipts(
 async def mark_receipt_sent(
     customer_id: str,
     body: ReceiptSent,
-    _=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
 ):
     """Record that a payment's receipt was sent to the customer (WhatsApp)."""
     db = get_db()
@@ -541,6 +551,7 @@ async def mark_receipt_sent(
     if entries is None:
         raise HTTPException(status_code=404, detail="No payment has that receipt number")
     await db.customers.update_one({"_id": oid}, {"$set": {"received_payments": entries}})
+    await activity.record("receipt_sent", user, customer=c, detail={"receipt_no": body.receipt_no})
     return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
 
 
@@ -549,7 +560,7 @@ async def update_installation_step(
     customer_id: str,
     step_key: str,
     body: InstallationStepUpdate,
-    _=Depends(require(P.INSTALLATIONS_WRITE)),
+    user=Depends(require(P.INSTALLATIONS_WRITE)),
 ):
     if step_key not in STEP_KEYS:
         raise HTTPException(status_code=400, detail="Unknown installation step")
@@ -587,7 +598,7 @@ async def update_installation_step(
         target["completed_date"] = None
         target["performed_by"] = None
 
-    return await _save_steps(db, customer_id, steps)
+    return await _save_steps(db, customer_id, steps, user=user, customer=c)
 
 
 @router.put("/{customer_id}/groups/{group_key}")
@@ -595,7 +606,7 @@ async def update_installation_group(
     customer_id: str,
     group_key: str,
     body: InstallationGroupUpdate,
-    _=Depends(require(P.INSTALLATIONS_WRITE)),
+    user=Depends(require(P.INSTALLATIONS_WRITE)),
 ):
     """Save a step group (e.g. wiring) in one go: per-member done/pending, with a
     single completed date and "done by" shared by all done members."""
@@ -609,14 +620,15 @@ async def update_installation_group(
 
     steps = merge_steps(c.get("installation_steps"))
     apply_group_update(steps, group_key, body)
-    return await _save_steps(db, customer_id, steps)
+    return await _save_steps(db, customer_id, steps, user=user, customer=c)
 
 
-async def change_steps(db, customer_id: str, changes: dict) -> Optional[dict]:
+async def change_steps(db, customer_id: str, changes: dict, user: Optional[dict] = None) -> Optional[dict]:
     """Set some checklist steps ({key: {status, completed_date, performed_by}})
     and save like a step save. Returns what those steps were before (for Undo),
     or None if the customer is gone. Used by the Today page's plans."""
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"installation_steps": 1})
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)},
+                                    {"installation_steps": 1, "CONSUMER_NAME": 1})
     if not c:
         return None
     steps = merge_steps(c.get("installation_steps"))
@@ -625,12 +637,15 @@ async def change_steps(db, customer_id: str, changes: dict) -> Optional[dict]:
         if s["key"] in changes:
             before[s["key"]] = {k: s.get(k) for k in ("status", "completed_date", "performed_by")}
             s.update(changes[s["key"]])
-    await _save_steps(db, customer_id, steps)
+    await _save_steps(db, customer_id, steps, user=user, customer=c)
     return before
 
 
-async def _save_steps(db, customer_id: str, steps: list) -> dict:
-    """Persist merged steps (and the derived INSTALLATION_DATE); return the response."""
+async def _save_steps(db, customer_id: str, steps: list,
+                      user: Optional[dict] = None, customer: Optional[dict] = None) -> dict:
+    """Persist merged steps (and the derived INSTALLATION_DATE); return the response.
+    With `customer` (the record before this save) the ticked / un-ticked steps
+    go to the activity log."""
     # INSTALLATION_DATE tracks the Inverter / Solar Panel Installation steps:
     # the later of their two completion dates (or whichever is present).
     installation_date = compute_installation_date(steps)
@@ -648,6 +663,10 @@ async def _save_steps(db, customer_id: str, steps: list) -> dict:
             }
         },
     )
+    if customer is not None:
+        diff = activity.step_changes(merge_steps(customer.get("installation_steps")), steps)
+        if diff["steps"]:
+            await activity.record("steps_changed", user, customer=customer, customer_id=customer_id, detail=diff)
 
     return {
         "success": True,

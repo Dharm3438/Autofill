@@ -138,34 +138,34 @@ class CatalogRouterTest(unittest.TestCase):
 
     def test_hidden_duplicate_points_to_reactivation(self):
         office = next(d for d in self.db.catalog_items.docs if d["value"] == "Office")
-        run(catalog.update_catalog_item(str(office["_id"]), CatalogItemUpdate(active=False), _=None))
+        run(catalog.update_catalog_item(str(office["_id"]), CatalogItemUpdate(active=False), user=None))
         with self.assertRaises(HTTPException) as ctx:
             self._add("dealer", "office")
         self.assertIn("hidden", ctx.exception.detail)
 
     def test_deactivate_keeps_item_listed_but_flagged(self):
         office = next(d for d in self.db.catalog_items.docs if d["value"] == "Office")
-        run(catalog.update_catalog_item(str(office["_id"]), CatalogItemUpdate(active=False), _=None))
+        run(catalog.update_catalog_item(str(office["_id"]), CatalogItemUpdate(active=False), user=None))
         row = next(i for i in _items(run(catalog.list_catalog(user=ADMIN)), "dealer") if i["value"] == "Office")
         self.assertFalse(row["active"])
 
     def test_update_warranty(self):
         utl = next(d for d in self.db.catalog_items.docs
                    if d["type"] == "panel_company" and d["value"] == "UTL")
-        res = run(catalog.update_catalog_item(str(utl["_id"]), CatalogItemUpdate(warranty="25"), _=None))
+        res = run(catalog.update_catalog_item(str(utl["_id"]), CatalogItemUpdate(warranty="25"), user=None))
         self.assertEqual(res["data"]["warranty"], "25 YEAR")
 
     def test_warranty_on_list_without_one_rejected(self):
         dealer = next(d for d in self.db.catalog_items.docs if d["type"] == "dealer")
         with self.assertRaises(HTTPException) as ctx:
-            run(catalog.update_catalog_item(str(dealer["_id"]), CatalogItemUpdate(warranty="5"), _=None))
+            run(catalog.update_catalog_item(str(dealer["_id"]), CatalogItemUpdate(warranty="5"), user=None))
         self.assertEqual(ctx.exception.status_code, 400)
 
     def test_dealer_phone(self):
         item = run(catalog.add_catalog_item(
             CatalogItemCreate(type="dealer", value="Phone Dealer", phone="+91 98765-43210"), user=self.admin))["data"]
         self.assertEqual(item["phone"], "9876543210")
-        upd = lambda body: run(catalog.update_catalog_item(item["id"], CatalogItemUpdate(**body), _=None))["data"]
+        upd = lambda body: run(catalog.update_catalog_item(item["id"], CatalogItemUpdate(**body), user=None))["data"]
         self.assertEqual(upd({"phone": "09123456789"})["phone"], "9123456789")
         self.assertIsNone(upd({"phone": ""})["phone"])   # cleared
         with self.assertRaises(HTTPException) as ctx:
@@ -175,7 +175,7 @@ class CatalogRouterTest(unittest.TestCase):
         utl = next(d for d in self.db.catalog_items.docs
                    if d["type"] == "panel_company" and d["value"] == "UTL")
         with self.assertRaises(HTTPException):
-            run(catalog.update_catalog_item(str(utl["_id"]), CatalogItemUpdate(phone="9876543210"), _=None))
+            run(catalog.update_catalog_item(str(utl["_id"]), CatalogItemUpdate(phone="9876543210"), user=None))
         types = {t["key"]: t for t in run(catalog.list_catalog(user=ADMIN))["data"]["types"]}
         self.assertTrue(types["dealer"]["has_phone"])
         self.assertFalse(types["bank"]["has_phone"])
@@ -183,7 +183,7 @@ class CatalogRouterTest(unittest.TestCase):
     def test_unknown_id_404(self):
         for bad in ("nope", str(ObjectId())):
             with self.assertRaises(HTTPException) as ctx:
-                run(catalog.update_catalog_item(bad, CatalogItemUpdate(active=False), _=None))
+                run(catalog.update_catalog_item(bad, CatalogItemUpdate(active=False), user=None))
             self.assertEqual(ctx.exception.status_code, 404)
 
     def test_dealer_sees_only_the_quotation_lists(self):
@@ -302,15 +302,15 @@ class CityParentTest(unittest.TestCase):
 
     def test_admin_moves_or_clears_city_district(self):
         city = next(d for d in self.db.catalog_items.docs if d["type"] == "city" and d["value"] == "Sakri")
-        res = run(catalog.update_catalog_item(str(city["_id"]), CatalogItemUpdate(parent="Nashik"), _=None))
+        res = run(catalog.update_catalog_item(str(city["_id"]), CatalogItemUpdate(parent="Nashik"), user=None))
         self.assertEqual(res["data"]["parent"], "Nashik")
-        res = run(catalog.update_catalog_item(str(city["_id"]), CatalogItemUpdate(parent=""), _=None))
+        res = run(catalog.update_catalog_item(str(city["_id"]), CatalogItemUpdate(parent=""), user=None))
         self.assertIsNone(res["data"]["parent"])
 
     def test_district_only_on_cities(self):
         bank = next(d for d in self.db.catalog_items.docs if d["type"] == "bank")
         with self.assertRaises(HTTPException) as ctx:
-            run(catalog.update_catalog_item(str(bank["_id"]), CatalogItemUpdate(parent="Jalgaon"), _=None))
+            run(catalog.update_catalog_item(str(bank["_id"]), CatalogItemUpdate(parent="Jalgaon"), user=None))
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertNotIn("parent", run(catalog.list_catalog(user=ADMIN))["data"]["items"]["bank"][0])
 

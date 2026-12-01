@@ -47,6 +47,10 @@ class Settings(BaseSettings):
 
     DOWNLOAD_WINDOW_DAYS: int = 3
 
+    # Secret the scheduler sends (X-Digest-Key) to trigger the super admin's
+    # daily digest email (routers/digest.py). 32+ random characters; empty = off.
+    DIGEST_KEY: str = ""
+
 
 settings = Settings()
 

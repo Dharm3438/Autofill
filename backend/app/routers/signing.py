@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from ..core.config import settings
 from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
-from ..services import storage
+from ..services import activity, storage
 from ..services.doc_generation import (
     NP_STAMP_UPLOAD_KEY,
     SIGNATURE_KEY,
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/signing", tags=["signing"])
 # ── Admin: send signing link ──────────────────────────────────────────────────
 
 @router.post("/send-link/{customer_id}")
-async def send_signing_link(customer_id: str, _=Depends(require(P.SIGNING_SEND))):
+async def send_signing_link(customer_id: str, user=Depends(require(P.SIGNING_SEND))):
     db = get_db()
     customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
     if not customer:
@@ -65,6 +65,7 @@ async def send_signing_link(customer_id: str, _=Depends(require(P.SIGNING_SEND))
         {"$set": {"signing_status": "sent", "signing_token": token,
                   "signing_manifest": manifest}}
     )
+    await activity.record("signing_link_sent", user, customer=customer)
     return {"success": True, "message": "Signing link sent to customer"}
 
 
@@ -303,6 +304,7 @@ async def submit_signing(token: str, body: SubmitBody, background_tasks: Backgro
 
     # Regenerate docs so they embed the freshly-saved signature & photo
     background_tasks.add_task(_regen_after_signing, customer_id)
+    await activity.record("customer_signed", None, customer=customer)
 
     return {"success": True, "message": "Documents signed successfully"}
 

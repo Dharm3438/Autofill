@@ -37,6 +37,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from ..services import activity
 from ..core.database import get_db
 from ..core.localtime import BUSINESS_TZ, local_today
 from ..core.permissions import P, has_perm, parse_object_id, require
@@ -475,6 +476,8 @@ async def add_plan_item(body: PlanItemCreate, user=Depends(require(P.TODAY_VIEW)
         "planned_at": datetime.now(timezone.utc).isoformat(),
     }
     res = await db.plan_items.insert_one(doc)
+    await activity.record("plan_added", user, customer=c,
+                          detail={"date": doc["date"], "team": team, "job": body.job, "actions": doc["actions"]})
     return {"success": True, "data": {"id": str(res.inserted_id), "team": team},
             "message": f"Added to {next(t['name'] for t in PLAN_TEAMS if t['key'] == team)}"}
 
@@ -491,7 +494,7 @@ async def order_plan(body: PlanOrder, _=Depends(require(P.TODAY_VIEW))):
 
 
 @router.delete("/plan/{item_id}")
-async def remove_plan_item(item_id: str, _=Depends(require(P.TODAY_VIEW))):
+async def remove_plan_item(item_id: str, user=Depends(require(P.TODAY_VIEW))):
     db = get_db()
     it = await db.plan_items.find_one({"_id": parse_object_id(item_id)})
     if not it:
@@ -499,6 +502,8 @@ async def remove_plan_item(item_id: str, _=Depends(require(P.TODAY_VIEW))):
     if it.get("status") == "done":
         raise HTTPException(status_code=409, detail="This job is done. Undo it first.")
     await db.plan_items.delete_one({"_id": it["_id"]})
+    await activity.record("plan_removed", user, customer_id=it.get("customer_id"),
+                          detail={"date": it.get("date"), "team": it.get("team"), "job": it.get("job")})
     return {"success": True, "data": None, "message": "Removed from the plan"}
 
 
@@ -532,7 +537,7 @@ async def set_plan_result(item_id: str, body: PlanResult,
             for k in keys:
                 if group or k not in done_now:
                     changes[k] = {"status": "done", "completed_date": today}
-        before = await change_steps(db, it["customer_id"], changes) if changes else {}
+        before = await change_steps(db, it["customer_id"], changes, user=user) if changes else {}
         update = {"status": "done", "reason": None, "before": before,
                   "result_by_name": who, "result_at": now}
     elif body.status == "missed":
@@ -542,9 +547,12 @@ async def set_plan_result(item_id: str, body: PlanResult,
         if current == "done":
             raise HTTPException(status_code=409, detail="This job is done. Undo it first.")
         update = {"status": "missed", "reason": reason, "result_by_name": who, "result_at": now}
+        await activity.record("plan_missed", user, customer_id=it.get("customer_id"),
+                              detail={"date": it.get("date"), "team": it.get("team"), "job": it.get("job"),
+                                      "reason": reason})
     else:
         if current == "done" and it.get("before"):
-            await change_steps(db, it["customer_id"], it["before"])
+            await change_steps(db, it["customer_id"], it["before"], user=user)
         update = {"status": "planned", "reason": None, "before": None,
                   "result_by_name": None, "result_at": None}
 

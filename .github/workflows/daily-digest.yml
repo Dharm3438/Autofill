@@ -1,0 +1,62 @@
+# Emails the super admin's daily digest (what was done in the app today).
+#
+# Render's free plan sleeps the backend, so a timer inside the app would not
+# fire reliably. Instead GitHub calls the API once a day; Render wakes the
+# backend for that request (it can take a minute, hence the long timeout).
+#
+# Setup (once):
+#   1. Render → solar-docs-api → Environment: DIGEST_KEY = a long random secret
+#      (python -c "import secrets; print(secrets.token_urlsafe(48))").
+#   2. GitHub → Settings → Secrets and variables → Actions → New repository
+#      secret: DIGEST_KEY = the same value.
+#   3. Optional variable API_URL if the backend moves (default below).
+# Run it by hand from the Actions tab ("Run workflow") to test.
+name: Daily digest email
+
+on:
+  schedule:
+    # 15:37 UTC = 9:07 PM India time, every day. GitHub may start it a few
+    # minutes late; the digest always covers India's current day.
+    - cron: "37 15 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Day to send (YYYY-MM-DD, blank = today in India)"
+        required: false
+      force:
+        description: "Send again even if that day was already sent"
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Ask the backend to send the digest
+        env:
+          DIGEST_KEY: ${{ secrets.DIGEST_KEY }}
+          API_URL: ${{ vars.API_URL || 'https://autofill-blgf.onrender.com' }}
+          DAY: ${{ inputs.date }}
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+        run: |
+          if [ -z "$DIGEST_KEY" ]; then
+            echo "::error::Add the DIGEST_KEY repository secret (see the comment at the top of this file)."
+            exit 1
+          fi
+          url="$API_URL/api/digest/daily?force=$FORCE"
+          if [ -n "$DAY" ]; then url="$url&date=$DAY"; fi
+          # Up to 4 tries: the first can time out while Render wakes the backend.
+          # Sending twice is harmless — a day is only emailed once unless forced.
+          for attempt in 1 2 3 4; do
+            code=$(curl -sS -o response.json -w '%{http_code}' --max-time 180 \
+              -X POST -H "X-Digest-Key: $DIGEST_KEY" "$url" || echo 000)
+            echo "Attempt $attempt: HTTP $code"
+            cat response.json 2>/dev/null; echo
+            if [ "$code" = "200" ]; then exit 0; fi
+            if [ "$code" = "403" ] || [ "$code" = "503" ]; then exit 1; fi  # wrong / missing key: retrying won't help
+            sleep $((attempt * 30))
+          done
+          exit 1

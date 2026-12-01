@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..core.database import get_db
 from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.quotation import QuotationIn, quotation_doc, quotation_out
+from ..services import activity
 
 router = APIRouter(prefix="/quotations", tags=["quotations"])
 
@@ -70,6 +71,7 @@ async def create_quotation(body: QuotationIn, user=Depends(require(P.QUOTATIONS_
     }
     result = await db_quotations().insert_one(doc)
     doc["_id"] = result.inserted_id
+    await activity.record("quotation_created", user, detail=_quote_detail(doc))
     return {"success": True, "data": quotation_out(doc, str(user["_id"])), "message": "Quotation saved"}
 
 
@@ -89,6 +91,10 @@ async def update_quotation(quotation_id: str, body: QuotationIn, user=Depends(re
     doc = await _own(quotation_id, user)
     changes = {**quotation_doc(body), "updated_at": datetime.now(timezone.utc)}
     await db_quotations().update_one({"_id": doc["_id"]}, {"$set": changes})
+    await activity.record("quotation_updated", user, detail={
+        **_quote_detail({**doc, **changes}),
+        "changes": activity.field_changes(doc, changes, skip=("updated_at",)),
+    })
     return {"success": True, "data": quotation_out({**doc, **changes}, str(user["_id"])), "message": "Quotation saved"}
 
 
@@ -96,7 +102,12 @@ async def update_quotation(quotation_id: str, body: QuotationIn, user=Depends(re
 async def delete_quotation(quotation_id: str, user=Depends(require(P.QUOTATIONS_MANAGE))):
     doc = await _own(quotation_id, user)
     await db_quotations().delete_one({"_id": doc["_id"]})
+    await activity.record("quotation_deleted", user, detail=_quote_detail(doc))
     return {"success": True, "data": None, "message": "Quotation deleted"}
+
+
+def _quote_detail(doc: dict) -> dict:
+    return {"name": doc.get("customer_name"), "kw": doc.get("system_kw"), "total": doc.get("total_pay")}
 
 
 def db_quotations():
