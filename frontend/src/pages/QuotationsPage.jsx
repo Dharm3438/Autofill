@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, Download, Share2, MessageCircle, Save, Plus, Trash2, Search, RefreshCw } from 'lucide-react'
+import { FileText, Download, MessageCircle, Save, Plus, Trash2, Search, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { listQuotations, createQuotation, updateQuotation, deleteQuotation } from '../api/quotations'
 import { useCatalog } from '../context/CatalogContext'
@@ -237,21 +237,32 @@ export default function QuotationsPage() {
     downloadFile(await quotationPdfFile(p))
   }
 
-  async function handleShare() {
-    const p = await save({ quiet: true })
-    if (!p) return
+  // Opens the device's share menu with the PDF attached and the message as
+  // text: pick WhatsApp (or anything else), then the contact, then Send.
+  // Browsers allow the menu only within a few seconds of the tap, and saving
+  // can take longer while the server wakes up, so the save runs alongside the
+  // share instead of before it.
+  async function sharePdf() {
+    if (issue) { toast.error(issue); return }
+    const p = payload
+    const saving = save({ quiet: true })
     try {
       const file = await quotationPdfFile(p)
-      await navigator.share({ files: [file], title: file.name, text: waMessage(p) })
+      await navigator.share({ files: [file], text: waMessage(p) })
     } catch (err) {
-      if (err?.name !== 'AbortError') toast.error("Couldn't open sharing. Use Download instead.")
+      if (err?.name === 'NotAllowedError') toast.error('Tap WhatsApp again to share the PDF.')
+      else if (err?.name !== 'AbortError') toast.error("Couldn't open sharing. Use Download instead.")
     }
+    await saving // shows its own error if the save failed
   }
 
-  // Desktop: WhatsApp links can't carry a file, so open the chat with the
-  // message and download the PDF to attach. Opened first, inside the click,
-  // so the browser doesn't block it as a pop-up.
+  // Where the browser can share files (phones; Windows / Mac laptops with the
+  // WhatsApp app), the PDF goes along with the message. Elsewhere a wa.me link
+  // can only carry text: open the chat with the message and download the PDF
+  // to attach. The chat is opened first, inside the click, so the browser
+  // doesn't block it as a pop-up.
   async function handleWhatsApp() {
+    if (canShareFiles) { await sharePdf(); return }
     if (issue) { toast.error(issue); return }
     const p = payload
     window.open(`https://wa.me/${waNumber(p.mobile)}?text=${encodeURIComponent(waMessage(p))}`, '_blank', 'noopener')
@@ -413,16 +424,13 @@ export default function QuotationsPage() {
             <button className={btnPrimary} disabled={busy || !!issue} onClick={handleDownload}>
               <Download className="w-4 h-4" /> Download PDF
             </button>
-            {canShareFiles && (
-              <button className={btnGhost} disabled={busy || !!issue} onClick={handleShare}>
-                <Share2 className="w-4 h-4" /> Share PDF
-              </button>
-            )}
             <button
               className={`${btn} bg-[#25D366] text-white hover:bg-[#1ebe5b]`}
               disabled={busy || !!issue}
               onClick={handleWhatsApp}
-              title={form.mobile ? `Open a WhatsApp chat with ${form.mobile}` : 'No mobile: WhatsApp will ask you to pick the contact'}
+              title={canShareFiles
+                ? 'Send the PDF with the message: pick WhatsApp, then the contact'
+                : form.mobile ? `Open a WhatsApp chat with ${form.mobile}` : 'No mobile: WhatsApp will ask you to pick the contact'}
             >
               <MessageCircle className="w-4 h-4" /> WhatsApp
             </button>
@@ -433,9 +441,8 @@ export default function QuotationsPage() {
             {!issue && (
               <span className={`text-xs ${muted} basis-full`}>
                 {canShareFiles
-                  ? 'Share PDF sends the file straight to WhatsApp (pick it in the share menu). '
-                  : ''}
-                WhatsApp opens the chat with a message and downloads the PDF for you to attach.
+                  ? 'WhatsApp sends the PDF with the message: pick WhatsApp in the menu, then the customer, then Send.'
+                  : 'WhatsApp opens the chat with a message and downloads the PDF for you to attach. To send the PDF in one go, use the WhatsApp desktop app (Windows / Mac) or a phone.'}
               </span>
             )}
           </div>
