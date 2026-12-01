@@ -31,23 +31,25 @@ const btnGhost = `${btn} border border-gray-200 dark:border-white/10 text-gray-7
 const PANEL_TYPES = ['Mono Bifacial DCR', 'Mono Bifacial Topcon DCR', 'Mono Bifacial Non DCR', 'Mono Bifacial Topcon Non DCR']
 const DEFAULT_PANEL_TYPE = 'Mono Bifacial Topcon DCR'
 
-// The header a user last printed is remembered on their device, so a dealer
-// types their own company / mobile once. Storage can be unavailable.
-const HEADER_KEY = 'quotation_header'
-const HEADER_FIELDS = Object.keys(DEFAULT_HEADER)
-function rememberedHeader() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(HEADER_KEY) || 'null')
-    if (saved && typeof saved === 'object') {
-      return Object.fromEntries(HEADER_FIELDS.map((k) => [k, typeof saved[k] === 'string' ? saved[k] : DEFAULT_HEADER[k]]))
-    }
-  } catch { /* fall through */ }
-  return { ...DEFAULT_HEADER }
+// The header is our company; only its mobile can be changed (a dealer prints
+// their own number). Name, address and GSTIN are fixed, and the server stores
+// FIXED_HEADER whatever is sent. The last mobile used is remembered on the
+// device, so a dealer types theirs once. Storage can be unavailable.
+const FIXED_HEADER = {
+  company_name: DEFAULT_HEADER.company_name,
+  company_address: DEFAULT_HEADER.company_address,
+  company_gstin: DEFAULT_HEADER.company_gstin,
 }
-function rememberHeader(p) {
+const MOBILE_KEY = 'quotation_header_mobile'
+function rememberedMobile() {
   try {
-    localStorage.setItem(HEADER_KEY, JSON.stringify(Object.fromEntries(HEADER_FIELDS.map((k) => [k, p[k] || '']))))
-  } catch { /* not remembered */ }
+    const m = localStorage.getItem(MOBILE_KEY)
+    if (m && /^\d{10}$/.test(m)) return m
+  } catch { /* fall through */ }
+  return DEFAULT_HEADER.company_mobile
+}
+function rememberMobile(m) {
+  try { localStorage.setItem(MOBILE_KEY, m) } catch { /* not remembered */ }
 }
 
 function today() {
@@ -57,7 +59,7 @@ function today() {
 }
 
 const EMPTY = {
-  company_name: '', company_address: '', company_mobile: '', company_gstin: '',
+  company_mobile: '',
   customer_name: '', address: '', mobile: '', date: '',
   system_kw: '', inverter_make: '', inverter_kw: '', inverter_warranty: '10 YEAR',
   panel_company: '', panel_watt: '', no_of_panels: '', panel_type: DEFAULT_PANEL_TYPE, panel_warranty: '30 YEAR',
@@ -89,10 +91,8 @@ const INPUT_FILTERS = {
 
 function toPayload(f) {
   return {
-    company_name: f.company_name.trim(),
-    company_address: f.company_address.trim() || null,
+    ...FIXED_HEADER,
     company_mobile: f.company_mobile.replace(/\D/g, ''),
-    company_gstin: f.company_gstin.trim().toUpperCase() || null,
     customer_name: f.customer_name.trim(),
     address: f.address.trim() || null,
     mobile: f.mobile.replace(/\D/g, ''),
@@ -115,7 +115,6 @@ function toPayload(f) {
 // First thing missing / wrong, as a sentence; null when the quotation is complete.
 function problem(f) {
   const p = toPayload(f)
-  if (!p.company_name) return 'Enter the company name for the header'
   if (p.company_mobile.length !== 10) return 'The header mobile must be 10 digits'
   if (!p.customer_name) return 'Enter the customer name'
   if (p.mobile.length !== 10) return "Enter the customer's 10-digit mobile"
@@ -190,7 +189,7 @@ export default function QuotationsPage() {
   const { values, warrantyFor } = useCatalog()
   const { can } = useAuth()
   const seesAll = can(PERM.QUOTATIONS_ALL) // admin: everyone's quotations, view only
-  const [form, setForm] = useState(() => ({ ...EMPTY, ...rememberedHeader(), date: today() }))
+  const [form, setForm] = useState(() => ({ ...EMPTY, company_mobile: rememberedMobile(), date: today() }))
   const [editingId, setEditingId] = useState(null)
   // The open quotation was made by someone else: shown, downloaded and shared, never changed.
   const [viewing, setViewing] = useState(null) // {by} or null
@@ -284,7 +283,7 @@ export default function QuotationsPage() {
       setEditingId(saved.id)
       setSavedJson(JSON.stringify(payload))
       setList((l) => [saved, ...l.filter((q) => q.id !== saved.id)])
-      rememberHeader(payload)
+      rememberMobile(payload.company_mobile)
       if (!editingId) loadMakers()
       if (!quiet) toast.success('Quotation saved')
       return payload
@@ -345,7 +344,7 @@ export default function QuotationsPage() {
   function startNew() {
     setMessageSent(false)
     setViewing(null)
-    setForm({ ...EMPTY, ...rememberedHeader(), date: today() })
+    setForm({ ...EMPTY, company_mobile: rememberedMobile(), date: today() })
     setEditingId(null)
     setSavedJson(null)
     setSubsidyTouched(false)
@@ -377,7 +376,7 @@ export default function QuotationsPage() {
   const keep = (type, v) => values(type, { keep: v || undefined })
   const after = (toInt(form.total_pay) || 0) - (toInt(form.subsidy) || 0)
   const panelKw = (toInt(form.panel_watt) || 0) * (toInt(form.no_of_panels) || 0) / 1000
-  const showHeader = headerOpen || /header|company/i.test(issue || '')
+  const showHeader = headerOpen || /header/i.test(issue || '')
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto">
@@ -412,32 +411,22 @@ export default function QuotationsPage() {
           <section className={`${card} p-4 sm:p-5`}>
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Header</h2>
+                <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Header mobile</h2>
                 <p className={`text-xs ${muted} truncate`}>
-                  {[form.company_name, form.company_mobile].filter(Boolean).join(' · ') || 'Printed at the top of the quotation'}
+                  {form.company_mobile || 'No mobile'} · printed at the top of the quotation
                 </p>
               </div>
               {!showHeader && (
                 <button type="button" className={btnGhost} onClick={() => setHeaderOpen(true)}>
-                  <Pencil className="w-4 h-4" /> Change
+                  <Pencil className="w-4 h-4" /> Change mobile
                 </button>
               )}
             </div>
             {showHeader && (
               <div className="grid gap-3 sm:grid-cols-2 mt-3">
-                <Field label="Company name *" className="sm:col-span-2">
-                  <input className={input} value={form.company_name} onChange={set('company_name')} maxLength={80} />
-                </Field>
-                <Field label="Company address" className="sm:col-span-2">
-                  <textarea className={input} rows={2} value={form.company_address} onChange={set('company_address')} maxLength={200} />
-                </Field>
-                <Field label="Mobile *" hint="Printed in the header and under the WhatsApp message">
+                <Field label="Mobile *" hint="Also under the WhatsApp message. Remembered on this device.">
                   <input className={input} inputMode="numeric" value={form.company_mobile} onChange={set('company_mobile')} placeholder="10 digits" />
                 </Field>
-                <Field label="GSTIN">
-                  <input className={input} value={form.company_gstin} onChange={set('company_gstin')} maxLength={20} />
-                </Field>
-                <p className={`text-[11px] ${muted} sm:col-span-2`}>Remembered on this device for your next quotation.</p>
               </div>
             )}
           </section>

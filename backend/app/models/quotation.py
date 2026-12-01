@@ -7,7 +7,9 @@ fields, so nothing is rendered or streamed by the API; the server only keeps
 the history.
 
 Everything printed that changes per quotation is a field here, including the
-header (company name, address, mobile, GSTIN) so a dealer can print their own.
+header. Only its mobile can be changed (a dealer prints their own number); the
+company name, address and GSTIN are always ours (`FIXED_HEADER`), whatever the
+browser sends.
 The rest of the template (structure, DCDB/ACDB, cables, earthing, payment
 terms…) is the same for everyone and lives in the PDF builder.
 The same rules are checked in the form (`problem()` in pages/QuotationsPage.jsx).
@@ -30,13 +32,14 @@ PANEL_TYPES = (
 )
 DEFAULT_PANEL_TYPE = "Mono Bifacial Topcon DCR"
 
-# Header printed when a quotation doesn't say otherwise (our own company).
+# The header: our company. Only company_mobile can be changed per quotation.
 DEFAULT_HEADER = {
     "company_name": "Rajlaxmi Agency",
     "company_address": "Ch.Shivaji Nagar, Hirapur Road, Beside Post Office Chalisgaon, 424101",
     "company_mobile": "9975701977",
     "company_gstin": "27CKFPK3379F1ZZ",
 }
+FIXED_HEADER = {k: v for k, v in DEFAULT_HEADER.items() if k != "company_mobile"}
 
 
 def _blank_to_none(v):
@@ -56,10 +59,9 @@ def _mobile(v, label):
 
 
 class QuotationIn(BaseModel):
-    company_name: str = Field(min_length=1, max_length=80)
-    company_address: Optional[str] = Field(default=None, max_length=200)
+    # company_name / company_address / company_gstin are not inputs: anything
+    # sent for them is ignored and FIXED_HEADER is stored (quotation_doc).
     company_mobile: str
-    company_gstin: Optional[str] = Field(default=None, max_length=20)
 
     customer_name: str = Field(min_length=1, max_length=120)
     address: Optional[str] = Field(default=None, max_length=300)
@@ -81,16 +83,11 @@ class QuotationIn(BaseModel):
     total_pay: int = Field(gt=0, le=100_000_000)   # whole rupees
     subsidy: int = Field(default=0, ge=0, le=100_000_000)
 
-    @field_validator("company_name", "company_address", "company_gstin", "customer_name", "address",
+    @field_validator("customer_name", "address",
                      "inverter_make", "inverter_warranty", "panel_company", "panel_warranty", mode="before")
     @classmethod
     def _tidy(cls, v):
         return _blank_to_none(v)
-
-    @field_validator("company_gstin")
-    @classmethod
-    def _gstin(cls, v):
-        return v.upper() if v else v
 
     @field_validator("mobile", mode="before")
     @classmethod
@@ -147,8 +144,8 @@ class QuotationIn(BaseModel):
 
 
 def quotation_doc(q: QuotationIn) -> dict:
-    """What is stored: the input plus the price after subsidy."""
-    doc = q.model_dump()
+    """What is stored: the input, our fixed header and the price after subsidy."""
+    doc = {**q.model_dump(), **FIXED_HEADER}
     doc["price_after_subsidy"] = q.total_pay - q.subsidy
     return doc
 

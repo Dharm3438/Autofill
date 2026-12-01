@@ -24,15 +24,16 @@ from pydantic import ValidationError  # noqa: E402
 
 from app.core import database  # noqa: E402
 from app.core.permissions import P, has_perm  # noqa: E402
-from app.models.quotation import DEFAULT_PANEL_TYPE, QuotationIn, quotation_out  # noqa: E402
+from app.models.quotation import (  # noqa: E402
+    DEFAULT_PANEL_TYPE, FIXED_HEADER, QuotationIn, quotation_doc, quotation_out,
+)
 from app.routers import quotations  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
 
 
 def body(**over):
     data = {
-        "company_name": "Rajlaxmi Agency", "company_address": "Chalisgaon",
-        "company_mobile": "9975701977", "company_gstin": "27ckfpk3379f1zz",
+        "company_mobile": "9975701977",
         "customer_name": "  Ramesh   Patil ", "address": "Hirapur Road, Chalisgaon",
         "mobile": "+91 98765 43210", "date": "2026-11-30", "system_kw": 3,
         "inverter_make": "Tata", "inverter_kw": 3, "inverter_warranty": "10 YEAR",
@@ -49,13 +50,16 @@ class ModelTest(unittest.TestCase):
         q = body()
         self.assertEqual(q.customer_name, "Ramesh Patil")
         self.assertEqual(q.mobile, "9876543210")
-        self.assertEqual(q.company_gstin, "27CKFPK3379F1ZZ")
 
     def test_blank_optional_fields_are_none(self):
-        q = body(address="  ", company_address="", company_gstin=" ")
-        self.assertIsNone(q.address)
-        self.assertIsNone(q.company_address)
-        self.assertIsNone(q.company_gstin)
+        self.assertIsNone(body(address="  ").address)
+
+    def test_only_the_header_mobile_can_change(self):
+        doc = quotation_doc(body(company_mobile="98220 12345", company_name="Someone Else",
+                                 company_address="Elsewhere", company_gstin="X"))
+        self.assertEqual(doc["company_mobile"], "9822012345")
+        self.assertEqual({k: doc[k] for k in FIXED_HEADER}, FIXED_HEADER)
+        self.assertEqual(FIXED_HEADER["company_name"], "Rajlaxmi Agency")
 
     def test_panel_type_defaults_and_is_a_fixed_list(self):
         self.assertEqual(body(panel_type="").panel_type, DEFAULT_PANEL_TYPE)
@@ -81,7 +85,7 @@ class ModelTest(unittest.TestCase):
         for over in ({"mobile": "12345"}, {"mobile": ""}, {"mobile": None}, {"date": "30-11-2026"},
                      {"total_pay": 0}, {"subsidy": 300_000}, {"no_of_panels": 0},
                      {"customer_name": " "}, {"monthly_units": None}, {"company_mobile": "99757"},
-                     {"company_mobile": ""}, {"company_name": " "}):
+                     {"company_mobile": ""}):
             with self.assertRaises(ValidationError, msg=over):
                 body(**over)
 
