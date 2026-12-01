@@ -293,7 +293,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `subsidyForKw`, the JS copy of `subsidy_for_kw`); price after subsidy is derived. The one-page PDF is
   drawn **in the browser** with pdf-lib (`utils/quotationPdf.js`: company header, the fixed rows —
   structure, DCDB/ACDB, cables, earthing, meter — and the payment/cancellation terms live there), with a
-  live preview. Download / Share (Web Share with the file, e.g. to WhatsApp on a phone) / WhatsApp
+  live preview. pdf-lib is loaded on demand (dynamic import; the page itself is `lazy` in `App.jsx`) so it stays
+  out of the main bundle; the preview is built only on wide screens (`lg`), 600 ms after the last change. Download / Share (Web Share with the file, e.g. to WhatsApp on a phone) / WhatsApp
   (opens wa.me with a message and downloads the PDF to attach) save the quotation first; saved ones
   are listed (search name/mobile), reopened, edited or deleted. Standard PDF fonts: characters they
   can't draw (Devanagari, ₹) are dropped. Tests: `backend/tests/test_quotations.py`.

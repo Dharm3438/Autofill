@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './context/AuthContext'
@@ -14,11 +15,14 @@ import UsersPage from './pages/UsersPage'
 import SalesPage from './pages/SalesPage'
 import PaymentsPage from './pages/PaymentsPage'
 import TodayPage from './pages/TodayPage'
-import QuotationsPage from './pages/QuotationsPage'
 import WelcomePage from './pages/WelcomePage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import AccountPage from './pages/AccountPage'
 import { PERM, CUSTOMERS_VIEW } from './utils/access'
+
+// Admin-only page that draws PDFs with pdf-lib: loaded on first visit so its
+// code (and pdf-lib) stays out of the bundle every user downloads.
+const QuotationsPage = lazy(() => import('./pages/QuotationsPage'))
 
 function Page({ perm, children }) {
   return (
@@ -49,7 +53,7 @@ export default function App() {
               <Route path="/sales" element={<Page perm={PERM.SALES_VIEW}><SalesPage /></Page>} />
               <Route path="/payments" element={<Page perm={PERM.PAYMENTS_MANAGE}><PaymentsPage /></Page>} />
               <Route path="/today" element={<Page perm={PERM.TODAY_VIEW}><TodayPage /></Page>} />
-              <Route path="/quotations" element={<Page perm={PERM.QUOTATIONS_MANAGE}><QuotationsPage /></Page>} />
+              <Route path="/quotations" element={<Page perm={PERM.QUOTATIONS_MANAGE}><Suspense fallback={null}><QuotationsPage /></Suspense></Page>} />
               <Route path="/users" element={<Page perm={PERM.USERS_MANAGE}><UsersPage /></Page>} />
               <Route path="*" element={<HomeRedirect />} />
             </Routes>

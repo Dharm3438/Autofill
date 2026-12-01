@@ -117,6 +117,25 @@ function downloadFile(file) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
+// The preview pane is shown only on wide screens (Tailwind `lg`). Below that
+// the PDF isn't built at all, so phones don't redo it on every pause.
+const WIDE_QUERY = '(min-width: 1024px)'
+function useIsWide() {
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.matchMedia(WIDE_QUERY).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(WIDE_QUERY)
+    const onChange = () => setWide(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return wide
+}
+
+// Wait this long after the last change before rebuilding the preview: each
+// rebuild reloads the browser's PDF viewer, which costs more than the PDF.
+const PREVIEW_DELAY_MS = 600
+
 const canShareFiles = (() => {
   try {
     return typeof navigator !== 'undefined' && !!navigator.canShare
@@ -147,6 +166,7 @@ export default function QuotationsPage() {
   const [list, setList] = useState([])
   const [listLoading, setListLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const wide = useIsWide()
 
   const issue = problem(form)
   const payload = useMemo(() => toPayload(form), [form])
@@ -193,7 +213,7 @@ export default function QuotationsPage() {
 
   // ── Live preview (the real PDF) ──
   useEffect(() => {
-    if (issue) { setPreviewUrl(null); return }
+    if (issue || !wide) { setPreviewUrl(null); return }
     let url = null
     let cancelled = false
     const t = setTimeout(async () => {
@@ -205,13 +225,13 @@ export default function QuotationsPage() {
       } catch {
         if (!cancelled) setPreviewUrl(null)
       }
-    }, 350)
+    }, PREVIEW_DELAY_MS)
     return () => {
       cancelled = true
       clearTimeout(t)
       if (url) setTimeout(() => URL.revokeObjectURL(url), 1000)
     }
-  }, [payload, issue])
+  }, [payload, issue, wide])
 
   // ── Actions ──
   async function save({ quiet = false } = {}) {
@@ -474,7 +494,7 @@ export default function QuotationsPage() {
           </section>
         </div>
 
-        <PreviewPane url={previewUrl} issue={issue} />
+        {wide && <PreviewPane url={previewUrl} issue={issue} />}
       </div>
     </div>
   )
@@ -482,7 +502,7 @@ export default function QuotationsPage() {
 
 function PreviewPane({ url, issue }) {
   return (
-    <div className="hidden lg:block min-w-0">
+    <div className="min-w-0">
       <div className={`${card} p-2 sticky top-20`}>
         {url ? (
           <iframe title="Quotation preview" src={`${url}#toolbar=0&view=FitH`} className="w-full h-[80vh] rounded-xl bg-white" />
