@@ -273,19 +273,15 @@ async def submit_signing(token: str, body: SubmitBody, background_tasks: Backgro
 
     # Save signature + Aadhaar card (front & back) to R2 under the customer's
     # prefix. Aadhaar images stay full-colour JPEGs (no black/white filter).
+    # Decoding and resizing the images is CPU work: done on the event loop it
+    # would hold up every other request while it runs (Render's free plan has
+    # a tenth of a CPU). Do it in a worker thread, then upload all three at once.
     prefix = storage.customer_prefix(customer_id)
-    sig_bytes = _decode_base64_image(body.signature)
-    front_bytes = _decode_base64_image(body.aadhar_front)
-    back_bytes = _decode_base64_image(body.aadhar_back)
-    if sig_bytes:
-        sig_bytes = _compress_signature(sig_bytes)
-        await asyncio.to_thread(storage.upload_bytes, sig_bytes, prefix + SIGNATURE_KEY, "image/png")
-    if front_bytes:
-        front_bytes = _compress_photo(front_bytes)
-        await asyncio.to_thread(storage.upload_bytes, front_bytes, prefix + AADHAR_FRONT_KEY, "image/jpeg")
-    if back_bytes:
-        back_bytes = _compress_photo(back_bytes)
-        await asyncio.to_thread(storage.upload_bytes, back_bytes, prefix + AADHAR_BACK_KEY, "image/jpeg")
+    images = await asyncio.to_thread(_prepare_signing_images, body)
+    await asyncio.gather(*(
+        asyncio.to_thread(storage.upload_bytes, data, prefix + key, mime)
+        for data, key, mime in images
+    ))
 
     now = datetime.now(timezone.utc)
     download_expires_at = (now + timedelta(days=settings.DOWNLOAD_WINDOW_DAYS)).isoformat()
@@ -390,6 +386,21 @@ async def _regen_after_signing(customer_id: str):
             {"_id": parse_object_id(customer_id)},
             {"$set": {"doc_status": "failed"}}
         )
+
+
+def _prepare_signing_images(body: "SubmitBody") -> list[tuple[bytes, str, str]]:
+    """Decode and shrink the submitted images (synchronous CPU work — run it in
+    a thread). Returns (bytes, R2 key, content type) for each image sent."""
+    out = []
+    for data_url, key, mime, compress in (
+        (body.signature, SIGNATURE_KEY, "image/png", _compress_signature),
+        (body.aadhar_front, AADHAR_FRONT_KEY, "image/jpeg", _compress_photo),
+        (body.aadhar_back, AADHAR_BACK_KEY, "image/jpeg", _compress_photo),
+    ):
+        raw = _decode_base64_image(data_url)
+        if raw:
+            out.append((compress(raw), key, mime))
+    return out
 
 
 def _decode_base64_image(data_url: str) -> bytes | None:
