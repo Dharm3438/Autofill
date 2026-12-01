@@ -345,9 +345,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   else's id is a 404). An admin (`quotations:all`) lists everyone's with "By …" and a Made by filter
   (`?created_by=`, names from `GET /api/quotations/makers`); someone else's opens view only (fields locked,
   no Save/Delete; Download/WhatsApp still work and save nothing; the server answers 403). Rows carry `mine`.
-  The header is per quotation: company name, address, mobile (default 9975701977), GSTIN (`DEFAULT_HEADER`
-  in `models/quotation.py` and `utils/quotationPdf.js`), remembered per device (`localStorage`
-  `quotation_header`); long names shrink and addresses wrap to 2 lines in the PDF. Rules (form + server):
+  The header is our company (`DEFAULT_HEADER` in `models/quotation.py` and `utils/quotationPdf.js`); only its
+  mobile can be changed (default 9975701977, the form's only header field, remembered per device in
+  `localStorage` `quotation_header_mobile`). The server stores `FIXED_HEADER` (name, address, GSTIN) whatever
+  is sent; long names shrink and addresses wrap to 2 lines in the PDF. Rules (form + server):
   customer and header mobiles 10 digits (required), system kW > 0 and ≤ 100 with ≤ 2 decimals, panels 1–99,
   units / total pay / subsidy whole numbers; panel type is one of `PANEL_TYPES` (default Mono Bifacial Topcon
   DCR). Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
