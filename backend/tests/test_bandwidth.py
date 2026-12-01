@@ -154,6 +154,14 @@ class PhotoShrinkTests(unittest.TestCase):
         page = fitz.open(stream=pdf, filetype="pdf")[0]
         self.assertGreater(page.rect.height, page.rect.width)
 
+    def test_big_rotated_photo_is_decoded_small_capped_and_upright(self):
+        # A big JPEG is decoded at reduced size (draft), and the camera's
+        # rotation still applies afterwards.
+        pdf = _image_to_pdf(_photo(4000, 2000, orientation=6))
+        page = fitz.open(stream=pdf, filetype="pdf")[0]
+        self.assertGreater(page.rect.height, page.rect.width)
+        self.assertAlmostEqual(page.rect.height, INSTALLATION_PHOTO_MAX_PX, delta=1)
+
     def test_small_installation_photo_is_not_enlarged(self):
         page = fitz.open(stream=_image_to_pdf(_photo(800, 600)), filetype="pdf")[0]
         self.assertAlmostEqual(page.rect.width, 800, delta=1)

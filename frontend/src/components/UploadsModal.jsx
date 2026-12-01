@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { X, Upload, Check, Eye, Trash2, Loader2, Image, FileText, Stamp } from 'lucide-react'
 import { getUploadStatus, uploadDocument, previewUpload, getUploadLink, deleteUpload } from '../api/uploads'
 import toast from 'react-hot-toast'
+import { shrinkPhoto } from '../utils/shrinkImage'
 
 const SLOTS = [
   {
@@ -84,7 +85,8 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
     const key = `${kind}:upload`
     setKey(key, true)
     try {
-      await uploadDocument(customer.id, kind, file)
+      // The installation photo is shrunk on this device first (1280 px JPEG).
+      await uploadDocument(customer.id, kind, kind === 'installation' ? await shrinkPhoto(file) : file)
       toast.success('Uploaded')
       await refresh()
     } catch (err) {
