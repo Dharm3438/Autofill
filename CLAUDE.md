@@ -297,10 +297,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   into the PDF and onto a `<canvas>` for the preview (`drawQuotationPreview`; phones can't show a PDF in a
   page), so the preview builds no PDF and shows on every screen (beside the form on `lg`, under Price below
   it), 250 ms after the last change. pdf-lib is loaded on demand (dynamic import; the page itself is `lazy`
-  in `App.jsx`) so it stays out of the main bundle. Download saves the quotation first. WhatsApp: where the browser can share files
-  (`navigator.canShare`: phones; Windows / Mac laptops with the WhatsApp app) it opens the share menu with the
-  PDF + message (pick WhatsApp, the contact, Send), saving alongside because the menu must open within seconds
-  of the tap; elsewhere a wa.me link can carry only text, so it opens the chat and downloads the PDF to attach; saved ones
+  in `App.jsx`) so it stays out of the main bundle. Download saves the quotation first. WhatsApp is two taps, because nothing
+  free does it in one (a wa.me link opens the chat by number but can't carry a file; the share menu carries the
+  file but can't pick the chat, and WhatsApp drops its text): 1 · Send message opens wa.me/<mobile> with the
+  message (no saved contact needed); 2 · Send PDF opens the share menu with the file (`navigator.canShare`:
+  phones, laptops with the WhatsApp app; the customer is then at the top of recent chats), else downloads it.
+  Both save alongside (the share menu must open within seconds of the tap), and a second save joins one
+  already running; saved ones
   are listed (search name/mobile), reopened, edited or deleted. Standard PDF fonts: characters they
   can't draw (Devanagari, ₹) are dropped. Tests: `backend/tests/test_quotations.py`.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
