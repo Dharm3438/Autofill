@@ -103,21 +103,37 @@ EXPECTED_CUSTOMER_FIELDS = (
 )
 
 
-def missing_required_fields(data: dict, partial: bool = False, current: Optional[dict] = None) -> List[str]:
+# Required fields an edit may leave blank while the customer still lacks them
+# (the Aadhaar is often not known yet). Every other required field must be
+# filled on edit too. Adding a customer always needs them all.
+EDIT_MAY_STAY_BLANK = ("CONSUMER_AADHAR",)
+
+
+def missing_required_fields(
+    data: dict, partial: bool = False, current: Optional[dict] = None,
+    may_stay_blank: Optional[tuple] = EDIT_MAY_STAY_BLANK,
+) -> List[str]:
     """
     Labels of required fields that are blank (None) in `data`.
     partial=True (updates): `data` holds only the fields that were sent, so an
     omitted field is fine but one sent blank is not.
-    current (updates): the stored customer. A customer may still lack some
-    required fields (imported ones, or e.g. an Aadhaar not known yet), and the
-    edit form sends every field back, so a field only counts as missing if it
-    is being blanked after holding a value — the rest can be saved meanwhile.
+    current (updates): the stored customer. The edit form sends every field
+    back, so a field in `may_stay_blank` the customer never had may stay blank;
+    blanking one after it held a value is refused. may_stay_blank=None lets any
+    field stay blank (imported customers, see is_imported, arrive without most
+    required fields).
     """
+    def stays_blank(key):
+        return (
+            current is not None and current.get(key) is None
+            and (may_stay_blank is None or key in may_stay_blank)
+        )
+
     return [
         field_label(key)
         for key in REQUIRED_CUSTOMER_FIELDS
         if (key in data if partial else True) and data.get(key) is None
-        and (current is None or current.get(key) is not None)
+        and not stays_blank(key)
     ]
 
 

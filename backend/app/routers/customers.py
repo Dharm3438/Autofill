@@ -7,7 +7,8 @@ from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..services import activity
 from ..models.customer import (
-    CustomerCreate, CustomerUpdate, category_query, derived_fields, missing_required_fields,
+    CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
+    EDIT_MAY_STAY_BLANK,
     portal_date_query, search_query,
 )
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
@@ -96,7 +97,9 @@ _NAME_COLLATION = {"locale": "en", "strength": 2}
 
 
 def _require_fields(data: dict, partial: bool = False, current: dict | None = None) -> None:
-    missing = missing_required_fields(data, partial=partial, current=current)
+    # Imported customers may keep any required field blank; others only Aadhaar.
+    may_stay_blank = None if current is not None and is_imported(current) else EDIT_MAY_STAY_BLANK
+    missing = missing_required_fields(data, partial=partial, current=current, may_stay_blank=may_stay_blank)
     if missing:
         raise HTTPException(
             status_code=422,
@@ -287,9 +290,8 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
     current = await db.customers.find_one(scoped(user, {"_id": oid}))
     if not current:
         raise HTTPException(status_code=404, detail="Customer not found")
-    # A required field that is still blank (e.g. Aadhaar not known yet) doesn't
-    # block saving the others: only refuse blanking one that already has a
-    # value (see missing_required_fields).
+    # An Aadhaar not known yet may stay blank; every other required field must
+    # be filled (imported customers: any may stay blank). See missing_required_fields.
     _require_fields(update_data, partial=True, current=current)
 
     catalog = await Catalog.load(db)

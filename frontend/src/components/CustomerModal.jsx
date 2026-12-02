@@ -12,6 +12,10 @@ import {
   FIELD_RULES, cleanInput, storedValue, fieldError, inputAttrs,
 } from '../utils/customerFields'
 
+// Required fields an edit may leave blank while the customer still lacks them
+// (EDIT_MAY_STAY_BLANK in backend/app/models/customer.py).
+const EDIT_MAY_STAY_BLANK = ['CONSUMER_AADHAR']
+
 export default function CustomerModal({ customer, onClose, onSaved }) {
   const [form, setForm] = useState(EMPTY)
   const [loading, setLoading] = useState(false)
@@ -52,11 +56,13 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     if (d) setForm(f => (f.INSTALLATION_DISTRICT.trim() ? f : { ...f, INSTALLATION_DISTRICT: d }))
   }
 
-  // Editing: a required field the customer doesn't have yet (e.g. Aadhaar)
-  // may stay blank so the rest can be saved; one with a value can't be cleared.
+  // Editing: an Aadhaar the customer doesn't have yet may stay blank so the
+  // rest can be saved (once saved it can't be cleared). Every other required
+  // field must be filled, on edit too. Same rule as the server.
   function isRequired(field) {
     if (!field.required) return false
-    return !isEdit || String(customer[field.key] ?? '').trim() !== ''
+    if (isEdit && EDIT_MAY_STAY_BLANK.includes(field.key)) return String(customer[field.key] ?? '').trim() !== ''
+    return true
   }
 
   function selectOptions(field) {

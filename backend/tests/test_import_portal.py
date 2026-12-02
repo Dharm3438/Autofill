@@ -81,7 +81,9 @@ class CategoryRulesTest(unittest.TestCase):
         # Normal customer: both blanks are refused.
         self.assertEqual(len(missing_required_fields(sent, partial=True)), 2)
         # Imported: only blanking a value it already had (SYSTEM_COST) is refused.
-        self.assertEqual(missing_required_fields(sent, partial=True, current=current), ["System Cost"])
+        self.assertEqual(
+            missing_required_fields(sent, partial=True, current=current, may_stay_blank=None), ["System Cost"]
+        )
 
 
 @unittest.skipIf(mongomock is None, "pip install mongomock openpyxl")

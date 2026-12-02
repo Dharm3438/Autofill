@@ -265,7 +265,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   customers carry `import_batch`; every portal customer carries `portal` (MIS: every portal date, status,
   registration no, installed/existing kW, `subsidy_amount`, `panel_lines`, `panel_serials`) and `loan` (all
   loan fields; loan money is never added to received_payments). `portal`, `loan`, `import_history` are
-  never sent to the browser. The edit form doesn't demand required fields a customer never had (any customer, e.g. Aadhaar not known yet: the rest still saves; a new customer needs them all)
+  never sent to the browser. The edit form lets an imported customer keep required fields it never had; any other customer may keep only a blank Aadhaar (`EDIT_MAY_STAY_BLANK`; every other required field must be filled on edit; a new customer needs them all)
   (`missing_required_fields(..., current=)`). Old customers get the first 14 steps done; Subsidy
   Received only when the portal says Disbursed. Tests: `backend/tests/test_import_portal.py`,
   `backend/tests/test_import_mis.py`.
