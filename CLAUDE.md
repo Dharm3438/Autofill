@@ -226,7 +226,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Subsidy Received) is done, and back to "new" if one is un-ticked (`category_for_steps`, applied in
   installations `_save_steps`). Customers and Installations take `?category=new|old` and both pages
   default to New; a search ignores the category and looks at everyone (`search_query`: name, phone,
-  consumer no, subsidy portal no, app no). Both also take `date_from`/`date_to` on the portal
+  consumer no, subsidy portal no, app no; split into words, each word must appear in one of those
+  fields in any order — "Ravindra Chavan" finds "Ravindra Govind Chavan"; a number typed with
+  spaces/dashes is joined into one run of digits, `search_words`). Both also take `date_from`/`date_to` on the portal
   application date (SUBSIDY_APP_DATE, indexed) and sort `portal_date_desc|asc`. On Installations the
   Progress and Money-ahead sorts break ties latest-first on the portal date, else CONSUMER_APP_DATE
   (`_date_sort`; no date = last), then name. Installations also takes `missing=any|<FIELD>` (customers with
