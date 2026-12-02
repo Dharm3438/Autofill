@@ -67,13 +67,6 @@ function rowProblem(r) {
   return ''
 }
 
-// Shown alphabetically in the "Done by" list so names are easy to find.
-const TEAM = [
-  'Manoj Agone', 'Swapnil Jane', 'Vaibhav Gaikwad', 'Firoz Bhai', 'Yogesh Agone',
-  'Pranav', 'Sidhesh', 'Kalpesh', 'Hussein', 'Aavesh', 'Anil Bachav',
-  'Sonu Jadhav', 'Satish Khairnar', 'Kiran Chavan',
-].sort((a, b) => a.localeCompare(b))
-
 // The user's local calendar day. (toISOString() is UTC: in India it gave
 // yesterday's date between midnight and 05:30.)
 const today = () => {
@@ -106,9 +99,13 @@ function groupShared(members) {
   return { completed_date: d?.completed_date || '', performed_by: d?.performed_by || '' }
 }
 
-function DoneDetails({ date, person, onDate, onPerson }) {
+// `workers` = the names the business allows for this task (from the server,
+// already sorted); null = the task has no "Done by" (office steps, net meter,
+// subsidy), so only the date shows. A name saved before the lists stays
+// selectable so editing the date doesn't lose it.
+function DoneDetails({ date, person, workers, onDate, onPerson }) {
   return (
-    <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+    <div className={`mt-3 grid grid-cols-1 gap-2 ${workers ? 'sm:grid-cols-2' : ''}`}>
       <label className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b]">
         <Calendar className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
         <input
@@ -118,20 +115,22 @@ function DoneDetails({ date, person, onDate, onPerson }) {
           className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none"
         />
       </label>
-      <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b]">
-        <User className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-        <select
-          value={person || ''}
-          onChange={(ev) => onPerson(ev.target.value)}
-          className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none cursor-pointer"
-        >
-          <option value="">Done by (select)</option>
-          {TEAM.map((name) => (
-            <option key={name} value={name}>{name}</option>
-          ))}
-          {person && !TEAM.includes(person) && <option value={person}>{person}</option>}
-        </select>
-      </div>
+      {workers && (
+        <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b]">
+          <User className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+          <select
+            value={person || ''}
+            onChange={(ev) => onPerson(ev.target.value)}
+            className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none cursor-pointer"
+          >
+            <option value="">Done by (select)</option>
+            {workers.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+            {person && !workers.includes(person) && <option value={person}>{person}</option>}
+          </select>
+        </div>
+      )}
     </div>
   )
 }
@@ -302,10 +301,12 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     const e = edits[key]
     setSaving((prev) => ({ ...prev, [key]: true }))
     try {
+      const step = steps.find((st) => st.key === key)
       const res = await updateInstallationStep(customer.id, key, {
         status: e.status,
         completed_date: e.completed_date || null,
-        performed_by: e.performed_by || null,
+        // A task without "Done by" sends none, so the server keeps what it has.
+        ...(step?.workers ? { performed_by: e.performed_by || null } : {}),
       })
       changedRef.current = true
       const fresh = res.data.data.steps
@@ -464,6 +465,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
               <DoneDetails
                 date={e.completed_date}
                 person={e.performed_by}
+                workers={step.workers}
                 onDate={(v) => patch(step.key, 'completed_date', v)}
                 onPerson={(v) => patch(step.key, 'performed_by', v)}
               />
@@ -523,6 +525,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
           <DoneDetails
             date={g.completed_date}
             person={g.performed_by}
+            workers={item.steps[0]?.workers}
             onDate={(v) => patchGroup(item.key, 'completed_date', v)}
             onPerson={(v) => patchGroup(item.key, 'performed_by', v)}
           />

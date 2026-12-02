@@ -9,6 +9,8 @@ from ..models.installation import (
     STEP_KEYS,
     GROUP_KEYS,
     apply_group_update,
+    group_step_keys,
+    check_performed_by,
     merge_steps,
     compute_overall_status,
     compute_installation_date,
@@ -618,6 +620,14 @@ async def mark_receipt_printed(
     return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
 
 
+def _check_done_by(step_key: str, name, current) -> None:
+    """422 unless `name` is allowed as this step's "Done by" (STEP_WORKERS)."""
+    try:
+        check_performed_by(step_key, name, current)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
 @router.put("/{customer_id}/steps/{step_key}")
 async def update_installation_step(
     customer_id: str,
@@ -647,6 +657,7 @@ async def update_installation_step(
         )
         # Sent blank (the "Done by (select)" option) clears it; not sent keeps it.
         if "performed_by" in body.model_fields_set:
+            _check_done_by(step_key, body.performed_by, target["performed_by"])
             target["performed_by"] = body.performed_by
         # Grouped steps share one date and person: keep the group's other done
         # members in sync with this one.
@@ -682,6 +693,9 @@ async def update_installation_group(
         raise HTTPException(status_code=404, detail="Customer not found")
 
     steps = merge_steps(c.get("installation_steps"))
+    current = next((s["performed_by"] for s in steps
+                    if s.get("group") == group_key and s["status"] == "done" and s["performed_by"]), None)
+    _check_done_by(group_step_keys(group_key)[0], body.performed_by, current)
     apply_group_update(steps, group_key, body)
     return await _save_steps(db, customer_id, steps, user=user, customer=c)
 

@@ -54,6 +54,50 @@ GROUP_KEYS = {g["key"] for g in INSTALLATION_STEP_GROUPS}
 GROUP_LABELS = {g["key"]: g["label"] for g in INSTALLATION_STEP_GROUPS}
 
 
+# Who can be picked as "Done by" for each task (the business's list). Keyed by
+# the step's group for grouped steps (one list for all of Wiring & Electrical),
+# else by the step key. A step missing here has no "Done by" at all: the office
+# steps (DCR, RTS, documents), net meter and subsidy. A customer may keep a name
+# saved before these lists (see check_performed_by).
+_STRUCTURE_TEAM = ["Firoz Bhai", "Swapnil Jane", "Satish Khairnar", "Vaibhav Gaikwad"]
+_ELECTRICAL_TEAM = [
+    "Aavesh Bhai", "Hussein Bhai", "Abrar Bhai", "Siddhesh Patil & Kalpesh Ahire",
+    "Manoj Agone", "Pranav", "Yogesh Agone",
+]
+STEP_WORKERS = {
+    "structure": _STRUCTURE_TEAM,
+    "painting": ["Anil Bachav"],
+    "cement_grouting": ["Sonu Jadhav", *_STRUCTURE_TEAM],
+    "wiring": _ELECTRICAL_TEAM,  # the Wiring & Electrical group
+    "inverter": _ELECTRICAL_TEAM,
+    "panels": ["Vaibhav Gaikwad", "Siddhesh Patil & Kalpesh Ahire", "Swapnil Jane",
+               "Firoz Bhai", "Satish Khairnar"],
+}
+_STEP_BY_KEY = {s["key"]: s for s in INSTALLATION_STEPS}
+
+
+def workers_for(step_key: str) -> Optional[List[str]]:
+    """The "Done by" names for a step (its group's list for a grouped step),
+    sorted; None when the step has no "Done by"."""
+    step = _STEP_BY_KEY.get(step_key) or {}
+    names = STEP_WORKERS.get(step.get("group") or step_key)
+    return sorted(names, key=str.lower) if names else None
+
+
+def check_performed_by(step_key: str, name: Optional[str], current: Optional[str]) -> None:
+    """Raise ValueError unless `name` may be saved as this step's "Done by":
+    blank, the name already saved (kept from before the lists), or one of the
+    step's workers."""
+    if not name or name == current:
+        return
+    workers = workers_for(step_key)
+    label = GROUP_LABELS.get(_STEP_BY_KEY[step_key].get("group")) or STEP_LABELS[step_key]
+    if workers is None:
+        raise ValueError(f"{label} has no \"Done by\".")
+    if name not in workers:
+        raise ValueError(f"{name} isn't on the list for {label}.")
+
+
 def group_step_keys(group_key: str) -> List[str]:
     """Member step keys of a group, in canonical order."""
     return [s["key"] for s in INSTALLATION_STEPS if s.get("group") == group_key]
@@ -96,6 +140,7 @@ def merge_steps(stored: Optional[list]) -> List[dict]:
                 "status": existing.get("status", "pending"),
                 "completed_date": existing.get("completed_date"),
                 "performed_by": existing.get("performed_by"),
+                "workers": workers_for(s["key"]),
             }
         )
     return merged
