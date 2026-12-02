@@ -32,10 +32,10 @@ const TEAMS = [
     rule: 'Structure done, wiring not done. Never waits for stock. The inverter usually goes in on the same visit (see Inverter).',
     since: 'since structure' },
   { id: 'inverter', name: 'Inverter', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done, inverter not installed. Ready when one is in stock (longest waiting gets it first); the rest are blocked until stock comes in.',
+    rule: 'Structure done, inverter not installed. Ready when one is in stock (longest waiting gets it first). The rest show what is missing, but can still be marked done.',
     since: 'since structure' },
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done. Ready once their share (cost − subsidy) is paid and the panels are in stock. Wiring and inverter can come before or after.',
+    rule: 'Structure done. Ready once their share (cost − subsidy) is paid and the panels are in stock; the rest show what is missing, but can still be marked done. Wiring and inverter can come before or after.',
     since: 'since structure' },
   { id: 'office', name: 'Office papers', who: 'Office', section: 'After installation',
     rule: 'Panels installed. DCR ready, then RTS upload, then documents upload.', since: 'since last step' },
@@ -244,7 +244,7 @@ export default function TodayPage() {
 
   const counts = (t) => {
     const list = rowsFor(t.id)
-    return { all: list.length, ready: list.filter((r) => r.ready).length, blocked: list.filter((r) => !r.ready).length }
+    return { all: list.length, ready: list.filter((r) => r.ready).length, notReady: list.filter((r) => !r.ready).length }
   }
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
@@ -443,7 +443,7 @@ export default function TodayPage() {
                       ))}
                     </ul>
                     {collect.length > 4 && <p className={`text-xs ${muted}`}>and {collect.length - 4} more</p>}
-                    <p className={`text-xs ${muted}`}>Their share (cost − subsidy) is not fully paid. Panels stay blocked until it is.</p>
+                    <p className={`text-xs ${muted}`}>Their share (cost − subsidy) is not fully paid. Panels aren't ready until it is.</p>
                   </div>
                 )}
               </div>
@@ -473,7 +473,7 @@ export default function TodayPage() {
                           <span className="block text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">{t.name}</span>
                           <span className={`block text-[11px] ${muted}`}>
                             {t.stuck ? 'customers' : 'ready'}
-                            {!t.stuck && n.blocked > 0 && <span className="text-red-600 dark:text-red-400"> · {n.blocked} blocked</span>}
+                            {!t.stuck && n.notReady > 0 && <span className="text-amber-600 dark:text-amber-400"> · {n.notReady} not ready</span>}
                           </span>
                         </span>
                         <span className={`text-2xl font-bold tabular-nums ${t.stuck && n.all ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>
@@ -606,7 +606,7 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
           </p>
         )}
         <div className="flex flex-wrap gap-1.5 mt-1.5">
-          {!r.ready && <span className={`${chip} ${TONE.bad}`}>Blocked</span>}
+          {!r.ready && <span className={`${chip} ${TONE.warn}`}>Not ready</span>}
           {workers && p.received > 0 && <span className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>}
           {assigned && <span className={`${chip} ${TONE.acc}`}>Assigned: {assigned}</span>}
           {r.office && Object.entries(r.office).map(([k, done]) => (

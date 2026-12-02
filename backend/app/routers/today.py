@@ -309,8 +309,10 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             r["notes"].append({"tone": "ok", "text": f"{line_label(*line[:3])} in stock"})
             r["actions"].append("inverter")
         elif line:
+            # Not ready, but never locked: the team can still mark it done.
             r["ready"] = False
             r["notes"].append({"tone": "bad", "text": f"No {line_label(*line[:3])} inverter in stock"})
+            r["actions"].append("inverter")
         else:
             r["notes"].append({"tone": "warn", "text": "Inverter make not set"})
             r["actions"].append("inverter")
@@ -331,6 +333,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             r["ready"] = False
             for i, text in enumerate(blockers):
                 r["notes"].insert(i, {"tone": "bad", "text": text})
+            r["actions"].append("panels")   # not ready, but never locked
         else:
             if line:
                 left[line[:3]] -= line[3]
