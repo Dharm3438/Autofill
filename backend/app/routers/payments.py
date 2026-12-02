@@ -6,11 +6,11 @@ can be ordered; panels installed → own share still due; subsidy received →
 the whole balance. The page groups them by dealer and builds one WhatsApp
 message per dealer, so the answer carries each dealer's mobile number from the
 dealer list. Only what the page shows is returned — no customer documents."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..core.database import get_db
 from ..core.permissions import P, require
-from ..models.customer import NEW_NOT_ON_HOLD
+from ..models.customer import NEW_NOT_ON_HOLD, search_query
 from ..models.installation import (
     PANELS_STEP,
     PAYMENT_STAGES,
@@ -86,4 +86,97 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
         "dealers": dealer_rows,
         "stages": stages,
         "total_due": sum(r["due"] for r in customers),
+    }}
+
+
+# ── Payment Receipt window (Dashboard) ────────────────────────────────────────
+RECEIPT_FILTERS = ("all", "due", "unsent", "paid")
+RECEIPT_LIST_LIMIT = 100
+
+
+def _last_payment(entries: list):
+    """The latest payment (by date, then entry order); undated ones count as oldest."""
+    best, best_key = None, None
+    for i, e in enumerate(entries):
+        if not (e.get("amount") or 0) > 0:
+            continue
+        key = (e.get("date") or "", i)
+        if best_key is None or key > best_key:
+            best, best_key = e, key
+    return best
+
+
+def receipt_row(c: dict) -> dict:
+    """One customer in the Payment Receipt window's list."""
+    entries = [e for e in (c.get("received_payments") or []) if (e.get("amount") or 0) > 0]
+    total = c.get("SYSTEM_COST") or 0
+    received = sum(e.get("amount") or 0 for e in entries)
+    last = _last_payment(entries)
+    if c.get("on_hold"):
+        group = "on_hold"
+    elif c.get("customer_category") == "old":
+        group = "old"
+    else:
+        group = "new"
+    return {
+        "id": str(c["_id"]),
+        "name": c.get("CONSUMER_NAME") or "",
+        "phone": c.get("CONSUMER_PHONE") or None,
+        "consumer_no": c.get("CONSUMER_NO") or None,
+        "dealer": c.get("DEALER_NAME") or None,
+        "kw": c.get("SOLAR_CAPACITY"),
+        "group": group,
+        "total": total or None,
+        "received": received,
+        "balance": max(total - received, 0) if total > 0 else None,
+        "last_payment": {
+            "amount": last.get("amount"), "date": last.get("date"),
+            "receipt_no": last.get("receipt_no"),
+            "sent_at": last.get("receipt_sent_at"), "printed_at": last.get("receipt_printed_at"),
+        } if last else None,
+        # Payments whose receipt was neither sent nor printed.
+        "unsent": sum(1 for e in entries if not e.get("receipt_sent_at") and not e.get("receipt_printed_at")),
+    }
+
+
+def _matches(row: dict, flt: str) -> bool:
+    if flt == "due":
+        return (row["balance"] or 0) > 0
+    if flt == "unsent":
+        return row["unsent"] > 0
+    if flt == "paid":
+        return row["total"] is not None and row["balance"] == 0
+    return True
+
+
+@router.get("/receipts")
+async def receipt_customers(
+    search: str = Query(default=""),
+    filter: str = Query(default="all"),   # all | due | unsent | paid
+    _=Depends(require(P.PAYMENTS_MANAGE)),
+):
+    """Customers for the Payment Receipt window: new customers not on hold
+    (same rule as this page); a search looks at everyone, like Installations,
+    so a late payment from an old or on-hold customer can still be recorded.
+    Latest payment first, customers without a payment last. Each filter's
+    count is returned for the chips; at most RECEIPT_LIST_LIMIT rows."""
+    if filter not in RECEIPT_FILTERS:
+        raise HTTPException(status_code=400, detail=f"Unknown filter: {filter}")
+    query = search_query(search) if search.strip() else dict(NEW_NOT_ON_HOLD)
+    fields = {
+        "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "DEALER_NAME": 1,
+        "SOLAR_CAPACITY": 1, "SYSTEM_COST": 1, "customer_category": 1, "on_hold": 1,
+        "received_payments.amount": 1, "received_payments.date": 1, "received_payments.receipt_no": 1,
+        "received_payments.receipt_sent_at": 1, "received_payments.receipt_printed_at": 1,
+    }
+    rows = [receipt_row(c) async for c in get_db().customers.find(query, fields)]
+    counts = {f: sum(1 for r in rows if _matches(r, f)) for f in RECEIPT_FILTERS}
+    rows = [r for r in rows if _matches(r, filter)]
+    rows.sort(key=lambda r: r["name"].lower())
+    rows.sort(key=lambda r: (r["last_payment"] or {}).get("date") or "", reverse=True)
+    rows.sort(key=lambda r: r["last_payment"] is None)
+    return {"success": True, "data": {
+        "customers": rows[:RECEIPT_LIST_LIMIT],
+        "total": len(rows),
+        "counts": counts,
     }}

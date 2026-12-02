@@ -140,8 +140,14 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 - **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
-- Dashboard quick actions: Add Customer (`/customers?add=1` opens the add form), Installations, Today —
-  each shown only with that page's permission.
+- Dashboard quick actions: Add Customer (`/customers?add=1` opens the add form), Installations, Payment
+  Receipt — each shown only with that page's permission. **Payment Receipt** (`payments:manage`) opens
+  `components/PaymentReceiptModal.jsx` on the Dashboard: search + filters (All / Balance due / Receipt not
+  sent / Fully paid, with counts) over `GET /api/payments/receipts?search=&filter=` (`routers/payments.py`:
+  new customers not on hold, latest payment first, no payment last, max 100; a search looks at everyone and
+  marks Old / On hold), and the picked customer's Payment card. The Payment card
+  (`components/PaymentCard.jsx`: payments, receipts, send/print) is the same component Installations →
+  Manage uses — change it in one place.
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
 - **The browser calls the backend on Render directly** (`VITE_API_URL`, required for production
   builds — `vite.config.js` fails the build without it; in dev it's unset and Vite proxies `/api`).

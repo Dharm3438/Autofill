@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { UserPlus, ClipboardList, CalendarCheck, Sun, Wrench, ArrowRight } from 'lucide-react'
+import { UserPlus, ClipboardList, Receipt, Sun, Wrench, ArrowRight } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { getInstallationOverview } from '../api/installations'
 import InstallationStats from '../components/InstallationStats'
+import PaymentReceiptModal from '../components/PaymentReceiptModal'
 import { PERM } from '../utils/access'
 
 // Quick actions: each shows only for someone who can open that page.
@@ -12,8 +13,9 @@ const ACTIONS = [
     title: 'Add Customer', text: 'Enter a new solar installation customer.' },
   { key: 'installations', to: '/installations', perm: PERM.INSTALLATIONS_READ, Icon: ClipboardList,
     title: 'Installations', text: 'Track every customer\'s installation steps and payments.' },
-  { key: 'today', to: '/today', perm: PERM.TODAY_VIEW, Icon: CalendarCheck,
-    title: 'Today', text: 'Each team\'s jobs for today: assign, send and mark done.' },
+  // Opens the Payment Receipt window here instead of going to a page.
+  { key: 'receipts', modal: true, perm: PERM.PAYMENTS_MANAGE, Icon: Receipt,
+    title: 'Payment Receipt', text: 'Find a customer, add a payment and send or print the receipt.' },
 ]
 
 export default function DashboardPage() {
@@ -22,6 +24,7 @@ export default function DashboardPage() {
   const actions = ACTIONS.filter((a) => can(a.perm))
   const [summary, setSummary] = useState(null)
   const [steps, setSteps] = useState([])
+  const [showReceipts, setShowReceipts] = useState(false)
 
   useEffect(() => {
     // Only the summary counts and step list are used here: no rows.
@@ -65,7 +68,7 @@ export default function DashboardPage() {
           {actions.map((a) => (
             <button
               key={a.key}
-              onClick={() => navigate(a.to)}
+              onClick={() => (a.modal ? setShowReceipts(true) : navigate(a.to))}
               className="group flex items-start gap-4 bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 p-6 hover:border-[#1a3a2a] dark:hover:border-emerald-500/50 hover:shadow-md dark:hover:shadow-black/30 transition-all text-left"
             >
               <div className="w-12 h-12 rounded-xl bg-[#1a3a2a]/10 dark:bg-emerald-500/15 flex items-center justify-center group-hover:bg-[#1a3a2a] dark:group-hover:bg-emerald-500 transition-colors flex-shrink-0">
@@ -119,6 +122,7 @@ export default function DashboardPage() {
           )}
         </div>
       </div>
+      {showReceipts && <PaymentReceiptModal onClose={() => setShowReceipts(false)} />}
     </div>
   )
 }
