@@ -254,6 +254,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   lists them (403 for non-admins), All/search show everyone with an "On hold" badge (who/why only
   for admins). On-hold customers don't count toward inventory demand. The Customers page and Sales
   ignore it. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
+- **"Done by" per task** (Installations → Manage): `STEP_WORKERS` in `models/installation.py` lists the
+  workers the business allows for each task (Wiring & Electrical is one list for the whole group). Steps
+  carry `workers` (from `merge_steps`); the dropdown shows only those. Steps not in it (DCR, RTS, Documents,
+  Net Meter, Subsidy) have no "Done by" — the form hides it and sends none. The server answers 422 for a
+  name not on the list (`check_performed_by`), except the name already saved (kept from before the lists).
+  Tests: `backend/tests/test_installation_groups.py`.
 - Portal import (`backend/scripts/import_portal.py run --file ... --as <admin> [--dry-run]`, `undo --batch`):
   reads either portal file, told apart by its columns: the application list (`My_Applications_List.xlsx`,
   real mobiles) or the MIS export (`Vendor_My_Applications_List_*.csv`, `scripts/portal_mis.py`; mobile/email
