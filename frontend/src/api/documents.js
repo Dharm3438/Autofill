@@ -23,5 +23,11 @@ export const downloadZip = (customerId) =>
 export const downloadNpFirstPage = (customerId) =>
   api.get(`/documents/download/${customerId}/np-first-page`, { responseType: 'blob' })
 
-export const sendSigningLink = (customerId) =>
+
+// The signing link goes out on WhatsApp from the admin's device: this makes
+// the link (nothing is sent), markSigningLinkSent records the WhatsApp tap.
+export const createSigningLink = (customerId) =>
   api.post(`/signing/send-link/${customerId}`)
+
+export const markSigningLinkSent = (customerId, token, via = 'whatsapp') =>
+  api.put(`/signing/sent/${customerId}`, { token, via })

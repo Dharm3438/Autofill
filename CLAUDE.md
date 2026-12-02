@@ -461,7 +461,15 @@ submitted_at, ip_address
   R2 downloads are free. Keep new file downloads on links, never streamed through the API.
 
 ### Signing
-- `POST /api/signing/send-link/{customer_id}`   — generate token + send email
+- `POST /api/signing/send-link/{customer_id}`   — makes a 72 h link and returns it (`{url, token, expires_at,
+  customer_name, phone, email}`); **sends nothing**. The link goes out on WhatsApp like quotations/receipts:
+  `components/SigningLinkModal.jsx` opens wa.me/<CONSUMER_PHONE> with the message (`utils/signingMessage.js`)
+  and the admin taps Send there. Needs a 10-digit CONSUMER_PHONE and CONSUMER_EMAIL (the OTP is still emailed)
+  and the stamped NP page. Leaves `signing_status` alone.
+- `PUT  /api/signing/sent/{customer_id}`        — `{token, via: whatsapp|copy}`: the admin tapped Send on WhatsApp
+  (or Copy). We can't know they pressed Send in WhatsApp, so this tap is what's recorded: `signing_status: sent`
+  (a signed customer stays signed), `signing_link_sent_at/_by/_via`, activity `signing_link_sent`.
+  Tests: `backend/tests/test_signing_link.py`.
 - `GET  /api/signing/verify/{token}`            — load signing page data
 - `POST /api/signing/send-otp/{token}`          — send OTP to customer phone
 - `POST /api/signing/verify-otp/{token}`        — verify OTP

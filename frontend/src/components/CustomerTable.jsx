@@ -2,16 +2,17 @@ import { useState, useEffect, useRef, Fragment } from 'react'
 import { Pencil, Trash2, FileText, Send, Download, Printer, ClipboardList, ChevronDown, ChevronUp, Loader2, UploadCloud } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
-  generateDocs, getDocStatus, sendSigningLink, downloadZip, downloadNpFirstPage,
+  generateDocs, getDocStatus, downloadZip, downloadNpFirstPage,
   getBundleLinks, getNpFirstPageLink,
 } from '../api/documents'
 import { saveBlob, zipFromLinks } from '../utils/directDownload'
 import UploadsModal from './UploadsModal'
 import MissingFieldsModal from './MissingFieldsModal'
+import SigningLinkModal from './SigningLinkModal'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
-import { fmtINR, fmtKw, fmtDate } from '../utils/format'
+import { fmtINR, fmtKw, fmtDate, fmtLocalDay } from '../utils/format'
 
 // The stamped NP first page is the only upload required before the signing
 // link can be sent; the installation photo and DCR are optional.
@@ -51,6 +52,8 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
   const [uploadsFor, setUploadsFor] = useState(null)
   // When generation is blocked by missing fields, hold { customer, report }.
   const [missingFor, setMissingFor] = useState(null)
+  // Customer whose signing link is being sent on WhatsApp.
+  const [linkFor, setLinkFor] = useState(null)
   const pollingRef = useRef({})
 
   // What this user may do. Buttons they can't use aren't rendered at all; the
@@ -153,21 +156,18 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
     }
   }
 
-  async function handleSendLink(customer) {
-    if (!customer.CONSUMER_EMAIL) {
-      toast.error('Customer has no email address')
+  // The link goes out on WhatsApp (SigningLinkModal); the OTP still goes to
+  // the customer's email, so both are needed.
+  function handleSendLink(customer) {
+    if (String(customer.CONSUMER_PHONE || '').replace(/\D/g, '').length !== 10) {
+      toast.error('Customer has no 10-digit mobile number for WhatsApp')
       return
     }
-    setLoadingId(`send-${customer.id}`)
-    try {
-      await sendSigningLink(customer.id)
-      toast.success('Signing link sent to customer')
-      onRowPatch(customer.id, { signing_status: 'sent' })
-    } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to send link')
-    } finally {
-      setLoadingId(null)
+    if (!customer.CONSUMER_EMAIL) {
+      toast.error('Customer has no email address (the OTP is sent to it)')
+      return
     }
+    setLinkFor(customer)
   }
 
   // Files come straight from R2 (free) and are zipped here; the server-built
@@ -240,7 +240,10 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
 
   function signBadge(c) {
     return (
-      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${SIGN_STATUS_STYLES[c.signing_status] || SIGN_STATUS_STYLES.none}`}>
+      <span
+        title={c.signing_link_sent_at ? `Link sent ${fmtLocalDay(c.signing_link_sent_at)}${c.signing_link_sent_via === 'copy' ? ' (copied)' : ' on WhatsApp'}` : undefined}
+        className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${SIGN_STATUS_STYLES[c.signing_status] || SIGN_STATUS_STYLES.none}`}
+      >
         {STATUS_LABELS[c.signing_status] || 'Not Sent'}
       </span>
     )
@@ -293,12 +296,12 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
 
         {canSign && (
         <button
-          title={canSendLink(c) ? 'Send Signing Link' : 'Upload the Stamped NP first page before sending'}
+          title={canSendLink(c) ? 'Send Signing Link on WhatsApp' : 'Upload the Stamped NP first page before sending'}
           onClick={() => handleSendLink(c)}
-          disabled={loadingId === `send-${c.id}` || c.doc_status !== 'complete' || !canSendLink(c)}
+          disabled={c.doc_status !== 'complete' || !canSendLink(c)}
           className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-500/10 text-blue-600 dark:text-blue-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
-          {loadingId === `send-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+          <Send className="w-4 h-4" />
         </button>
         )}
 
@@ -476,6 +479,14 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           customer={uploadsFor}
           onClose={() => setUploadsFor(null)}
           onChanged={(uploads) => onRowPatch(uploadsFor.id, { uploads })}
+        />
+      )}
+
+      {linkFor && (
+        <SigningLinkModal
+          customer={linkFor}
+          onSent={(patch) => onRowPatch(linkFor.id, patch)}
+          onClose={() => setLinkFor(null)}
         />
       )}
 

@@ -23,16 +23,32 @@ from bson import ObjectId
 router = APIRouter(prefix="/signing", tags=["signing"])
 
 
-# ── Admin: send signing link ──────────────────────────────────────────────────
+# ── Admin: signing link, sent on WhatsApp ─────────────────────────────────────
+#
+# The link goes to the customer on WhatsApp from the admin's own phone/laptop
+# (like quotations and receipts): create-link makes the link, the browser opens
+# wa.me/<CONSUMER_PHONE> with the message typed, the admin taps Send there.
+# Nothing tells us whether they did, so the tap on our WhatsApp button (or
+# Copy link) is what marks it sent (`PUT /sent/{customer_id}`). The OTP still
+# goes to the customer's email, so an email is required as well as a mobile.
+
+def _ten_digit_phone(value) -> str | None:
+    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    return digits if len(digits) == 10 else None
+
 
 @router.post("/send-link/{customer_id}")
-async def send_signing_link(customer_id: str, user=Depends(require(P.SIGNING_SEND))):
+async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_SEND))):
     db = get_db()
-    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
+    oid = parse_object_id(customer_id)
+    customer = await db.customers.find_one({"_id": oid})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    phone = _ten_digit_phone(customer.get("CONSUMER_PHONE"))
+    if not phone:
+        raise HTTPException(status_code=400, detail="Customer has no 10-digit mobile number to send the link to on WhatsApp")
     if not customer.get("CONSUMER_EMAIL"):
-        raise HTTPException(status_code=400, detail="Customer has no email address")
+        raise HTTPException(status_code=400, detail="Customer has no email address (the OTP is sent to it)")
 
     # Only the stamped NP first page is mandatory before the customer is sent the
     # signing link; the installation photo and DCR are optional and may be added
@@ -41,32 +57,76 @@ async def send_signing_link(customer_id: str, user=Depends(require(P.SIGNING_SEN
     from ..services.doc_generation import uploaded_docs_present
     prefix = storage.customer_prefix(customer_id)
     present = await asyncio.to_thread(uploaded_docs_present, prefix)
-    await db.customers.update_one({"_id": parse_object_id(customer_id)}, {"$set": {"uploads": present}})
+    await db.customers.update_one({"_id": oid}, {"$set": {"uploads": present}})
     if not present.get("np_stamp"):
         raise HTTPException(
             status_code=400,
             detail="Upload the Stamped NP First Page before sending the link.",
         )
 
-    from ..services.signing import create_signing_token, send_signing_email
+    from ..services.signing import create_signing_token, signing_url
     from ..services.doc_generation import build_signing_manifest
-    token = await create_signing_token(db, customer_id)
-    # send_signing_email does a blocking requests.post (up to 15s). Run it off
-    # the event loop so it never stalls other in-flight requests.
-    await asyncio.to_thread(send_signing_email, customer, token)
+    token, expires_at = await create_signing_token(db, customer_id)
 
     # Persist the document manifest now (one R2 LIST) so each review-page
     # document view resolves from this list instead of re-LISTing R2 every time.
     review_prefix = customer.get("r2_prefix") or prefix
     manifest = await build_signing_manifest(review_prefix, customer)
 
+    # signing_status is left alone: it turns "sent" only when the admin opens
+    # WhatsApp with the link (mark_signing_link_sent).
     await db.customers.update_one(
-        {"_id": parse_object_id(customer_id)},
-        {"$set": {"signing_status": "sent", "signing_token": token,
-                  "signing_manifest": manifest}}
+        {"_id": oid},
+        {"$set": {"signing_token": token, "signing_manifest": manifest}}
     )
-    await activity.record("signing_link_sent", user, customer=customer)
-    return {"success": True, "message": "Signing link sent to customer"}
+    return {"success": True, "message": "Signing link ready", "data": {
+        "url": signing_url(token),
+        "token": token,
+        "expires_at": expires_at,
+        "customer_name": customer.get("CONSUMER_NAME"),
+        "phone": phone,
+        "email": customer.get("CONSUMER_EMAIL"),
+    }}
+
+
+class LinkSentBody(BaseModel):
+    token: str
+    via: str = "whatsapp"   # whatsapp | copy
+
+
+@router.put("/sent/{customer_id}")
+async def mark_signing_link_sent(customer_id: str, body: LinkSentBody,
+                                 user=Depends(require(P.SIGNING_SEND))):
+    """The admin opened WhatsApp with the link (or copied it). We can't know
+    whether they pressed Send, so this tap is what's recorded."""
+    db = get_db()
+    oid = parse_object_id(customer_id)
+    customer = await db.customers.find_one({"_id": oid})
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    submission = await db.signing_submissions.find_one({"token": body.token})
+    if not submission or submission.get("customer_id") != customer_id:
+        raise HTTPException(status_code=404, detail="Signing link not found")
+    if body.via not in ("whatsapp", "copy"):
+        raise HTTPException(status_code=422, detail="via must be whatsapp or copy")
+
+    now = datetime.now(timezone.utc).isoformat()
+    update = {
+        "signing_link_sent_at": now,
+        "signing_link_sent_by": user.get("name"),
+        "signing_link_sent_via": body.via,
+    }
+    # A customer who has already signed stays "signed".
+    if customer.get("signing_status") != "signed":
+        update["signing_status"] = "sent"
+    await db.customers.update_one({"_id": oid}, {"$set": update})
+    await db.signing_submissions.update_one({"token": body.token}, {"$set": {"sent_at": now, "sent_via": body.via}})
+    await activity.record("signing_link_sent", user, customer=customer, detail={"via": body.via})
+    return {"success": True, "message": "Signing link marked as sent", "data": {
+        "signing_status": update.get("signing_status", customer.get("signing_status")),
+        "signing_link_sent_at": now,
+        "signing_link_sent_via": body.via,
+    }}
 
 
 # ── Public: token verification (page load) ────────────────────────────────────

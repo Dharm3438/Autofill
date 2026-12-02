@@ -1,0 +1,114 @@
+"""
+Signing link on WhatsApp: send-link makes the link and returns it (no email is
+sent; the browser opens WhatsApp), and /sent records the admin's WhatsApp tap.
+Run from backend/:
+
+    python -m unittest discover -s tests -v
+"""
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("MONGODB_URI", "mongodb://test")
+os.environ.setdefault("JWT_SECRET", "test")
+
+from bson import ObjectId  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+
+from app.routers import signing  # noqa: E402
+from app.services import activity, mailer  # noqa: E402
+from app.services import doc_generation  # noqa: E402
+
+from test_permissions import FakeCollection, FakeDB, make_user, run  # noqa: E402
+
+
+class SigningLinkTests(unittest.TestCase):
+    def setUp(self):
+        self.db = FakeDB()
+        self.db.signing_submissions = FakeCollection()
+        self.cid = ObjectId()
+        self.customer = {
+            "_id": self.cid, "CONSUMER_NAME": "Ramesh Patil", "CONSUMER_PHONE": "9876543210",
+            "CONSUMER_EMAIL": "ramesh@example.com", "signing_status": "none",
+        }
+        run(self.db.customers.insert_one(self.customer))
+        self.user = make_user("admin")
+        self.recorded = mock.AsyncMock()
+        self.patches = [
+            mock.patch.object(signing, "get_db", lambda: self.db),
+            mock.patch.object(doc_generation, "uploaded_docs_present", lambda prefix: {"np_stamp": True}),
+            mock.patch.object(doc_generation, "build_signing_manifest", mock.AsyncMock(return_value=[])),
+            mock.patch.object(activity, "record", self.recorded),
+            mock.patch.object(mailer, "send_email", mock.Mock(side_effect=AssertionError("no email"))),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def _customer(self):
+        return run(self.db.customers.find_one({"_id": self.cid}))
+
+    def test_create_link_returns_url_and_sends_nothing(self):
+        res = run(signing.create_signing_link(str(self.cid), self.user))
+        data = res["data"]
+        self.assertIn(f"/signing.html?token={data['token']}", data["url"])
+        self.assertEqual(data["phone"], "9876543210")
+        self.assertEqual(data["email"], "ramesh@example.com")
+        self.assertTrue(data["expires_at"])
+        # The link exists, but it isn't "sent" until the admin opens WhatsApp.
+        c = self._customer()
+        self.assertEqual(c["signing_token"], data["token"])
+        self.assertEqual(c["signing_status"], "none")
+        self.recorded.assert_not_called()
+
+    def test_needs_a_mobile_and_an_email(self):
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"CONSUMER_PHONE": "12345"}}))
+        with self.assertRaises(HTTPException) as e:
+            run(signing.create_signing_link(str(self.cid), self.user))
+        self.assertEqual(e.exception.status_code, 400)
+        self.assertIn("mobile", e.exception.detail)
+
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"CONSUMER_PHONE": "9876543210", "CONSUMER_EMAIL": None}}))
+        with self.assertRaises(HTTPException) as e:
+            run(signing.create_signing_link(str(self.cid), self.user))
+        self.assertIn("email", e.exception.detail)
+
+    def test_needs_the_stamped_np_page(self):
+        with mock.patch.object(doc_generation, "uploaded_docs_present", lambda prefix: {}):
+            with self.assertRaises(HTTPException) as e:
+                run(signing.create_signing_link(str(self.cid), self.user))
+        self.assertIn("Stamped NP", e.exception.detail)
+
+    def test_whatsapp_tap_marks_it_sent(self):
+        token = run(signing.create_signing_link(str(self.cid), self.user))["data"]["token"]
+        res = run(signing.mark_signing_link_sent(str(self.cid), signing.LinkSentBody(token=token), self.user))
+        self.assertEqual(res["data"]["signing_status"], "sent")
+        c = self._customer()
+        self.assertEqual(c["signing_status"], "sent")
+        self.assertEqual(c["signing_link_sent_via"], "whatsapp")
+        self.assertTrue(c["signing_link_sent_at"])
+        self.recorded.assert_awaited_once()
+        self.assertEqual(self.recorded.await_args.args[0], "signing_link_sent")
+
+    def test_signed_customer_stays_signed(self):
+        token = run(signing.create_signing_link(str(self.cid), self.user))["data"]["token"]
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"signing_status": "signed"}}))
+        run(signing.mark_signing_link_sent(str(self.cid), signing.LinkSentBody(token=token, via="copy"), self.user))
+        self.assertEqual(self._customer()["signing_status"], "signed")
+
+    def test_token_of_another_customer_is_refused(self):
+        other = ObjectId()
+        run(self.db.customers.insert_one({**self.customer, "_id": other}))
+        token = run(signing.create_signing_link(str(other), self.user))["data"]["token"]
+        with self.assertRaises(HTTPException) as e:
+            run(signing.mark_signing_link_sent(str(self.cid), signing.LinkSentBody(token=token), self.user))
+        self.assertEqual(e.exception.status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
