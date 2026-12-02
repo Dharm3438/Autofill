@@ -13,6 +13,9 @@ Usage (from the backend/ directory, with the venv active):
     python docgen_test.py --no-images    # skip the sample signature/photo images
     python docgen_test.py --docx-only    # fill DOCX but skip PDF conversion
     python docgen_test.py --only WCR Annexure_3   # only these template keys
+    python docgen_test.py --engine pdf   # fill the prebuilt PDF templates (DOCS/pdf/)
+                                         # where they exist; DOCX for the rest
+    python docgen_test.py --engine pdf --boxes   # ...outlining each field box in red
 
 Edit SAMPLE_CUSTOMER below to change the values that get filled in.
 """
@@ -134,6 +137,11 @@ def main():
     parser.add_argument("--no-images", action="store_true", help="Don't embed sample signature/photo images.")
     parser.add_argument("--keep", action="store_true", help="Keep previous output (don't wipe test_output/).")
     parser.add_argument("--open", action="store_true", help="Open the output folder when done.")
+    parser.add_argument("--engine", choices=("docx", "pdf"), default="docx",
+                        help="pdf = fill the prebuilt PDF templates in DOCS/pdf/ where present "
+                             "(build them with scripts/build_pdf_templates.py).")
+    parser.add_argument("--boxes", action="store_true",
+                        help="With --engine pdf: outline every field box in red.")
     args = parser.parse_args()
 
     templates = dict(dg.TEMPLATES)
@@ -145,8 +153,15 @@ def main():
             return 1
         templates = {k: templates[k] for k in args.only}
 
+    # With --engine pdf, templates that have an up-to-date PDF template are
+    # filled directly; only the rest go through DOCX + LibreOffice.
+    pdf_templates = []
+    if args.engine == "pdf":
+        pdf_templates = [k for k in templates if dg.pdf_template_ready(k)]
+        templates = {k: v for k, v in templates.items() if k not in pdf_templates}
+
     # Confirm LibreOffice is reachable up front (clearer than a per-file failure).
-    if not args.docx_only:
+    if not args.docx_only and templates:
         try:
             print(f"LibreOffice: {dg._find_soffice()}")
         except RuntimeError as e:
@@ -173,10 +188,29 @@ def main():
     print(f"\nTemplate dir : {dg.TEMPLATE_DIR}")
     print(f"DOCX dir     : {docx_dir}")
     print(f"PDF dir      : {pdf_dir}")
-    print(f"Templates    : {len(templates)}\n")
+    print(f"Templates    : {len(templates) + len(pdf_templates)}\n")
 
     ok = fail = 0
     t0 = time.perf_counter()
+
+    # PDF-template documents: filled straight onto the prebuilt PDF.
+    if pdf_templates:
+        pdf_dir.mkdir(parents=True, exist_ok=True)
+    for doc_type in pdf_templates:
+        t = time.perf_counter()
+        try:
+            data, warnings = dg.fill_pdf_document(
+                doc_type, SAMPLE_CUSTOMER, images, draw_boxes=args.boxes)
+        except Exception as e:
+            print(f"  ✗  [{doc_type}] PDF fill failed: {e}")
+            fail += 1
+            continue
+        out = pdf_dir / f"{safe_name}_{doc_type}.pdf"
+        out.write_bytes(data)
+        print(f"  ✓  PDF  → pdf/{out.name}  ({(time.perf_counter() - t) * 1000:.0f} ms, PDF template)")
+        for w in warnings:
+            print(f"       ! {w}")
+        ok += 1
 
     # Phase 1 — fill every DOCX.
     filled: list[Path] = []

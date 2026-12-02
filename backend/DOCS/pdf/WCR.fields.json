@@ -1,0 +1,289 @@
+{
+ "version": 1,
+ "source": "WCR.docx",
+ "source_sha256": "dacb0a6f9008556a6e2df35cada00be2e8c9847b8780cc04afb4d248fa94347b",
+ "converter": "word",
+ "fields": [
+  {
+   "key": "CONSUMER_NAME",
+   "type": "text",
+   "page": 0,
+   "box": [
+    371.11,
+    70.8,
+    517.92,
+    93.08
+   ],
+   "baseline": 79.08,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_NO",
+   "type": "text",
+   "page": 0,
+   "box": [
+    371.11,
+    96.98,
+    517.92,
+    112.04
+   ],
+   "baseline": 105.26,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_ADDRESS",
+   "type": "text",
+   "page": 0,
+   "box": [
+    371.11,
+    115.94,
+    517.92,
+    166.76
+   ],
+   "baseline": 124.22,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_APP_NO",
+   "type": "text",
+   "page": 0,
+   "box": [
+    371.11,
+    188.06,
+    517.92,
+    203.6
+   ],
+   "baseline": 197.9,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "SANCTIONED_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    371.11,
+    207.5,
+    517.92,
+    223.64
+   ],
+   "baseline": 215.78,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "SOLAR_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    371.11,
+    227.54,
+    517.92,
+    241.4
+   ],
+   "baseline": 235.82,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "PANEL_COMPANY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.63,
+    264.02,
+    517.92,
+    274.31
+   ],
+   "baseline": 270.77,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "PANEL_WATT",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.63,
+    291.86,
+    517.92,
+    302.15
+   ],
+   "baseline": 298.61,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "NO_OF_PANEL",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.63,
+    305.66,
+    517.92,
+    316.07
+   ],
+   "baseline": 312.41,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "TOTAL_PANEL_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.63,
+    319.58,
+    517.92,
+    329.87
+   ],
+   "baseline": 326.33,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "PANEL_GUARANTEE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.63,
+    333.5,
+    517.92,
+    343.79
+   ],
+   "baseline": 340.25,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INVERTER_MAKE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.63,
+    366.38,
+    517.92,
+    376.3
+   ],
+   "baseline": 373.13,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INVERTER_SR_NO",
+   "type": "text",
+   "page": 0,
+   "box": [
+    368.35,
+    377.3,
+    517.92,
+    386.3
+   ],
+   "baseline": 384.05,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INVERTER_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.63,
+    388.82,
+    517.92,
+    399.11
+   ],
+   "baseline": 395.57,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INVERTER_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.63,
+    416.66,
+    517.92,
+    426.95
+   ],
+   "baseline": 423.41,
+   "size": 9.0,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INVERTER_GUARANTEE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    370.87,
+    444.76,
+    517.92,
+    454.81
+   ],
+   "baseline": 452.23,
+   "size": 9.96,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_NAME",
+   "type": "text",
+   "page": 0,
+   "box": [
+    187.61,
+    567.31,
+    391.65,
+    580.23
+   ],
+   "baseline": 575.59,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_NO",
+   "type": "text",
+   "page": 0,
+   "box": [
+    85.7,
+    581.23,
+    191.71,
+    597.27
+   ],
+   "baseline": 591.07,
+   "size": 11.04,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "CUSTOMER_SIGN",
+   "type": "image",
+   "page": 0,
+   "box": [
+    367.63,
+    712.94,
+    457.63,
+    752.94
+   ]
+  }
+ ]
+}
