@@ -338,7 +338,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   entry. `POST /api/installations/{id}/receipts` numbers payments saved before receipts (on opening one);
   `PUT /api/installations/{id}/receipts/sent` `{receipt_no}` sets the sent time (either WhatsApp step).
   `GET /api/installations/{id}` adds `receipt_customer` (name, phone, consumer no, address, kW) for payments
-  users. Tests: `backend/tests/test_receipts.py`.
+  users. **Print** (receipt window, and "Print receipt" in the bar after saving a payment): a customer copy and
+  an office copy on one A4 (`drawPrintReceipt` in `utils/receiptImage.js`: a landscape half-page layout, ink-light,
+  last 4 payments + "Earlier payments (n)", "Authorised signatory" on both, "Customer's signature" on the office
+  copy). A receipt printed before this window opened prints "DUPLICATE". `PUT /api/installations/{id}/receipts/printed`
+  `{receipt_no}` sets `receipt_printed_at` (server-owned like `receipt_sent_at`; activity `receipt_printed`); the row
+  shows "✓ Printed dd-mm-yyyy". Tests: `backend/tests/test_receipts.py`.
 - **Quotations page** (`/quotations`, every role — `quotations:manage`; `pages/QuotationsPage.jsx`,
   `routers/quotations.py`, `models/quotation.py`, `quotations` collection). A price offer for a prospect
   (not a customer). Each user lists, edits and deletes only the quotations they made (`created_by`; someone
@@ -368,7 +373,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Both save alongside (the share menu must open within seconds of the tap), and a second save joins one
   already running; saved ones
   are listed (search name/mobile), reopened, edited or deleted. Standard PDF fonts: characters they
-  can't draw (Devanagari, ₹) are dropped. Tests: `backend/tests/test_quotations.py`.
+  can't draw (Devanagari, ₹) are dropped. Print (saves first, like Download) draws the preview canvas at ~250 dpi
+  (`printQuotation`). Tests: `backend/tests/test_quotations.py`.
+- **Printing** (`utils/print.js`, `printCanvases`): canvases → PNGs in a print-only block, `@media print` hides the
+  rest, `window.print()`. Works on phones too (printing an iframe or a PDF blob doesn't). `@page` margin 0 keeps the
+  browser's URL/date off the paper; sheets stay 296 mm tall so nothing spills onto a second page.
 - AGREEMENT_SYSTEM_COST is documents/admin only and is the amount printed on documents;
   SYSTEM_COST is the real price for payments and must never appear in a template.
 - Payment status / paid % are **not stored**: `payment_info()` (Python) and

@@ -306,9 +306,10 @@ class ReceivedPayment(BaseModel):
     cheque_bank: Text = None
     # Set by the server (services/receipts.py), never trusted from the client:
     # the receipt number is kept only if this customer's stored entry already
-    # had it, and the sent time is always copied from the stored entry.
+    # had it, and the sent / printed times are always copied from the stored entry.
     receipt_no: Text = None
     receipt_sent_at: Text = None
+    receipt_printed_at: Text = None
 
     @model_validator(mode="after")
     def _cheque_details(self):

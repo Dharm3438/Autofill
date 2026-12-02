@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, Download, MessageCircle, Check, Save, Plus, Trash2, Search, RefreshCw, Eye, Pencil } from 'lucide-react'
+import { FileText, Download, MessageCircle, Check, Save, Plus, Trash2, Search, RefreshCw, Eye, Pencil, Printer } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   listQuotations, listQuotationMakers, createQuotation, updateQuotation, deleteQuotation,
@@ -10,7 +10,7 @@ import { PERM } from '../utils/access'
 import { apiError } from '../utils/authForm'
 import { fmtINR, fmtDate } from '../utils/format'
 import {
-  drawQuotationPreview, quotationPdfFile, subsidyForKw, DEFAULT_HEADER,
+  drawQuotationPreview, printQuotation, quotationPdfFile, subsidyForKw, DEFAULT_HEADER,
 } from '../utils/quotationPdf'
 import { canShareFile, downloadFile, openWhatsApp } from '../utils/share'
 
@@ -301,6 +301,17 @@ export default function QuotationsPage() {
     downloadFile(await quotationPdfFile(p))
   }
 
+  // Saved first, like Download (someone else's prints as it is, unsaved).
+  async function handlePrint() {
+    const p = await save({ quiet: true })
+    if (!p) return
+    try {
+      await printQuotation(p)
+    } catch {
+      toast.error("Couldn't print the quotation")
+    }
+  }
+
   // WhatsApp takes two taps, because nothing free does it in one: a wa.me
   // link opens the customer's chat by number (no saved contact needed) with
   // the message, but can't carry a file; the share menu can carry the file,
@@ -533,6 +544,9 @@ export default function QuotationsPage() {
           <div className={`${card} p-4 flex flex-wrap items-center gap-2`}>
             <button className={btnPrimary} disabled={busy || !!issue} onClick={handleDownload}>
               <Download className="w-4 h-4" /> Download PDF
+            </button>
+            <button className={btnGhost} disabled={busy || !!issue} onClick={handlePrint}>
+              <Printer className="w-4 h-4" /> Print
             </button>
             {!viewing && (
               <button className={btnGhost} disabled={busy || !!issue || (!dirty && !!editingId)} onClick={() => save()}>

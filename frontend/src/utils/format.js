@@ -19,3 +19,12 @@ export const fmtDate = (iso) => {
 
 // 10 -> "10 years"
 export const fmtYears = (n) => (blank(n) ? '' : `${n} ${Number(n) === 1 ? 'year' : 'years'}`)
+
+// A stored UTC time ("2026-12-01T19:30:00+00:00") -> its local day "02-12-2026".
+export const fmtLocalDay = (iso) => {
+  if (blank(iso)) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return fmtDate(iso)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`
+}
