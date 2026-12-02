@@ -108,10 +108,10 @@ def missing_required_fields(data: dict, partial: bool = False, current: Optional
     Labels of required fields that are blank (None) in `data`.
     partial=True (updates): `data` holds only the fields that were sent, so an
     omitted field is fine but one sent blank is not.
-    current (updates of imported customers, see is_imported): the stored
-    customer. Imported records arrive without most required fields, and the
-    edit form sends every field back, so for them a field only counts as
-    missing if it is being blanked after holding a value.
+    current (updates): the stored customer. A customer may still lack some
+    required fields (imported ones, or e.g. an Aadhaar not known yet), and the
+    edit form sends every field back, so a field only counts as missing if it
+    is being blanked after holding a value — the rest can be saved meanwhile.
     """
     return [
         field_label(key)

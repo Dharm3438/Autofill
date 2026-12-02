@@ -7,7 +7,7 @@ from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..services import activity
 from ..models.customer import (
-    CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
+    CustomerCreate, CustomerUpdate, category_query, derived_fields, missing_required_fields,
     portal_date_query, search_query,
 )
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
@@ -287,9 +287,10 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
     current = await db.customers.find_one(scoped(user, {"_id": oid}))
     if not current:
         raise HTTPException(status_code=404, detail="Customer not found")
-    # Imported customers start without most required fields: only refuse
-    # blanking one that already has a value (see missing_required_fields).
-    _require_fields(update_data, partial=True, current=current if is_imported(current) else None)
+    # A required field that is still blank (e.g. Aadhaar not known yet) doesn't
+    # block saving the others: only refuse blanking one that already has a
+    # value (see missing_required_fields).
+    _require_fields(update_data, partial=True, current=current)
 
     catalog = await Catalog.load(db)
     check_choices(catalog, update_data, current)
