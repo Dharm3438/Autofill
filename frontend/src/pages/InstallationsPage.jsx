@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Wrench, Search, RefreshCw, Settings2, Printer, PencilLine } from 'lucide-react'
+import { Wrench, Search, RefreshCw, Settings2, Printer, PencilLine, X, Filter } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { getCustomer } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
@@ -299,10 +299,11 @@ export default function InstallationsPage() {
   // must not overwrite it).
   const requestIdRef = useRef(0)
 
-  // The summary counts depend only on these filters (and on saved changes), so
-  // they're asked for again only when one of them changes; paging, sorting and
-  // the row filters reuse the counts already shown. The step list and the
-  // missing-field options never change: asked for once.
+  // The summary counts follow every filter except status (the cards split the
+  // filtered list by status), so they're asked for again only when one of those
+  // filters changes (or a change was saved); paging, sorting and the status
+  // filter reuse the counts already shown. The step list and the missing-field
+  // options never change: asked for once.
   const summaryKeyRef = useRef(null)
   const metaLoadedRef = useRef(false)
 
@@ -311,7 +312,8 @@ export default function InstallationsPage() {
     const id = ++requestIdRef.current
     setLoading(true)
     const params = filterParams()
-    const summaryKey = JSON.stringify([params.search, params.dealer, params.category, params.date_from, params.date_to])
+    const { status: _status, sort: _sort, ...summaryParams } = params
+    const summaryKey = JSON.stringify(summaryParams)
     const wantSummary = fresh || summaryKeyRef.current !== summaryKey
     try {
       const res = await getInstallationOverview({
@@ -373,6 +375,43 @@ export default function InstallationsPage() {
     }
   }
 
+  const stepLabel = useCallback(
+    (key) => (key ? stepDefs.find((s) => s.key === key)?.label || key : ''),
+    [stepDefs],
+  )
+
+  // Every filter in use, for the "Filters applied" row and the printout.
+  // `clear` removes that one filter.
+  const activeFilters = useMemo(() => {
+    const list = [
+      { label: 'Search', value: debouncedSearch.trim(), clear: () => { setSearch(''); setDebouncedSearch('') } },
+      { label: 'Customers', value: searching ? '' : { new: 'New', old: 'Old', on_hold: 'On hold' }[categoryFilter] || '',
+        clear: () => setCategoryFilter('') },
+      { label: 'Dealer', value: dealerFilter, clear: () => setDealerFilter('') },
+      { label: 'Status', value: STATUS_LABEL[statusFilter] || '', clear: () => setStatusFilter('') },
+      { label: 'Pending', value: stepLabel(pendingStep), clear: () => setPendingStep('') },
+      { label: 'Done', value: stepLabel(doneStep), clear: () => setDoneStep('') },
+      { label: 'Payment', value: canPayments ? PAYMENT_LABEL[paymentFilter] || '' : '', clear: () => setPaymentFilter('') },
+      { label: 'Missing', value: missingFilter === 'any' ? 'Any detail' : missingFilter ? fieldLabel(missingFilter) : '',
+        clear: () => setMissingFilter('') },
+      { label: 'Portal date', value: dateFrom || dateTo
+        ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '',
+        clear: () => { setDateFrom(''); setDateTo('') } },
+    ]
+    return list.filter((f) => f.value)
+  }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep, doneStep,
+    paymentFilter, canPayments, missingFilter, dateFrom, dateTo, stepLabel, fieldLabel])
+
+  function clearFilter(f) {
+    f.clear()
+    setPage(1)
+  }
+
+  function clearAllFilters() {
+    activeFilters.forEach((f) => f.clear())
+    setPage(1)
+  }
+
   // A filter change shows its first page.
   function changeFilter(setter) {
     return (e) => {
@@ -396,20 +435,10 @@ export default function InstallationsPage() {
     setPrinting(true)
     try {
       const res = await getInstallationOverview({ ...filterParams(), all: true })
-      const stepLabel = (key) => (key ? stepDefs.find((s) => s.key === key)?.label || key : '')
       const ok = printInstallations(res.data.data, {
         win,
         filters: [
-          { label: 'Search', value: debouncedSearch },
-          { label: 'Dealer', value: dealerFilter },
-          { label: 'Customers', value: searching ? '' : { new: 'New', old: 'Old', on_hold: 'On hold' }[categoryFilter] || '' },
-          { label: 'Portal date', value: dateFrom || dateTo
-            ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '' },
-          { label: 'Status', value: STATUS_LABEL[statusFilter] || '' },
-          { label: 'Pending step', value: stepLabel(pendingStep) },
-          { label: 'Done step', value: stepLabel(doneStep) },
-          { label: 'Payment', value: PAYMENT_LABEL[paymentFilter] || '' },
-          { label: 'Missing', value: missingFilter === 'any' ? 'Any customer detail' : missingFilter ? fieldLabel(missingFilter) : '' },
+          ...activeFilters.map(({ label, value }) => ({ label, value })),
           { label: 'Sorted by', value: sortBy === 'progress' ? '' : SORT_LABEL[sortBy].replace('Sort: ', '') },
         ],
       })
@@ -441,7 +470,12 @@ export default function InstallationsPage() {
 
         {/* Summary stats */}
         <div className="mb-6">
-          <InstallationStats summary={summary} />
+          <InstallationStats
+            summary={summary}
+            activeStatus={statusFilter}
+            onSelect={(v) => { setStatusFilter(v); setPage(1) }}
+            filtered={activeFilters.some((f) => f.label !== 'Status')}
+          />
         </div>
 
         {/* Two-column: list (left) + inventory sidebar for admins (right on desktop, below on mobile) */}
@@ -587,6 +621,49 @@ export default function InstallationsPage() {
             >
               {printing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
               <span className="hidden sm:inline">Print</span>
+            </button>
+          )}
+        </div>
+
+        {/* Filters applied + how many customers match them */}
+        <div className="flex flex-wrap items-center gap-2 mb-4 text-sm" aria-live="polite">
+          <span className="inline-flex items-center gap-1.5 font-medium text-gray-600 dark:text-gray-300">
+            <Filter className="w-4 h-4" />
+            {activeFilters.length
+              ? `${activeFilters.length} filter${activeFilters.length === 1 ? '' : 's'} applied:`
+              : 'No filters applied'}
+          </span>
+          {activeFilters.map((f) => (
+            <span
+              key={f.label}
+              className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[#1a3a2a]/5 text-[#1a3a2a] border border-[#1a3a2a]/15 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20"
+            >
+              {f.label}: <span className="font-semibold">{f.value}</span>
+              <button
+                type="button"
+                onClick={() => clearFilter(f)}
+                aria-label={`Remove filter ${f.label}`}
+                title="Remove this filter"
+                className="p-0.5 rounded-full hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/20"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+          <span className="text-gray-400 dark:text-gray-500" aria-hidden="true">—</span>
+          <span className="font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
+            {loading && rows.length === 0 ? '…' : total}
+          </span>
+          <span className="text-gray-500 dark:text-gray-400">
+            customer{total === 1 ? '' : 's'} {activeFilters.length ? 'match' : 'in total'}
+          </span>
+          {activeFilters.length > 1 && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="ml-1 text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+            >
+              Clear all
             </button>
           )}
         </div>

@@ -80,7 +80,9 @@ SORTS = {
     "money_ahead": {"_money_ahead": -1, "paid_percent": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
     # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
     "portal_date_desc": {"SUBSIDY_APP_DATE": -1, "_name_sort": 1, "_id": 1},
-    "portal_date_asc": {"SUBSIDY_APP_DATE": 1, "_name_sort": 1, "_id": 1},
+    # Customers without a portal date go last either way (an ascending sort
+    # alone would put them first).
+    "portal_date_asc": {"_no_portal_date": 1, "SUBSIDY_APP_DATE": 1, "_name_sort": 1, "_id": 1},
     # Most blank customer fields first (see EXPECTED_CUSTOMER_FIELDS), so the
     # office can work down the list filling them in.
     "missing_desc": {"_missing_count": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
@@ -109,6 +111,8 @@ def _overview_base_pipeline(query: dict) -> list:
       _missing     — EXPECTED_CUSTOMER_FIELDS that are blank; _missing_count its size
       _date_sort   — SUBSIDY_APP_DATE, else CONSUMER_APP_DATE ("YYYY-MM-DD", so
                      text order is date order), for the latest-first tiebreak
+      _no_portal_date — 1 when SUBSIDY_APP_DATE is blank, so the earliest-first
+                     sort puts those customers last
       paid_percent, payment_status — from SYSTEM_COST and received_payments
                      (see PAYMENT_EXPRESSIONS; nothing payment-related is stored)
       _money_ahead — paid % minus work-done %, for the "money ahead of work"
@@ -148,6 +152,7 @@ def _overview_base_pipeline(query: dict) -> list:
             "_missing_count": {"$size": "$_missing"},
             "_name_sort": {"$toLower": {"$ifNull": ["$CONSUMER_NAME", ""]}},
             "_date_sort": {"$ifNull": ["$SUBSIDY_APP_DATE", "$CONSUMER_APP_DATE"]},
+            "_no_portal_date": {"$cond": [{"$gt": [{"$ifNull": ["$SUBSIDY_APP_DATE", ""]}, ""]}, 0, 1]},
         }},
         *({"$addFields": stage} for stage in PAYMENT_EXPRESSIONS),
         {"$addFields": {
@@ -304,9 +309,10 @@ async def installations_overview(
                     have paid but whose work hasn't caught up come first; ties
                     go to the higher paid %, then name
 
-    `summary` counts ALL customers matching search/dealer/category (before the status,
-    step and payment filters) so the dashboard totals stay meaningful.
-    `total` is the number of rows after every filter, for the pager.
+    `summary` counts the customers matching every filter EXCEPT `status`, so the
+    page's cards follow the filters (dealer, steps, payment, missing, dates...)
+    while still splitting that list into Completed / In Progress / Not Started.
+    `total` is the number of rows after every filter (status too), for the pager.
     """
     if fetch_all and not has_perm(user, P.INSTALLATIONS_PRINT):
         raise HTTPException(status_code=403, detail="You don't have access to this")
@@ -333,8 +339,6 @@ async def installations_overview(
 
     row_filter = {}
     match_nothing = False
-    if status:
-        row_filter["_status"] = status
     # Both step filters constrain _done_keys, so combine them with $and.
     step_conds = []
     if pending_step:
@@ -363,6 +367,10 @@ async def installations_overview(
         row_filter["_missing"] = missing
     if match_nothing:
         row_filter = {"_id": {"$exists": False}}
+    # The cards count everything but the status filter; the rows add it.
+    summary_match = [{"$match": row_filter}] if row_filter else []
+    if status:
+        row_filter = {**row_filter, "_status": status}
     row_match = [{"$match": row_filter}] if row_filter else []
 
     sort_spec = SORTS.get(sort)
@@ -378,7 +386,7 @@ async def installations_overview(
     # place of three separate aggregations each re-reading every customer.
     facets = {"count": row_match + [{"$count": "n"}]}
     if summary:
-        facets["summary"] = [_overview_summary_stage()]
+        facets["summary"] = summary_match + [_overview_summary_stage()]
     if rows and not fetch_all:
         facets["rows"] = page_rows
     out = (await db.customers.aggregate(base + [{"$facet": facets}]).to_list(length=1) or [{}])[0]

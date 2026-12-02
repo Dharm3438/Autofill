@@ -84,6 +84,7 @@ export function printInstallations(rows, opts = {}) {
         <td>${esc(c.CONSUMER_NO || '—')}</td>
         <td>${esc(c.CONSUMER_NAME || 'Unnamed')}</td>
         <td>${esc(c.CONSUMER_PHONE || '—')}</td>
+        <td>${esc(c.INSTALLATION_CITY || '—')}</td>
         <td>${esc(c.DEALER_NAME || '—')}</td>
         <td class="amt">${esc(fmtINR(c.total_payment))}</td>
         <td class="payments">${paymentsCell(c)}</td>
@@ -181,6 +182,7 @@ export function printInstallations(rows, opts = {}) {
         <th>Consumer No</th>
         <th>Customer Name</th>
         <th>Mobile</th>
+        <th>City</th>
         <th>Dealer</th>
         <th>System Cost</th>
         <th>Payments Received</th>
@@ -190,13 +192,13 @@ export function printInstallations(rows, opts = {}) {
       </tr>
     </thead>
     <tbody>
-      ${bodyRows || '<tr><td colspan="10" style="text-align:center;color:#8a988f;padding:24px">No customers to display</td></tr>'}
+      ${bodyRows || '<tr><td colspan="11" style="text-align:center;color:#8a988f;padding:24px">No customers to display</td></tr>'}
     </tbody>
     ${
       rows.length
         ? `<tfoot>
       <tr>
-        <td colspan="5">Total (${rows.length})</td>
+        <td colspan="6">Total (${rows.length})</td>
         <td class="amt">${esc(fmtINR(totals.total))}</td>
         <td></td>
         <td class="amt received">${esc(fmtINR(totals.received))}</td>
