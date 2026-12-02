@@ -158,11 +158,13 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### CatalogItem (`catalog_items` — customer-form dropdowns)
 ```
-_id, type (dealer/district/city/bank/inverter_make/inverter_capacity/panel_company/panel_watt), value,
+_id, type (dealer/district/city/bank/inverter_make/inverter_capacity/panel_company/panel_watt/worker), value,
 key (lower-cased value; unique per type), warranty (makes only, e.g. "10 YEAR"),
-phone (dealers only: 10-digit mobile, used by Request payments to WhatsApp the dealer),
+phone (dealers and workers: 10-digit mobile; Request payments WhatsApps the dealer, Today WhatsApps the worker),
 parent (cities only: the district's text), active, added_from_customer_form?, created_by, created_at, updated_at
 ```
+- `worker` = the phone book for the task workers (`STEP_WORKERS`); `seed_workers` adds every
+  STEP_WORKERS name on startup so the admin only types the mobiles. Names must match STEP_WORKERS.
 - Seeded on startup when a list is empty (`seed_catalog` in `core/database.py`; defaults in `models/catalog.py`:
   the 5 districts and their talukas as cities, ~67 banks).
 - To change a seeded spelling, add old → new to `RENAMED_VALUES` (`models/catalog.py`): on startup
@@ -245,10 +247,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   labels come from the step list. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.
-- **On hold** (Installations page only, admin only — `customers:hold`): the last section of Manage.
-  "Put on hold…" → optional reason → Confirm sets `on_hold: {since, by, by_name, reason}`; only
-  allowed while no step is done (the server answers 409 once work has started). "Take off hold"
-  removes the field (always allowed).
+- **On hold** (admin only — `customers:hold`): the last section of Manage, and the Hold button on
+  the Today page's worker lists. "Put on hold…" → optional reason → Confirm sets
+  `on_hold: {since, by, by_name, reason}`; allowed at any stage. "Take off hold" (Manage only)
+  removes the field.
   A separate field, not a `customer_category` value, because ticking steps rewrites the category.
   On the Installations overview `category=new|old` leaves on-hold customers out, `category=on_hold`
   lists them (403 for non-admins), All/search show everyone with an "On hold" badge (who/why only
@@ -319,7 +321,19 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   their position in each list and the page splices them in (`applySlice` in `TodayPage.jsx`).
   Structure, inverter and panels (`STOCK_STEPS`: they move the stock queue) and Manage reload the
   whole board. Tests: `backend/tests/test_today.py`.
-- **Today page, Phase 2 — team day plans** (tabs Plan / Team's day / How it went; `components/today/*`,
+- **Today page layout** (v1 of the redesign): only "Ready now" is shown (Phase 2 tabs below are
+  hidden, code kept); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
+  structure, grouting, colour, wiring, inverter, panels) are split into **Payment received** (any
+  payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
+  registered first; registered = CONSUMER_APP_DATE, else created day). Blocked rows stay in their
+  table. Each row: Assign (that task's workers; `PUT /api/today/assign` `{customer_id, job, worker}`
+  stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
+  assigned worker; mobile from the Workers dropdown list), Hold. The list header has one WhatsApp
+  button per assigned worker with all their customers on that list. Messages carry name, phone,
+  address + map link, kW, panels, inverter, consumer no — never the dealer. `/api/today` adds
+  `workers`, `worker_phones` and per customer `address`, `pin`, `registered`, `paid`, `assigned`
+  (`received` only with `payments:manage`).
+- **Today page, Phase 2 — team day plans** (hidden for now) (tabs Plan / Team's day / How it went; `components/today/*`,
   `models/work_plan.py`, `plan_items` collection, same `today:view`). The admin adds ready jobs to a team's
   list for today … +7 days (`POST /api/today/plan` `{date, customer_id, job, actions}`; teams and rough daily
   capacity in `PLAN_TEAMS`: structure, grouting, painting, fitting = wiring + inverter + panels, net_meter, office),
