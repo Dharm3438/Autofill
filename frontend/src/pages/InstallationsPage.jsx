@@ -37,6 +37,15 @@ const PAYMENT_LABEL = {
   no_cost: 'Cost not set',
 }
 
+// Filter boxes: an applied filter gets a coloured border and tint, so it's
+// easy to see at a glance which ones are in use.
+const FIELD_BASE = 'px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm transition-colors'
+function fieldCls(active) {
+  return active
+    ? `${FIELD_BASE} bg-amber-50 border-amber-400 text-amber-900 font-medium dark:bg-amber-500/10 dark:border-amber-400/60 dark:text-amber-200`
+    : `${FIELD_BASE} bg-white dark:bg-[#16201b] border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200`
+}
+
 // Sort options — values match the server's `sort` param.
 const SORT_LABEL = {
   progress: 'Sort: Progress',
@@ -230,7 +239,6 @@ export default function InstallationsPage() {
   const searching = debouncedSearch.trim() !== ''
   const [statusFilter, setStatusFilter] = useState('')
   const [pendingStep, setPendingStep] = useState('')
-  const [doneStep, setDoneStep] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [dealerFilter, setDealerFilter] = useState('')
   // '' = all, 'new' (work still to do: the default), 'old' (work done, or
@@ -284,7 +292,6 @@ export default function InstallationsPage() {
     search: debouncedSearch,
     status: statusFilter,
     pending_step: pendingStep,
-    done_step: doneStep,
     payment: canPayments ? paymentFilter : '',
     dealer: dealerFilter,
     category: searching || (!canHold && categoryFilter === 'on_hold') ? '' : categoryFilter,
@@ -292,7 +299,7 @@ export default function InstallationsPage() {
     date_to: dateTo,
     missing: missingFilter,
     sort: sortBy,
-  }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, categoryFilter,
+  }), [debouncedSearch, statusFilter, pendingStep, paymentFilter, dealerFilter, categoryFilter,
     searching, dateFrom, dateTo, missingFilter, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
@@ -390,7 +397,6 @@ export default function InstallationsPage() {
       { label: 'Dealer', value: dealerFilter, clear: () => setDealerFilter('') },
       { label: 'Status', value: STATUS_LABEL[statusFilter] || '', clear: () => setStatusFilter('') },
       { label: 'Pending', value: stepLabel(pendingStep), clear: () => setPendingStep('') },
-      { label: 'Done', value: stepLabel(doneStep), clear: () => setDoneStep('') },
       { label: 'Payment', value: canPayments ? PAYMENT_LABEL[paymentFilter] || '' : '', clear: () => setPaymentFilter('') },
       { label: 'Missing', value: missingFilter === 'any' ? 'Any detail' : missingFilter ? fieldLabel(missingFilter) : '',
         clear: () => setMissingFilter('') },
@@ -399,7 +405,7 @@ export default function InstallationsPage() {
         clear: () => { setDateFrom(''); setDateTo('') } },
     ]
     return list.filter((f) => f.value)
-  }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep, doneStep,
+  }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
     paymentFilter, canPayments, missingFilter, dateFrom, dateTo, stepLabel, fieldLabel])
 
   function clearFilter(f) {
@@ -500,7 +506,7 @@ export default function InstallationsPage() {
             disabled={searching}
             title={searching ? 'Searching looks at all customers' : undefined}
             aria-label="Old or new customers"
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!searching && !!categoryFilter)}
           >
             <option value="">All customers</option>
             <option value="new">New customers</option>
@@ -510,7 +516,7 @@ export default function InstallationsPage() {
           <select
             value={dealerFilter}
             onChange={changeFilter(setDealerFilter)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!dealerFilter)}
           >
             <option value="">All dealers</option>
             {/* Hidden dealers too: older customers still carry them. */}
@@ -521,7 +527,7 @@ export default function InstallationsPage() {
           <select
             value={statusFilter}
             onChange={changeFilter(setStatusFilter)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!statusFilter)}
           >
             <option value="">All statuses</option>
             <option value="not_started">Not Started</option>
@@ -531,28 +537,18 @@ export default function InstallationsPage() {
           <select
             value={pendingStep}
             onChange={changeFilter(setPendingStep)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!pendingStep)}
           >
             <option value="">Any pending step</option>
             {stepDefs.map((s) => (
               <option key={s.key} value={s.key}>Pending: {s.label}</option>
             ))}
           </select>
-          <select
-            value={doneStep}
-            onChange={changeFilter(setDoneStep)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
-          >
-            <option value="">Any done step</option>
-            {stepDefs.map((s) => (
-              <option key={s.key} value={s.key}>Done: {s.label}</option>
-            ))}
-          </select>
           {canPayments && (
           <select
             value={paymentFilter}
             onChange={changeFilter(setPaymentFilter)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!paymentFilter)}
           >
             <option value="">All payments</option>
             {Object.entries(PAYMENT_LABEL).map(([value, label]) => (
@@ -565,7 +561,7 @@ export default function InstallationsPage() {
             onChange={changeFilter(setMissingFilter)}
             title="Customers whose details are not filled in yet"
             aria-label="Missing customer details"
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!missingFilter)}
           >
             <option value="">All details</option>
             <option value="any">Missing: any detail</option>
@@ -573,7 +569,7 @@ export default function InstallationsPage() {
               <option key={f.key} value={f.key}>Missing: {f.label}</option>
             ))}
           </select>
-          <div className="flex items-center gap-2" title="Date the application was made on the government portal">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2" title="Date the application was made on the government portal">
             <span className="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">Portal date</span>
             <input
               type="date"
@@ -581,7 +577,7 @@ export default function InstallationsPage() {
               max={dateTo || undefined}
               onChange={changeFilter(setDateFrom)}
               aria-label="Portal date from"
-              className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+              className={`${fieldCls(!!dateFrom)} min-w-0 flex-1 sm:flex-none`}
             />
             <span className="text-xs text-gray-400">to</span>
             <input
@@ -590,7 +586,7 @@ export default function InstallationsPage() {
               min={dateFrom || undefined}
               onChange={changeFilter(setDateTo)}
               aria-label="Portal date to"
-              className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+              className={`${fieldCls(!!dateTo)} min-w-0 flex-1 sm:flex-none`}
             />
             {(dateFrom || dateTo) && (
               <button
@@ -606,7 +602,7 @@ export default function InstallationsPage() {
             value={sortBy}
             onChange={(e) => { setSortBy(e.target.value); saveSort(e.target.value); setPage(1) }}
             title={SORT_HINT[sortBy]}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(false)}
           >
             {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_ahead').map(([value, label]) => (
               <option key={value} value={value} title={SORT_HINT[value]}>{label}</option>
@@ -625,43 +621,50 @@ export default function InstallationsPage() {
           )}
         </div>
 
-        {/* Filters applied + how many customers match them */}
-        <div className="flex flex-wrap items-center gap-2 mb-4 text-sm" aria-live="polite">
-          <span className="inline-flex items-center gap-1.5 font-medium text-gray-600 dark:text-gray-300">
+        {/* Filters ribbon: which filters are applied + how many customers match */}
+        <div
+          aria-live="polite"
+          className={`flex flex-wrap items-center gap-2 mb-4 px-4 py-3 rounded-xl border-l-4 text-sm ${
+            activeFilters.length
+              ? 'bg-amber-50 border-amber-400 dark:bg-amber-500/10 dark:border-amber-400/70'
+              : 'bg-gray-100 border-gray-300 dark:bg-white/5 dark:border-white/20'
+          }`}
+        >
+          <span className={`inline-flex items-center gap-1.5 font-semibold ${
+            activeFilters.length ? 'text-amber-900 dark:text-amber-200' : 'text-gray-600 dark:text-gray-300'
+          }`}>
             <Filter className="w-4 h-4" />
             {activeFilters.length
-              ? `${activeFilters.length} filter${activeFilters.length === 1 ? '' : 's'} applied:`
+              ? `${activeFilters.length} filter${activeFilters.length === 1 ? '' : 's'} applied`
               : 'No filters applied'}
           </span>
           {activeFilters.map((f) => (
             <span
               key={f.label}
-              className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-[#1a3a2a]/5 text-[#1a3a2a] border border-[#1a3a2a]/15 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20"
+              className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full text-xs bg-white text-gray-800 border border-amber-300 shadow-sm dark:bg-[#16201b] dark:text-gray-100 dark:border-amber-400/40"
             >
-              {f.label}: <span className="font-semibold">{f.value}</span>
+              <span className="text-gray-500 dark:text-gray-400">{f.label}:</span>
+              <span className="font-semibold">{f.value}</span>
               <button
                 type="button"
                 onClick={() => clearFilter(f)}
                 aria-label={`Remove filter ${f.label}`}
                 title="Remove this filter"
-                className="p-0.5 rounded-full hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/20"
+                className="p-0.5 rounded-full text-gray-400 hover:text-gray-800 hover:bg-gray-100 dark:hover:text-gray-100 dark:hover:bg-white/10"
               >
                 <X className="w-3 h-3" />
               </button>
             </span>
           ))}
-          <span className="text-gray-400 dark:text-gray-500" aria-hidden="true">—</span>
-          <span className="font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
-            {loading && rows.length === 0 ? '…' : total}
-          </span>
-          <span className="text-gray-500 dark:text-gray-400">
+          <span className="ml-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1a3a2a] text-white text-xs font-semibold dark:bg-emerald-600">
+            <span className="tabular-nums">{loading && rows.length === 0 ? '…' : total}</span>
             customer{total === 1 ? '' : 's'} {activeFilters.length ? 'match' : 'in total'}
           </span>
-          {activeFilters.length > 1 && (
+          {activeFilters.length > 0 && (
             <button
               type="button"
               onClick={clearAllFilters}
-              className="ml-1 text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+              className="text-xs font-medium text-amber-900 hover:text-amber-950 dark:text-amber-200 underline"
             >
               Clear all
             </button>
