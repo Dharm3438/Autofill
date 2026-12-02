@@ -289,12 +289,12 @@ export default function TodayPage() {
   // Put on hold: the customer leaves every list at once and the save runs
   // behind it. Nothing reloads, so the rest of the list stays where it was.
   // If the save fails they come back (their fresh rows from the server).
-  async function hold(row, reason) {
+  async function hold(row) {
     const id = row.id
     const name = people[id]?.name
     setData((prev) => (prev ? withoutCustomer(prev, id) : prev))
     try {
-      await updateInstallationHold(id, { on_hold: true, reason: reason || null })
+      await updateInstallationHold(id, { on_hold: true })
     } catch (err) {
       toast.error(err?.response?.data?.detail || `Couldn't put ${name} on hold. Try again.`)
       await refreshCustomer(id)
@@ -580,8 +580,6 @@ export default function TodayPage() {
 }
 
 function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
-  const [holding, setHolding] = useState(false)
-  const [reason, setReason] = useState('')
   const assigned = p.assigned?.[team.id] || ''
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
   return (
@@ -655,30 +653,13 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
             <MessageCircle className="w-3.5 h-3.5" /> Send
           </button>
         )}
-        {workers && canHold && !holding && (
-          <button onClick={() => setHolding(true)} className={`${btnPlain} inline-flex items-center gap-1`} title="Take off this page; find them under On hold on the Installations page">
+        {workers && canHold && (
+          <button onClick={() => onHold(r)} className={`${btnPlain} inline-flex items-center gap-1`} title="Take off this page; find them under On hold on the Installations page">
             <PauseCircle className="w-3.5 h-3.5" /> Hold
           </button>
         )}
         <button onClick={onOpen} className={btnPlain}>Open</button>
       </div>
-      {holding && (
-        <div className="col-span-full flex flex-wrap items-center gap-2 rounded-lg bg-sky-50 dark:bg-sky-500/10 p-2">
-          <input
-            autoFocus
-            value={reason}
-            maxLength={200}
-            onChange={(e) => setReason(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && onHold(r, reason.trim())}
-            placeholder="Reason (optional)"
-            className="flex-1 min-w-[10rem] px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200"
-          />
-          <button disabled={!!busy} onClick={() => onHold(r, reason.trim())} className={btnPrimary}>
-            Put on hold
-          </button>
-          <button onClick={() => { setHolding(false); setReason('') }} className={btnPlain}>Cancel</button>
-        </div>
-      )}
     </li>
   )
 }
