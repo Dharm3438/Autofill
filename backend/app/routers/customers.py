@@ -13,7 +13,7 @@ from ..models.customer import (
 )
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
 from ..services.catalog_rules import Catalog, check_choices
-from ..models.installation import default_installation_steps
+from ..models.installation import default_installation_steps, hold_query
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/customers", tags=["customers"])
@@ -64,6 +64,12 @@ def customer_to_out(c: dict, user: dict) -> dict:
     if P.DOCUMENTS_MANAGE not in perms:
         for f in _DOCUMENT_FIELDS:
             out.pop(f, None)
+    # Everyone sees whether a customer is on hold; who / when / why only admins
+    # (same as the installations answers).
+    hold = out.pop("on_hold", None)
+    out["on_hold"] = bool(hold)
+    if hold and P.CUSTOMERS_HOLD in perms:
+        out["hold"] = {k: hold.get(k) for k in ("since", "by_name", "reason")}
     return out
 
 
@@ -114,7 +120,7 @@ async def list_customers(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
     sort: str = Query(default="newest"),
-    category: str = Query(default=""),   # new | old (see category_query)
+    category: str = Query(default=""),   # new | old | on_hold (see hold_query)
     date_from: str = Query(default=""),  # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
     user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
@@ -122,9 +128,18 @@ async def list_customers(
     sort_spec = LIST_SORTS.get(sort)
     if sort_spec is None:
         raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")
+    # Same rule as Installations: New / Old leave on-hold customers out, and
+    # the On hold list is admin-only.
+    if category == "on_hold" and P.CUSTOMERS_HOLD not in user_permissions(user):
+        raise HTTPException(status_code=403, detail="You don't have access to this")
     try:
-        # Different keys (customer_category / SUBSIDY_APP_DATE / $or), so they merge.
-        query = {**category_query(category), **portal_date_query(date_from, date_to), **search_query(search)}
+        # Different keys (customer_category / on_hold / SUBSIDY_APP_DATE / $or), so they merge.
+        query = {
+            **(category_query(category) if category != "on_hold" else {}),
+            **hold_query(category),
+            **portal_date_query(date_from, date_to),
+            **search_query(search),
+        }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     db = get_db()

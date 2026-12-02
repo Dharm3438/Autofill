@@ -46,6 +46,20 @@ const STATUS_LABELS = {
 // a while; asking more often only adds load on the server.
 const DOC_STATUS_POLL_MS = 5000
 
+// On-hold customers are out of the New / Old lists; All, On hold and a search
+// still show them, marked (who / why only reaches admins).
+function HoldBadge({ c }) {
+  if (!c.on_hold) return null
+  return (
+    <span
+      title={c.hold?.reason ? `On hold: ${c.hold.reason}` : 'On hold'}
+      className="flex-shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/20"
+    >
+      On hold
+    </span>
+  )
+}
+
 export default function CustomerTable({ customers, onEdit, onRefresh, onRowReplace, onRowPatch }) {
   const [expanded, setExpanded]   = useState(null)
   const [loadingId, setLoadingId] = useState(null)
@@ -409,6 +423,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
                           : <ChevronDown className="w-3 h-3" />}
                       </span>
                       {c.CONSUMER_NAME}
+                      <HoldBadge c={c} />
                     </button>
                   </td>
                   <td className="px-5 py-4 text-gray-600 dark:text-gray-300 whitespace-nowrap">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</td>
@@ -447,6 +462,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
                     : <ChevronDown className="w-3 h-3" />}
                 </span>
                 <span className="truncate">{c.CONSUMER_NAME}</span>
+                <HoldBadge c={c} />
               </button>
             </div>
 

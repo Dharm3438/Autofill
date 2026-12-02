@@ -40,6 +40,7 @@ function saveSort(v) {
 export default function CustomersPage() {
   const { can } = useAuth()
   const canCreate = can(PERM.CUSTOMERS_CREATE)
+  const canHold = can(PERM.CUSTOMERS_HOLD)   // the On hold list is admin-only
   const canManageCatalog = can(PERM.CATALOG_MANAGE)
   const [showCatalog, setShowCatalog] = useState(false)
   // Data-entry users only ever receive their own customers from the API —
@@ -55,7 +56,8 @@ export default function CustomersPage() {
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState(loadSort)
   // '' = all, 'new' (work still to do: the default), 'old' (work done, or
-  // installed before the app). A search ignores it and looks at everyone.
+  // installed before the app), 'on_hold' (admin only). New and Old leave
+  // on-hold customers out, like Installations. A search looks at everyone.
   const [category, setCategory] = useState('new')
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
@@ -215,6 +217,7 @@ export default function CustomersPage() {
             <option value="">All customers</option>
             <option value="new">New customers</option>
             <option value="old">Old customers</option>
+            {canHold && <option value="on_hold">On hold</option>}
           </select>
           <div className="flex items-center gap-2" title="Date the application was made on the government portal">
             <span className="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">Portal date</span>

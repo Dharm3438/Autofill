@@ -236,8 +236,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   list was imported; "old" = installed before the app, added by the import. Missing would count as new
   (`category_query` in `models/customer.py`). A customer turns "old" once every work step (all 14 but
   Subsidy Received) is done, and back to "new" if one is un-ticked (`category_for_steps`, applied in
-  installations `_save_steps`). Customers and Installations take `?category=new|old` and both pages
-  default to New; a search ignores the category and looks at everyone (`search_query`: name, phone,
+  installations `_save_steps`). Customers and Installations take `?category=new|old|on_hold` and both pages
+  default to New (not on hold); a search ignores the category and looks at everyone (`search_query`: name, phone,
   consumer no, subsidy portal no, app no; split into words, each word must appear in one of those
   fields in any order — "Ravindra Chavan" finds "Ravindra Govind Chavan"; a number typed with
   spaces/dashes is joined into one run of digits, `search_words`). Both also take `date_from`/`date_to` on the portal
@@ -268,8 +268,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   A separate field, not a `customer_category` value, because ticking steps rewrites the category.
   On the Installations overview `category=new|old` leaves on-hold customers out, `category=on_hold`
   lists them (403 for non-admins), All/search show everyone with an "On hold" badge (who/why only
-  for admins). On-hold customers don't count on Inventory & Orders. The Customers page ignores it;
-  Sales and Request payments leave on-hold customers out. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
+  for admins). On-hold customers don't count on Inventory & Orders. The Customers page follows the
+  same rule as Installations (`GET /api/customers?category=new|old|on_hold`: New / Old leave them out,
+  On hold is admin-only, All/search show them with an "On hold" badge; list rows carry `on_hold` (bool) and,
+  for admins, `hold`). Sales and Request payments leave on-hold customers out. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
 - **"Done by" per task** (Installations → Manage): `STEP_WORKERS` in `models/installation.py` lists the
   workers the business allows for each task (Wiring & Electrical is one list for the whole group). Steps
   carry `workers` (from `merge_steps`); the dropdown shows only those. Documents Ready (`document_upload`,
