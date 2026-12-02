@@ -54,6 +54,9 @@ const toEntries = (rows) =>
     }
   })
 
+// The checklist step that carries the inverter serial number box.
+const INVERTER_STEP = 'inverter'
+
 // Stable serialization for dirty-checking (ignores empty rows).
 const serializeRows = (rows) => JSON.stringify(toEntries(rows))
 
@@ -162,7 +165,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [savingPay, setSavingPay] = useState(false)
   const [serials, setSerials] = useState({ INVERTER_SR_NO: '' })  // editable
   const [installationDate, setInstallationDate] = useState('')  // server-derived, read-only
-  const [savingSerials, setSavingSerials] = useState(false)
+  const [serialMissing, setSerialMissing] = useState(false)  // tried to save the inverter step without a serial
   const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
   const [payEntries, setPayEntries] = useState([])     // saved received_payments (receipts read these)
   const [receiptCustomer, setReceiptCustomer] = useState(null)  // what a receipt prints about the customer
@@ -299,9 +302,28 @@ export default function InstallationModal({ customer, canPayments = false, canHo
 
   async function save(key) {
     const e = edits[key]
+    const step = steps.find((st) => st.key === key)
+    const stepDirty =
+      e.status !== step?.status ||
+      (e.completed_date || '') !== (step?.completed_date || '') ||
+      (e.performed_by || '') !== (step?.performed_by || '')
+    // A ticked Inverter step can't be saved without its serial number.
+    if (key === INVERTER_STEP && e.status === 'done' && !serials.INVERTER_SR_NO.trim()) {
+      setSerialMissing(true)
+      toast.error('Enter the inverter serial number')
+      return
+    }
     setSaving((prev) => ({ ...prev, [key]: true }))
     try {
-      const step = steps.find((st) => st.key === key)
+      // The Inverter step also carries the inverter serial number.
+      if (key === INVERTER_STEP && e.status === 'done' && serialsDirty) {
+        const ok = await saveSerials()
+        if (!ok) return
+        if (!stepDirty) {
+          toast.success('Inverter serial number saved')
+          return
+        }
+      }
       const res = await updateInstallationStep(customer.id, key, {
         status: e.status,
         completed_date: e.completed_date || null,
@@ -401,28 +423,21 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     }
   }
 
-  function updateSerial(field, value) {
-    setSerials((s) => ({ ...s, [field]: value }))
-  }
-
+  // The inverter serial is entered under the Inverter Installation step and
+  // saved with it (its own endpoint). Returns false if the save failed.
   async function saveSerials() {
-    setSavingSerials(true)
     try {
       const res = await updateInstallationSerials(customer.id, {
         INVERTER_SR_NO: serials.INVERTER_SR_NO.trim(),
       })
       changedRef.current = true
-      const d = res.data.data
-      const sr = {
-        INVERTER_SR_NO: d.INVERTER_SR_NO || '',
-      }
+      const sr = { INVERTER_SR_NO: res.data.data.INVERTER_SR_NO || '' }
       setSerials(sr)
       savedSerialsRef.current = JSON.stringify(sr)
-      toast.success('Serials saved')
+      return true
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to save serial numbers')
-    } finally {
-      setSavingSerials(false)
+      toast.error(err.response?.data?.detail || 'Failed to save the inverter serial number')
+      return false
     }
   }
 
@@ -435,10 +450,12 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   function renderStep(step) {
     const e = edits[step.key] || {}
     const done = e.status === 'done'
+    const isInverter = step.key === INVERTER_STEP
     const dirty =
       e.status !== step.status ||
       (e.completed_date || '') !== (step.completed_date || '') ||
-      (e.performed_by || '') !== (step.performed_by || '')
+      (e.performed_by || '') !== (step.performed_by || '') ||
+      (isInverter && done && serialsDirty)
     return (
       <div
         key={step.key}
@@ -469,6 +486,25 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                 onDate={(v) => patch(step.key, 'completed_date', v)}
                 onPerson={(v) => patch(step.key, 'performed_by', v)}
               />
+            )}
+
+            {isInverter && done && (
+              <div className="mt-2">
+                <label className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border bg-white dark:bg-[#16201b] ${serialMissing && !serials.INVERTER_SR_NO.trim() ? 'border-red-400 dark:border-red-500/60' : 'border-gray-200 dark:border-white/10'}`}>
+                  <Hash className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                  <input
+                    type="text"
+                    required
+                    value={serials.INVERTER_SR_NO}
+                    onChange={(ev) => setSerials({ INVERTER_SR_NO: ev.target.value })}
+                    placeholder="Inverter serial number * (comma-separated if more than one)"
+                    className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none"
+                  />
+                </label>
+                {serialMissing && !serials.INVERTER_SR_NO.trim() && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">Required to save the Inverter Installation step.</p>
+                )}
+              </div>
             )}
 
             {dirty && <SaveButton onClick={() => save(step.key)} saving={!!saving[step.key]} />}
@@ -740,48 +776,6 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Inverter serial number (recorded as data only) */}
-        {!loading && (
-          <div className="px-6 pt-6">
-            <div className="rounded-xl border border-gray-200 bg-gray-50/60 dark:border-white/10 dark:bg-white/5 p-4">
-              <div className="flex items-center gap-2 mb-1">
-                <Hash className="w-4 h-4 text-[#1a3a2a] dark:text-emerald-400" />
-                <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">Inverter Serial Number</p>
-              </div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-                Enter it once the inverter is installed. It can also be filled in on the
-                customer form.
-              </p>
-
-              <div>
-                <label className="block">
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Inverter Serial No</span>
-                  <input
-                    type="text"
-                    value={serials.INVERTER_SR_NO}
-                    onChange={(ev) => updateSerial('INVERTER_SR_NO', ev.target.value)}
-                    placeholder="Inverter serial number"
-                    className="mt-1 w-full px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/30"
-                  />
-                </label>
-              </div>
-
-              {serialsDirty && (
-                <div className="mt-3 flex items-center justify-end">
-                  <button
-                    onClick={saveSerials}
-                    disabled={savingSerials}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 transition-colors flex-shrink-0"
-                  >
-                    {savingSerials ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                    Save
-                  </button>
                 </div>
               )}
             </div>
