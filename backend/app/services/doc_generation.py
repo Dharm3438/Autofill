@@ -302,6 +302,13 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+@lru_cache(maxsize=None)
+def _template_exists(path: Path) -> bool:
+    """Cached disk check: generation runs on the event loop, and templates
+    don't change while the server runs."""
+    return path.exists()
+
+
 def pdf_template_ready(doc_type: str) -> bool:
     """
     True when `doc_type` has a prebuilt PDF template built from the CURRENT
@@ -471,13 +478,17 @@ async def generate_for_customer(customer: dict) -> str:
         # they get embedded. Fetch all four concurrently and skip the existence
         # HEAD — just attempt the download and treat a miss as "not present", so
         # each image costs one round trip instead of two serial ones.
+        def _download_to(fname: str, local: Path) -> None:
+            # Download AND write in the worker thread: a disk write on the event
+            # loop thread stalls every other request while it runs.
+            local.write_bytes(storage.download_bytes(prefix + fname))
+
         async def _fetch_image(img_key: str, fname: str):
             local = work_dir / fname
             try:
-                data = await loop.run_in_executor(None, storage.download_bytes, prefix + fname)
+                await loop.run_in_executor(None, _download_to, fname, local)
             except Exception:
                 return img_key, None
-            local.write_bytes(data)
             return img_key, local
 
         fetched = await asyncio.gather(*(
@@ -503,7 +514,7 @@ async def generate_for_customer(customer: dict) -> str:
         pdf_types: list[str] = []
         for doc_type, template_file in TEMPLATES.items():
             template_path = TEMPLATE_DIR / template_file
-            if not template_path.exists():
+            if not _template_exists(template_path):
                 print(f"Template not found: {template_path}")
                 continue
             if use_pdf_engine(doc_type):
@@ -554,7 +565,8 @@ async def generate_for_customer(customer: dict) -> str:
 
         await asyncio.gather(*(_upload(p) for p in sorted(produced)))
     finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
+        # Off the event loop for the same reason as the image writes above.
+        await loop.run_in_executor(None, lambda: shutil.rmtree(work_dir, ignore_errors=True))
 
     return prefix
 
@@ -574,6 +586,11 @@ def uploaded_docs_present(prefix: str) -> dict:
 
 def _merge_pdf_files(paths: list[Path], out_path: Path) -> None:
     """Concatenate the given PDF files (in order) into a single PDF at out_path."""
+    with pdf_fill.FITZ_LOCK:
+        _merge_pdf_files_locked(paths, out_path)
+
+
+def _merge_pdf_files_locked(paths: list[Path], out_path: Path) -> None:
     out = fitz.open()
     opened = []
     try:
