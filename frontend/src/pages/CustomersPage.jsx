@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { UserPlus, Search, RefreshCw, Users, ListPlus } from 'lucide-react'
 import { getCustomers } from '../api/customers'
 import CustomerModal from '../components/CustomerModal'
@@ -126,6 +127,14 @@ export default function CustomersPage() {
     setEditCustomer(null)
     setShowModal(true)
   }
+
+  // /customers?add=1 (the Dashboard's Add Customer card) opens the add form once.
+  const [searchParams, setSearchParams] = useSearchParams()
+  useEffect(() => {
+    if (searchParams.get('add') !== '1') return
+    setSearchParams({}, { replace: true })
+    if (canCreate) openAdd()
+  }, [searchParams, setSearchParams, canCreate])
 
   function openEdit(customer) {
     setEditCustomer(customer)
