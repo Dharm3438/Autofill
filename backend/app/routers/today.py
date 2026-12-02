@@ -117,7 +117,7 @@ TODAY_FIELDS = {
     "SYSTEM_COST": 1, "received_payments.amount": 1,
     "installation_steps": 1, "CONSUMER_APP_DATE": 1, "created_at": 1,
     "portal.subsidy_amount": 1,
-    "CONSUMER_ADDRESS": 1, "PIN_CODE": 1, "today_assign": 1,
+    "CONSUMER_ADDRESS": 1, "PIN_CODE": 1, "today_assign": 1, "INVERTER_SR_NO": 1,
 }
 
 
@@ -201,6 +201,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             "registered": registered,   # newest first in both tables
             "paid": received > 0,       # Payment received vs No payment table
             "assigned": assigned,       # job → worker name
+            "inverter_sr": c.get("INVERTER_SR_NO") or None,   # prefilled when marking the inverter
         }
         if show_money:
             people[cid]["received"] = received
@@ -252,7 +253,9 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             row("wiring", structure_on, actions=["group:wiring"],
                 # For Undo: the group members already done, and their shared date.
                 wiring_done=[k for k in WIRING_KEYS if k in done],
-                wiring_date=_latest(*(done[k] for k in WIRING_KEYS if k in done)))
+                wiring_date=_latest(*(done[k] for k in WIRING_KEYS if k in done)),
+                wiring_by=next((by_key[k].get("performed_by") for k in WIRING_KEYS
+                                if k in done and by_key[k].get("performed_by")), None))
         if "inverter" not in done:
             # Usually fitted on the wiring visit, but it doesn't have to be.
             r = row("inverter", structure_on)
@@ -309,8 +312,10 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             r["notes"].append({"tone": "ok", "text": f"{line_label(*line[:3])} in stock"})
             r["actions"].append("inverter")
         elif line:
+            # Not ready, but never locked: the team can still mark it done.
             r["ready"] = False
             r["notes"].append({"tone": "bad", "text": f"No {line_label(*line[:3])} inverter in stock"})
+            r["actions"].append("inverter")
         else:
             r["notes"].append({"tone": "warn", "text": "Inverter make not set"})
             r["actions"].append("inverter")
@@ -331,6 +336,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             r["ready"] = False
             for i, text in enumerate(blockers):
                 r["notes"].insert(i, {"tone": "bad", "text": text})
+            r["actions"].append("panels")   # not ready, but never locked
         else:
             if line:
                 left[line[:3]] -= line[3]

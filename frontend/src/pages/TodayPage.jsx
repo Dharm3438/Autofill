@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, MessageCircle, PauseCircle, ChevronRight, ChevronDown } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker } from '../api/today'
-import { updateInstallationStep, updateInstallationGroup, updateInstallationHold } from '../api/installations'
+import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
@@ -32,10 +32,10 @@ const TEAMS = [
     rule: 'Structure done, wiring not done. Never waits for stock. The inverter usually goes in on the same visit (see Inverter).',
     since: 'since structure' },
   { id: 'inverter', name: 'Inverter', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done, inverter not installed. Ready when one is in stock (longest waiting gets it first); the rest are blocked until stock comes in.',
+    rule: 'Structure done, inverter not installed. Ready when one is in stock (longest waiting gets it first). The rest show what is missing, but can still be marked done.',
     since: 'since structure' },
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done. Ready once their share (cost − subsidy) is paid and the panels are in stock. Wiring and inverter can come before or after.',
+    rule: 'Structure done. Ready once their share (cost − subsidy) is paid and the panels are in stock; the rest show what is missing, but can still be marked done. Wiring and inverter can come before or after.',
     since: 'since structure' },
   { id: 'office', name: 'Office papers', who: 'Office', section: 'After installation',
     rule: 'Panels installed. DCR ready, then RTS upload, then documents upload.', since: 'since last step' },
@@ -205,18 +205,26 @@ export default function TodayPage() {
   const collectTotal = collect.reduce((s, c) => s + c.due, 0)
   const open = (id) => setManageCustomer({ id, CONSUMER_NAME: people[id]?.name })
 
-  async function markDone(row, action) {
-    const name = people[row.id]?.name
+  // Mark done saves exactly what Installations → Manage saves: today's date
+  // (the server's default) and, on lists with workers, the assigned worker as
+  // "Done by". The inverter also needs its serial number, saved first.
+  async function markDone(row, action, { serial } = {}) {
+    const p = people[row.id]
+    const name = p?.name
+    const worker = (data?.workers?.[current.id] && p?.assigned?.[current.id]) || null
     setBusy(`${row.id}:${action}`)
     let undo
     try {
       if (action === 'group:wiring') {
-        await updateInstallationGroup(row.id, 'wiring', { done_keys: data.wiring_keys })
+        await updateInstallationGroup(row.id, 'wiring', { done_keys: data.wiring_keys, performed_by: worker })
         undo = () => updateInstallationGroup(row.id, 'wiring', {
-          done_keys: row.wiring_done || [], completed_date: row.wiring_date || null,
+          done_keys: row.wiring_done || [], completed_date: row.wiring_date || null, performed_by: row.wiring_by || null,
         })
       } else {
-        await updateInstallationStep(row.id, action, { status: 'done' })
+        if (action === 'inverter' && serial != null && serial !== (p?.inverter_sr || '')) {
+          await updateInstallationSerials(row.id, { INVERTER_SR_NO: serial })
+        }
+        await updateInstallationStep(row.id, action, { status: 'done', ...(worker ? { performed_by: worker } : {}) })
         undo = () => updateInstallationStep(row.id, action, { status: 'pending' })
       }
     } catch (err) {
@@ -244,7 +252,7 @@ export default function TodayPage() {
 
   const counts = (t) => {
     const list = rowsFor(t.id)
-    return { all: list.length, ready: list.filter((r) => r.ready).length, blocked: list.filter((r) => !r.ready).length }
+    return { all: list.length, ready: list.filter((r) => r.ready).length, notReady: list.filter((r) => !r.ready).length }
   }
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
@@ -336,10 +344,11 @@ export default function TodayPage() {
     canHold: can(PERM.CUSTOMERS_HOLD), onDone: markDone, onAssign: assign, onHold: hold,
     onSend: (r) => sendToWorker(people[r.id].assigned[current.id], [r.id]),
   }
-  const renderRows = (list) => (
+  // paid = the Payment received table: no Hold there.
+  const renderRows = (list, paid = false) => (
     <ul className="divide-y divide-gray-100 dark:divide-white/5">
       {list.map((r) => (
-        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} since={r.since_what || current.since} onOpen={() => open(r.id)} />
+        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !paid} since={r.since_what || current.since} onOpen={() => open(r.id)} />
       ))}
     </ul>
   )
@@ -443,7 +452,7 @@ export default function TodayPage() {
                       ))}
                     </ul>
                     {collect.length > 4 && <p className={`text-xs ${muted}`}>and {collect.length - 4} more</p>}
-                    <p className={`text-xs ${muted}`}>Their share (cost − subsidy) is not fully paid. Panels stay blocked until it is.</p>
+                    <p className={`text-xs ${muted}`}>Their share (cost − subsidy) is not fully paid. Panels aren't ready until it is.</p>
                   </div>
                 )}
               </div>
@@ -473,7 +482,7 @@ export default function TodayPage() {
                           <span className="block text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">{t.name}</span>
                           <span className={`block text-[11px] ${muted}`}>
                             {t.stuck ? 'customers' : 'ready'}
-                            {!t.stuck && n.blocked > 0 && <span className="text-red-600 dark:text-red-400"> · {n.blocked} blocked</span>}
+                            {!t.stuck && n.notReady > 0 && <span className="text-amber-600 dark:text-amber-400"> · {n.notReady} not ready</span>}
                           </span>
                         </span>
                         <span className={`text-2xl font-bold tabular-nums ${t.stuck && n.all ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>
@@ -548,7 +557,7 @@ export default function TodayPage() {
                             <span className="text-sm font-bold text-[#1a3a2a] dark:text-emerald-400">{title}</span>
                             <span className={`text-xs ${muted}`}>· {list.length} · {sub}</span>
                           </button>
-                          {shownNow && (list.length ? renderRows(list) : <p className={`py-4 text-sm ${muted}`}>None.</p>)}
+                          {shownNow && (list.length ? renderRows(list, kind === 'paid') : <p className={`py-4 text-sm ${muted}`}>None.</p>)}
                         </div>
                       )
                     })
@@ -581,6 +590,9 @@ export default function TodayPage() {
 
 function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
   const assigned = p.assigned?.[team.id] || ''
+  const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
+  // On lists with workers, Done stays off until someone is assigned.
+  const needsWorker = !!workers && !assigned
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
   return (
     <li className="py-3 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_5.5rem_auto] gap-x-4 gap-y-2 items-center">
@@ -606,7 +618,7 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
           </p>
         )}
         <div className="flex flex-wrap gap-1.5 mt-1.5">
-          {!r.ready && <span className={`${chip} ${TONE.bad}`}>Blocked</span>}
+          {!r.ready && <span className={`${chip} ${TONE.warn}`}>Not ready</span>}
           {workers && p.received > 0 && <span className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>}
           {assigned && <span className={`${chip} ${TONE.acc}`}>Assigned: {assigned}</span>}
           {r.office && Object.entries(r.office).map(([k, done]) => (
@@ -632,7 +644,13 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
       </div>
       <div className="col-span-full sm:col-span-1 flex flex-wrap gap-1.5 sm:justify-end">
         {canWrite && r.actions.map((a) => (
-          <button key={a} disabled={!!busy} onClick={() => onDone(r, a)} className={btnPrimary}>
+          <button
+            key={a}
+            disabled={!!busy || needsWorker}
+            onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
+            className={btnPrimary}
+            title={needsWorker ? 'Assign a worker first' : undefined}
+          >
             {busy === `${r.id}:${a}` ? 'Saving…' : ACTION_LABEL[a]}
           </button>
         ))}
@@ -660,6 +678,27 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
         )}
         <button onClick={onOpen} className={btnPlain}>Open</button>
       </div>
+      {serial != null && (
+        <div className="col-span-full flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 dark:bg-white/5 p-2">
+          <input
+            autoFocus
+            value={serial}
+            onChange={(e) => setSerial(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && serial.trim()) { onDone(r, 'inverter', { serial: serial.trim() }); setSerial(null) } }}
+            placeholder="Inverter serial number (e.g. A1, A2)"
+            aria-label={`Inverter serial number for ${p.name}`}
+            className="flex-1 min-w-[12rem] px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200"
+          />
+          <button
+            disabled={!serial.trim() || !!busy}
+            onClick={() => { onDone(r, 'inverter', { serial: serial.trim() }); setSerial(null) }}
+            className={btnPrimary}
+          >
+            Save &amp; mark installed
+          </button>
+          <button onClick={() => setSerial(null)} className={btnPlain}>Cancel</button>
+        </div>
+      )}
     </li>
   )
 }

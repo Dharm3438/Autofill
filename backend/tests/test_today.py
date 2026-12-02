@@ -125,7 +125,7 @@ class PanelsGateTest(unittest.TestCase):
         d = board([customer("Short", SITE_DONE, received=PAID - 1), customer("Paid", SITE_DONE, received=PAID)])
         short, paid = row_of(d, "panels", "Short"), row_of(d, "panels", "Paid")
         self.assertFalse(short["ready"])
-        self.assertEqual(short["actions"], [])
+        self.assertEqual(short["actions"], ["panels"])   # not ready, still markable
         self.assertIn("Collect ₹1 first", short["notes"][0]["text"])
         self.assertTrue(paid["ready"])
         self.assertEqual(paid["actions"], ["panels"])
@@ -145,7 +145,7 @@ class PanelsGateTest(unittest.TestCase):
         d = board([customer("No stock", on("2026-11-25", "structure"), received=PAID - 1)],
                   stock={PANEL: 0, INVERTER: 0})
         r = row_of(d, "panels", "No stock")
-        self.assertEqual((r["ready"], r["actions"]), (False, []))
+        self.assertEqual((r["ready"], r["actions"]), (False, ["panels"]))
         self.assertEqual([n["text"] for n in r["notes"] if n["tone"] == "bad"],
                          ["Collect ₹1 first (their share ₹1,02,000, received ₹1,01,999)",
                           "Need 6 × Waaree · 550 W, 0 in stock"])
@@ -185,7 +185,7 @@ class PanelsGateTest(unittest.TestCase):
         self.assertNotIn("Inverter left", [d["customers"][r["id"]]["name"] for r in d["jobs"]["wiring"]])
         for name in ("Both left", "Inverter left"):
             inv = row_of(d, "inverter", name)
-            self.assertEqual((inv["ready"], inv["actions"]), (False, []))
+            self.assertEqual((inv["ready"], inv["actions"]), (False, ["inverter"]))
             self.assertIn("No Growatt · 3 kW inverter in stock", [n["text"] for n in inv["notes"]])
 
     def test_inverter_stock_goes_to_the_longest_waiting(self):
