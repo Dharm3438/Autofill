@@ -121,6 +121,12 @@ class ValidationTest(unittest.TestCase):
         # A new customer still needs it.
         self.assertIn("Aadhaar Number", missing_required_fields({"CONSUMER_AADHAR": None}))
 
+    def test_edit_only_aadhaar_may_stay_blank(self):
+        # Any other required field the customer lacks must be filled on edit.
+        sent = CustomerCreate(CONSUMER_AADHAR="", PIN_CODE="", SYSTEM_COST="").to_store(only_sent=True)
+        current = {"CONSUMER_AADHAR": None, "PIN_CODE": None, "SYSTEM_COST": None}
+        self.assertEqual(missing_required_fields(sent, partial=True, current=current), ["Pin Code", "System Cost"])
+
     def test_derived_fields(self):
         years = {"Polycab": 8, "UTL": 27}
         d = derived_fields({"PANEL_WATT": 540, "NO_OF_PANEL": 6, "INVERTER_MAKE": "Polycab",
