@@ -2,26 +2,24 @@
 
 Every active customer (not on hold, subsidy not received yet) is placed on the
 list of each job that can be done for them today, worked out from the
-installation checklist, the stock on hand and (for panels) the money received:
+installation checklist and (for panels) the money received. No stock is kept:
 
   structure      nothing started yet                        — structure team
   grouting       structure done, grouting pending           — grouting person
   painting       structure done, colour pending             — colour person
   wiring         structure done, wiring group pending       — wiring & fitting team
-  inverter       structure done, inverter pending; ready when one is in stock
-                 (otherwise shown as blocked)               — wiring & fitting team
+  inverter       structure done, inverter pending          — wiring & fitting team
   panels         structure done, panels pending; ready once their own share is
-                 paid and the stock covers them (wiring / inverter not
-                 needed first, only a warning)                — wiring & fitting team
+                 paid (wiring / inverter not needed first, only a warning)
+                                                            — wiring & fitting team
   office         panels done, DCR / RTS / documents pending — office
   net_meter      documents uploaded, net meter pending      — wiring team or anyone
   subsidy        net meter installed, subsidy not received  — follow up with dealer / customer
   stuck          work started, no step done in STUCK_DAYS days (before the net meter)
 
 Grouting, colour, wiring and the inverter never block panels (only a warning).
-Panels are blocked until the customer's own share (SYSTEM_COST − subsidy) is
-fully received, and until the stock can cover them. An inverter needs one in
-stock. Stock goes to the longest-waiting customers first.
+Panels are "not ready" until the customer's own share (SYSTEM_COST − subsidy)
+is fully received (still markable).
 
 What to order lives on the Inventory & Orders tab (GET /api/inventory/orders).
 Payment amounts are only sent to users with `payments:manage`; the installation
@@ -50,7 +48,7 @@ from ..models.installation import (
 )
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
-from .inventory import _demand_lines, stock_on_hand
+from .inventory import _demand_lines
 
 router = APIRouter(prefix="/today", tags=["today"])
 
@@ -155,14 +153,13 @@ def _latest(*dates) -> Optional[str]:
 
 
 def _equipment(c: dict) -> dict:
-    """The customer's panel and inverter stock lines (or None)."""
+    """The customer's panel and inverter lines (or None)."""
     lines = {cat: (cat, co, sp, qty) for cat, co, sp, qty, _ in _demand_lines(c, {"panel": False, "inverter": False})}
     return {"panel": lines.get("panel"), "inverter": lines.get("inverter")}
 
 
-def build_today(customers: list, stock: dict, today: date, show_money: bool) -> dict:
-    """The whole Today answer from customer documents and stock on hand
-    ({(category, company, spec): units}). Pure, so tests call it directly."""
+def build_today(customers: list, today: date, show_money: bool) -> dict:
+    """The whole Today answer from customer documents. Pure, so tests call it directly."""
     people = {}
     rows = {job: [] for job in JOBS}
     inverter_rows, panel_rows = [], []
@@ -290,51 +287,26 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool) -> 
     for job in JOBS:
         rows[job].sort(key=order)
 
-    # Stock goes to the longest-waiting customers first: inverters on the
-    # inverter list, panels on the panels list (only once payment is in).
-    left = dict(stock)
-    for r in sorted(inverter_rows, key=order):
-        line = r.pop("_eq")["inverter"]
-        if line and left.get(line[:3], 0) >= 1:
-            left[line[:3]] -= 1
-            r["notes"].append({"tone": "ok", "text": f"{line_label(*line[:3])} in stock"})
-            r["actions"].append("inverter")
-        elif line:
-            # Not ready, but never locked: the team can still mark it done.
-            r["ready"] = False
-            r["notes"].append({"tone": "bad", "text": f"No {line_label(*line[:3])} inverter in stock"})
-            r["actions"].append("inverter")
-        else:
+    for r in inverter_rows:
+        if not r.pop("_eq")["inverter"]:
             r["notes"].append({"tone": "warn", "text": "Inverter make not set"})
-            r["actions"].append("inverter")
-    # Panels: paid customers take the stock, longest waiting first; unpaid
-    # ones are only checked against what is left (they don't hold stock).
-    for r in sorted(panel_rows, key=lambda r: (bool(r["_due"]), order(r))):
+        r["actions"].append("inverter")
+    # Panels: ready once their own share is paid (never locked).
+    for r in panel_rows:
         eq, due = r.pop("_eq"), r.pop("_due")
         cost, own, received = r.pop("_cost"), r.pop("_own"), r.pop("_received")
-        line = eq["panel"]
-        blockers = []
         if due:
-            blockers.append(
-                f"Collect ₹{fmt_inr(due)} first (their share ₹{fmt_inr(own)}, received ₹{fmt_inr(received)})"
-                if show_money else "Waiting for office to clear payment")
-        if line and left.get(line[:3], 0) < line[3]:
-            blockers.append(f"Need {line[3]} × {line_label(*line[:3])}, {max(left.get(line[:3], 0), 0)} in stock")
-        if blockers:
             r["ready"] = False
-            for i, text in enumerate(blockers):
-                r["notes"].insert(i, {"tone": "bad", "text": text})
-            r["actions"].append("panels")   # not ready, but never locked
-        else:
-            if line:
-                left[line[:3]] -= line[3]
-            if not cost and show_money:
-                r["notes"].insert(0, {"tone": "warn", "text": "No system cost entered"})
-            elif not line:
-                r["notes"].insert(0, {"tone": "warn", "text": "Panel make not set"})
-            else:
-                r["notes"].insert(0, {"tone": "ok", "text": "Paid · panels in stock" if cost else "Panels in stock"})
-            r["actions"].append("panels")
+            r["notes"].insert(0, {"tone": "bad", "text": (
+                f"Collect ₹{fmt_inr(due)} first (their share ₹{fmt_inr(own)}, received ₹{fmt_inr(received)})"
+                if show_money else "Waiting for office to clear payment")})
+        elif not cost and show_money:
+            r["notes"].insert(0, {"tone": "warn", "text": "No system cost entered"})
+        elif not eq["panel"]:
+            r["notes"].insert(0, {"tone": "warn", "text": "Panel make not set"})
+        elif cost:
+            r["notes"].insert(0, {"tone": "ok", "text": "Paid"})
+        r["actions"].append("panels")
 
     # Ready ones first, then the longest waiting.
     for job in JOBS:
@@ -356,9 +328,8 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool) -> 
 async def _board(db, user) -> dict:
     """The whole Today board for this user (see build_today)."""
     customers = [c async for c in db.customers.find(TODAY_QUERY, TODAY_FIELDS)]
-    stock = await stock_on_hand(db)
     data = build_today(
-        customers, stock, local_today(),
+        customers, local_today(),
         show_money=has_perm(user, P.PAYMENTS_MANAGE),
     )
     data["worker_phones"] = {
@@ -374,13 +345,6 @@ async def today_board(user=Depends(require(P.TODAY_VIEW))):
     data = await _board(db, user)
     data["on_hold"] = await db.customers.count_documents({"on_hold": {"$ne": None}})
     return {"success": True, "data": data}
-
-
-# Steps whose change can move other customers' rows: the structure puts a
-# customer in the stock queue, and fitting an inverter or panels uses stock
-# that the next customers in the queue were waiting for. After those the page
-# reloads the whole board; after anything else only that customer changes.
-STOCK_STEPS = ("structure", "inverter", "panels")
 
 
 def customer_slice(data: dict, customer_id: str) -> dict:
@@ -403,10 +367,8 @@ def customer_slice(data: dict, customer_id: str) -> dict:
 
 @router.get("/customer/{customer_id}")
 async def today_customer(customer_id: str, user=Depends(require(P.TODAY_VIEW))):
-    """One customer's rows after a change that touches only them (a step that
-    isn't in STOCK_STEPS). The board is
-    worked out in full on the server — a row's place in the stock queue
-    depends on everyone — but only this customer's part is sent."""
+    """One customer's rows after a change that touches only them (a step
+    marked done or undone). Only this customer's part is sent."""
     parse_object_id(customer_id)
     data = await _board(get_db(), user)
     return {"success": True, "data": customer_slice(data, customer_id)}

@@ -1,29 +1,15 @@
-"""Inventory tracking for installation equipment.
+"""Panels and inverters required by customers (the Today page's Inventory &
+Orders tab, GET /api/inventory/orders).
 
-Per equipment combination (the Today page's Inventory & Orders tab,
-GET /api/inventory/orders):
-
-  • need      — units for customers whose structure is done and whose matching
-                installation step is NOT yet done. Payments play no part.
-                `order` = need − in stock.
-  • later     — units for customers whose structure isn't up yet.
-  • in_stock  — units physically on hand right now = the base stock you
-                entered minus what's already been consumed by customers whose
-                matching step IS done. So completing a customer's panel or
-                inverter step automatically deducts from available stock.
-
-Only solar panels and inverters are tracked.
-
-Base stock lives in the `inventory` collection, one doc per (category, company,
-spec) key. Everything else (need / later / consumed / in_stock / order) is
-derived on the fly from customer records, so the numbers can never drift out of
-sync with the installation checklist.
+No stock is kept. Per equipment combination, `need` = units for customers
+whose structure is done and whose matching installation step (CATEGORY_STEP)
+is NOT done yet; payments play no part. Marking the step done takes those
+units off, so the numbers always follow the installation checklist. (The old
+`inventory` stock collection is left in the database, unused.)
 """
-from pydantic import BaseModel, Field
-from typing import Optional, Literal
 
 # The equipment categories we track, and the installation step whose completion
-# marks a unit as "consumed" (removed from available stock).
+# means the customer no longer needs that item.
 CATEGORY_STEP = {
     "panel": "panels",
     "inverter": "inverter",
@@ -53,20 +39,3 @@ def line_label(category: str, company: str, spec: str) -> str:
             parts.append(spec)
         return " · ".join(parts)
     return company or "Unspecified"
-
-
-def stock_key(category: str, company: str, spec: str) -> dict:
-    """The query/identity for a stock document."""
-    return {
-        "category": category,
-        "company": _clean(company),
-        "spec": _clean(spec),
-    }
-
-
-class StockUpdate(BaseModel):
-    """Set the base (on-hand) stock quantity for one equipment combination."""
-    category: Literal["panel", "inverter"]
-    company: str = ""
-    spec: str = ""
-    stock: int = Field(ge=0)

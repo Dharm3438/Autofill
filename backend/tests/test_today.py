@@ -61,9 +61,8 @@ PAID = 102_000
 SITE_DONE = {**on("2026-11-20", "structure", "cement_grouting", "painting", *WIRING, "inverter")}
 
 
-def board(customers, stock=None, money=True):
-    stock = {PANEL: 100, INVERTER: 100} if stock is None else stock
-    return build_today(customers, stock, TODAY, show_money=money)
+def board(customers, money=True):
+    return build_today(customers, TODAY, show_money=money)
 
 
 def jobs_of(data, name):
@@ -130,9 +129,8 @@ class PanelsGateTest(unittest.TestCase):
         self.assertTrue(paid["ready"])
         self.assertEqual(paid["actions"], ["panels"])
 
-    def test_panels_need_only_the_structure_payment_and_stock(self):
-        d = board([customer("Structure only", on("2026-11-25", "structure"), received=PAID)],
-                  stock={PANEL: 6, INVERTER: 0})
+    def test_panels_need_only_the_structure_and_payment(self):
+        d = board([customer("Structure only", on("2026-11-25", "structure"), received=PAID)])
         r = row_of(d, "panels", "Structure only")
         self.assertEqual((r["ready"], r["actions"], r["since_what"]), (True, ["panels"], "since structure"))
         # Wiring / inverter left is only a reminder.
@@ -141,22 +139,11 @@ class PanelsGateTest(unittest.TestCase):
                           "Grouting not done yet", "Colour not done yet"])
 
     def test_panels_list_shows_what_is_still_missing(self):
-        d = board([customer("No stock", on("2026-11-25", "structure"), received=PAID - 1)],
-                  stock={PANEL: 0, INVERTER: 0})
-        r = row_of(d, "panels", "No stock")
+        d = board([customer("Short", on("2026-11-25", "structure"), received=PAID - 1)])
+        r = row_of(d, "panels", "Short")
         self.assertEqual((r["ready"], r["actions"]), (False, ["panels"]))
         self.assertEqual([n["text"] for n in r["notes"] if n["tone"] == "bad"],
-                         ["Collect ₹1 first (their share ₹1,02,000, received ₹1,01,999)",
-                          "Need 6 × Waaree · 550 W, 0 in stock"])
-
-    def test_unpaid_customers_do_not_take_panel_stock(self):
-        d = board([customer("Unpaid older", on("2026-11-01", "structure")),
-                    customer("Paid newer", on("2026-11-25", "structure"), received=PAID)],
-                  stock={PANEL: 6, INVERTER: 0})
-        self.assertTrue(row_of(d, "panels", "Paid newer")["ready"])
-        self.assertEqual(d["jobs"]["panels"][0]["id"], row_of(d, "panels", "Paid newer")["id"])   # ready first
-        unpaid = row_of(d, "panels", "Unpaid older")
-        self.assertIn("Need 6 × Waaree · 550 W, 0 in stock", [n["text"] for n in unpaid["notes"]])
+                         ["Collect ₹1 first (their share ₹1,02,000, received ₹1,01,999)"])
 
     def test_grouting_and_colour_only_warn(self):
         done = {k: v for k, v in SITE_DONE.items() if k not in ("cement_grouting", "painting")}
@@ -165,38 +152,13 @@ class PanelsGateTest(unittest.TestCase):
         self.assertEqual([n["text"] for n in r["notes"] if n["tone"] == "warn"],
                          ["Grouting not done yet", "Colour not done yet"])
 
-    def test_stock_goes_to_the_longest_waiting(self):
-        older = on("2026-11-10", "structure")
-        d = board([customer("Newer", SITE_DONE, received=PAID), customer("Older", older, received=PAID)],
-                  stock={PANEL: 8, INVERTER: 0})
-        self.assertTrue(row_of(d, "panels", "Older")["ready"])
-        newer = row_of(d, "panels", "Newer")
-        self.assertFalse(newer["ready"])
-        self.assertEqual(newer["notes"][0]["text"], "Need 6 × Waaree · 550 W, 2 in stock")
-
-    def test_inverter_needs_stock_but_wiring_does_not(self):
-        d = board([
-            customer("Both left", on("2026-11-25", "structure")),
-            customer("Inverter left", on("2026-11-25", "structure", *WIRING)),
-        ], stock={PANEL: 0, INVERTER: 0})
-        wiring = row_of(d, "wiring", "Both left")
-        self.assertEqual((wiring["ready"], wiring["actions"], wiring["notes"]), (True, ["group:wiring"], []))
-        self.assertNotIn("Inverter left", [d["customers"][r["id"]]["name"] for r in d["jobs"]["wiring"]])
+    def test_inverter_is_ready_once_the_structure_is_up(self):
+        d = board([customer("Both left", on("2026-11-25", "structure")),
+                   customer("Inverter left", on("2026-11-25", "structure", *WIRING))])
         for name in ("Both left", "Inverter left"):
             inv = row_of(d, "inverter", name)
-            self.assertEqual((inv["ready"], inv["actions"]), (False, ["inverter"]))
-            self.assertIn("No Growatt · 3 kW inverter in stock", [n["text"] for n in inv["notes"]])
-
-    def test_inverter_stock_goes_to_the_longest_waiting(self):
-        d = board([
-            customer("Newer", on("2026-11-25", "structure")),
-            customer("Older", on("2026-11-10", "structure", *WIRING)),
-        ], stock={PANEL: 0, INVERTER: 1})
-        older, newer = row_of(d, "inverter", "Older"), row_of(d, "inverter", "Newer")
-        self.assertEqual((older["ready"], older["actions"]), (True, ["inverter"]))
-        self.assertEqual(older["notes"][0], {"tone": "ok", "text": "Growatt · 3 kW in stock"})
-        self.assertFalse(newer["ready"])
-        self.assertEqual(d["jobs"]["inverter"][0]["id"], older["id"])   # ready first
+            self.assertEqual((inv["ready"], inv["actions"], inv["notes"]), (True, ["inverter"], []))
+        self.assertNotIn("in stock", str(d))
 
     def test_inverter_without_make_can_still_be_ticked(self):
         r = row_of(board([customer("No make", on("2026-11-25", "structure"), INVERTER_MAKE=None)]),
@@ -271,17 +233,6 @@ class EndpointTest(unittest.TestCase):
         for role in ("installation", "data_entry", "documents"):
             self.assertFalse(has_perm(self.make_user(role), P.TODAY_VIEW), role)
 
-    def test_uses_stock_on_hand(self):
-        self.raw.inventory.insert_one({"category": "panel", "company": "Waaree", "spec": "550", "stock": 10})
-        self.raw.customers.insert_many([
-            customer("Panels next", SITE_DONE, received=PAID),
-            customer("Installed", {**SITE_DONE, "panels": "2026-11-26"}),   # used 6 of the 10
-        ])
-        r = self.call("admin")["jobs"]["panels"][0]
-        self.assertFalse(r["ready"])
-        self.assertEqual(r["notes"][0]["text"], "Need 6 × Waaree · 550 W, 4 in stock")
-
-
     def test_paid_registered_and_workers(self):
         self.raw.catalog_items.insert_one({"type": "worker", "value": "Sonu Jadhav", "phone": "9000000001"})
         self.raw.customers.insert_many([
@@ -341,12 +292,11 @@ def splice(board_data, part):
 
 
 class CustomerSliceTest(unittest.TestCase):
-    """A change that isn't a stock step touches only that customer's rows, so
-    splicing their slice into the old board gives exactly the new board."""
+    """A step change touches only that customer's rows, so splicing their
+    slice into the old board gives exactly the new board."""
 
     def people(self):
-        tight = {PANEL: 12, INVERTER: 1}   # stock for the first in the queue only
-        return tight, [
+        return [
             customer("Asha", on("2026-11-01", "structure"), received=PAID),
             customer("Bhim", on("2026-11-05", "structure", *WIRING)),
             customer("Chetan", on("2026-11-10", "structure", "painting"), received=PAID),
@@ -355,29 +305,20 @@ class CustomerSliceTest(unittest.TestCase):
         ]
 
     def check(self, name, add_done):
-        stock, people = self.people()
-        before = board(people, stock)
+        people = self.people()
+        before = board(people)
         target = next(c for c in people if c["CONSUMER_NAME"] == name)
         done = {s["key"]: s["completed_date"] for s in target["installation_steps"] if s["status"] == "done"}
         target["installation_steps"] = steps({**done, **add_done})
-        after = board(people, stock)
+        after = board(people)
         part = today_router.customer_slice(after, str(target["_id"]))
         self.assertEqual(splice(before, part), after)
 
-    def test_non_stock_steps_splice_exactly(self):
+    def test_steps_splice_exactly(self):
         self.check("Bhim", on("2026-11-28", "painting"))
         self.check("Asha", on("2026-11-28", *WIRING))            # changes Asha's panel notes too
         self.check("Chetan", on("2026-11-28", "cement_grouting"))
         self.check("Dev", on("2026-11-28", "rts_upload"))
         self.check("Dev", on("2026-11-28", "rts_upload", "document_upload", "net_meter", "subsidy_received"))
-
-    def test_stock_steps_are_the_ones_that_move_others(self):
-        self.assertEqual(set(today_router.STOCK_STEPS), {"structure", "inverter", "panels"})
-        stock, people = self.people()
-        before = board(people, stock)
-        asha = people[0]
-        asha["installation_steps"] = steps(on("2026-11-01", "structure", "inverter"))
-        after = board(people, stock)
-        # Asha no longer queues for an inverter, so Bhim (behind her) now gets
-        # the one in stock: someone else's row changed, a slice would be wrong.
-        self.assertNotEqual(splice(before, today_router.customer_slice(after, str(asha["_id"]))), after)
+        self.check("Asha", on("2026-11-28", "inverter"))
+        self.check("Chetan", on("2026-11-28", "panels"))

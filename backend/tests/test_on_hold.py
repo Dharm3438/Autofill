@@ -130,10 +130,13 @@ class OnHoldTest(unittest.TestCase):
         self.assertTrue(res["on_hold"])
         self.assertEqual(res["hold"]["reason"], "Waiting for loan")
 
-    def test_on_hold_customers_do_not_reserve_stock(self):
+    def test_on_hold_customers_are_not_required(self):
+        # Inventory & Orders counts customers whose structure is done.
+        self.raw.customers.update_many({}, {"$set": {"installation_steps": steps(["structure"])}})
+
         def required():
             lines = run(inventory.inventory_orders(_=None))["data"]["lines"]
-            return sum(r["need"] + r["later"] for r in lines if r["category"] == "inverter")
+            return sum(r["need"] for r in lines if r["category"] == "inverter")
         self.assertEqual(required(), 3)
         self.hold("Amit")
         self.assertEqual(required(), 2)
