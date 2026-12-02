@@ -336,10 +336,11 @@ export default function TodayPage() {
     canHold: can(PERM.CUSTOMERS_HOLD), onDone: markDone, onAssign: assign, onHold: hold,
     onSend: (r) => sendToWorker(people[r.id].assigned[current.id], [r.id]),
   }
-  const renderRows = (list) => (
+  // paid = the Payment received table: no Hold there.
+  const renderRows = (list, paid = false) => (
     <ul className="divide-y divide-gray-100 dark:divide-white/5">
       {list.map((r) => (
-        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} since={r.since_what || current.since} onOpen={() => open(r.id)} />
+        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !paid} since={r.since_what || current.since} onOpen={() => open(r.id)} />
       ))}
     </ul>
   )
@@ -548,7 +549,7 @@ export default function TodayPage() {
                             <span className="text-sm font-bold text-[#1a3a2a] dark:text-emerald-400">{title}</span>
                             <span className={`text-xs ${muted}`}>· {list.length} · {sub}</span>
                           </button>
-                          {shownNow && (list.length ? renderRows(list) : <p className={`py-4 text-sm ${muted}`}>None.</p>)}
+                          {shownNow && (list.length ? renderRows(list, kind === 'paid') : <p className={`py-4 text-sm ${muted}`}>None.</p>)}
                         </div>
                       )
                     })
@@ -581,6 +582,8 @@ export default function TodayPage() {
 
 function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
   const assigned = p.assigned?.[team.id] || ''
+  // On lists with workers, Done stays off until someone is assigned.
+  const needsWorker = !!workers && !assigned
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
   return (
     <li className="py-3 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_5.5rem_auto] gap-x-4 gap-y-2 items-center">
@@ -632,7 +635,13 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
       </div>
       <div className="col-span-full sm:col-span-1 flex flex-wrap gap-1.5 sm:justify-end">
         {canWrite && r.actions.map((a) => (
-          <button key={a} disabled={!!busy} onClick={() => onDone(r, a)} className={btnPrimary}>
+          <button
+            key={a}
+            disabled={!!busy || needsWorker}
+            onClick={() => onDone(r, a)}
+            className={btnPrimary}
+            title={needsWorker ? 'Assign a worker first' : undefined}
+          >
             {busy === `${r.id}:${a}` ? 'Saving…' : ACTION_LABEL[a]}
           </button>
         ))}
