@@ -103,7 +103,7 @@ function groupShared(members) {
 }
 
 // `workers` = the names the business allows for this task (from the server,
-// already sorted); null = the task has no "Done by" (office steps, net meter,
+// already sorted); null = the task has no "Done by" (DCR, RTS, net meter,
 // subsidy), so only the date shows. A name saved before the lists stays
 // selectable so editing the date doesn't lose it.
 function DoneDetails({ date, person, workers, onDate, onPerson }) {

@@ -37,17 +37,23 @@ const TEAMS = [
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
     rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be marked done. Wiring and inverter can come before or after.',
     since: 'since structure' },
-  { id: 'office', name: 'Office papers', who: 'Office', section: 'After installation',
-    rule: 'Panels installed. DCR ready, then RTS upload, then documents upload.', since: 'since last step' },
+  // Office papers: only Documents ready is assigned (workerAction); DCR and
+  // RTS are the admin's. One flat list (no payment split, no Hold).
+  { id: 'office', name: 'Office papers', who: 'Documents: assigned worker · DCR & RTS: admin', section: 'After installation',
+    rule: 'Panels installed. Documents ready (assign a worker), DCR ready and RTS upload. Leaves this list once all three are done.',
+    since: 'since last step', workerAction: 'document_upload', noSplit: true },
   { id: 'net_meter', name: 'Net meter', who: 'Wiring team or anyone free', section: 'After installation',
-    rule: 'Documents uploaded, net meter not installed yet. Red after 14 days.', since: 'since documents' },
+    rule: 'Documents ready, DCR ready and RTS uploaded; net meter not installed yet. Red after 14 days.', since: 'since office papers' },
   { id: 'subsidy', name: 'Subsidy follow-up', who: 'Ask the dealer or customer', section: 'After installation',
     rule: 'Net meter installed, subsidy not received yet. Red after 60 days.', since: 'since net meter' },
   { id: 'stuck', name: 'Stuck', who: 'Nobody has moved these', section: 'Needs attention', stuck: true,
     rule: 'Work started but no step ticked in {stuck} days, and the net meter is not in yet. Goal: structure to net meter in {target} days.',
     since: 'since last step' },
 ]
-const OFFICE_LABEL = { dcr_ready: 'DCR', rts_upload: 'RTS', document_upload: 'Documents' }
+const OFFICE_LABEL = { document_upload: 'Documents', dcr_ready: 'DCR', rts_upload: 'RTS' }
+
+// Does this action save the assigned worker as "Done by" (and wait for one)?
+const usesWorker = (team, workers, action) => !!workers && (!team.workerAction || action === team.workerAction)
 
 function saved(key, fallback) {
   try { return localStorage.getItem(key) || fallback } catch { return fallback }
@@ -206,7 +212,7 @@ export default function TodayPage() {
   async function markDone(row, action, { serial } = {}) {
     const p = people[row.id]
     const name = p?.name
-    const worker = (data?.workers?.[current.id] && p?.assigned?.[current.id]) || null
+    const worker = (usesWorker(current, data?.workers?.[current.id], action) && p?.assigned?.[current.id]) || null
     setBusy(`${row.id}:${action}`)
     let undo
     try {
@@ -252,11 +258,11 @@ export default function TodayPage() {
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
   const workers = data?.workers?.[current.id] || null   // null = no workers for this job
-  const split = workers ? splitByPayment(rows, people) : null
+  const split = workers && !current.noSplit ? splitByPayment(rows, people) : null
   // Assigned customers per worker on this list, in the order shown.
   const byWorker = new Map()
   if (workers) {
-    for (const r of [...split.paid, ...split.unpaid]) {
+    for (const r of split ? [...split.paid, ...split.unpaid] : rows) {
       const w = people[r.id]?.assigned?.[current.id]
       if (!w) continue
       if (!byWorker.has(w)) byWorker.set(w, [])
@@ -343,7 +349,7 @@ export default function TodayPage() {
   const renderRows = (list, paid = false) => (
     <ul className="divide-y divide-gray-100 dark:divide-white/5">
       {list.map((r) => (
-        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !paid} since={r.since_what || current.since} onOpen={() => open(r.id)} />
+        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !!split && !paid} since={r.since_what || current.since} onOpen={() => open(r.id)} />
       ))}
     </ul>
   )
@@ -499,7 +505,7 @@ export default function TodayPage() {
                 <div className="px-4 sm:px-5 pb-4">
                   {rows.length === 0 ? (
                     <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
-                  ) : workers ? (
+                  ) : split ? (
                     [['paid', 'Payment received', 'Most received first', split.paid], ['unpaid', 'No payment', 'Newest registered first', split.unpaid]].map(([kind, title, sub, list]) => {
                       const key = `${current.id}|${kind}`
                       const shownNow = openTables.has(key)
@@ -548,8 +554,11 @@ export default function TodayPage() {
 function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
   const assigned = p.assigned?.[team.id] || ''
   const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
-  // On lists with workers, Done stays off until someone is assigned.
-  const needsWorker = !!workers && !assigned
+  // On lists with workers, Done stays off until someone is assigned (on Office
+  // papers only Documents ready needs one; DCR and RTS are the admin's).
+  const needsWorker = (a) => usesWorker(team, workers, a) && !assigned
+  // Office papers: assigning only matters while Documents ready is pending.
+  const canAssign = !!workers && (!team.workerAction || r.actions.includes(team.workerAction) || !!assigned)
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
   return (
     <li className="py-3 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_5.5rem_auto] gap-x-4 gap-y-2 items-center">
@@ -576,8 +585,8 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
         )}
         <div className="flex flex-wrap gap-1.5 mt-1.5">
           {!r.ready && <span className={`${chip} ${TONE.warn}`}>Not ready</span>}
-          {workers && p.received > 0 && <span className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>}
-          {workers && p.balance != null && (
+          {workers && !team.noSplit && p.received > 0 && <span className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>}
+          {workers && !team.noSplit && p.balance != null && (
             <span className={`${chip} ${p.balance > 0 ? TONE.warn : TONE.ok}`}>
               {p.balance > 0 ? `${fmtINR(p.balance)} balance` : 'Fully paid'}
             </span>
@@ -608,15 +617,15 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
         {canWrite && r.actions.map((a) => (
           <button
             key={a}
-            disabled={!!busy || needsWorker}
+            disabled={!!busy || needsWorker(a)}
             onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
             className={btnPrimary}
-            title={needsWorker ? 'Assign a worker first' : undefined}
+            title={needsWorker(a) ? 'Assign a worker first' : undefined}
           >
             {busy === `${r.id}:${a}` ? 'Saving…' : ACTION_LABEL[a]}
           </button>
         ))}
-        {workers && canWrite && (
+        {canAssign && canWrite && (
           <select
             value={assigned}
             disabled={!!busy}
@@ -628,7 +637,7 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
             {[...new Set([...workers, ...(assigned ? [assigned] : [])])].map((w) => <option key={w} value={w}>{w}</option>)}
           </select>
         )}
-        {workers && assigned && (
+        {canAssign && assigned && (
           <button onClick={() => onSend(r)} className={`${btnPlain} inline-flex items-center gap-1`} title={`Send ${p.name}'s details to ${assigned} on WhatsApp`}>
             <MessageCircle className="w-3.5 h-3.5" /> Send
           </button>

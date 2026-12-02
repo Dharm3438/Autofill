@@ -24,9 +24,9 @@ INSTALLATION_STEPS = [
     {"key": "generation_meter", "label": "Generation Meter Installation", "short": "M", "group": "wiring"},
     {"key": "inverter", "label": "Inverter Installation", "short": "I"},
     {"key": "panels", "label": "Solar Panel Installation", "short": "P"},
+    {"key": "document_upload", "label": "Documents Ready", "short": "DU"},
     {"key": "dcr_ready", "label": "DCR Ready", "short": "DR"},
     {"key": "rts_upload", "label": "RTS Document Upload", "short": "RTS"},
-    {"key": "document_upload", "label": "Documents Uploaded", "short": "DU"},
     {"key": "net_meter", "label": "Net Meter Installation", "short": "N"},
     {"key": "subsidy_received", "label": "Subsidy Received", "short": "SR"},
 ]
@@ -56,8 +56,8 @@ GROUP_LABELS = {g["key"]: g["label"] for g in INSTALLATION_STEP_GROUPS}
 
 # Who can be picked as "Done by" for each task (the business's list). Keyed by
 # the step's group for grouped steps (one list for all of Wiring & Electrical),
-# else by the step key. A step missing here has no "Done by" at all: the office
-# steps (DCR, RTS, documents), net meter and subsidy. A customer may keep a name
+# else by the step key. A step missing here has no "Done by" at all: DCR and
+# RTS (the admin does them), net meter and subsidy. A customer may keep a name
 # saved before these lists (see check_performed_by).
 _STRUCTURE_TEAM = ["Firoz Bhai", "Swapnil Jane", "Satish Khairnar", "Vaibhav Gaikwad"]
 _ELECTRICAL_TEAM = [
@@ -72,6 +72,7 @@ STEP_WORKERS = {
     "inverter": _ELECTRICAL_TEAM,
     "panels": ["Vaibhav Gaikwad", "Siddhesh Patil & Kalpesh Ahire", "Swapnil Jane",
                "Firoz Bhai", "Satish Khairnar"],
+    "document_upload": ["Ayush"],   # Documents Ready
 }
 _STEP_BY_KEY = {s["key"]: s for s in INSTALLATION_STEPS}
 

@@ -12,8 +12,10 @@ installation checklist and (for panels) the money received. No stock is kept:
   panels         structure done, panels pending; ready once their own share is
                  paid (wiring / inverter not needed first, only a warning)
                                                             — wiring & fitting team
-  office         panels done, DCR / RTS / documents pending — office
-  net_meter      documents uploaded, net meter pending      — wiring team or anyone
+  office         panels done, documents ready / DCR / RTS pending — documents
+                 assigned to a worker (Ayush); DCR and RTS done by the admin.
+                 One button per pending step; the row stays until all three are done.
+  net_meter      all three office steps done, net meter pending — wiring team or anyone
   subsidy        net meter installed, subsidy not received  — follow up with dealer / customer
   stuck          work started, no step done in STUCK_DAYS days (before the net meter)
 
@@ -65,13 +67,13 @@ JOBS = ("structure", "grouting", "painting", "wiring", "inverter", "panels", "of
 
 WIRING_GROUP = "wiring"
 WIRING_KEYS = tuple(group_step_keys(WIRING_GROUP))
-OFFICE_KEYS = ("dcr_ready", "rts_upload", "document_upload")
+OFFICE_KEYS = ("document_upload", "dcr_ready", "rts_upload")   # checklist order
 # "Left:" line on each row: the work still to do, in checklist order (the
 # wiring group counts as one).
 LEFT_STEPS = (
     ("structure", ("structure",)), ("painting", ("painting",)), ("grouting", ("cement_grouting",)),
     ("wiring", WIRING_KEYS), ("inverter", ("inverter",)), ("panels", ("panels",)),
-    ("dcr", ("dcr_ready",)), ("rts", ("rts_upload",)), ("documents", ("document_upload",)),
+    ("documents", ("document_upload",)), ("dcr", ("dcr_ready",)), ("rts", ("rts_upload",)),
     ("net_meter", ("net_meter",)),
 )
 LEFT_LABEL = {
@@ -81,12 +83,14 @@ LEFT_LABEL = {
 }
 
 
-# Jobs with "Done by" workers (STEP_WORKERS): their lists are split into
-# Payment received / No payment, and each row can be assigned to a worker.
+# Jobs with "Done by" workers (STEP_WORKERS): each row can be assigned to a
+# worker (site jobs are also split into Payment received / No payment on the page).
 # job → the checklist step whose worker list applies.
 JOB_WORKER_STEP = {
     "structure": "structure", "grouting": "cement_grouting", "painting": "painting",
     "wiring": WIRING_KEYS[0], "inverter": "inverter", "panels": "panels",
+    # Office papers: only Documents Ready has a worker; DCR / RTS have none.
+    "office": "document_upload",
 }
 
 
@@ -265,10 +269,12 @@ def build_today(customers: list, today: date, show_money: bool) -> dict:
         if "panels" in done:
             office_left = [k for k in OFFICE_KEYS if k not in done]
             if office_left:
+                # Every pending office step gets its own button; the row stays
+                # until all three are done.
                 row("office", _latest(done["panels"], *(done[k] for k in OFFICE_KEYS if k in done)),
-                    actions=[office_left[0]], office={k: k in done for k in OFFICE_KEYS})
-        if "document_upload" in done and "net_meter" not in done:
-            row("net_meter", done["document_upload"] or None, actions=["net_meter"])
+                    actions=office_left, office={k: k in done for k in OFFICE_KEYS})
+        if all(k in done for k in OFFICE_KEYS) and "net_meter" not in done:
+            row("net_meter", _latest(*(done[k] for k in OFFICE_KEYS)), actions=["net_meter"])
         if "net_meter" in done:
             r = row("subsidy", done["net_meter"] or None, actions=[SUBSIDY_STEP])
             if show_money:

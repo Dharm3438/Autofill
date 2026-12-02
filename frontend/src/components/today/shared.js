@@ -23,7 +23,7 @@ export const ACTION_LABEL = {
   panels: 'Panels done',
   dcr_ready: 'DCR ready',
   rts_upload: 'RTS uploaded',
-  document_upload: 'Documents uploaded',
+  document_upload: 'Documents ready',
   net_meter: 'Net meter done',
   subsidy_received: 'Subsidy received',
 }
