@@ -26,7 +26,12 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     db = get_db()
     # Only customers with a cost and at least wiring done can owe anything yet.
+    # Left out: customers on hold, and imported pre-app customers that are "old"
+    # (same rule as Today and Sales). App customers stay after they turn "old"
+    # (every work step done): that is exactly when the balance falls due.
     query = {
+        "on_hold": None,
+        "$or": [{"customer_category": {"$ne": "old"}}, {"import_batch": {"$exists": False}}],
         "SYSTEM_COST": {"$gt": 0},
         "installation_steps": {"$elemMatch": {
             "key": {"$in": [WIRING_STEP, PANELS_STEP, SUBSIDY_STEP]}, "status": "done",
