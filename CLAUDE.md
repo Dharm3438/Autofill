@@ -116,7 +116,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   for good** (no TTL; startup drops the TTL index an early version had). Indexed by `day` (India's
   day), `(customer_id, at)`, `(user_id, at)`. Each record: `at`, `day`, `action`, `user_id/name`,
   `customer_id/name`, `detail`. `activity.record(...)` runs after every write except logout,
-  sign-up/forgot-password requests, OTP steps, plan re-ordering and the digest itself. Edits keep
+  sign-up/forgot-password requests, OTP steps and the digest itself. Edits keep
   **old → new values** (`field_changes`: customer edits, serials, quotation edits, dropdown option
   changes, user access, username/email, stock); steps keep each changed step's status/date/done-by
   before and after (`step_changes`, date-only edits too); payments keep the entries added/removed
@@ -316,35 +316,25 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Each customer carries
   `left` (`work_left`: the work still to do before the subsidy, wiring group as one), shown as a "Left:"
   line on every row. Mark done uses the
-  installations step/group endpoints (with Undo). After Mark done / Undo / a plan change only that
+  installations step/group endpoints (with Undo). After Mark done / Undo only that
   customer is refreshed: `GET /api/today/customer/{id}` (`customer_slice`) returns their rows with
   their position in each list and the page splices them in (`applySlice` in `TodayPage.jsx`).
   Structure, inverter and panels (`STOCK_STEPS`: they move the stock queue) and Manage reload the
   whole board. Tests: `backend/tests/test_today.py`.
-- **Today page layout** (v1 of the redesign): only "Ready now" is shown (Phase 2 tabs below are
-  hidden, code kept); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
+- **Today page layout**: one page, no tabs (the old Plan / Team's day / How it went tabs, their
+  `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
+  documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
   structure, grouting, colour, wiring, inverter, panels) are split into **Payment received** (any
   payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
-  registered first; registered = CONSUMER_APP_DATE, else created day). Blocked rows stay in their
-  table. Each row: Assign (that task's workers; `PUT /api/today/assign` `{customer_id, job, worker}`
+  registered first; registered = CONSUMER_APP_DATE, else created day); both tables start folded.
+  Blocked rows stay in their table. Each row: Assign (that task's workers; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
-  assigned worker; mobile from the Workers dropdown list), Hold. The list header has one WhatsApp
-  button per assigned worker with all their customers on that list. Messages carry name, phone,
-  address + map link, kW, panels, inverter, consumer no — never the dealer. `/api/today` adds
+  assigned worker; mobile from the Workers dropdown list), Hold (one tap, no reason asked; the row leaves every list at once
+  and the save runs behind it — no reload, nothing reorders; Undo in the toast). The list header has
+  one WhatsApp button per assigned worker with all their customers on that list. Messages carry
+  name, phone, address, panels, inverter and dealer (no kW, map link or consumer no). `/api/today` adds
   `workers`, `worker_phones` and per customer `address`, `pin`, `registered`, `paid`, `assigned`
   (`received` only with `payments:manage`).
-- **Today page, Phase 2 — team day plans** (hidden for now) (tabs Plan / Team's day / How it went; `components/today/*`,
-  `models/work_plan.py`, `plan_items` collection, same `today:view`). The admin adds ready jobs to a team's
-  list for today … +7 days (`POST /api/today/plan` `{date, customer_id, job, actions}`; teams and rough daily
-  capacity in `PLAN_TEAMS`: structure, grouting, painting, fitting = wiring + inverter + panels, net_meter, office),
-  orders them (`PUT /api/today/plan/order`), removes them (`DELETE /api/today/plan/{id}`) and copies one
-  WhatsApp message per team. Team's day: Done (`PUT /api/today/plan/{id}/result` `{status: done}`) ticks the
-  job's checklist steps with today's date through `installations.change_steps` and keeps the old values in
-  `before`; `{status: planned}` is Undo (puts them back); Couldn't do = `{status: missed, reason}`
-  (`MISS_REASONS`). The status shown is computed on read (`effective_status`): steps ticked anywhere else =
-  done; still open after its day = missed "Not marked". `/api/today` marks rows `planned` / `missed`.
-  `GET /api/today/review?date=`: per team planned/done/missed for a day, 7-day total, 30-day reasons.
-  `db_backup.py` includes `plan_items`. Tests: `backend/tests/test_today.py` (PlanTest).
 - **Payment receipts** (admin only — same `payments:manage` as payments): each saved payment row on the
   Installations Payment card has a Receipt button and a "✓ Receipt sent dd-mm-yyyy" mark; after saving a new
   payment a bar offers "Send receipt". One receipt per payment, drawn **in the browser** as a JPG

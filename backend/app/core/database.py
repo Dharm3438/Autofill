@@ -53,9 +53,6 @@ async def _ensure_indexes():
         )
         # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
         await db.catalog_items.create_index([("type", 1), ("key", 1)], unique=True)
-        # Today page plans: one day's lists, and a customer's planned jobs.
-        await db.plan_items.create_index([("date", 1), ("team", 1)])
-        await db.plan_items.create_index("customer_id")
         await db.quotations.create_index("created_at")  # Quotations page: newest first (admin, all)
         await db.quotations.create_index([("created_by", 1), ("created_at", -1)])  # your own, newest first
         # Activity log (services/activity.py): kept for good (no expiry). The

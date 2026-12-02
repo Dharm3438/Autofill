@@ -1,4 +1,4 @@
-// Shared bits for the Today page tabs (pages/TodayPage.jsx, components/today/*).
+// Shared bits for the Today page (pages/TodayPage.jsx).
 
 export const card = 'bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 shadow-sm'
 export const muted = 'text-gray-500 dark:text-gray-400'
@@ -28,38 +28,10 @@ export const ACTION_LABEL = {
   subsidy_received: 'Subsidy received',
 }
 
-// The jobs that can go on a team's day plan (subsidy follow-up and Stuck can't).
-export const PLAN_JOBS = ['structure', 'grouting', 'painting', 'wiring', 'inverter', 'panels', 'office', 'net_meter']
-
-// "2026-11-30" → "Mon 30 Nov" (local date parts, never toISOString()).
-export function shortDate(iso) {
-  if (!iso) return ''
-  const [y, m, d] = iso.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
-}
-
 export function dateLine(iso) {
   if (!iso) return ''
   const [y, m, d] = iso.split('-').map(Number)
   return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })
-}
-
-export function addDays(iso, n) {
-  const [y, m, d] = iso.split('-').map(Number)
-  const dt = new Date(y, m - 1, d + n)
-  const pad = (v) => String(v).padStart(2, '0')
-  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`
-}
-
-// Rows grouped by town, biggest group first.
-export function byCity(rows, cityOf) {
-  const m = new Map()
-  for (const r of rows) {
-    const city = cityOf(r) || 'No city'
-    if (!m.has(city)) m.set(city, [])
-    m.get(city).push(r)
-  }
-  return [...m.entries()].sort((a, b) => b[1].length - a[1].length || (b[1][0].wait ?? -1) - (a[1][0].wait ?? -1))
 }
 
 export async function copyText(text, toast) {

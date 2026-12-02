@@ -252,7 +252,7 @@ class EndpointTest(unittest.TestCase):
 
         database.db = type("DB", (), {
             "customers": Coll(self.raw.customers), "inventory": Coll(self.raw.inventory),
-            "plan_items": Coll(self.raw.plan_items), "catalog_items": Coll(self.raw.catalog_items),
+            "catalog_items": Coll(self.raw.catalog_items),
         })()
         self.make_user = make_user
 
@@ -327,135 +327,6 @@ class EndpointTest(unittest.TestCase):
         assign("structure", None)
         p = next(iter(self.call("admin")["customers"].values()))
         self.assertEqual(p["assigned"], {})
-
-
-@unittest.skipIf(mongomock is None, "pip install mongomock")
-class PlanTest(EndpointTest):
-    """Phase 2: day plans per team."""
-
-    def setUp(self):
-        super().setUp()
-        from app.core.localtime import local_today
-        from datetime import timedelta
-        self.today = local_today()
-        self.tomorrow = (self.today + timedelta(days=1)).isoformat()
-        self.yesterday = (self.today - timedelta(days=1)).isoformat()
-        self.admin = self.make_user("admin")
-
-    def r(self, coro):
-        from test_permissions import run
-        return run(coro)
-
-    def add(self, cid, job="structure", actions=("structure",), day=None):
-        from app.models.work_plan import PlanItemCreate
-        body = PlanItemCreate(date=day or self.tomorrow, customer_id=cid, job=job, actions=list(actions))
-        return self.r(today_router.add_plan_item(body, user=self.admin))["data"]["id"]
-
-    def plan(self, day=None):
-        return self.r(today_router.get_plan(date_=day or self.tomorrow, _=None))["data"]["items"]
-
-    def result(self, item_id, status, reason=None):
-        from app.models.work_plan import PlanResult
-        return self.r(today_router.set_plan_result(item_id, PlanResult(status=status, reason=reason), user=self.admin))["data"]
-
-    def steps_of(self, cid):
-        c = self.raw.customers.find_one({"_id": ObjectId(cid)})
-        return {s["key"]: s for s in c["installation_steps"]}
-
-    def insert(self, *a, **kw):
-        return str(self.raw.customers.insert_one(customer(*a, **kw)).inserted_id)
-
-    def test_plan_then_today_row_says_planned(self):
-        cid = self.insert("New")
-        self.add(cid)
-        items = self.plan()
-        self.assertEqual([(i["team"], i["what"], i["status"], i["customer"]["name"]) for i in items],
-                         [("structure", "Structure", "planned", "New")])
-        row = self.call("admin")["jobs"]["structure"][0]
-        self.assertEqual(row["planned"]["date"], self.tomorrow)
-
-    def test_rules_for_adding(self):
-        from fastapi import HTTPException
-        cid = self.insert("New")
-        self.add(cid)
-        with self.assertRaises(HTTPException) as e:
-            self.add(cid)                                   # twice
-        self.assertEqual(e.exception.status_code, 409)
-        with self.assertRaises(HTTPException) as e:
-            self.add(cid, day=self.yesterday)               # the past
-        self.assertEqual(e.exception.status_code, 400)
-        with self.assertRaises(HTTPException) as e:
-            self.add(cid, job="structure", actions=["panels"])   # wrong step for the job
-        self.assertEqual(e.exception.status_code, 400)
-
-    def test_done_ticks_the_checklist_and_undo_puts_it_back(self):
-        cid = self.insert("New")
-        item = self.add(cid)
-        out = self.result(item, "done")
-        self.assertEqual(out["status"], "done")
-        s = self.steps_of(cid)["structure"]
-        self.assertEqual((s["status"], s["completed_date"]), ("done", self.today.isoformat()))
-        self.assertEqual(self.call("admin")["jobs"]["structure"], [])
-        self.result(item, "planned")
-        self.assertEqual(self.steps_of(cid)["structure"]["status"], "pending")
-
-    def test_wiring_done_ticks_the_whole_group(self):
-        cid = self.insert("Up", on("2026-11-20", "structure"))
-        item = self.add(cid, job="wiring", actions=["group:wiring"])
-        self.result(item, "done")
-        s = self.steps_of(cid)
-        self.assertTrue(all(s[k]["status"] == "done" for k in WIRING))
-        self.assertEqual(s["inverter"]["status"], "pending")
-
-    def test_inverter_is_its_own_job_for_the_fitting_team(self):
-        from fastapi import HTTPException
-        cid = self.insert("Up", on("2026-11-20", "structure"))
-        with self.assertRaises(HTTPException) as e:
-            self.add(cid, job="wiring", actions=["group:wiring", "inverter"])
-        self.assertEqual(e.exception.status_code, 400)
-        self.add(cid, job="wiring", actions=["group:wiring"])
-        item = self.add(cid, job="inverter", actions=["inverter"])
-        self.assertEqual(sorted(i["team"] for i in self.plan()), ["fitting", "fitting"])
-        self.result(item, "done")
-        self.assertEqual(self.steps_of(cid)["inverter"]["status"], "done")
-
-    def test_missed_and_not_marked(self):
-        cid = self.insert("New")
-        item = self.add(cid)
-        self.result(item, "missed", "Customer not home")
-        row = self.call("admin")["jobs"]["structure"][0]
-        self.assertEqual(row["missed"], {"date": self.tomorrow, "reason": "Customer not home"})
-        # An item left open after its day counts as missed.
-        other = self.insert("Other")
-        self.raw.plan_items.insert_one({"date": self.yesterday, "team": "structure", "customer_id": other,
-                                        "job": "structure", "actions": ["structure"], "order": 0, "status": "planned"})
-        self.assertEqual([(i["status"], i["reason"]) for i in self.plan(self.yesterday)], [("missed", "Not marked")])
-
-    def test_ticked_elsewhere_counts_as_done(self):
-        cid = self.insert("New")
-        self.add(cid)
-        self.raw.customers.update_one({"_id": ObjectId(cid)}, {"$set": {"installation_steps": steps({"structure": "2026-11-29"})}})
-        self.assertEqual(self.plan()[0]["status"], "done")
-
-    def test_review(self):
-        a, b = self.insert("A"), self.insert("B")
-        for cid, status in ((a, "done"), (b, "missed")):
-            self.raw.plan_items.insert_one({"date": self.yesterday, "team": "structure", "customer_id": cid,
-                                            "job": "structure", "actions": ["structure"], "order": 0,
-                                            "status": status, "reason": "Rain / weather" if status == "missed" else None})
-        d = self.r(today_router.review(date_=self.yesterday, _=None))["data"]
-        team = next(t for t in d["teams"] if t["key"] == "structure")
-        self.assertEqual((team["planned"], team["done"], [m["name"] for m in team["missed"]]), (2, 1, ["B"]))
-        self.assertEqual(d["reasons"], [{"reason": "Rain / weather", "count": 1}])
-        self.assertEqual((d["week"]["planned"], d["week"]["done"]), (2, 1))
-
-    def test_installation_team_cannot_plan(self):
-        from app.core.permissions import P, has_perm
-        self.assertFalse(has_perm(self.make_user("installation"), P.TODAY_VIEW))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 def splice(board_data, part):

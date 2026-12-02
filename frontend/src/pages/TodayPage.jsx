@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, MessageCircle, PauseCircle, ChevronRight } from 'lucide-react'
+import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, MessageCircle, PauseCircle, ChevronRight, ChevronDown } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker } from '../api/today'
 import { updateInstallationStep, updateInstallationGroup, updateInstallationHold } from '../api/installations'
@@ -11,7 +11,7 @@ import { openWhatsApp } from '../utils/share'
 import InstallationModal from '../components/InstallationModal'
 import {
   card, muted, select, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
-  dateLine, shortDate, copyText,
+  dateLine, copyText,
 } from '../components/today/shared'
 
 // Today page: the server (GET /api/today) decides which list each customer is
@@ -19,8 +19,7 @@ import {
 // (data.workers: structure … panels) are split into Payment received (most
 // received first) and No payment (newest registered first); each row can be
 // assigned to one of that task's workers, sent to them on WhatsApp, or put on
-// hold. The Phase 2 tabs (Plan / Team's day / How it went, components/today/*)
-// are hidden for now.
+// hold. Both tables start folded; the admin opens the one they want.
 
 const TEAMS = [
   { id: 'structure', name: 'Structure', who: 'Structure team', section: 'Site work',
@@ -76,18 +75,27 @@ function whatsappText(team, rows, people, today) {
   return lines.join('\n')
 }
 
-// One customer's details for a worker (everything but the dealer).
+// One customer's details for a worker: name, phone, address, panels,
+// inverter and dealer (no kW, map link or consumer no).
 function customerLines(p, n) {
   const place = [p.city, p.district].filter(Boolean).join(', ')
   const address = [p.address, place, p.pin].filter(Boolean).join(', ')
-  const out = [`*${n}. ${p.name}*${p.kw ? ` · ${p.kw} kW` : ''}`]
+  const out = [`*${n}. ${p.name}*`]
   if (p.phone) out.push(`Phone: ${p.phone}`)
   if (address) out.push(`Address: ${address}`)
-  if (address) out.push(`Map: https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`)
   if (p.panels) out.push(`Panels: ${p.panels}`)
   if (p.inverter) out.push(`Inverter: ${p.inverter}`)
-  if (p.consumer_no) out.push(`Consumer no: ${p.consumer_no}`)
+  if (p.dealer) out.push(`Dealer: ${p.dealer}`)
   return out
+}
+
+// Drop one customer's rows from every list (put on hold): no reload, so the
+// other rows keep their place.
+function withoutCustomer(prev, id) {
+  const jobs = Object.fromEntries(Object.entries(prev.jobs).map(([job, rows]) => [job, rows.filter((r) => r.id !== id)]))
+  const next = { ...prev, jobs, on_hold: (prev.on_hold || 0) + 1 }
+  if (prev.collect) next.collect = prev.collect.filter((c) => c.id !== id)
+  return next
 }
 
 // The message for one worker: their customers on this job's list.
@@ -145,6 +153,7 @@ export default function TodayPage() {
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
   const [showMessage, setShowMessage] = useState(false)
   const [manageCustomer, setManageCustomer] = useState(null)
+  const [openTables, setOpenTables] = useState(() => new Set())   // `${job}|paid|unpaid` shown; all closed at first
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -277,17 +286,49 @@ export default function TodayPage() {
     if (!phone) toast(`No mobile saved for ${worker}. Pick the chat in WhatsApp, or add it in Dropdown Lists → Workers.`, { duration: 6000 })
   }
 
-  async function hold(row, reason) {
-    setBusy(`${row.id}:hold`)
+  // Put on hold: the customer leaves every list at once and the save runs
+  // behind it. Nothing reloads, so the rest of the list stays where it was.
+  // If the save fails they come back (their fresh rows from the server).
+  async function hold(row) {
+    const id = row.id
+    const name = people[id]?.name
+    setData((prev) => (prev ? withoutCustomer(prev, id) : prev))
     try {
-      await updateInstallationHold(row.id, { on_hold: true, reason: reason || null })
-      toast.success(`${people[row.id]?.name} put on hold. Take them off hold on the Installations page.`)
-      setBusy(null)
-      await load()   // frees stock for the others in the queue
+      await updateInstallationHold(id, { on_hold: true })
     } catch (err) {
-      toast.error(err?.response?.data?.detail || "Couldn't save. Try again.")
-      setBusy(null)
+      toast.error(err?.response?.data?.detail || `Couldn't put ${name} on hold. Try again.`)
+      await refreshCustomer(id)
+      return
     }
+    toast((tt) => (
+      <span className="flex items-center gap-3 text-sm">
+        <span>{name} put on hold.</span>
+        <button
+          className="font-semibold underline"
+          onClick={async () => {
+            toast.dismiss(tt.id)
+            try {
+              await updateInstallationHold(id, { on_hold: false })
+              setData((prev) => (prev ? { ...prev, on_hold: Math.max((prev.on_hold || 1) - 1, 0) } : prev))
+              await refreshCustomer(id)
+              toast.success('Taken off hold')
+            } catch {
+              toast.error("Couldn't undo. Take them off hold on the Installations page.")
+            }
+          }}
+        >
+          Undo
+        </button>
+      </span>
+    ), { duration: 6000 })
+  }
+
+  function toggleTable(key) {
+    setOpenTables((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key); else next.add(key)
+      return next
+    })
   }
 
   const rowProps = {
@@ -493,14 +534,24 @@ export default function TodayPage() {
                   {rows.length === 0 ? (
                     <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
                   ) : workers ? (
-                    [['Payment received', 'Most received first', split.paid], ['No payment', 'Newest registered first', split.unpaid]].map(([title, sub, list]) => (
-                      <div key={title} className="pt-4">
-                        <h3 className="text-sm font-bold text-[#1a3a2a] dark:text-emerald-400">
-                          {title} <span className={`font-normal text-xs ${muted}`}>· {list.length} · {sub}</span>
-                        </h3>
-                        {list.length ? renderRows(list) : <p className={`py-4 text-sm ${muted}`}>None.</p>}
-                      </div>
-                    ))
+                    [['paid', 'Payment received', 'Most received first', split.paid], ['unpaid', 'No payment', 'Newest registered first', split.unpaid]].map(([kind, title, sub, list]) => {
+                      const key = `${current.id}|${kind}`
+                      const shownNow = openTables.has(key)
+                      return (
+                        <div key={kind} className="pt-3">
+                          <button
+                            onClick={() => toggleTable(key)}
+                            aria-expanded={shownNow}
+                            className="w-full flex items-center gap-1.5 py-2 px-2 -mx-2 rounded-lg text-left hover:bg-gray-50 dark:hover:bg-white/5"
+                          >
+                            {shownNow ? <ChevronDown className="w-4 h-4 shrink-0 text-[#1a3a2a] dark:text-emerald-400" /> : <ChevronRight className="w-4 h-4 shrink-0 text-[#1a3a2a] dark:text-emerald-400" />}
+                            <span className="text-sm font-bold text-[#1a3a2a] dark:text-emerald-400">{title}</span>
+                            <span className={`text-xs ${muted}`}>· {list.length} · {sub}</span>
+                          </button>
+                          {shownNow && (list.length ? renderRows(list) : <p className={`py-4 text-sm ${muted}`}>None.</p>)}
+                        </div>
+                      )
+                    })
                   ) : renderRows(rows)}
                 </div>
               </section>
@@ -529,8 +580,6 @@ export default function TodayPage() {
 }
 
 function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
-  const [holding, setHolding] = useState(false)
-  const [reason, setReason] = useState('')
   const assigned = p.assigned?.[team.id] || ''
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
   return (
@@ -560,8 +609,6 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
           {!r.ready && <span className={`${chip} ${TONE.bad}`}>Blocked</span>}
           {workers && p.received > 0 && <span className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>}
           {assigned && <span className={`${chip} ${TONE.acc}`}>Assigned: {assigned}</span>}
-          {r.planned && <span className={`${chip} ${TONE.acc}`}>Planned {shortDate(r.planned.date)}</span>}
-          {r.missed && <span className={`${chip} ${TONE.bad}`}>Missed {shortDate(r.missed.date)} · {r.missed.reason}</span>}
           {r.office && Object.entries(r.office).map(([k, done]) => (
             <span key={k} className={`${chip} ${done ? `${TONE.ok} line-through` : TONE.plain}`}>{OFFICE_LABEL[k]}</span>
           ))}
@@ -606,30 +653,13 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
             <MessageCircle className="w-3.5 h-3.5" /> Send
           </button>
         )}
-        {workers && canHold && !holding && (
-          <button onClick={() => setHolding(true)} className={`${btnPlain} inline-flex items-center gap-1`} title="Take off this page; find them under On hold on the Installations page">
+        {workers && canHold && (
+          <button onClick={() => onHold(r)} className={`${btnPlain} inline-flex items-center gap-1`} title="Take off this page; find them under On hold on the Installations page">
             <PauseCircle className="w-3.5 h-3.5" /> Hold
           </button>
         )}
         <button onClick={onOpen} className={btnPlain}>Open</button>
       </div>
-      {holding && (
-        <div className="col-span-full flex flex-wrap items-center gap-2 rounded-lg bg-sky-50 dark:bg-sky-500/10 p-2">
-          <input
-            autoFocus
-            value={reason}
-            maxLength={200}
-            onChange={(e) => setReason(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && onHold(r, reason.trim())}
-            placeholder="Reason (optional)"
-            className="flex-1 min-w-[10rem] px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200"
-          />
-          <button disabled={!!busy} onClick={() => onHold(r, reason.trim())} className={btnPrimary}>
-            {busy === `${r.id}:hold` ? 'Saving…' : 'Put on hold'}
-          </button>
-          <button onClick={() => { setHolding(false); setReason('') }} className={btnPlain}>Cancel</button>
-        </div>
-      )}
     </li>
   )
 }
