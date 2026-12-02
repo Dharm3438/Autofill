@@ -101,12 +101,12 @@ class PaymentsDueTest(unittest.TestCase):
         self.add("Held", done=["wiring"], on_hold={"since": "2026-11-01", "by": "x", "reason": None})
         self.add("Imported old", done=["panels", "subsidy_received"],
                  customer_category="old", import_batch="b1")
-        # An app customer that turned "old" (all work done) still owes its balance.
+        # Every "old" customer is left out, even an app one that finished the work.
         self.add("App old", done=["panels", "subsidy_received"], customer_category="old")
-        # Imported but still "new" (was in the app when the portal list came in): stays.
+        # "new" (or no category yet) stays, imported or not.
         self.add("Imported new", done=["wiring"], customer_category="new", import_batch="b1")
         names = sorted(r["name"] for r in self.due()["customers"])
-        self.assertEqual(names, ["App old", "Imported new", "Normal"])
+        self.assertEqual(names, ["Imported new", "Normal"])
 
     def test_dealer_totals_and_phone(self):
         self.add("A", done=["wiring"])                                   # 1,07,000 stage 1

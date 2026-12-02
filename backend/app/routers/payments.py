@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends
 
 from ..core.database import get_db
 from ..core.permissions import P, require
+from ..models.customer import NEW_NOT_ON_HOLD
 from ..models.installation import (
     PANELS_STEP,
     PAYMENT_STAGES,
@@ -26,12 +27,10 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     db = get_db()
     # Only customers with a cost and at least wiring done can owe anything yet.
-    # Left out: customers on hold, and imported pre-app customers that are "old"
-    # (same rule as Today and Sales). App customers stay after they turn "old"
-    # (every work step done): that is exactly when the balance falls due.
+    # Only "new" customers that are not on hold (same rule as Sales): every
+    # "old" one — imported or turned old by finishing the work — is left out.
     query = {
-        "on_hold": None,
-        "$or": [{"customer_category": {"$ne": "old"}}, {"import_batch": {"$exists": False}}],
+        **NEW_NOT_ON_HOLD,
         "SYSTEM_COST": {"$gt": 0},
         "installation_steps": {"$elemMatch": {
             "key": {"$in": [WIRING_STEP, PANELS_STEP, SUBSIDY_STEP]}, "status": "done",
