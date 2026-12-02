@@ -165,6 +165,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [savingPay, setSavingPay] = useState(false)
   const [serials, setSerials] = useState({ INVERTER_SR_NO: '' })  // editable
   const [installationDate, setInstallationDate] = useState('')  // server-derived, read-only
+  const [serialMissing, setSerialMissing] = useState(false)  // tried to save the inverter step without a serial
   const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
   const [payEntries, setPayEntries] = useState([])     // saved received_payments (receipts read these)
   const [receiptCustomer, setReceiptCustomer] = useState(null)  // what a receipt prints about the customer
@@ -306,6 +307,12 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       e.status !== step?.status ||
       (e.completed_date || '') !== (step?.completed_date || '') ||
       (e.performed_by || '') !== (step?.performed_by || '')
+    // A ticked Inverter step can't be saved without its serial number.
+    if (key === INVERTER_STEP && e.status === 'done' && !serials.INVERTER_SR_NO.trim()) {
+      setSerialMissing(true)
+      toast.error('Enter the inverter serial number')
+      return
+    }
     setSaving((prev) => ({ ...prev, [key]: true }))
     try {
       // The Inverter step also carries the inverter serial number.
@@ -482,16 +489,22 @@ export default function InstallationModal({ customer, canPayments = false, canHo
             )}
 
             {isInverter && done && (
-              <label className="mt-2 flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b]">
-                <Hash className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                <input
-                  type="text"
-                  value={serials.INVERTER_SR_NO}
-                  onChange={(ev) => setSerials({ INVERTER_SR_NO: ev.target.value })}
-                  placeholder="Inverter serial number (comma-separated if more than one)"
-                  className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none"
-                />
-              </label>
+              <div className="mt-2">
+                <label className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border bg-white dark:bg-[#16201b] ${serialMissing && !serials.INVERTER_SR_NO.trim() ? 'border-red-400 dark:border-red-500/60' : 'border-gray-200 dark:border-white/10'}`}>
+                  <Hash className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                  <input
+                    type="text"
+                    required
+                    value={serials.INVERTER_SR_NO}
+                    onChange={(ev) => setSerials({ INVERTER_SR_NO: ev.target.value })}
+                    placeholder="Inverter serial number * (comma-separated if more than one)"
+                    className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none"
+                  />
+                </label>
+                {serialMissing && !serials.INVERTER_SR_NO.trim() && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">Required to save the Inverter Installation step.</p>
+                )}
+              </div>
             )}
 
             {dirty && <SaveButton onClick={() => save(step.key)} saving={!!saving[step.key]} />}
