@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     # daily digest email (routers/digest.py). 32+ random characters; empty = off.
     DIGEST_KEY: str = ""
 
+    # "pdf": fill the prebuilt PDF templates in DOCS/pdf/ directly (fast, no
+    # LibreOffice) for every document that has one; the rest still go through
+    # DOCX + LibreOffice. "docx": the old pipeline for everything.
+    DOCGEN_ENGINE: str = "docx"
+
 
 settings = Settings()
 

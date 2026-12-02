@@ -7,6 +7,10 @@ Linux) so local output is byte-for-byte the same engine as production, where
 the Docker image ships LibreOffice. There is intentionally no docx2pdf / MS
 Word path — keeping a single conversion stack means "looks right locally"
 also means "looks right in prod".
+
+With DOCGEN_ENGINE=pdf, documents that have a prebuilt PDF template in
+DOCS/pdf/ (made by scripts/build_pdf_templates.py) skip DOCX + LibreOffice and
+are filled directly by pdf_fill.py. The DOCX stays the editable source.
 """
 import io
 import os
@@ -22,9 +26,10 @@ import fitz  # PyMuPDF
 from docx import Document
 from docx.shared import Inches
 
-from . import storage
+from . import storage, pdf_fill
 from .formatting import document_value
 from ..models.customer import field_label
+from ..core.config import settings
 
 TEMPLATE_DIR = Path(__file__).parent.parent.parent / "DOCS"
 
@@ -291,6 +296,49 @@ def process_paragraph(paragraph, replacements: dict, images: dict):
                 _copy_run_format(fmt_run, new_run)
 
 
+@lru_cache(maxsize=None)
+def _sha256(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def pdf_template_ready(doc_type: str) -> bool:
+    """
+    True when `doc_type` has a prebuilt PDF template built from the CURRENT
+    DOCX. If someone edits the DOCX but forgets to rerun
+    scripts/build_pdf_templates.py, the stale PDF is not used (the document
+    falls back to the DOCX pipeline) so an old layout never ships.
+    """
+    if not pdf_fill.has_pdf_template(doc_type):
+        return False
+    fmap = pdf_fill.load_field_map(doc_type)
+    if fmap.get("source_sha256") != _sha256(TEMPLATE_DIR / TEMPLATES[doc_type]):
+        print(f"PDF template for {doc_type} is out of date with its DOCX; "
+              "run scripts/build_pdf_templates.py. Using the DOCX pipeline.")
+        return False
+    return True
+
+
+def use_pdf_engine(doc_type: str) -> bool:
+    return settings.DOCGEN_ENGINE.lower() == "pdf" and pdf_template_ready(doc_type)
+
+
+def fill_pdf_document(doc_type: str, customer: dict, images: dict,
+                      draw_boxes: bool = False) -> tuple[bytes, list[str]]:
+    """
+    Fill `doc_type`'s prebuilt PDF template. `customer` and `images` are the
+    same inputs the DOCX path uses (images keyed "signature", "photo", ...).
+    """
+    # Same printed text as the DOCX path (DD-MM-YYYY dates, 1,50,000 amounts).
+    values = {ph.strip("${}$"): text for ph, text in build_replacements(customer).items()}
+    by_field = {}
+    for placeholder, (img_key, _width) in IMAGE_PLACEHOLDERS.items():
+        path = images.get(img_key)
+        if path and Path(path).exists():
+            by_field[placeholder.strip("${}$")] = Path(path)
+    return pdf_fill.fill_pdf_template(doc_type, values, by_field, draw_boxes=draw_boxes)
+
+
 def fill_template(template_path: Path, output_path: Path, replacements: dict, images: dict):
     doc = Document(template_path)
     for para in doc.paragraphs:
@@ -449,19 +497,44 @@ async def generate_for_customer(customer: dict) -> str:
         if stale:
             await loop.run_in_executor(None, storage.delete_keys, stale)
 
-        # Phase 1 — fill every template's DOCX.
+        # Phase 1 — fill every template: straight into its prebuilt PDF when the
+        # PDF engine is on and the template has one, else its DOCX.
         docx_paths: list[Path] = []
+        pdf_types: list[str] = []
         for doc_type, template_file in TEMPLATES.items():
             template_path = TEMPLATE_DIR / template_file
             if not template_path.exists():
                 print(f"Template not found: {template_path}")
                 continue
+            if use_pdf_engine(doc_type):
+                pdf_types.append(doc_type)
+                continue
             docx_path = work_dir / f"{safe_name}_{doc_type}.docx"
             await loop.run_in_executor(None, fill_template, template_path, docx_path, replacements, images)
             docx_paths.append(docx_path)
 
-        # Phase 2 — convert them all to PDF in a single LibreOffice startup.
-        produced = await loop.run_in_executor(None, convert_docx_batch, docx_paths, work_dir)
+        def _fill_pdfs() -> set[Path]:
+            # One after another in a single worker: PyMuPDF isn't safe to use
+            # from several threads at once, and each fill is only milliseconds.
+            out_paths = set()
+            for doc_type in pdf_types:
+                try:
+                    data, warnings = fill_pdf_document(doc_type, customer, images)
+                except Exception as e:
+                    print(f"PDF fill failed for {doc_type}: {e}")
+                    continue
+                for w in warnings:
+                    print(f"{doc_type}: {w}")
+                out = work_dir / f"{safe_name}_{doc_type}.pdf"
+                out.write_bytes(data)
+                out_paths.add(out)
+            return out_paths
+
+        # Phase 2 — PDF-template documents are filled directly; any DOCX ones
+        # are converted in a single LibreOffice startup (convert_docx_batch
+        # returns immediately when there are none).
+        produced = await loop.run_in_executor(None, _fill_pdfs)
+        produced |= await loop.run_in_executor(None, convert_docx_batch, docx_paths, work_dir)
 
         # Phase 2.5 — merge WCR + Aadhaar declaration into one combined PDF so the
         # customer (and admin download) get a single document instead of two.

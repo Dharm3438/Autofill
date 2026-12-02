@@ -1,0 +1,68 @@
+{
+ "version": 1,
+ "source": "np_agreement_first_page.docx",
+ "source_sha256": "f9cc029160ae521a157f87da553b5abf10ad45f211956d4e2068099f11f133c6",
+ "converter": "word",
+ "fields": [
+  {
+   "key": "CONSUMER_APP_DATE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    251.69,
+    587.49,
+    421.68,
+    600.77
+   ],
+   "baseline": 598.18,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_NAME",
+   "type": "text",
+   "page": 0,
+   "box": [
+    56.06,
+    642.69,
+    226.51,
+    655.97
+   ],
+   "baseline": 653.38,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_NO",
+   "type": "text",
+   "page": 0,
+   "box": [
+    146.3,
+    656.49,
+    258.91,
+    669.77
+   ],
+   "baseline": 667.18,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "DISCOM_REGISTERED_OFFICE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    56.66,
+    725.49,
+    565.56,
+    738.77
+   ],
+   "baseline": 736.18,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  }
+ ]
+}

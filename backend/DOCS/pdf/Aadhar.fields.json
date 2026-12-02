@@ -1,0 +1,71 @@
+{
+ "version": 1,
+ "source": "Aadhar.docx",
+ "source_sha256": "5e5a519df1e44cd8b026bbf907ffd20d7ee592392849301b15e426f254f187db",
+ "converter": "word",
+ "fields": [
+  {
+   "key": "CUSTOMER_SIGN",
+   "type": "image",
+   "page": 0,
+   "box": [
+    80.3,
+    204.34,
+    170.3,
+    244.34
+   ]
+  },
+  {
+   "key": "CONSUMER_NAME",
+   "type": "text",
+   "page": 0,
+   "box": [
+    209.09,
+    360.65,
+    565.32,
+    385.09
+   ],
+   "baseline": 368.93,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_AADHAR",
+   "type": "text",
+   "page": 0,
+   "box": [
+    148.7,
+    386.09,
+    565.32,
+    435.12
+   ],
+   "baseline": 394.37,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "AADHAR_FRONT",
+   "type": "image",
+   "page": 0,
+   "box": [
+    72.02,
+    398.13,
+    272.02,
+    524.13
+   ]
+  },
+  {
+   "key": "AADHAR_BACK",
+   "type": "image",
+   "page": 0,
+   "box": [
+    280.02,
+    398.13,
+    480.02,
+    524.13
+   ]
+  }
+ ]
+}

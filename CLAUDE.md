@@ -576,6 +576,7 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   (users only with `--include-users`), snapshots the live state first, and asks for RESTORE.
   No R2 files. Tests: `backend/tests/test_db_backup.py`.
 - PDF conversion uses LibreOffice headless (`libreoffice --headless --convert-to pdf`) — works on Windows and Linux.
+- **PDF-template engine (being rolled out):** with `DOCGEN_ENGINE=pdf`, documents that have a prebuilt template in `backend/DOCS/pdf/` are filled directly by `app/services/pdf_fill.py` (ms, no LibreOffice); others still use DOCX. The DOCX stays the editable source: after editing one, run `venv\Scripts\python scripts\build_pdf_templates.py [KEY ...]` (uses Word if installed) and commit `DOCS/pdf/`. Leave blank space after each `${FIELD}$` in Word — that space is the value's box. Reserve it with non-breaking spaces (Ctrl+Shift+Space) right after the marker, or put a long value on its own line with Shift+Enter; plain spaces get squeezed by justification. Hand tweaks go in `DOCS/pdf/overrides.json` (survives rebuilds). Preview: `python docgen_test.py --engine pdf --boxes`. A PDF template older than its DOCX is ignored (DOCX fallback) and fails `tests/test_pdf_templates.py`.
 - Generated files stored in Cloudflare R2 (S3-compatible). Never commit customer data.
 - Render's free plan includes 5 GB/month of outbound bandwidth for the whole workspace (answers
   to browsers + data the server pushes to R2/MongoDB/Brevo; incoming data is free). Keep bytes off

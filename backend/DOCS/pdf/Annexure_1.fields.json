@@ -1,0 +1,259 @@
+{
+ "version": 1,
+ "source": "TEMPELATE_Annexure.docx",
+ "source_sha256": "37d745dd8a3df16fb608d6d2a10e4d5c7c6e20edd2a43ff5eac98f77f19ffb7c",
+ "converter": "word",
+ "fields": [
+  {
+   "key": "CONSUMER_NAME",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    109.22,
+    565.32,
+    128.5
+   ],
+   "baseline": 117.5,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_NO",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    129.5,
+    565.32,
+    148.66
+   ],
+   "baseline": 137.78,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_PHONE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    149.66,
+    565.32,
+    168.94
+   ],
+   "baseline": 157.94,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_EMAIL",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    169.94,
+    565.32,
+    195.22
+   ],
+   "baseline": 178.22,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_ADDRESS",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    196.22,
+    565.32,
+    239.86
+   ],
+   "baseline": 204.5,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "SANCTIONED_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    283.25,
+    565.32,
+    302.41
+   ],
+   "baseline": 291.53,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "SOLAR_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    343.85,
+    565.32,
+    363.13
+   ],
+   "baseline": 352.13,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INSTALLATION_DATE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    406.13,
+    565.32,
+    458.19
+   ],
+   "baseline": 414.41,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INVERTER_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    459.19,
+    565.32,
+    495.96
+   ],
+   "baseline": 467.47,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INVERTER_MAKE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    496.96,
+    565.32,
+    520.44
+   ],
+   "baseline": 504.43,
+   "size": 9.96,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "NO_OF_PANEL",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    521.44,
+    565.32,
+    544.8
+   ],
+   "baseline": 528.91,
+   "size": 9.96,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "PANEL_WATT",
+   "type": "text",
+   "page": 0,
+   "box": [
+    312.55,
+    545.8,
+    565.32,
+    568.11
+   ],
+   "baseline": 553.27,
+   "size": 9.96,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "SOLAR_CAPACITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    275.81,
+    636.34,
+    374.25,
+    671.58
+   ],
+   "baseline": 646.18,
+   "size": 11.04,
+   "font": "sans",
+   "min_size": 6.5
+  },
+  {
+   "key": "INSTALLATION_CITY",
+   "type": "text",
+   "page": 0,
+   "box": [
+    58.54,
+    649.54,
+    565.32,
+    671.58
+   ],
+   "baseline": 659.38,
+   "size": 11.04,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "INSTALLATION_DISTRICT",
+   "type": "text",
+   "page": 0,
+   "box": [
+    76.34,
+    672.58,
+    233.11,
+    684.8
+   ],
+   "baseline": 682.42,
+   "size": 11.04,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "INSTALLATION_DATE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    91.94,
+    685.18,
+    228.19,
+    697.4
+   ],
+   "baseline": 695.02,
+   "size": 11.04,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "CUSTOMER_SIGN",
+   "type": "image",
+   "page": 0,
+   "box": [
+    36.0,
+    711.0,
+    126.0,
+    751.0
+   ]
+  }
+ ]
+}

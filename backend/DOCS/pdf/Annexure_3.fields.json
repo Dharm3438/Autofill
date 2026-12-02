@@ -1,0 +1,109 @@
+{
+ "version": 1,
+ "source": "Annexure-3-Net-Metering.docx",
+ "source_sha256": "6593be75ae570bc0ac439fb747b7bd4de5e58708c1ed1a8f28849daa4bab3891",
+ "converter": "word",
+ "fields": [
+  {
+   "key": "CONSUMER_APP_DATE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    77.06,
+    635.13,
+    233.71,
+    649.97
+   ],
+   "baseline": 645.82,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_NAME",
+   "type": "text",
+   "page": 0,
+   "box": [
+    77.06,
+    650.97,
+    269.11,
+    665.81
+   ],
+   "baseline": 661.66,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_ADDRESS",
+   "type": "text",
+   "page": 0,
+   "box": [
+    77.06,
+    666.81,
+    565.32,
+    697.13
+   ],
+   "baseline": 677.5,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "CONSUMER_NO",
+   "type": "text",
+   "page": 0,
+   "box": [
+    183.62,
+    698.13,
+    297.79,
+    712.97
+   ],
+   "baseline": 708.82,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "DISCOM_REGISTERED_OFFICE",
+   "type": "text",
+   "page": 0,
+   "box": [
+    199.49,
+    729.81,
+    399.09,
+    760.6
+   ],
+   "baseline": 740.5,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "SOLAR_CAPACITY",
+   "type": "text",
+   "page": 1,
+   "box": [
+    184.34,
+    112.09,
+    313.77,
+    125.37
+   ],
+   "baseline": 122.78,
+   "size": 12.0,
+   "font": "serif",
+   "min_size": 6.5
+  },
+  {
+   "key": "CUSTOMER_SIGN",
+   "type": "image",
+   "page": 4,
+   "box": [
+    97.58,
+    616.57,
+    187.58,
+    656.57
+   ]
+  }
+ ]
+}
