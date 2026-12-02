@@ -86,6 +86,7 @@ async def _ensure_indexes():
     await _setup_auth_collections()
     await rename_catalog_values(db)
     await seed_catalog(db)
+    await seed_workers(db)
 
 
 async def seed_catalog(database):
@@ -126,6 +127,30 @@ async def seed_catalog(database):
                 print(f"Seeded {n} {type_} catalog items")
     except Exception as e:
         print(f"Catalog seed warning: {e}")
+
+
+async def seed_workers(database):
+    """Make sure every task worker (STEP_WORKERS) is in the Workers list, so the
+    admin can add their mobile on the Dropdown Lists screen. Existing items
+    (and their phones) are never touched."""
+    from ..models.installation import STEP_WORKERS
+    try:
+        now = datetime.now(timezone.utc).isoformat()
+        names = {n for names in STEP_WORKERS.values() for n in names}
+        n = 0
+        for name in sorted(names):
+            value = normalize_catalog_value("worker", name)
+            if await database.catalog_items.find_one({"type": "worker", "key": value_key(value)}):
+                continue
+            await database.catalog_items.insert_one({
+                "type": "worker", "value": value, "key": value_key(value), "active": True,
+                "created_by": None, "created_at": now, "updated_at": now,
+            })
+            n += 1
+        if n:
+            print(f"Added {n} workers to the Workers list")
+    except Exception as e:
+        print(f"Worker seed warning: {e}")
 
 
 # Customer fields that hold an open list's text (as in services/catalog_rules).

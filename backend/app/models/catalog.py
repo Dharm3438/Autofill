@@ -14,8 +14,9 @@ option:
     "Polycab" / "polycab" duplicates.
   • `warranty` exists only on makes (inverter / panel) and auto-fills the
     customer's guarantee field when that make is picked.
-  • `phone` exists only on dealers: a 10-digit mobile number, used by the
-    Request payments page to WhatsApp the dealer.
+  • `phone` exists only on dealers and workers: a 10-digit mobile number, used
+    by the Request payments page to WhatsApp the dealer and by the Today page
+    to WhatsApp a worker their assigned customers.
   • `parent` exists only on cities: the district (its text) the city is in, so
     the form can offer just that district's cities.
   • Only an admin adds options (the Dropdown Lists screen). The customer form
@@ -40,6 +41,7 @@ CatalogType = Literal[
     "inverter_capacity",
     "panel_company",
     "panel_watt",
+    "worker",
 ]
 
 # Order here is the tab order in the admin screen.
@@ -55,6 +57,11 @@ CATALOG_TYPES: dict[str, dict] = {
     "inverter_capacity": {"label": "Inverter Capacities", "format": "kw",   "warranty": False},
     "panel_company":     {"label": "Panel Companies",     "format": "text", "warranty": True},
     "panel_watt":        {"label": "Panel Watts",         "format": "watt", "warranty": False},
+    # The phone book for the task workers (STEP_WORKERS in models/installation):
+    # the Today page WhatsApps a worker the customers assigned to them. Every
+    # STEP_WORKERS name is added on startup (seed_workers); names must match.
+    "worker":            {"label": "Workers",             "format": "text", "warranty": False,
+                          "phone": True},
 }
 
 # Districts and their cities (talukas), from the company's list of the five

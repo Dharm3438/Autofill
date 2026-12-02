@@ -52,6 +52,7 @@ ACTIONS = {
     "plan_added": "Planned a job",
     "plan_removed": "Removed a planned job",
     "plan_missed": "Marked a job not done",
+    "worker_assigned": "Assigned a worker",
     "password_changed": "Changed their password",
     "password_reset": "Reset their password",
     "username_changed": "Changed their username",
