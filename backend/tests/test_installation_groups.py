@@ -138,10 +138,20 @@ class StepWorkersTest(unittest.TestCase):
         self.assertIn("Abrar Bhai", workers_for("wiring"))
         self.assertEqual(by["inverter"]["workers"], workers_for("wiring"))
 
+    def test_documents_ready_is_ayush(self):
+        from app.models.installation import check_performed_by, workers_for
+        keys = [s["key"] for s in INSTALLATION_STEPS]
+        self.assertEqual(keys[keys.index("panels") + 1:keys.index("net_meter")],
+                         ["document_upload", "dcr_ready", "rts_upload"])
+        self.assertEqual(workers_for("document_upload"), ["Ayush"])
+        check_performed_by("document_upload", "Ayush", None)
+        with self.assertRaises(ValueError):
+            check_performed_by("document_upload", "Pranav", None)
+
     def test_office_steps_have_no_done_by(self):
         from app.models.installation import check_performed_by
         by = {s["key"]: s for s in merge_steps(None)}
-        for k in ("dcr_ready", "rts_upload", "document_upload", "net_meter", "subsidy_received"):
+        for k in ("dcr_ready", "rts_upload", "net_meter", "subsidy_received"):
             self.assertIsNone(by[k]["workers"])
             with self.assertRaises(ValueError):
                 check_performed_by(k, "Pranav", None)

@@ -264,7 +264,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Sales and Request payments leave on-hold customers out. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
 - **"Done by" per task** (Installations → Manage): `STEP_WORKERS` in `models/installation.py` lists the
   workers the business allows for each task (Wiring & Electrical is one list for the whole group). Steps
-  carry `workers` (from `merge_steps`); the dropdown shows only those. Steps not in it (DCR, RTS, Documents,
+  carry `workers` (from `merge_steps`); the dropdown shows only those. Documents Ready (`document_upload`,
+  now before DCR and RTS in the checklist) is done by Ayush. Steps not in it (DCR, RTS — the admin's —
   Net Meter, Subsidy) have no "Done by" — the form hides it and sends none. The server answers 422 for a
   name not on the list (`check_performed_by`), except the name already saved (kept from before the lists).
   Tests: `backend/tests/test_installation_groups.py`.
@@ -312,7 +313,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   one and without Subsidy Received lands on each job list it can be worked on now: Structure (nothing
   done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; no stock is
   checked) → Panels (structure
-  up; wiring/inverter not needed first) → Office (panels done; DCR → RTS → documents) → Net meter (documents uploaded;
+  up; wiring/inverter not needed first) → Office (panels done; one button each for Documents ready, DCR ready, RTS uploaded, in any order;
+  the row stays until all three are done) → Net meter (all three office steps done;
   wiring team or anyone) → Subsidy follow-up (net meter done). Grouting/colour/wiring/inverter never block panels, only warn.
   Panels has its own list: everyone with the structure up and panels not in; ready once their own share
   (SYSTEM_COST − subsidy) is fully received — otherwise "Not ready" with what is missing. Not-ready rows
@@ -332,7 +334,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   remembered per device in `localStorage` `today.view`). The old Plan / Team's day / How it went tabs, their
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
-  structure, grouting, colour, wiring, inverter, panels) are split into **Payment received** (any
+  structure, grouting, colour, wiring, inverter, panels, and office = Documents ready only: its row has
+  Assign/Send but stays one flat list with no Hold, and DCR/RTS need no worker — `workerAction` on the
+  office entry of `TEAMS` in `TodayPage.jsx`) — the site jobs are split into **Payment received** (any
   payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
   registered first; registered = CONSUMER_APP_DATE, else created day); both tables start folded.
   Not-ready rows stay in their table. Each row: Assign (that task's workers; `PUT /api/today/assign` `{customer_id, job, worker}`

@@ -95,11 +95,26 @@ class PlacementTest(unittest.TestCase):
         self.assertEqual(row_of(d, "inverter", "Wired")["actions"], ["inverter"])
         self.assertEqual(jobs_of(d, "Panels next"), ["panels"])
         self.assertEqual(jobs_of(d, "Installed"), ["office"])
-        self.assertEqual(row_of(d, "office", "Installed")["actions"], ["dcr_ready"])
+        # One button per pending office step: Documents ready first, then DCR, RTS.
+        self.assertEqual(row_of(d, "office", "Installed")["actions"], ["document_upload", "dcr_ready", "rts_upload"])
         self.assertEqual(jobs_of(d, "Docs in"), ["net_meter"])
         self.assertEqual(jobs_of(d, "Meter in"), ["subsidy"])
         self.assertEqual(jobs_of(d, "Finished"), [])
         self.assertNotIn("Finished", [p["name"] for p in d["customers"].values()])
+
+    def test_office_row_stays_until_all_three_are_done(self):
+        installed = {**SITE_DONE, "panels": "2026-11-26"}
+        d = board([
+            customer("Docs only", {**installed, "document_upload": "2026-11-27"}),
+            customer("DCR + RTS", {**installed, **on("2026-11-27", "dcr_ready", "rts_upload")}),
+            customer("All three", {**installed, **on("2026-11-27", "document_upload", "dcr_ready", "rts_upload")}),
+        ])
+        self.assertEqual(row_of(d, "office", "Docs only")["actions"], ["dcr_ready", "rts_upload"])
+        self.assertEqual(row_of(d, "office", "DCR + RTS")["actions"], ["document_upload"])
+        self.assertEqual(jobs_of(d, "Docs only"), ["office"])   # net meter waits for all three
+        self.assertEqual(jobs_of(d, "DCR + RTS"), ["office"])
+        self.assertEqual(jobs_of(d, "All three"), ["net_meter"])
+        self.assertEqual(d["workers"]["office"], ["Ayush"])
 
     def test_wait_and_late(self):
         d = board([customer("A", on("2026-11-20", "structure")), customer("B", on("2026-11-27", "structure"))])
@@ -174,8 +189,8 @@ class PanelsGateTest(unittest.TestCase):
         ])
         left = {p["name"]: p["left"] for p in d["customers"].values()}
         self.assertEqual(left["Structure up"], ["Colour", "Grouting", "Wiring", "Inverter", "Panels",
-                                                "DCR", "RTS", "Documents", "Net meter"])
-        self.assertEqual(left["Panels next"], ["Panels", "DCR", "RTS", "Documents", "Net meter"])
+                                                "Documents", "DCR", "RTS", "Net meter"])
+        self.assertEqual(left["Panels next"], ["Panels", "Documents", "DCR", "RTS", "Net meter"])
         self.assertEqual(left["Meter in"], [])
 
 
@@ -247,7 +262,7 @@ class EndpointTest(unittest.TestCase):
         self.assertFalse(by_name["Unpaid"]["paid"])
         self.assertEqual(by_name["Unpaid"]["registered"], "2026-11-25")
         self.assertIn("Sonu Jadhav", d["workers"]["grouting"])
-        self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "inverter", "panels"})
+        self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "inverter", "panels", "office"})
         self.assertEqual(d["worker_phones"], {"Sonu Jadhav": "9000000001"})
 
     def test_assign_worker(self):
@@ -264,10 +279,14 @@ class EndpointTest(unittest.TestCase):
         assign("structure", worker)
         p = next(iter(self.call("admin")["customers"].values()))
         self.assertEqual(p["assigned"], {"structure": worker})
-        for job, name, code in (("structure", "Nobody", 422), ("office", worker, 400)):
+        for job, name, code in (("structure", "Nobody", 422), ("office", worker, 422), ("net_meter", worker, 400)):
             with self.assertRaises(HTTPException) as ctx:
                 assign(job, name)
             self.assertEqual(ctx.exception.status_code, code)
+        assign("office", "Ayush")   # Documents ready
+        p = next(iter(self.call("admin")["customers"].values()))
+        self.assertEqual(p["assigned"], {"structure": worker, "office": "Ayush"})
+        assign("office", None)
         assign("structure", None)
         p = next(iter(self.call("admin")["customers"].values()))
         self.assertEqual(p["assigned"], {})
