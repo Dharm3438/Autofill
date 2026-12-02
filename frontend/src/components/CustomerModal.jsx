@@ -52,6 +52,13 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     if (d) setForm(f => (f.INSTALLATION_DISTRICT.trim() ? f : { ...f, INSTALLATION_DISTRICT: d }))
   }
 
+  // Editing: a required field the customer doesn't have yet (e.g. Aadhaar)
+  // may stay blank so the rest can be saved; one with a value can't be cleared.
+  function isRequired(field) {
+    if (!field.required) return false
+    return !isEdit || String(customer[field.key] ?? '').trim() !== ''
+  }
+
   function selectOptions(field) {
     return catalogOptions(field, form[field.key], catalogValues)
   }
@@ -202,7 +209,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                       <div key={field.key} className={field.span === 2 ? 'sm:col-span-2' : ''}>
                         <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1.5 uppercase tracking-wide">
                           {field.label}
-                          {field.required && <span className="text-red-500 dark:text-red-400 ml-0.5 normal-case">*</span>}
+                          {isRequired(field) && <span className="text-red-500 dark:text-red-400 ml-0.5 normal-case">*</span>}
                           {field.derived && <span className="ml-1 font-normal normal-case text-[10px] text-gray-400 dark:text-gray-500">(auto)</span>}
                         </label>
 
@@ -212,7 +219,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                             onChange={val => set(field.key, val)}
                             onPick={field.catalog === 'city' ? pickCity : undefined}
                             options={comboOptions(field, form, catalogItems)}
-                            required={field.required}
+                            required={isRequired(field)}
                             emptyLabel={field.emptyLabel}
                             className={inputCls}
                           />
@@ -228,7 +235,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                           </label>
                         ) : field.type === 'select' ? (
                           <select
-                            required={field.required}
+                            required={isRequired(field)}
                             value={form[field.key]}
                             onChange={e => set(field.key, e.target.value)}
                             className={selectCls}
@@ -248,7 +255,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                               {...(NUMBER_INPUT[field.kind] || {})}
                               {...inputAttrs(field.key)}
                               {...(field.input || {})}
-                              required={field.required}
+                              required={isRequired(field)}
                               readOnly={field.derived}
                               value={field.derived ? derivedPreview(field.key) : form[field.key]}
                               onChange={field.derived ? undefined : e => set(field.key, cleanInput(field.key, e.target.value))}

@@ -108,6 +108,19 @@ class ValidationTest(unittest.TestCase):
         sent = CustomerCreate(SYSTEM_COST="").to_store(only_sent=True)
         self.assertEqual(missing_required_fields(sent, partial=True), ["System Cost"])
 
+    def test_edit_saves_with_aadhaar_still_blank(self):
+        # The edit form sends every field back: an Aadhaar the customer never
+        # had may stay blank while other numbers are saved, but a saved
+        # Aadhaar can't be cleared.
+        sent = CustomerCreate(CONSUMER_AADHAR="", CONSUMER_NO="123456789012").to_store(only_sent=True)
+        self.assertEqual(missing_required_fields(sent, partial=True, current={"CONSUMER_AADHAR": None}), [])
+        self.assertEqual(
+            missing_required_fields(sent, partial=True, current={"CONSUMER_AADHAR": "123412341234"}),
+            ["Aadhaar Number"],
+        )
+        # A new customer still needs it.
+        self.assertIn("Aadhaar Number", missing_required_fields({"CONSUMER_AADHAR": None}))
+
     def test_derived_fields(self):
         years = {"Polycab": 8, "UTL": 27}
         d = derived_fields({"PANEL_WATT": 540, "NO_OF_PANEL": 6, "INVERTER_MAKE": "Polycab",
