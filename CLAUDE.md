@@ -242,10 +242,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   a "Fill in" button that opens the customer form. Sales leaves out only
   imported old customers (app sales stay after they turn old).
 - `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
-  Print's `all=true` rows run separately to stay under the 16 MB document limit). `summary=false` /
+  Print's `all=true` rows run separately to stay under the 16 MB document limit). The summary counts
+  follow every filter except `status` (the cards split the filtered list by status; clicking a card
+  sets the status filter); a row under the filters lists each filter applied (removable) and how many
+  customers match. `summary=false` /
   `meta=false` leave out the counts / the step list + missing-field options: the page asks for the
-  counts only when search, dealer, category or dates change or a change was saved, and for the step
-  list once; `rows=false` = counts only (Dashboard). Row `steps` carry only key/status/date/who —
+  counts only when a filter other than status changes or a change was saved, and for the step
+  list once; Print (`utils/printInstallations.js`) has a City column; `rows=false` = counts only (Dashboard). Row `steps` carry only key/status/date/who —
   labels come from the step list. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.

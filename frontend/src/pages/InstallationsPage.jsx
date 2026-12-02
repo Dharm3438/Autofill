@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Wrench, Search, RefreshCw, Settings2, Printer, PencilLine } from 'lucide-react'
+import { Wrench, Search, RefreshCw, Settings2, Printer, PencilLine, X, Filter } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { getCustomer } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
@@ -35,6 +35,15 @@ const PAYMENT_LABEL = {
   paid: 'Fully paid',
   due: 'Balance due',
   no_cost: 'Cost not set',
+}
+
+// Filter boxes: an applied filter gets a coloured border and tint, so it's
+// easy to see at a glance which ones are in use.
+const FIELD_BASE = 'px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm transition-colors'
+function fieldCls(active) {
+  return active
+    ? `${FIELD_BASE} bg-amber-50 border-amber-400 text-amber-900 font-medium dark:bg-amber-500/10 dark:border-amber-400/60 dark:text-amber-200`
+    : `${FIELD_BASE} bg-white dark:bg-[#16201b] border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200`
 }
 
 // Sort options — values match the server's `sort` param.
@@ -230,7 +239,6 @@ export default function InstallationsPage() {
   const searching = debouncedSearch.trim() !== ''
   const [statusFilter, setStatusFilter] = useState('')
   const [pendingStep, setPendingStep] = useState('')
-  const [doneStep, setDoneStep] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [dealerFilter, setDealerFilter] = useState('')
   // '' = all, 'new' (work still to do: the default), 'old' (work done, or
@@ -284,7 +292,6 @@ export default function InstallationsPage() {
     search: debouncedSearch,
     status: statusFilter,
     pending_step: pendingStep,
-    done_step: doneStep,
     payment: canPayments ? paymentFilter : '',
     dealer: dealerFilter,
     category: searching || (!canHold && categoryFilter === 'on_hold') ? '' : categoryFilter,
@@ -292,17 +299,18 @@ export default function InstallationsPage() {
     date_to: dateTo,
     missing: missingFilter,
     sort: sortBy,
-  }), [debouncedSearch, statusFilter, pendingStep, doneStep, paymentFilter, dealerFilter, categoryFilter,
+  }), [debouncedSearch, statusFilter, pendingStep, paymentFilter, dealerFilter, categoryFilter,
     searching, dateFrom, dateTo, missingFilter, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
   const requestIdRef = useRef(0)
 
-  // The summary counts depend only on these filters (and on saved changes), so
-  // they're asked for again only when one of them changes; paging, sorting and
-  // the row filters reuse the counts already shown. The step list and the
-  // missing-field options never change: asked for once.
+  // The summary counts follow every filter except status (the cards split the
+  // filtered list by status), so they're asked for again only when one of those
+  // filters changes (or a change was saved); paging, sorting and the status
+  // filter reuse the counts already shown. The step list and the missing-field
+  // options never change: asked for once.
   const summaryKeyRef = useRef(null)
   const metaLoadedRef = useRef(false)
 
@@ -311,7 +319,8 @@ export default function InstallationsPage() {
     const id = ++requestIdRef.current
     setLoading(true)
     const params = filterParams()
-    const summaryKey = JSON.stringify([params.search, params.dealer, params.category, params.date_from, params.date_to])
+    const { status: _status, sort: _sort, ...summaryParams } = params
+    const summaryKey = JSON.stringify(summaryParams)
     const wantSummary = fresh || summaryKeyRef.current !== summaryKey
     try {
       const res = await getInstallationOverview({
@@ -373,6 +382,42 @@ export default function InstallationsPage() {
     }
   }
 
+  const stepLabel = useCallback(
+    (key) => (key ? stepDefs.find((s) => s.key === key)?.label || key : ''),
+    [stepDefs],
+  )
+
+  // Every filter in use, for the "Filters applied" row and the printout.
+  // `clear` removes that one filter.
+  const activeFilters = useMemo(() => {
+    const list = [
+      { label: 'Search', value: debouncedSearch.trim(), clear: () => { setSearch(''); setDebouncedSearch('') } },
+      { label: 'Customers', value: searching ? '' : { new: 'New', old: 'Old', on_hold: 'On hold' }[categoryFilter] || '',
+        clear: () => setCategoryFilter('') },
+      { label: 'Dealer', value: dealerFilter, clear: () => setDealerFilter('') },
+      { label: 'Status', value: STATUS_LABEL[statusFilter] || '', clear: () => setStatusFilter('') },
+      { label: 'Pending', value: stepLabel(pendingStep), clear: () => setPendingStep('') },
+      { label: 'Payment', value: canPayments ? PAYMENT_LABEL[paymentFilter] || '' : '', clear: () => setPaymentFilter('') },
+      { label: 'Missing', value: missingFilter === 'any' ? 'Any detail' : missingFilter ? fieldLabel(missingFilter) : '',
+        clear: () => setMissingFilter('') },
+      { label: 'Portal date', value: dateFrom || dateTo
+        ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '',
+        clear: () => { setDateFrom(''); setDateTo('') } },
+    ]
+    return list.filter((f) => f.value)
+  }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
+    paymentFilter, canPayments, missingFilter, dateFrom, dateTo, stepLabel, fieldLabel])
+
+  function clearFilter(f) {
+    f.clear()
+    setPage(1)
+  }
+
+  function clearAllFilters() {
+    activeFilters.forEach((f) => f.clear())
+    setPage(1)
+  }
+
   // A filter change shows its first page.
   function changeFilter(setter) {
     return (e) => {
@@ -396,20 +441,10 @@ export default function InstallationsPage() {
     setPrinting(true)
     try {
       const res = await getInstallationOverview({ ...filterParams(), all: true })
-      const stepLabel = (key) => (key ? stepDefs.find((s) => s.key === key)?.label || key : '')
       const ok = printInstallations(res.data.data, {
         win,
         filters: [
-          { label: 'Search', value: debouncedSearch },
-          { label: 'Dealer', value: dealerFilter },
-          { label: 'Customers', value: searching ? '' : { new: 'New', old: 'Old', on_hold: 'On hold' }[categoryFilter] || '' },
-          { label: 'Portal date', value: dateFrom || dateTo
-            ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '' },
-          { label: 'Status', value: STATUS_LABEL[statusFilter] || '' },
-          { label: 'Pending step', value: stepLabel(pendingStep) },
-          { label: 'Done step', value: stepLabel(doneStep) },
-          { label: 'Payment', value: PAYMENT_LABEL[paymentFilter] || '' },
-          { label: 'Missing', value: missingFilter === 'any' ? 'Any customer detail' : missingFilter ? fieldLabel(missingFilter) : '' },
+          ...activeFilters.map(({ label, value }) => ({ label, value })),
           { label: 'Sorted by', value: sortBy === 'progress' ? '' : SORT_LABEL[sortBy].replace('Sort: ', '') },
         ],
       })
@@ -441,7 +476,12 @@ export default function InstallationsPage() {
 
         {/* Summary stats */}
         <div className="mb-6">
-          <InstallationStats summary={summary} />
+          <InstallationStats
+            summary={summary}
+            activeStatus={statusFilter}
+            onSelect={(v) => { setStatusFilter(v); setPage(1) }}
+            filtered={activeFilters.some((f) => f.label !== 'Status')}
+          />
         </div>
 
         {/* Two-column: list (left) + inventory sidebar for admins (right on desktop, below on mobile) */}
@@ -466,7 +506,7 @@ export default function InstallationsPage() {
             disabled={searching}
             title={searching ? 'Searching looks at all customers' : undefined}
             aria-label="Old or new customers"
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!searching && !!categoryFilter)}
           >
             <option value="">All customers</option>
             <option value="new">New customers</option>
@@ -476,7 +516,7 @@ export default function InstallationsPage() {
           <select
             value={dealerFilter}
             onChange={changeFilter(setDealerFilter)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!dealerFilter)}
           >
             <option value="">All dealers</option>
             {/* Hidden dealers too: older customers still carry them. */}
@@ -487,7 +527,7 @@ export default function InstallationsPage() {
           <select
             value={statusFilter}
             onChange={changeFilter(setStatusFilter)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!statusFilter)}
           >
             <option value="">All statuses</option>
             <option value="not_started">Not Started</option>
@@ -497,28 +537,18 @@ export default function InstallationsPage() {
           <select
             value={pendingStep}
             onChange={changeFilter(setPendingStep)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!pendingStep)}
           >
             <option value="">Any pending step</option>
             {stepDefs.map((s) => (
               <option key={s.key} value={s.key}>Pending: {s.label}</option>
             ))}
           </select>
-          <select
-            value={doneStep}
-            onChange={changeFilter(setDoneStep)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
-          >
-            <option value="">Any done step</option>
-            {stepDefs.map((s) => (
-              <option key={s.key} value={s.key}>Done: {s.label}</option>
-            ))}
-          </select>
           {canPayments && (
           <select
             value={paymentFilter}
             onChange={changeFilter(setPaymentFilter)}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!paymentFilter)}
           >
             <option value="">All payments</option>
             {Object.entries(PAYMENT_LABEL).map(([value, label]) => (
@@ -531,7 +561,7 @@ export default function InstallationsPage() {
             onChange={changeFilter(setMissingFilter)}
             title="Customers whose details are not filled in yet"
             aria-label="Missing customer details"
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(!!missingFilter)}
           >
             <option value="">All details</option>
             <option value="any">Missing: any detail</option>
@@ -539,7 +569,7 @@ export default function InstallationsPage() {
               <option key={f.key} value={f.key}>Missing: {f.label}</option>
             ))}
           </select>
-          <div className="flex items-center gap-2" title="Date the application was made on the government portal">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2" title="Date the application was made on the government portal">
             <span className="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">Portal date</span>
             <input
               type="date"
@@ -547,7 +577,7 @@ export default function InstallationsPage() {
               max={dateTo || undefined}
               onChange={changeFilter(setDateFrom)}
               aria-label="Portal date from"
-              className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+              className={`${fieldCls(!!dateFrom)} min-w-0 flex-1 sm:flex-none`}
             />
             <span className="text-xs text-gray-400">to</span>
             <input
@@ -556,7 +586,7 @@ export default function InstallationsPage() {
               min={dateFrom || undefined}
               onChange={changeFilter(setDateTo)}
               aria-label="Portal date to"
-              className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+              className={`${fieldCls(!!dateTo)} min-w-0 flex-1 sm:flex-none`}
             />
             {(dateFrom || dateTo) && (
               <button
@@ -572,7 +602,7 @@ export default function InstallationsPage() {
             value={sortBy}
             onChange={(e) => { setSortBy(e.target.value); saveSort(e.target.value); setPage(1) }}
             title={SORT_HINT[sortBy]}
-            className="px-3 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm"
+            className={fieldCls(false)}
           >
             {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_ahead').map(([value, label]) => (
               <option key={value} value={value} title={SORT_HINT[value]}>{label}</option>
@@ -587,6 +617,56 @@ export default function InstallationsPage() {
             >
               {printing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
               <span className="hidden sm:inline">Print</span>
+            </button>
+          )}
+        </div>
+
+        {/* Filters ribbon: which filters are applied + how many customers match */}
+        <div
+          aria-live="polite"
+          className={`flex flex-wrap items-center gap-2 mb-4 px-4 py-3 rounded-xl border-l-4 text-sm ${
+            activeFilters.length
+              ? 'bg-amber-50 border-amber-400 dark:bg-amber-500/10 dark:border-amber-400/70'
+              : 'bg-gray-100 border-gray-300 dark:bg-white/5 dark:border-white/20'
+          }`}
+        >
+          <span className={`inline-flex items-center gap-1.5 font-semibold ${
+            activeFilters.length ? 'text-amber-900 dark:text-amber-200' : 'text-gray-600 dark:text-gray-300'
+          }`}>
+            <Filter className="w-4 h-4" />
+            {activeFilters.length
+              ? `${activeFilters.length} filter${activeFilters.length === 1 ? '' : 's'} applied`
+              : 'No filters applied'}
+          </span>
+          {activeFilters.map((f) => (
+            <span
+              key={f.label}
+              className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full text-xs bg-white text-gray-800 border border-amber-300 shadow-sm dark:bg-[#16201b] dark:text-gray-100 dark:border-amber-400/40"
+            >
+              <span className="text-gray-500 dark:text-gray-400">{f.label}:</span>
+              <span className="font-semibold">{f.value}</span>
+              <button
+                type="button"
+                onClick={() => clearFilter(f)}
+                aria-label={`Remove filter ${f.label}`}
+                title="Remove this filter"
+                className="p-0.5 rounded-full text-gray-400 hover:text-gray-800 hover:bg-gray-100 dark:hover:text-gray-100 dark:hover:bg-white/10"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+          <span className="ml-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1a3a2a] text-white text-xs font-semibold dark:bg-emerald-600">
+            <span className="tabular-nums">{loading && rows.length === 0 ? '…' : total}</span>
+            customer{total === 1 ? '' : 's'} {activeFilters.length ? 'match' : 'in total'}
+          </span>
+          {activeFilters.length > 0 && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-xs font-medium text-amber-900 hover:text-amber-950 dark:text-amber-200 underline"
+            >
+              Clear all
             </button>
           )}
         </div>

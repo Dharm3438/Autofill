@@ -191,6 +191,29 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(self.names(res), ["a"])
         self.assertEqual(res["total"], 1)
 
+    def test_summary_follows_every_filter_but_status(self):
+        self.add("a", done=KEYS)
+        self.add("b", done=KEYS[:1])
+        self.add("c", done=KEYS[1:2])
+        self.add("d")
+        res = self.overview(done_step=KEYS[0], status="in_progress")
+        s = res["summary"]
+        self.assertEqual(s["total_customers"], 2)        # a + b have the first step done
+        self.assertEqual((s["completed"], s["in_progress"], s["not_started"]), (1, 1, 0))
+        self.assertEqual(self.names(res), ["b"])
+        self.assertEqual(res["total"], 1)
+        s = self.overview(pending_step=KEYS[0])["summary"]
+        self.assertEqual((s["total_customers"], s["in_progress"], s["not_started"]), (2, 1, 1))
+        self.assertEqual(self.overview(missing="any")["summary"]["total_customers"], 4)
+        self.assertEqual(self.overview(done_step="bogus")["summary"]["total_customers"], 0)
+
+    def test_portal_date_earliest_puts_blank_dates_last(self):
+        self.add("none")
+        self.add("late", SUBSIDY_APP_DATE="2026-05-01")
+        self.add("early", SUBSIDY_APP_DATE="2025-05-01")
+        self.assertEqual(self.names(self.overview(sort="portal_date_asc")), ["early", "late", "none"])
+        self.assertEqual(self.names(self.overview(sort="portal_date_desc")), ["late", "early", "none"])
+
     def test_rows_keep_payment_fields(self):
         self.add("payer", SYSTEM_COST=100000, received_payments=[{"amount": 20000, "date": "2026-01-01"}])
         row = self.overview()["data"][0]
@@ -238,8 +261,8 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(self.names(self.overview(payment="paid")), ["overpaid", "paid"])
         self.assertEqual(self.names(self.overview(payment="no_cost")), ["no_cost"])
         self.assertEqual(self.overview(payment="bogus")["data"], [])
-        # Summary ignores the payment filter, like the other row filters.
-        self.assertEqual(self.overview(payment="due")["summary"]["total_customers"], 5)
+        # The cards follow the payment filter (only the status filter is left out).
+        self.assertEqual(self.overview(payment="due")["summary"]["total_customers"], 2)
 
     def test_database_and_python_payment_maths_agree(self):
         cases = [paid(0), paid(33), paid(100), paid(150), {"SYSTEM_COST": None},
