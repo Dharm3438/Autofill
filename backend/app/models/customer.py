@@ -154,6 +154,10 @@ def category_query(category: str) -> dict:
     return {"customer_category": "old"} if category == "old" else {"customer_category": {"$ne": "old"}}
 
 
+# Sales and Request payments look only at these: "new" customers not on hold.
+NEW_NOT_ON_HOLD = {**category_query("new"), "on_hold": None}
+
+
 # What the Customers and Installations search box looks in.
 SEARCH_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "SUBSIDY_APP_NO", "CONSUMER_APP_NO")
 

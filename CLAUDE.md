@@ -239,8 +239,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   that customer detail blank) and sort `missing_desc` (most blank first); the fields checked are
   `EXPECTED_CUSTOMER_FIELDS` in `models/customer.py` (not email, bank loan, name change, inverter serial,
   agreement cost or derived ones). Each row lists its `missing_fields`; users with `customers:update` get
-  a "Fill in" button that opens the customer form. Sales leaves out only
-  imported old customers (app sales stay after they turn old).
+  a "Fill in" button that opens the customer form. Sales and Request payments look
+  only at "new" customers not on hold (`NEW_NOT_ON_HOLD` in `models/customer.py`): every "old" one, imported
+  or turned old by finishing the work, is left out.
 - `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
   Print's `all=true` rows run separately to stay under the 16 MB document limit). The summary counts
   follow every filter except `status` (the cards split the filtered list by status; clicking a card
@@ -259,8 +260,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   A separate field, not a `customer_category` value, because ticking steps rewrites the category.
   On the Installations overview `category=new|old` leaves on-hold customers out, `category=on_hold`
   lists them (403 for non-admins), All/search show everyone with an "On hold" badge (who/why only
-  for admins). On-hold customers don't count on Inventory & Orders. The Customers page and Sales
-  ignore it. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
+  for admins). On-hold customers don't count on Inventory & Orders. The Customers page ignores it;
+  Sales and Request payments leave on-hold customers out. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
 - **"Done by" per task** (Installations → Manage): `STEP_WORKERS` in `models/installation.py` lists the
   workers the business allows for each task (Wiring & Electrical is one list for the whole group). Steps
   carry `workers` (from `merge_steps`); the dropdown shows only those. Steps not in it (DCR, RTS, Documents,
@@ -302,8 +303,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   their own share `SYSTEM_COST − subsidy − received`; **balance** (Subsidy Received done) owes
   `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
   when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
-  + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Customers without SYSTEM_COST
-  (imported old ones) are left out. The page shows stage totals, a dealer-wise list (per-stage amounts,
+  + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
+  customers on hold, every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales) and customers without SYSTEM_COST. The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
   one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in

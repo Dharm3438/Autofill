@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..core.database import get_db
 from ..core.localtime import local_today
-from ..models.customer import category_query
+from ..models.customer import NEW_NOT_ON_HOLD
 from ..core.permissions import P, require
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -396,10 +396,9 @@ async def sales_summary(
         raise HTTPException(status_code=400, detail=f"Unknown period: {period}")
     start, end, prev_start, prev_end = period_range(period, local_today(), from_, to)
 
-    # Old customers imported from the portal list (installed before the app)
-    # are left out of Sales. Customers sold through the app stay in, even after
-    # they turn Old by finishing the work.
-    match = {"$or": [category_query("new"), {"import_batch": {"$exists": False}}]}
+    # Only "new" customers that are not on hold (same rule as Request payments):
+    # every "old" one — imported or turned old by finishing the work — is left out.
+    match = dict(NEW_NOT_ON_HOLD)
     if dealer:
         match["DEALER_NAME"] = dealer
     if district:

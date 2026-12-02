@@ -96,6 +96,18 @@ class PaymentsDueTest(unittest.TestCase):
         rows = self.due()["customers"]
         self.assertEqual([(r["name"], r["due"]) for r in rows], [("Small", 50_000)])
 
+    def test_on_hold_and_imported_old_left_out(self):
+        self.add("Normal", done=["wiring"])
+        self.add("Held", done=["wiring"], on_hold={"since": "2026-11-01", "by": "x", "reason": None})
+        self.add("Imported old", done=["panels", "subsidy_received"],
+                 customer_category="old", import_batch="b1")
+        # Every "old" customer is left out, even an app one that finished the work.
+        self.add("App old", done=["panels", "subsidy_received"], customer_category="old")
+        # "new" (or no category yet) stays, imported or not.
+        self.add("Imported new", done=["wiring"], customer_category="new", import_batch="b1")
+        names = sorted(r["name"] for r in self.due()["customers"])
+        self.assertEqual(names, ["Imported new", "Normal"])
+
     def test_dealer_totals_and_phone(self):
         self.add("A", done=["wiring"])                                   # 1,07,000 stage 1
         self.add("B", done=["panels"], payments=pay(100_000))            # 7,000 stage 2
