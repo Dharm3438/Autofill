@@ -209,7 +209,9 @@ CONSUMER_APP_NO (the DISCOM's application no: 8 digits), SUBSIDY_APP_NO (subsidy
 PIN_CODE, BANK_LOAN and NAME_CHANGE print only on the Customer Details sheet (a tick for NAME_CHANGE);
   DEALER_NAME prints there as "Attended By:".
 INVERTER_SR_NO                                 — comma-separated text ("A1, A2, A3"); set on the customer
-  form (Solar System) or the Installations page (a box under the ticked Inverter Installation step, required there to save the step). Panel serial numbers are no longer collected
+  form (Solar System), the Installations page (a box under the ticked Inverter Installation step) or the
+  Today page (a box that opens on "Inverter done"). The server refuses to mark the Inverter step done
+  (pending → done) until a serial is saved (422), so the page saves `/serials` first, then the step. Panel serial numbers are no longer collected
   (old customers may still carry PANEL_SR_NO; nothing reads it).
 Derived by the server on every save (never sent by the client):
   TOTAL_PANEL_CAPACITY (W = watt × panels), INVERTER_GUARANTEE / PANEL_GUARANTEE (years, from the make's catalog warranty),
@@ -316,7 +318,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Each customer carries
   `left` (`work_left`: the work still to do before the subsidy, wiring group as one), shown as a "Left:"
   line on every row. Mark done uses the
-  installations step/group endpoints (with Undo). After Mark done / Undo only that
+  installations step/group endpoints (with Undo), saving the same as Installations → Manage: today's
+  date (server default) and, on worker lists, the assigned worker as "Done by" (`performed_by`). After Mark done / Undo only that
   customer is refreshed: `GET /api/today/customer/{id}` (`customer_slice`) returns their rows with
   their position in each list and the page splices them in (`applySlice` in `TodayPage.jsx`).
   Structure, inverter and panels (`STOCK_STEPS`: they move the stock queue) and Manage reload the

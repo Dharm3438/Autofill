@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, MessageCircle, PauseCircle, ChevronRight, ChevronDown } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker } from '../api/today'
-import { updateInstallationStep, updateInstallationGroup, updateInstallationHold } from '../api/installations'
+import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
@@ -205,18 +205,26 @@ export default function TodayPage() {
   const collectTotal = collect.reduce((s, c) => s + c.due, 0)
   const open = (id) => setManageCustomer({ id, CONSUMER_NAME: people[id]?.name })
 
-  async function markDone(row, action) {
-    const name = people[row.id]?.name
+  // Mark done saves exactly what Installations → Manage saves: today's date
+  // (the server's default) and, on lists with workers, the assigned worker as
+  // "Done by". The inverter also needs its serial number, saved first.
+  async function markDone(row, action, { serial } = {}) {
+    const p = people[row.id]
+    const name = p?.name
+    const worker = (data?.workers?.[current.id] && p?.assigned?.[current.id]) || null
     setBusy(`${row.id}:${action}`)
     let undo
     try {
       if (action === 'group:wiring') {
-        await updateInstallationGroup(row.id, 'wiring', { done_keys: data.wiring_keys })
+        await updateInstallationGroup(row.id, 'wiring', { done_keys: data.wiring_keys, performed_by: worker })
         undo = () => updateInstallationGroup(row.id, 'wiring', {
-          done_keys: row.wiring_done || [], completed_date: row.wiring_date || null,
+          done_keys: row.wiring_done || [], completed_date: row.wiring_date || null, performed_by: row.wiring_by || null,
         })
       } else {
-        await updateInstallationStep(row.id, action, { status: 'done' })
+        if (action === 'inverter' && serial != null && serial !== (p?.inverter_sr || '')) {
+          await updateInstallationSerials(row.id, { INVERTER_SR_NO: serial })
+        }
+        await updateInstallationStep(row.id, action, { status: 'done', ...(worker ? { performed_by: worker } : {}) })
         undo = () => updateInstallationStep(row.id, action, { status: 'pending' })
       }
     } catch (err) {
@@ -582,6 +590,7 @@ export default function TodayPage() {
 
 function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
   const assigned = p.assigned?.[team.id] || ''
+  const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
   // On lists with workers, Done stays off until someone is assigned.
   const needsWorker = !!workers && !assigned
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
@@ -638,7 +647,7 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
           <button
             key={a}
             disabled={!!busy || needsWorker}
-            onClick={() => onDone(r, a)}
+            onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
             className={btnPrimary}
             title={needsWorker ? 'Assign a worker first' : undefined}
           >
@@ -669,6 +678,27 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
         )}
         <button onClick={onOpen} className={btnPlain}>Open</button>
       </div>
+      {serial != null && (
+        <div className="col-span-full flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 dark:bg-white/5 p-2">
+          <input
+            autoFocus
+            value={serial}
+            onChange={(e) => setSerial(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && serial.trim()) { onDone(r, 'inverter', { serial: serial.trim() }); setSerial(null) } }}
+            placeholder="Inverter serial number (e.g. A1, A2)"
+            aria-label={`Inverter serial number for ${p.name}`}
+            className="flex-1 min-w-[12rem] px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200"
+          />
+          <button
+            disabled={!serial.trim() || !!busy}
+            onClick={() => { onDone(r, 'inverter', { serial: serial.trim() }); setSerial(null) }}
+            className={btnPrimary}
+          >
+            Save &amp; mark installed
+          </button>
+          <button onClick={() => setSerial(null)} className={btnPlain}>Cancel</button>
+        </div>
+      )}
     </li>
   )
 }

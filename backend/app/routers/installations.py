@@ -36,6 +36,8 @@ from ..models.customer import (
     EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, search_query,
 )
 
+INVERTER_STEP = "inverter"
+
 router = APIRouter(prefix="/installations", tags=["installations"])
 
 
@@ -632,7 +634,7 @@ async def update_installation_step(
         raise HTTPException(status_code=400, detail="Unknown installation step")
 
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _STEPS_READ)
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {**_STEPS_READ, "INVERTER_SR_NO": 1})
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 
@@ -640,6 +642,11 @@ async def update_installation_step(
     target = next(s for s in steps if s["key"] == step_key)
 
     new_status = body.status if body.status is not None else target["status"]
+    # The inverter is only marked installed once its serial number is saved
+    # (PUT …/serials first), from Installations → Manage or the Today page.
+    if (step_key == INVERTER_STEP and new_status == "done" and target["status"] != "done"
+            and not (c.get("INVERTER_SR_NO") or "").strip()):
+        raise HTTPException(status_code=422, detail="Enter the inverter serial number first")
     if new_status == "done":
         target["status"] = "done"
         # Default to today when marked done without an explicit date.
@@ -691,23 +698,6 @@ async def update_installation_group(
     _check_done_by(group_step_keys(group_key)[0], body.performed_by, current)
     apply_group_update(steps, group_key, body)
     return await _save_steps(db, customer_id, steps, user=user, customer=c)
-
-
-async def change_steps(db, customer_id: str, changes: dict, user: Optional[dict] = None) -> Optional[dict]:
-    """Set some checklist steps ({key: {status, completed_date, performed_by}})
-    and save like a step save. Returns what those steps were before (for Undo),
-    or None if the customer is gone. Used by the Today page's plans."""
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _STEPS_READ)
-    if not c:
-        return None
-    steps = merge_steps(c.get("installation_steps"))
-    before = {}
-    for s in steps:
-        if s["key"] in changes:
-            before[s["key"]] = {k: s.get(k) for k in ("status", "completed_date", "performed_by")}
-            s.update(changes[s["key"]])
-    await _save_steps(db, customer_id, steps, user=user, customer=c)
-    return before
 
 
 async def _save_steps(db, customer_id: str, steps: list,

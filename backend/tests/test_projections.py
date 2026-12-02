@@ -140,7 +140,7 @@ class ProjectionTest(unittest.TestCase):
     def test_step_and_payment_saves_read_only_what_they_use(self):
         run(installations.update_installation_step(
             str(self.cid), "painting", InstallationStepUpdate(status="done"), user=self.admin))
-        self.assertEqual(set(self.db.customers.projections[-1]) - {"_id"}, {"CONSUMER_NAME", "installation_steps"})
+        self.assertEqual(set(self.db.customers.projections[-1]) - {"_id"}, {"CONSUMER_NAME", "installation_steps", "INVERTER_SR_NO"})
         stored = self.raw.customers.find_one({"_id": self.cid})
         self.assertEqual({s["key"] for s in stored["installation_steps"] if s["status"] == "done"},
                          {"structure", "painting"})

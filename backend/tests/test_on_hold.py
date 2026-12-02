@@ -23,7 +23,7 @@ from pydantic import ValidationError  # noqa: E402
 
 from app.core import database  # noqa: E402
 from app.core.permissions import P, has_perm  # noqa: E402
-from app.models.installation import HoldUpdate, InstallationStepUpdate, WORK_STEP_KEYS  # noqa: E402
+from app.models.installation import HoldUpdate, InstallationStepUpdate, WORK_STEP_KEYS, workers_for  # noqa: E402
 from app.routers import installations, inventory  # noqa: E402
 from test_new_customer_focus import _Coll, steps  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
@@ -95,6 +95,8 @@ class OnHoldTest(unittest.TestCase):
     def test_ticking_steps_keeps_the_hold(self):
         self.hold("Amit")
         cid = self.cid("Amit")
+        self.raw.customers.update_one({"_id": self.raw.customers.find_one({"CONSUMER_NAME": "Amit"})["_id"]},
+                                      {"$set": {"INVERTER_SR_NO": "INV1"}})
         for key in WORK_STEP_KEYS:
             run(installations.update_installation_step(cid, key, InstallationStepUpdate(status="done"), user=None))
         doc = self.raw.customers.find_one({"CONSUMER_NAME": "Amit"})
@@ -103,6 +105,19 @@ class OnHoldTest(unittest.TestCase):
         self.assertNotIn("Amit", self.names(category="old"))
         self.hold("Amit", on=False)
         self.assertIn("Amit", self.names(category="old"))
+
+    def test_inverter_needs_its_serial_first(self):
+        cid = self.cid("Chetan")
+        with self.assertRaises(HTTPException) as ctx:
+            run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(status="done"), user=None))
+        self.assertEqual(ctx.exception.status_code, 422)
+        self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"}, {"$set": {"INVERTER_SR_NO": "INV1"}})
+        run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(
+            status="done", performed_by=workers_for("inverter")[0]), user=None))
+        step = next(s for s in self.raw.customers.find_one({"CONSUMER_NAME": "Chetan"})["installation_steps"]
+                    if s["key"] == "inverter")
+        self.assertEqual((step["status"], step["performed_by"]), ("done", workers_for("inverter")[0]))
+        self.assertTrue(step["completed_date"])
 
     def test_can_hold_after_work_has_started(self):
         self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"},
