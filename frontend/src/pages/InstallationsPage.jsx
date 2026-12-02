@@ -8,7 +8,6 @@ import { PERM } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationStats from '../components/InstallationStats'
 import InstallationModal from '../components/InstallationModal'
-import InventorySidebar from '../components/InventorySidebar'
 import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import toast from 'react-hot-toast'
@@ -257,13 +256,11 @@ export default function InstallationsPage() {
   const [openingEdit, setOpeningEdit] = useState(false)
   const [savedSort, setSortBy] = useState(loadSort)
   const { values: catalogValues } = useCatalog()
-  // Inventory (stock levels + editing) is admin-only; installers see just the list.
   const { can } = useAuth()
   // Payments (amounts, the ₹ circle, payment filter, money sort) are admin-only.
   const canPayments = can(PERM.PAYMENTS_MANAGE)
   // A remembered money sort from an admin session falls back for everyone else.
   const sortBy = !canPayments && savedSort === 'money_ahead' ? 'progress' : savedSort
-  const showInventory = can(PERM.INVENTORY_MANAGE)
   // Printing the report is admin-only too.
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // On hold: only admins move customers there (in Manage) and see that list.
@@ -273,9 +270,6 @@ export default function InstallationsPage() {
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [manageCustomer, setManageCustomer] = useState(null)
-  // Bumped whenever an installation change is saved, so the inventory sidebar
-  // refetches (a completed step moves a unit from "required" to "in stock used").
-  const [inventoryRefresh, setInventoryRefresh] = useState(0)
 
   useEffect(() => {
     if (search === debouncedSearch) return
@@ -484,7 +478,7 @@ export default function InstallationsPage() {
           />
         </div>
 
-        {/* Two-column: list (left) + inventory sidebar for admins (right on desktop, below on mobile) */}
+        {/* The list (the Inventory card moved to Today → Inventory & Orders) */}
         <div className="flex flex-col lg:flex-row gap-6">
         <div className="flex-1 min-w-0">
 
@@ -803,15 +797,6 @@ export default function InstallationsPage() {
 
         </div>{/* /list column */}
 
-        {/* Inventory sidebar (admin only) — sticky on desktop (scrolls inside
-            itself when taller than the screen), stacked below on mobile */}
-        {showInventory && (
-          <aside className="lg:w-80 xl:w-96 flex-shrink-0">
-            <div className="lg:sticky lg:top-8 lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto space-y-4">
-              <InventorySidebar refreshSignal={inventoryRefresh} onOpenCustomer={setManageCustomer} />
-            </div>
-          </aside>
-        )}
         </div>{/* /two-column */}
       </div>
 
@@ -819,7 +804,7 @@ export default function InstallationsPage() {
         <CustomerModal
           customer={editCustomer}
           onClose={() => setEditCustomer(null)}
-          onSaved={() => { setEditCustomer(null); fetchData({ fresh: true }); setInventoryRefresh((n) => n + 1) }}
+          onSaved={() => { setEditCustomer(null); fetchData({ fresh: true }) }}
         />
       )}
 
@@ -829,7 +814,7 @@ export default function InstallationsPage() {
           canPayments={canPayments}
           canHold={canHold}
           onClose={() => setManageCustomer(null)}
-          onChanged={() => { fetchData({ fresh: true }); setInventoryRefresh((n) => n + 1) }}
+          onChanged={() => { fetchData({ fresh: true }) }}
         />
       )}
 

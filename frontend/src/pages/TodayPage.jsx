@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, MessageCircle, PauseCircle, ChevronRight, ChevronDown } from 'lucide-react'
+import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker } from '../api/today'
 import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
@@ -9,6 +8,7 @@ import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
 import { openWhatsApp } from '../utils/share'
 import InstallationModal from '../components/InstallationModal'
+import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
   card, muted, select, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
   dateLine, copyText,
@@ -94,7 +94,6 @@ function customerLines(p, n) {
 function withoutCustomer(prev, id) {
   const jobs = Object.fromEntries(Object.entries(prev.jobs).map(([job, rows]) => [job, rows.filter((r) => r.id !== id)]))
   const next = { ...prev, jobs, on_hold: (prev.on_hold || 0) + 1 }
-  if (prev.collect) next.collect = prev.collect.filter((c) => c.id !== id)
   return next
 }
 
@@ -136,13 +135,11 @@ function applySlice(prev, part) {
   }
   const jobs = Object.fromEntries(Object.entries(prev.jobs).map(([job, rows]) => [job, place(rows, part.jobs?.[job])]))
   const next = { ...prev, customers, jobs }
-  if ('collect' in part) next.collect = place(prev.collect, part.collect)
   return next
 }
 
 export default function TodayPage() {
   const { can } = useAuth()
-  const navigate = useNavigate()
   const canWrite = can(PERM.INSTALLATIONS_WRITE)
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -154,6 +151,12 @@ export default function TodayPage() {
   const [showMessage, setShowMessage] = useState(false)
   const [manageCustomer, setManageCustomer] = useState(null)
   const [openTables, setOpenTables] = useState(() => new Set())   // `${job}|paid|unpaid` shown; all closed at first
+  // Tabs: the day's work, and (admins with inventory:manage) Inventory & Orders.
+  const canInventory = can(PERM.INVENTORY_MANAGE)
+  const [view, setView] = useState(() => saved('today.view', 'today'))
+  const tab = canInventory ? view : 'today'
+  const [inventoryReload, setInventoryReload] = useState(0)
+  function pickView(v) { setView(v); save('today.view', v) }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -201,8 +204,6 @@ export default function TodayPage() {
 
   const current = TEAMS.find((t) => t.id === team) || TEAMS[0]
   const rows = rowsFor(current.id)
-  const collect = (data?.collect || []).filter((c) => shown(c.id))
-  const collectTotal = collect.reduce((s, c) => s + c.due, 0)
   const open = (id) => setManageCustomer({ id, CONSUMER_NAME: people[id]?.name })
 
   // Mark done saves exactly what Installations → Manage saves: today's date
@@ -366,7 +367,7 @@ export default function TodayPage() {
               {data ? `${dateLine(data.today)} · what each team can do, and who does it` : 'Loading…'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          {tab === 'today' && <div className="flex flex-wrap items-center gap-2">
             <>
                 <select className={select} value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">
                   <option value="">All districts</option>
@@ -380,10 +381,35 @@ export default function TodayPage() {
             <button onClick={load} className={`${select} inline-flex items-center gap-1.5`} title="Fetch the latest">
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
             </button>
-          </div>
+          </div>}
         </div>
 
-        {loading && !data ? (
+        {canInventory && (
+          <div className="flex gap-1 overflow-x-auto border-b border-gray-200 dark:border-white/10" role="tablist">
+            {[['today', 'Today'], ['inventory', 'Inventory & Orders']].map(([id, label]) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={tab === id}
+                onClick={() => pickView(id)}
+                className={`px-4 py-2.5 -mb-px border-b-2 text-sm font-semibold whitespace-nowrap ${
+                  tab === id
+                    ? 'border-[#1a3a2a] dark:border-emerald-400 text-[#1a3a2a] dark:text-emerald-400'
+                    : `border-transparent ${muted} hover:text-gray-800 dark:hover:text-gray-200`
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tab === 'inventory' ? (
+          <InventoryOrdersTab
+            reloadSignal={inventoryReload}
+            onOpen={(id, name) => setManageCustomer({ id, CONSUMER_NAME: name })}
+          />
+        ) : loading && !data ? (
           <div className="flex justify-center py-16">
             <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
           </div>
@@ -395,69 +421,6 @@ export default function TodayPage() {
           </div>
         ) : (
           <>
-            {/* Admin strip: buy and collect */}
-            {(data.order || data.collect) && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
-                {data.order && (
-                  <div className={`${card} p-4 space-y-2 ${data.order.length ? 'border-red-200 dark:border-red-500/30' : ''}`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className={`text-xs font-semibold uppercase tracking-wide ${muted} flex items-center gap-1.5`}>
-                        <PackageX className="w-4 h-4" /> Order today
-                      </h2>
-                      <button onClick={() => navigate('/installations')} className="text-xs font-semibold text-[#1a3a2a] dark:text-emerald-400 inline-flex items-center">
-                        Inventory <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    {data.order.length ? (
-                      <ul className="space-y-1 text-sm">
-                        {data.order.map((o) => (
-                          <li key={`${o.category}:${o.label}`} className="flex justify-between gap-3">
-                            <span className="text-gray-800 dark:text-gray-100">
-                              <b className="tabular-nums">{o.order}</b> × {o.label}{o.category === 'inverter' ? ' inverter' : ' panels'}
-                            </span>
-                            <span className={`text-xs tabular-nums ${muted}`}>need {o.need} · have {Math.max(o.in_stock, 0)}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className={`text-sm ${muted}`}>Stock covers every customer whose structure is up.</p>
-                    )}
-                    <p className={`text-xs ${muted}`}>For all customers whose structure is up (all districts). Panels follow within a day or two.</p>
-                  </div>
-                )}
-                {data.collect && (
-                  <div className={`${card} p-4 space-y-2`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className={`text-xs font-semibold uppercase tracking-wide ${muted} flex items-center gap-1.5`}>
-                        <HandCoins className="w-4 h-4" /> Collect before panels
-                      </h2>
-                      <button onClick={() => navigate('/payments')} className="text-xs font-semibold text-[#1a3a2a] dark:text-emerald-400 inline-flex items-center">
-                        Request payments <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <p className="text-xl font-bold text-gray-900 dark:text-gray-100 tabular-nums">
-                      {fmtINR(collectTotal)} <span className={`text-xs font-normal ${muted}`}>from {collect.length} customer{collect.length === 1 ? '' : 's'}</span>
-                    </p>
-                    <ul className="space-y-1 text-sm">
-                      {collect.slice(0, 4).map((c) => (
-                        <li key={c.id} className="flex justify-between gap-3">
-                          <button className="text-left text-gray-800 dark:text-gray-100 hover:underline truncate" onClick={() => open(c.id)}>
-                            {people[c.id]?.name} <span className={`text-xs ${muted}`}>· {people[c.id]?.dealer || 'No dealer'}</span>
-                          </button>
-                          <span className="tabular-nums whitespace-nowrap">
-                            {fmtINR(c.due)}
-                            {c.panels_next && <span className={`${chip} ${TONE.bad} ml-1.5`}>panels next</span>}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                    {collect.length > 4 && <p className={`text-xs ${muted}`}>and {collect.length - 4} more</p>}
-                    <p className={`text-xs ${muted}`}>Their share (cost − subsidy) is not fully paid. Panels aren't ready until it is.</p>
-                  </div>
-                )}
-              </div>
-            )}
-
             <div className="grid grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)] gap-4 items-start">
               {/* Team list */}
               <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-2 lg:sticky lg:top-20" aria-label="Teams">
@@ -581,7 +544,7 @@ export default function TodayPage() {
           canPayments={can(PERM.PAYMENTS_MANAGE)}
           canHold={can(PERM.CUSTOMERS_HOLD)}
           onClose={() => setManageCustomer(null)}
-          onChanged={load}
+          onChanged={() => { load(); setInventoryReload((n) => n + 1) }}
         />
       )}
     </div>

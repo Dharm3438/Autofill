@@ -1,13 +1,12 @@
 """Inventory tracking for installation equipment.
 
-Two quantities are surfaced per equipment combination on the installation page:
+Per equipment combination (the Today page's Inventory & Orders tab,
+GET /api/inventory/orders):
 
-  • required  — pending demand: units needed by customers whose matching
-                installation step is NOT yet done.
-  • urgent    — the part of `required` for customers who have paid at least
-                URGENT_MIN_RECEIVED (sum of received payments, any mode — a bank
-                loan counts once its money is entered). These are the units to
-                order now; `shortfall` is measured against them.
+  • need      — units for customers whose structure is done and whose matching
+                installation step is NOT yet done. Payments play no part.
+                `order` = need − in stock.
+  • later     — units for customers whose structure isn't up yet.
   • in_stock  — units physically on hand right now = the base stock you
                 entered minus what's already been consumed by customers whose
                 matching step IS done. So completing a customer's panel or
@@ -16,7 +15,7 @@ Two quantities are surfaced per equipment combination on the installation page:
 Only solar panels and inverters are tracked.
 
 Base stock lives in the `inventory` collection, one doc per (category, company,
-spec) key. Everything else (required / consumed / in_stock / shortfall) is
+spec) key. Everything else (need / later / consumed / in_stock / order) is
 derived on the fly from customer records, so the numbers can never drift out of
 sync with the installation checklist.
 """
@@ -30,10 +29,6 @@ CATEGORY_STEP = {
     "inverter": "inverter",
 }
 CATEGORIES = tuple(CATEGORY_STEP.keys())
-
-# A customer whose received payments add up to at least this many rupees counts
-# as "urgent": their equipment should be ordered now.
-URGENT_MIN_RECEIVED = 25_000
 
 CATEGORY_LABEL = {
     "panel": "Solar Panels",

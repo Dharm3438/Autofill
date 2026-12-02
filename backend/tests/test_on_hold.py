@@ -132,7 +132,8 @@ class OnHoldTest(unittest.TestCase):
 
     def test_on_hold_customers_do_not_reserve_stock(self):
         def required():
-            return run(inventory.inventory_overview(_=None))["data"]["totals"]["inverter"]["required"]
+            lines = run(inventory.inventory_orders(_=None))["data"]["lines"]
+            return sum(r["need"] + r["later"] for r in lines if r["category"] == "inverter")
         self.assertEqual(required(), 3)
         self.hold("Amit")
         self.assertEqual(required(), 2)
