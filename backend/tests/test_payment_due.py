@@ -128,12 +128,58 @@ class PaymentsDueTest(unittest.TestCase):
         self.assertEqual(sai["stages"]["before_panels"], {"due": 107_000, "count": 1})
         self.assertIsNone(dealers[0]["phone"])
 
+    # ── Payment Receipt window ──
+    def receipts(self, **kw):
+        kw.setdefault("search", "")
+        kw.setdefault("filter", "all")
+        return run(payments.receipt_customers(**kw, _=None))["data"]
+
+    def test_receipts_list_new_not_on_hold_latest_payment_first(self):
+        sent = {"receipt_no": "RA/26-27/0001", "receipt_sent_at": "2026-11-02T10:00:00"}
+        self.add("Paid earlier", payments=[{**pay(50_000)[0], "date": "2026-10-01", **sent}])
+        self.add("Paid lately", payments=[{**pay(20_000)[0], "date": "2026-11-20"}])
+        self.add("Nothing yet")
+        self.add("Held", payments=pay(10_000), on_hold={"since": "2026-11-01"})
+        self.add("Old one", payments=pay(10_000), customer_category="old")
+        data = self.receipts()
+        rows = data["customers"]
+        self.assertEqual([r["name"] for r in rows], ["Paid lately", "Paid earlier", "Nothing yet"])
+        late = rows[0]
+        self.assertEqual((late["total"], late["received"], late["balance"], late["unsent"]),
+                         (185_000, 20_000, 165_000, 1))
+        self.assertEqual(late["last_payment"]["date"], "2026-11-20")
+        self.assertIsNone(rows[2]["last_payment"])
+        self.assertEqual(rows[1]["unsent"], 0)
+        self.assertEqual(data["counts"], {"all": 3, "due": 3, "unsent": 1, "paid": 0})
+
+    def test_receipts_filters(self):
+        self.add("Due, unsent", payments=pay(10_000))
+        self.add("Fully paid", payments=[{**pay(185_000)[0], "receipt_printed_at": "2026-11-02T10:00:00"}])
+        self.add("No cost", cost=None, payments=pay(5_000))
+        names = lambda f: sorted(r["name"] for r in self.receipts(filter=f)["customers"])
+        self.assertEqual(names("due"), ["Due, unsent"])
+        self.assertEqual(names("paid"), ["Fully paid"])
+        self.assertEqual(names("unsent"), ["Due, unsent", "No cost"])
+        self.assertIsNone(next(r for r in self.receipts()["customers"] if r["name"] == "No cost")["balance"])
+        with self.assertRaises(HTTPException):
+            self.receipts(filter="nope")
+
+    def test_receipts_search_finds_everyone(self):
+        self.add("Ravindra Govind Chavan", customer_category="old")
+        self.add("Sunil Chavan", on_hold={"since": "2026-11-01"})
+        self.add("Mahesh Jadhav")
+        rows = self.receipts(search="chavan")["customers"]
+        self.assertEqual(sorted((r["name"], r["group"]) for r in rows),
+                         [("Ravindra Govind Chavan", "old"), ("Sunil Chavan", "on_hold")])
+
     def test_admin_only(self):
         self.assertTrue(has_perm(make_user("admin"), P.PAYMENTS_MANAGE))
         for role in ("installation", "documents", "data_entry"):
             self.assertFalse(has_perm(make_user(role), P.PAYMENTS_MANAGE), role)
         route = next(r for r in payments.router.routes if r.path.endswith("/due"))
         dep = route.dependant.dependencies[0].call
+        receipts_route = next(r for r in payments.router.routes if r.path.endswith("/receipts"))
+        self.assertEqual(receipts_route.dependant.dependencies[0].call.__required_permissions__, (P.PAYMENTS_MANAGE,))
         with self.assertRaises(HTTPException) as ctx:
             run(dep(user=make_user("installation")))
         self.assertEqual(ctx.exception.status_code, 403)

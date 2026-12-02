@@ -1,19 +1,35 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Users, UserPlus, FileText, Sun, Wrench, ArrowRight } from 'lucide-react'
+import { UserPlus, ClipboardList, Receipt, Sun, Wrench, ArrowRight } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { getInstallationOverview } from '../api/installations'
 import InstallationStats from '../components/InstallationStats'
+import PaymentReceiptModal from '../components/PaymentReceiptModal'
+import { PERM } from '../utils/access'
+
+// Quick actions: each shows only for someone who can open that page.
+const ACTIONS = [
+  { key: 'add', to: '/customers?add=1', perm: PERM.CUSTOMERS_CREATE, Icon: UserPlus,
+    title: 'Add Customer', text: 'Enter a new solar installation customer.' },
+  { key: 'installations', to: '/installations', perm: PERM.INSTALLATIONS_READ, Icon: ClipboardList,
+    title: 'Installations', text: 'Track every customer\'s installation steps and payments.' },
+  // Opens the Payment Receipt window here instead of going to a page.
+  { key: 'receipts', modal: true, perm: PERM.PAYMENTS_MANAGE, Icon: Receipt,
+    title: 'Payment Receipt', text: 'Find a customer, add a payment and send or print the receipt.' },
+]
 
 export default function DashboardPage() {
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, can } = useAuth()
+  const actions = ACTIONS.filter((a) => can(a.perm))
   const [summary, setSummary] = useState(null)
   const [steps, setSteps] = useState([])
+  const [showReceipts, setShowReceipts] = useState(false)
 
   useEffect(() => {
     // Only the summary counts and step list are used here: no rows.
-    getInstallationOverview({ rows: false })
+    // New customers only: old and on-hold ones are left out (category=new).
+    getInstallationOverview({ rows: false, category: 'new' })
       .then((res) => {
         setSummary(res.data.summary)
         setSteps(res.data.steps)
@@ -49,50 +65,27 @@ export default function DashboardPage() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4">Quick Actions</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <button
-            onClick={() => navigate('/customers')}
-            className="group flex items-start gap-4 bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 p-6 hover:border-[#1a3a2a] dark:hover:border-emerald-500/50 hover:shadow-md dark:hover:shadow-black/30 transition-all text-left"
-          >
-            <div className="w-12 h-12 rounded-xl bg-[#1a3a2a]/10 dark:bg-emerald-500/15 flex items-center justify-center group-hover:bg-[#1a3a2a] dark:group-hover:bg-emerald-500 transition-colors flex-shrink-0">
-              <UserPlus className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400 group-hover:text-white dark:group-hover:text-white transition-colors" />
-            </div>
-            <div>
-              <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-1 group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-400 transition-colors">Add Customer</h2>
-              <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">Enter new solar installation customer details and generate their documents.</p>
-            </div>
-          </button>
-
-          <button
-            onClick={() => navigate('/customers')}
-            className="group flex items-start gap-4 bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 p-6 hover:border-[#1a3a2a] dark:hover:border-emerald-500/50 hover:shadow-md dark:hover:shadow-black/30 transition-all text-left"
-          >
-            <div className="w-12 h-12 rounded-xl bg-[#1a3a2a]/10 dark:bg-emerald-500/15 flex items-center justify-center group-hover:bg-[#1a3a2a] dark:group-hover:bg-emerald-500 transition-colors flex-shrink-0">
-              <Users className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400 group-hover:text-white dark:group-hover:text-white transition-colors" />
-            </div>
-            <div>
-              <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-1 group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-400 transition-colors">View All Customers</h2>
-              <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">Browse customers, generate docs, and send signing links via email.</p>
-            </div>
-          </button>
-
-          <button
-            onClick={() => navigate('/customers')}
-            className="group flex items-start gap-4 bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 p-6 hover:border-[#1a3a2a] dark:hover:border-emerald-500/50 hover:shadow-md dark:hover:shadow-black/30 transition-all text-left"
-          >
-            <div className="w-12 h-12 rounded-xl bg-[#1a3a2a]/10 dark:bg-emerald-500/15 flex items-center justify-center group-hover:bg-[#1a3a2a] dark:group-hover:bg-emerald-500 transition-colors flex-shrink-0">
-              <FileText className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400 group-hover:text-white dark:group-hover:text-white transition-colors" />
-            </div>
-            <div>
-              <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-1 group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-400 transition-colors">Generate Documents</h2>
-              <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">Auto-generate Annexure, WCR, Net-Metering Agreement, and all required regulatory documents.</p>
-            </div>
-          </button>
+          {actions.map((a) => (
+            <button
+              key={a.key}
+              onClick={() => (a.modal ? setShowReceipts(true) : navigate(a.to))}
+              className="group flex items-start gap-4 bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 p-6 hover:border-[#1a3a2a] dark:hover:border-emerald-500/50 hover:shadow-md dark:hover:shadow-black/30 transition-all text-left"
+            >
+              <div className="w-12 h-12 rounded-xl bg-[#1a3a2a]/10 dark:bg-emerald-500/15 flex items-center justify-center group-hover:bg-[#1a3a2a] dark:group-hover:bg-emerald-500 transition-colors flex-shrink-0">
+                <a.Icon className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400 group-hover:text-white dark:group-hover:text-white transition-colors" />
+              </div>
+              <div>
+                <h2 className="font-semibold text-gray-900 dark:text-gray-100 mb-1 group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-400 transition-colors">{a.title}</h2>
+                <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">{a.text}</p>
+              </div>
+            </button>
+          ))}
         </div>
 
         {/* Installation Progress overview */}
         <div className="mt-10">
           <div className="flex items-center justify-between mb-4">
-            <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-widest">Installation Progress</p>
+            <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-widest">Installation Progress · New customers</p>
             <button
               onClick={() => navigate('/installations')}
               className="inline-flex items-center gap-1 text-sm font-medium text-[#1a3a2a] dark:text-emerald-400 hover:underline"
@@ -129,6 +122,7 @@ export default function DashboardPage() {
           )}
         </div>
       </div>
+      {showReceipts && <PaymentReceiptModal onClose={() => setShowReceipts(false)} />}
     </div>
   )
 }
