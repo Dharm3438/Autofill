@@ -177,7 +177,7 @@ parent (cities only: the district's text), active, added_from_customer_form?, cr
 - The form offers only the chosen district's cities; picking a city with no district fills the district.
 - Customers store a make/dealer's *text* (and capacity/watt as numbers matched through the item's text), so items are never renamed/deleted — only hidden (`active: false`). The form always keeps a customer's current value as an option.
 - The server checks every choice field against active items (`services/catalog_rules.py`); a customer may keep its current value unchanged — one later hidden, or one that was never in the list (old data) — since the edit form sends every field back.
-- Values are normalised (`"7 kW"`, `"550"`) because inventory groups stock by exact text.
+- Values are normalised (`"7 kW"`, `"550"`) because Inventory & Orders groups panels / inverters by exact text.
 - Frontend reads them via `useCatalog()` (`context/CatalogContext.jsx`); there are no hard-coded option lists.
 
 ### Customer (typed fields + metadata)
@@ -260,7 +260,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   A separate field, not a `customer_category` value, because ticking steps rewrites the category.
   On the Installations overview `category=new|old` leaves on-hold customers out, `category=on_hold`
   lists them (403 for non-admins), All/search show everyone with an "On hold" badge (who/why only
-  for admins). On-hold customers don't count toward inventory demand. The Customers page ignores it;
+  for admins). On-hold customers don't count on Inventory & Orders. The Customers page ignores it;
   Sales and Request payments leave on-hold customers out. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
 - **"Done by" per task** (Installations → Manage): `STEP_WORKERS` in `models/installation.py` lists the
   workers the business allows for each task (Wiring & Electrical is one list for the whole group). Steps
@@ -288,16 +288,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - Blank values are stored as `null`, never `""`.
 - Meter details (testing date, receipt no., generation meter make/no.) are no longer collected —
   the Meter Testing Letter was retired. Old customers may still carry those keys; nothing reads them.
-- Inventory (`models/inventory.py`) tracks only solar panels and inverters, on the Today page's
-  **Inventory & Orders** tab (admin, `inventory:manage`; `components/today/InventoryOrdersTab.jsx`,
-  `GET /api/inventory/orders` → `build_orders` in `routers/inventory.py`; the old Installations card,
-  its "Urgent" ₹25,000 rule, `/inventory/overview` and `/line-customers` are gone). Per line: **need** =
-  units for customers (not on hold) whose **structure is done** and whose panels / inverter step isn't —
-  payments play no part; **later** = booked, structure not up; **in stock** = entered stock − used;
-  **order** = need − in stock. Stock goes to the longest-waiting customers first (structure date), which
-  gives each customer a status (in stock / order panels / order inverter / both; "make not set"). The tab
-  shows tiles, an Order now bar per line, Who needs what (filter by line; a name opens Manage) and the
-  stock table (Edit stock, Add stock line → `PUT /api/inventory/stock`). Tests: `backend/tests/test_inventory_orders.py`.
+- **Inventory & Orders** tab on the Today page (admin, `inventory:manage`;
+  `components/today/InventoryOrdersTab.jsx`, `GET /api/inventory/orders` → `build_orders` in
+  `routers/inventory.py`; `models/inventory.py`). **No stock is kept** (no stock entry, no in-stock or
+  to-order numbers; the old `inventory` collection and `PUT /inventory/stock` are gone/unused). It lists
+  only what is **required**: panels / inverters for customers (not on hold) whose **structure is done**
+  and whose panels / inverter step isn't — payments play no part. Marking the step done (Today or
+  Installations) takes the customer and their units off. Shows tiles (panels required, inverters
+  required, customers waiting), Required now per make/size, and Who needs what (longest waiting first,
+  filter by line, a name opens Manage). Tests: `backend/tests/test_inventory_orders.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
   customer in one stage: **before_panels** (Solar Wiring done, panels not) and **installed** (panels done) owe
@@ -311,14 +310,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not an imported old
   one and without Subsidy Received lands on each job list it can be worked on now: Structure (nothing
-  done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; wiring never waits
-  for stock, the inverter is ready only when one is in stock, else "not ready") → Panels (structure
+  done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; no stock is
+  checked) → Panels (structure
   up; wiring/inverter not needed first) → Office (panels done; DCR → RTS → documents) → Net meter (documents uploaded;
   wiring team or anyone) → Subsidy follow-up (net meter done). Grouting/colour/wiring/inverter never block panels, only warn.
   Panels has its own list: everyone with the structure up and panels not in; ready once their own share
-  (SYSTEM_COST − subsidy) is fully received and the stock covers them — otherwise "Not ready" with what is
-  missing. Not-ready rows are never locked: they still get Mark done (Inverter / Panels done) and Assign; an inverter needs one in stock; stock (`inventory.stock_on_hand`) goes to the longest
-  waiting first (for panels, paid customers first). Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
+  (SYSTEM_COST − subsidy) is fully received — otherwise "Not ready" with what is missing. Not-ready rows
+  are never locked: they still get Mark done and Assign. Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
   work started, no step done in more than `STUCK_DAYS` = 10 days, net meter not in; "Day N of 30" counts
   from the structure (`TARGET_DAYS`). (No Order today / Collect before panels cards any more: ordering is
   the Inventory & Orders tab, collecting is Request payments.) Without
@@ -329,8 +327,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   date (server default) and, on worker lists, the assigned worker as "Done by" (`performed_by`). After Mark done / Undo only that
   customer is refreshed: `GET /api/today/customer/{id}` (`customer_slice`) returns their rows with
   their position in each list and the page splices them in (`applySlice` in `TodayPage.jsx`).
-  Structure, inverter and panels (`STOCK_STEPS`: they move the stock queue) and Manage reload the
-  whole board. Tests: `backend/tests/test_today.py`.
+  Manage reloads the whole board. Tests: `backend/tests/test_today.py`.
 - **Today page layout**: two tabs, Today and Inventory & Orders (the second only with `inventory:manage`;
   remembered per device in `localStorage` `today.view`). The old Plan / Team's day / How it went tabs, their
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
