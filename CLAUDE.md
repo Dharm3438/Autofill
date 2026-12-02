@@ -137,7 +137,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Inventory card on the Installations page (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Payment card, ₹ circle, payment line/filter and "money ahead" sort on Installations; the server leaves payment fields out of installation and customer answers for everyone else and refuses the payment filter / money sort / payment save) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials (no payments, no inventory, no Print). **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
@@ -287,13 +287,16 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - Blank values are stored as `null`, never `""`.
 - Meter details (testing date, receipt no., generation meter make/no.) are no longer collected —
   the Meter Testing Letter was retired. Old customers may still carry those keys; nothing reads them.
-- Inventory (`models/inventory.py`) tracks only solar panels and inverters. The card shows per line
-  **Need** (not installed, not on hold), **Urgent** (the part of Need whose customers have received
-  payments adding up to ≥ `URGENT_MIN_RECEIVED` = ₹25,000, any mode incl. a bank loan once entered) and
-  **In stock**. `shortfall` (red row, "order N") = Urgent − In stock. Clicking a line opens a side panel
-  (`components/InventoryLineCustomers.jsx`, `GET /api/inventory/line-customers?category&company&spec`) with
-  its customers in Urgent / Not paid enough tabs (name, dealer, qty, received, step N of M; highest paid
-  first); a name opens that installation. Tests: `backend/tests/test_inventory_urgent.py`.
+- Inventory (`models/inventory.py`) tracks only solar panels and inverters, on the Today page's
+  **Inventory & Orders** tab (admin, `inventory:manage`; `components/today/InventoryOrdersTab.jsx`,
+  `GET /api/inventory/orders` → `build_orders` in `routers/inventory.py`; the old Installations card,
+  its "Urgent" ₹25,000 rule, `/inventory/overview` and `/line-customers` are gone). Per line: **need** =
+  units for customers (not on hold) whose **structure is done** and whose panels / inverter step isn't —
+  payments play no part; **later** = booked, structure not up; **in stock** = entered stock − used;
+  **order** = need − in stock. Stock goes to the longest-waiting customers first (structure date), which
+  gives each customer a status (in stock / order panels / order inverter / both; "make not set"). The tab
+  shows tiles, an Order now bar per line, Who needs what (filter by line; a name opens Manage) and the
+  stock table (Edit stock, Add stock line → `PUT /api/inventory/stock`). Tests: `backend/tests/test_inventory_orders.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
   customer in one stage: **before_panels** (Solar Wiring done, panels not) and **installed** (panels done) owe
@@ -316,8 +319,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   missing. Not-ready rows are never locked: they still get Mark done (Inverter / Panels done) and Assign; an inverter needs one in stock; stock (`inventory.stock_on_hand`) goes to the longest
   waiting first (for panels, paid customers first). Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
   work started, no step done in more than `STUCK_DAYS` = 10 days, net meter not in; "Day N of 30" counts
-  from the structure (`TARGET_DAYS`). Admins also get Order today (`inventory:manage`: panels/inverters
-  short for customers whose structure is up) and Collect before panels (`payments:manage`); without
+  from the structure (`TARGET_DAYS`). (No Order today / Collect before panels cards any more: ordering is
+  the Inventory & Orders tab, collecting is Request payments.) Without
   `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Each customer carries
   `left` (`work_left`: the work still to do before the subsidy, wiring group as one), shown as a "Left:"
   line on every row. Mark done uses the
@@ -327,7 +330,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   their position in each list and the page splices them in (`applySlice` in `TodayPage.jsx`).
   Structure, inverter and panels (`STOCK_STEPS`: they move the stock queue) and Manage reload the
   whole board. Tests: `backend/tests/test_today.py`.
-- **Today page layout**: one page, no tabs (the old Plan / Team's day / How it went tabs, their
+- **Today page layout**: two tabs, Today and Inventory & Orders (the second only with `inventory:manage`;
+  remembered per device in `localStorage` `today.view`). The old Plan / Team's day / How it went tabs, their
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
   structure, grouting, colour, wiring, inverter, panels) are split into **Payment received** (any
@@ -341,7 +345,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   one WhatsApp button per assigned worker with all their customers on that list. Messages carry
   name, phone, address, panels, inverter and dealer (no kW, map link or consumer no). `/api/today` adds
   `workers`, `worker_phones` and per customer `address`, `pin`, `registered`, `paid`, `assigned`
-  (`received` only with `payments:manage`).
+  (`received` and `balance` = SYSTEM_COST − received, null without a cost, only with `payments:manage`;
+  rows show "₹X received" and "₹X balance" / "Fully paid").
 - **Payment receipts** (admin only — same `payments:manage` as payments): each saved payment row on the
   Installations Payment card has a Receipt button and a "✓ Receipt sent dd-mm-yyyy" mark; after saving a new
   payment a bar offers "Send receipt". One receipt per payment, drawn **in the browser** as a JPG

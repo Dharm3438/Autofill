@@ -23,10 +23,9 @@ Panels are blocked until the customer's own share (SYSTEM_COST − subsidy) is
 fully received, and until the stock can cover them. An inverter needs one in
 stock. Stock goes to the longest-waiting customers first.
 
-Admins also get "order today" (panels / inverters short for customers whose
-structure is up) and "collect before panels" (own share still due). Payment
-amounts are only sent to users with `payments:manage`; the installation team
-sees "waiting for office to clear payment" instead.
+What to order lives on the Inventory & Orders tab (GET /api/inventory/orders).
+Payment amounts are only sent to users with `payments:manage`; the installation
+team sees "waiting for office to clear payment" instead.
 
 The answer is compact: one small record per customer plus row ids per job; no
 customer documents, so it stays small however many customers there are.
@@ -161,14 +160,11 @@ def _equipment(c: dict) -> dict:
     return {"panel": lines.get("panel"), "inverter": lines.get("inverter")}
 
 
-def build_today(customers: list, stock: dict, today: date, show_money: bool, show_order: bool) -> dict:
+def build_today(customers: list, stock: dict, today: date, show_money: bool) -> dict:
     """The whole Today answer from customer documents and stock on hand
     ({(category, company, spec): units}). Pure, so tests call it directly."""
     people = {}
     rows = {job: [] for job in JOBS}
-    need = {}            # stock line → units needed by customers whose structure is up
-    need_who = {}
-    collect = []
     inverter_rows, panel_rows = [], []
 
     for c in customers:
@@ -205,6 +201,9 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         }
         if show_money:
             people[cid]["received"] = received
+            # Balance as on the payment receipts: SYSTEM_COST − received (None without a cost).
+            cost_set = c.get("SYSTEM_COST") or 0
+            people[cid]["balance"] = max(cost_set - received, 0) if cost_set > 0 else None
 
         def row(job, since, **extra):
             wait = _days(since, today)
@@ -230,17 +229,6 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         subsidy = customer_subsidy(c)
         due = max(cost - subsidy - received, 0) if cost > 0 else 0
 
-        if "panels" not in done:
-            if eq["panel"]:
-                need[eq["panel"][:3]] = need.get(eq["panel"][:3], 0) + eq["panel"][3]
-                need_who[eq["panel"][:3]] = need_who.get(eq["panel"][:3], 0) + 1
-            if due and show_money:
-                collect.append({"id": cid, "due": due, "own_share": cost - subsidy,
-                                "received": received,
-                                "panels_next": all(k in done for k in WIRING_KEYS) and "inverter" in done})
-        if "inverter" not in done and eq["inverter"]:
-            need[eq["inverter"][:3]] = need.get(eq["inverter"][:3], 0) + 1
-            need_who[eq["inverter"][:3]] = need_who.get(eq["inverter"][:3], 0) + 1
 
         if "cement_grouting" not in done:
             row("grouting", structure_on, actions=["cement_grouting"])
@@ -362,20 +350,6 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         "customers": people,
         "jobs": rows,
     }
-    if show_order:
-        to_order = []
-        for key, qty in need.items():
-            have = stock.get(key, 0)
-            if qty > max(have, 0):
-                to_order.append({
-                    "category": key[0], "label": line_label(*key), "need": qty,
-                    "in_stock": have, "order": qty - max(have, 0), "customers": need_who[key],
-                })
-        to_order.sort(key=lambda o: (o["category"] != "panel", -o["order"], o["label"].lower()))
-        data["order"] = to_order
-    if show_money:
-        collect.sort(key=lambda x: (not x["panels_next"], -x["due"]))
-        data["collect"] = collect
     return data
 
 
@@ -386,7 +360,6 @@ async def _board(db, user) -> dict:
     data = build_today(
         customers, stock, local_today(),
         show_money=has_perm(user, P.PAYMENTS_MANAGE),
-        show_order=has_perm(user, P.INVENTORY_MANAGE),
     )
     data["worker_phones"] = {
         doc["value"]: doc.get("phone")
@@ -412,7 +385,7 @@ STOCK_STEPS = ("structure", "inverter", "panels")
 
 def customer_slice(data: dict, customer_id: str) -> dict:
     """One customer's part of a board: their summary record, and for each job
-    list (and the collect list) their row with its position in the full list,
+    list their row with its position in the full list,
     so the page can put it back exactly where a full reload would."""
     def find(rows):
         for i, r in enumerate(rows):
@@ -425,8 +398,6 @@ def customer_slice(data: dict, customer_id: str) -> dict:
         "customer": data["customers"].get(customer_id),
         "jobs": {job: find(rows) for job, rows in data["jobs"].items()},
     }
-    if "collect" in data:
-        out["collect"] = find(data["collect"])
     return out
 
 

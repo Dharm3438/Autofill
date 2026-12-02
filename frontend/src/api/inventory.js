@@ -1,11 +1,8 @@
 import api from './client'
 
-// Aggregated required-vs-available view for every equipment combination.
-export const getInventoryOverview = () => api.get('/inventory/overview')
+// Today page → Inventory & Orders tab: lines (need / order / stock), the
+// customers with structure done, and totals. Admin (inventory:manage).
+export const getInventoryOrders = () => api.get('/inventory/orders')
 
 // data: { category, company, spec, stock } — set the on-hand base stock.
 export const setInventoryStock = (data) => api.put('/inventory/stock', data)
-
-// The customers behind one line's Need (urgent first) — { category, company, spec }.
-export const getInventoryLineCustomers = (params) =>
-  api.get('/inventory/line-customers', { params })

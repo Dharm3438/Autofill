@@ -61,9 +61,9 @@ PAID = 102_000
 SITE_DONE = {**on("2026-11-20", "structure", "cement_grouting", "painting", *WIRING, "inverter")}
 
 
-def board(customers, stock=None, money=True, order=True):
+def board(customers, stock=None, money=True):
     stock = {PANEL: 100, INVERTER: 100} if stock is None else stock
-    return build_today(customers, stock, TODAY, show_money=money, show_order=order)
+    return build_today(customers, stock, TODAY, show_money=money)
 
 
 def jobs_of(data, name):
@@ -129,7 +129,6 @@ class PanelsGateTest(unittest.TestCase):
         self.assertIn("Collect ₹1 first", short["notes"][0]["text"])
         self.assertTrue(paid["ready"])
         self.assertEqual(paid["actions"], ["panels"])
-        self.assertEqual([(c["due"], c["panels_next"]) for c in d["collect"]], [(1, True)])
 
     def test_panels_need_only_the_structure_payment_and_stock(self):
         d = board([customer("Structure only", on("2026-11-25", "structure"), received=PAID)],
@@ -217,22 +216,15 @@ class PanelsGateTest(unittest.TestCase):
         self.assertEqual(left["Panels next"], ["Panels", "DCR", "RTS", "Documents", "Net meter"])
         self.assertEqual(left["Meter in"], [])
 
-    def test_order_counts_everyone_whose_structure_is_up(self):
-        d = board([customer("A", on("2026-11-25", "structure")), customer("B", on("2026-11-25", "structure")),
-                   customer("Not started")], stock={PANEL: 4, INVERTER: 2})
-        self.assertEqual([(o["label"], o["need"], o["in_stock"], o["order"]) for o in d["order"]],
-                         [("Waaree · 550 W", 12, 4, 8)])
-
 
 class RoleTest(unittest.TestCase):
     def test_installation_team_sees_no_money(self):
         d = board([customer("Short", SITE_DONE, received=10_000),
                    customer("Meter in", {s["key"]: "2026-11-01" for s in INSTALLATION_STEPS[:-1]})],
-                  money=False, order=False)
-        self.assertNotIn("collect", d)
-        self.assertNotIn("order", d)
+                  money=False)
         self.assertEqual(row_of(d, "panels", "Short")["notes"][0]["text"], "Waiting for office to clear payment")
         self.assertNotIn("₹", str(d))
+        self.assertNotIn("balance", next(iter(d["customers"].values())))
         self.assertTrue(row_of(d, "panels", "Short")["notes"])
 
 
@@ -270,8 +262,8 @@ class EndpointTest(unittest.TestCase):
         d = self.call("admin")
         self.assertEqual([p["name"] for p in d["customers"].values()], ["Active"])
         self.assertEqual(d["on_hold"], 1)
-        self.assertIn("collect", d)
-        self.assertNotIn("collect", self.call("documents", "installation"))
+        self.assertNotIn("collect", d)
+        self.assertNotIn("order", d)
 
     def test_admin_only(self):
         from app.core.permissions import P, has_perm
@@ -300,6 +292,7 @@ class EndpointTest(unittest.TestCase):
         by_name = {p["name"]: p for p in d["customers"].values()}
         self.assertTrue(by_name["Paid"]["paid"])
         self.assertEqual(by_name["Paid"]["received"], 5_000)
+        self.assertEqual(by_name["Paid"]["balance"], 175_000)   # 1,80,000 − 5,000
         self.assertFalse(by_name["Unpaid"]["paid"])
         self.assertEqual(by_name["Unpaid"]["registered"], "2026-11-25")
         self.assertIn("Sonu Jadhav", d["workers"]["grouting"])
@@ -344,10 +337,6 @@ def splice(board_data, part):
         hit = part["jobs"].get(job)
         if hit:
             rows.insert(hit["at"], hit["row"])
-    if "collect" in part:
-        out["collect"] = [r for r in out["collect"] if r["id"] != cid]
-        if part["collect"]:
-            out["collect"].insert(part["collect"]["at"], part["collect"]["row"])
     return out
 
 
