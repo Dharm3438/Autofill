@@ -1,25 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, ChevronRight, ChevronDown } from 'lucide-react'
+import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, PackageX, HandCoins, MessageCircle, PauseCircle, ChevronRight } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { getToday, getTodayCustomer } from '../api/today'
-import { updateInstallationStep, updateInstallationGroup } from '../api/installations'
+import { getToday, getTodayCustomer, assignWorker } from '../api/today'
+import { updateInstallationStep, updateInstallationGroup, updateInstallationHold } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
+import { openWhatsApp } from '../utils/share'
 import InstallationModal from '../components/InstallationModal'
-import PlanTab from '../components/today/PlanTab'
-import TeamDayTab from '../components/today/TeamDayTab'
-import ReviewTab from '../components/today/ReviewTab'
 import {
   card, muted, select, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
-  dateLine, shortDate, byCity, copyText,
+  dateLine, shortDate, copyText,
 } from '../components/today/shared'
 
-// Today page. "Ready now" (Phase 1): the server (GET /api/today) decides which
-// list each customer is on, what blocks them and how long they've waited.
-// Phase 2 tabs plan each team's day, let a team mark jobs done / missed, and
-// show how a day went (components/today/*).
+// Today page: the server (GET /api/today) decides which list each customer is
+// on, what blocks them and how long they've waited. Jobs with workers
+// (data.workers: structure … panels) are split into Payment received (most
+// received first) and No payment (newest registered first); each row can be
+// assigned to one of that task's workers, sent to them on WhatsApp, or put on
+// hold. The Phase 2 tabs (Plan / Team's day / How it went, components/today/*)
+// are hidden for now.
 
 const TEAMS = [
   { id: 'structure', name: 'Structure', who: 'Structure team', section: 'Site work',
@@ -49,13 +50,6 @@ const TEAMS = [
 ]
 const OFFICE_LABEL = { dcr_ready: 'DCR', rts_upload: 'RTS', document_upload: 'Documents' }
 
-const TABS = [
-  { id: 'ready', label: 'Ready now', sub: 'What can be done' },
-  { id: 'plan', label: 'Plan', sub: 'Who goes where, which day' },
-  { id: 'day', label: "Team's day", sub: 'Mark done or missed' },
-  { id: 'review', label: 'How it went', sub: 'Planned vs done' },
-]
-
 function saved(key, fallback) {
   try { return localStorage.getItem(key) || fallback } catch { return fallback }
 }
@@ -67,20 +61,51 @@ function whatsappText(team, rows, people, today) {
   const lines = [`*${team.who} · ${dateLine(today)}*`]
   let n = 0
   const ready = rows.filter((r) => r.ready && r.actions.length)
-  for (const [city, items] of byCity(ready, (r) => people[r.id]?.city)) {
-    lines.push('', `*${city}*`)
-    for (const r of items) {
-      const p = people[r.id]
-      n += 1
-      const bits = [p.name]
-      if (p.kw) bits.push(`${p.kw} kW`)
-      if (p.phone) bits.push(p.phone)
-      const what = r.actions.length > 1 ? ` (${r.actions.map((a) => ACTION_LABEL[a].replace(/ done$/, '')).join(' + ')})` : ''
-      lines.push(`${n}. ${bits.join(' · ')}${what}`)
-    }
+  if (ready.length) lines.push('')
+  for (const r of ready) {
+    const p = people[r.id]
+    n += 1
+    const bits = [p.name]
+    if (p.kw) bits.push(`${p.kw} kW`)
+    if (p.city) bits.push(p.city)
+    if (p.phone) bits.push(p.phone)
+    const what = r.actions.length > 1 ? ` (${r.actions.map((a) => ACTION_LABEL[a].replace(/ done$/, '')).join(' + ')})` : ''
+    lines.push(`${n}. ${bits.join(' · ')}${what}`)
   }
   if (!n) lines.push('', 'Nothing ready today.')
   return lines.join('\n')
+}
+
+// One customer's details for a worker (everything but the dealer).
+function customerLines(p, n) {
+  const place = [p.city, p.district].filter(Boolean).join(', ')
+  const address = [p.address, place, p.pin].filter(Boolean).join(', ')
+  const out = [`*${n}. ${p.name}*${p.kw ? ` · ${p.kw} kW` : ''}`]
+  if (p.phone) out.push(`Phone: ${p.phone}`)
+  if (address) out.push(`Address: ${address}`)
+  if (address) out.push(`Map: https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`)
+  if (p.panels) out.push(`Panels: ${p.panels}`)
+  if (p.inverter) out.push(`Inverter: ${p.inverter}`)
+  if (p.consumer_no) out.push(`Consumer no: ${p.consumer_no}`)
+  return out
+}
+
+// The message for one worker: their customers on this job's list.
+function workerText(team, worker, ids, people, today) {
+  const lines = [`*${team.name} · ${dateLine(today)}*`, `${worker}: ${ids.length} customer${ids.length === 1 ? '' : 's'}`]
+  ids.forEach((id, i) => lines.push('', ...customerLines(people[id], i + 1)))
+  return lines.join('\n')
+}
+
+// Payment received: most received first; No payment: newest registered first.
+// Equal amounts → newest registered first. No date → last.
+const newestFirst = (a, b) => (b.registered || '').localeCompare(a.registered || '')
+function splitByPayment(rows, people) {
+  const paid = [], unpaid = []
+  for (const r of rows) (people[r.id]?.paid ? paid : unpaid).push(r)
+  paid.sort((a, b) => (people[b.id].received || 0) - (people[a.id].received || 0) || newestFirst(people[a.id], people[b.id]))
+  unpaid.sort((a, b) => newestFirst(people[a.id], people[b.id]))
+  return { paid, unpaid }
 }
 
 // Marking these done can change other customers' rows: the structure puts a
@@ -114,14 +139,12 @@ export default function TodayPage() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
-  const [tab, setTab] = useState(() => saved('today.tab', 'ready'))
   const [team, setTeam] = useState(() => saved('today.team', 'structure'))
   const [district, setDistrict] = useState('')
   const [dealer, setDealer] = useState('')
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
   const [showMessage, setShowMessage] = useState(false)
   const [manageCustomer, setManageCustomer] = useState(null)
-  const [closedCities, setClosedCities] = useState(() => new Set())   // `${team}|${city}` folded away
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -155,7 +178,6 @@ export default function TodayPage() {
     [load, refreshCustomer],
   )
 
-  function pickTab(id) { setTab(id); save('today.tab', id) }
   function pickTeam(id) { setTeam(id); setShowMessage(false); save('today.team', id) }
 
   const people = useMemo(() => data?.customers || {}, [data])
@@ -217,25 +239,69 @@ export default function TodayPage() {
   }
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
-  const cityGroups = byCity(rows, (r) => people[r.id]?.city)
-  const cityKey = (city) => `${current.id}|${city}`
-  const allClosed = cityGroups.length > 0 && cityGroups.every(([city]) => closedCities.has(cityKey(city)))
-  function toggleCity(city) {
-    setClosedCities((prev) => {
-      const next = new Set(prev)
-      if (next.has(cityKey(city))) next.delete(cityKey(city)); else next.add(cityKey(city))
-      return next
-    })
+  const workers = data?.workers?.[current.id] || null   // null = no workers for this job
+  const split = workers ? splitByPayment(rows, people) : null
+  // Assigned customers per worker on this list, in the order shown.
+  const byWorker = new Map()
+  if (workers) {
+    for (const r of [...split.paid, ...split.unpaid]) {
+      const w = people[r.id]?.assigned?.[current.id]
+      if (!w) continue
+      if (!byWorker.has(w)) byWorker.set(w, [])
+      byWorker.get(w).push(r.id)
+    }
   }
-  function toggleAllCities() {
-    setClosedCities((prev) => {
-      const next = new Set(prev)
-      for (const [city] of cityGroups) {
-        if (allClosed) next.delete(cityKey(city)); else next.add(cityKey(city))
-      }
-      return next
-    })
+
+  async function assign(row, worker) {
+    const job = current.id
+    setBusy(`${row.id}:assign`)
+    try {
+      await assignWorker({ customer_id: row.id, job, worker: worker || null })
+      setData((prev) => {
+        const p = prev.customers[row.id]
+        const assigned = { ...(p.assigned || {}) }
+        if (worker) assigned[job] = worker; else delete assigned[job]
+        return { ...prev, customers: { ...prev.customers, [row.id]: { ...p, assigned } } }
+      })
+      toast.success(worker ? `Assigned to ${worker}` : 'Unassigned')
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Couldn't save. Try again.")
+    } finally {
+      setBusy(null)
+    }
   }
+
+  function sendToWorker(worker, ids) {
+    const phone = data?.worker_phones?.[worker]
+    openWhatsApp(phone, workerText(current, worker, ids, people, data.today))
+    if (!phone) toast(`No mobile saved for ${worker}. Pick the chat in WhatsApp, or add it in Dropdown Lists → Workers.`, { duration: 6000 })
+  }
+
+  async function hold(row, reason) {
+    setBusy(`${row.id}:hold`)
+    try {
+      await updateInstallationHold(row.id, { on_hold: true, reason: reason || null })
+      toast.success(`${people[row.id]?.name} put on hold. Take them off hold on the Installations page.`)
+      setBusy(null)
+      await load()   // frees stock for the others in the queue
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Couldn't save. Try again.")
+      setBusy(null)
+    }
+  }
+
+  const rowProps = {
+    since: current.since, team: current, target: data?.target_days, canWrite, busy, workers,
+    canHold: can(PERM.CUSTOMERS_HOLD), onDone: markDone, onAssign: assign, onHold: hold,
+    onSend: (r) => sendToWorker(people[r.id].assigned[current.id], [r.id]),
+  }
+  const renderRows = (list) => (
+    <ul className="divide-y divide-gray-100 dark:divide-white/5">
+      {list.map((r) => (
+        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} since={r.since_what || current.since} onOpen={() => open(r.id)} />
+      ))}
+    </ul>
+  )
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#0e1512]">
@@ -251,8 +317,7 @@ export default function TodayPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {(tab === 'ready' || tab === 'plan') && (
-              <>
+            <>
                 <select className={select} value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">
                   <option value="">All districts</option>
                   {districts.map((d) => <option key={d} value={d}>{d}</option>)}
@@ -261,32 +326,11 @@ export default function TodayPage() {
                   <option value="">All dealers</option>
                   {dealers.map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
-              </>
-            )}
+            </>
             <button onClick={load} className={`${select} inline-flex items-center gap-1.5`} title="Fetch the latest">
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
             </button>
           </div>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex gap-1 overflow-x-auto border-b border-gray-200 dark:border-white/10" role="tablist">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => pickTab(t.id)}
-              className={`text-left px-3 sm:px-4 py-2 -mb-px border-b-2 whitespace-nowrap ${
-                tab === t.id
-                  ? 'border-[#1a3a2a] dark:border-emerald-400 text-[#1a3a2a] dark:text-emerald-400'
-                  : `border-transparent ${muted} hover:text-gray-800 dark:hover:text-gray-200`
-              }`}
-            >
-              <span className="block text-sm font-semibold">{t.label}</span>
-              <span className="block text-[11px] font-normal opacity-80">{t.sub}</span>
-            </button>
-          ))}
         </div>
 
         {loading && !data ? (
@@ -299,12 +343,6 @@ export default function TodayPage() {
             Couldn't load today's work.{' '}
             <button onClick={load} className="font-semibold text-[#1a3a2a] dark:text-emerald-400 underline">Try again</button>
           </div>
-        ) : tab === 'plan' ? (
-          <PlanTab data={data} shown={shown} reloadToday={afterChange} onOpen={open} />
-        ) : tab === 'day' ? (
-          <TeamDayTab data={data} canWrite={canWrite} reloadToday={afterChange} onOpen={open} />
-        ) : tab === 'review' ? (
-          <ReviewTab data={data} onOpen={open} onPlan={() => pickTab('plan')} />
         ) : (
           <>
             {/* Admin strip: buy and collect */}
@@ -414,7 +452,7 @@ export default function TodayPage() {
                     <p className={`text-xs ${muted}`}>{current.who}</p>
                     <p className={`mt-2 text-xs ${muted} bg-gray-50 dark:bg-white/5 rounded-lg px-2.5 py-1.5 inline-block`}>{fill(current.rule)}</p>
                   </div>
-                  {!current.stuck && (
+                  {!current.stuck && !workers && (
                     <button onClick={() => setShowMessage((v) => !v)} className={`${btnPlain} inline-flex items-center gap-1.5`}>
                       {showMessage ? <X className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                       {showMessage ? 'Close' : 'List for WhatsApp'}
@@ -422,7 +460,21 @@ export default function TodayPage() {
                   )}
                 </div>
 
-                {showMessage && !current.stuck && (
+                {workers && byWorker.size > 0 && (
+                  <div className="mx-4 sm:mx-5 mt-4 p-3 rounded-xl bg-gray-50 dark:bg-white/5 space-y-2">
+                    <p className={`text-xs font-semibold ${muted}`}>Send each worker their customers on WhatsApp</p>
+                    <div className="flex flex-wrap gap-2">
+                      {[...byWorker.entries()].map(([w, ids]) => (
+                        <button key={w} onClick={() => sendToWorker(w, ids)} className={`${btnPlain} inline-flex items-center gap-1.5`}>
+                          <MessageCircle className="w-3.5 h-3.5" /> {w} · {ids.length}
+                          {!data.worker_phones?.[w] && <span className="text-amber-600 dark:text-amber-400" title="No mobile saved">!</span>}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {showMessage && !current.stuck && !workers && (
                   <div className="mx-4 sm:mx-5 mt-4 p-3 rounded-xl border border-dashed border-gray-300 dark:border-white/15 bg-gray-50 dark:bg-white/5 space-y-2">
                     <textarea
                       readOnly value={message} aria-label="WhatsApp message"
@@ -432,56 +484,24 @@ export default function TodayPage() {
                       <button onClick={() => copyText(message, toast)} className={`${btnPrimary} inline-flex items-center gap-1.5`}>
                         <Copy className="w-3.5 h-3.5" /> Copy
                       </button>
-                      <span className={`text-xs ${muted}`}>Only jobs that are ready are listed. To plan a day for each team, use the Plan tab.</span>
+                      <span className={`text-xs ${muted}`}>Only jobs that are ready are listed.</span>
                     </div>
                   </div>
                 )}
 
                 <div className="px-4 sm:px-5 pb-4">
-                  {cityGroups.length > 1 && (
-                    <div className="flex justify-end pt-3 -mb-1">
-                      <button onClick={toggleAllCities} className={`text-xs font-semibold ${muted} hover:text-gray-800 dark:hover:text-gray-200`}>
-                        {allClosed ? 'Expand all towns' : 'Collapse all towns'}
-                      </button>
-                    </div>
-                  )}
                   {rows.length === 0 ? (
                     <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
-                  ) : cityGroups.map(([city, items]) => {
-                    const closed = closedCities.has(cityKey(city))
-                    return (
-                    <div key={city}>
-                      <button
-                        onClick={() => toggleCity(city)}
-                        aria-expanded={!closed}
-                        className="w-full pt-3 pb-1 flex items-center gap-1 text-left text-xs font-semibold text-[#1a3a2a] dark:text-emerald-400 hover:opacity-80"
-                      >
-                        {closed ? <ChevronRight className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
-                        <span>
-                          {city} <span className={`font-normal ${muted}`}>· {people[items[0].id]?.district || ''} · {items.length}</span>
-                        </span>
-                      </button>
-                      {!closed && (
-                      <ul className="divide-y divide-gray-100 dark:divide-white/5">
-                        {items.map((r) => (
-                          <Row
-                            key={r.id}
-                            r={r}
-                            p={people[r.id]}
-                            since={r.since_what || current.since}
-                            team={current}
-                            target={data.target_days}
-                            canWrite={canWrite}
-                            busy={busy}
-                            onDone={markDone}
-                            onOpen={() => open(r.id)}
-                          />
-                        ))}
-                      </ul>
-                      )}
-                    </div>
-                    )
-                  })}
+                  ) : workers ? (
+                    [['Payment received', 'Most received first', split.paid], ['No payment', 'Newest registered first', split.unpaid]].map(([title, sub, list]) => (
+                      <div key={title} className="pt-4">
+                        <h3 className="text-sm font-bold text-[#1a3a2a] dark:text-emerald-400">
+                          {title} <span className={`font-normal text-xs ${muted}`}>· {list.length} · {sub}</span>
+                        </h3>
+                        {list.length ? renderRows(list) : <p className={`py-4 text-sm ${muted}`}>None.</p>}
+                      </div>
+                    ))
+                  ) : renderRows(rows)}
                 </div>
               </section>
             </div>
@@ -508,7 +528,10 @@ export default function TodayPage() {
   )
 }
 
-function Row({ r, p, since, team, target, canWrite, busy, onDone, onOpen }) {
+function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
+  const [holding, setHolding] = useState(false)
+  const [reason, setReason] = useState('')
+  const assigned = p.assigned?.[team.id] || ''
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
   return (
     <li className="py-3 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_5.5rem_auto] gap-x-4 gap-y-2 items-center">
@@ -535,6 +558,8 @@ function Row({ r, p, since, team, target, canWrite, busy, onDone, onOpen }) {
         )}
         <div className="flex flex-wrap gap-1.5 mt-1.5">
           {!r.ready && <span className={`${chip} ${TONE.bad}`}>Blocked</span>}
+          {workers && p.received > 0 && <span className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>}
+          {assigned && <span className={`${chip} ${TONE.acc}`}>Assigned: {assigned}</span>}
           {r.planned && <span className={`${chip} ${TONE.acc}`}>Planned {shortDate(r.planned.date)}</span>}
           {r.missed && <span className={`${chip} ${TONE.bad}`}>Missed {shortDate(r.missed.date)} · {r.missed.reason}</span>}
           {r.office && Object.entries(r.office).map(([k, done]) => (
@@ -564,8 +589,47 @@ function Row({ r, p, since, team, target, canWrite, busy, onDone, onOpen }) {
             {busy === `${r.id}:${a}` ? 'Saving…' : ACTION_LABEL[a]}
           </button>
         ))}
+        {workers && canWrite && (
+          <select
+            value={assigned}
+            disabled={!!busy}
+            onChange={(e) => onAssign(r, e.target.value)}
+            aria-label={`Assign ${p.name} to a worker`}
+            className="px-2 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 max-w-[11rem]"
+          >
+            <option value="">{assigned ? 'Unassign' : 'Assign…'}</option>
+            {[...new Set([...workers, ...(assigned ? [assigned] : [])])].map((w) => <option key={w} value={w}>{w}</option>)}
+          </select>
+        )}
+        {workers && assigned && (
+          <button onClick={() => onSend(r)} className={`${btnPlain} inline-flex items-center gap-1`} title={`Send ${p.name}'s details to ${assigned} on WhatsApp`}>
+            <MessageCircle className="w-3.5 h-3.5" /> Send
+          </button>
+        )}
+        {workers && canHold && !holding && (
+          <button onClick={() => setHolding(true)} className={`${btnPlain} inline-flex items-center gap-1`} title="Take off this page; find them under On hold on the Installations page">
+            <PauseCircle className="w-3.5 h-3.5" /> Hold
+          </button>
+        )}
         <button onClick={onOpen} className={btnPlain}>Open</button>
       </div>
+      {holding && (
+        <div className="col-span-full flex flex-wrap items-center gap-2 rounded-lg bg-sky-50 dark:bg-sky-500/10 p-2">
+          <input
+            autoFocus
+            value={reason}
+            maxLength={200}
+            onChange={(e) => setReason(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && onHold(r, reason.trim())}
+            placeholder="Reason (optional)"
+            className="flex-1 min-w-[10rem] px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200"
+          />
+          <button disabled={!!busy} onClick={() => onHold(r, reason.trim())} className={btnPrimary}>
+            {busy === `${r.id}:hold` ? 'Saving…' : 'Put on hold'}
+          </button>
+          <button onClick={() => { setHolding(false); setReason('') }} className={btnPlain}>Cancel</button>
+        </div>
+      )}
     </li>
   )
 }

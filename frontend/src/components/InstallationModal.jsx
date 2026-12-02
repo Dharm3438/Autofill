@@ -818,7 +818,6 @@ export default function InstallationModal({ customer, canPayments = false, canHo
             customerId={customer.id}
             onHold={hold.on_hold}
             hold={hold.hold}
-            doneCount={doneCount}
             onSaved={(data) => { setHold({ on_hold: !!data.on_hold, hold: data.hold || null }); changedRef.current = true }}
           />
         )}

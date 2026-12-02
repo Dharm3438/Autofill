@@ -477,20 +477,13 @@ async def update_installation_hold(
     On hold = left out of the New / Old installation lists and of inventory
     demand; their steps, payments and documents are untouched.
 
-    Only a customer whose work hasn't started (no step done) can be put on
-    hold, so nobody parks a job in progress by mistake. Taking a customer off
-    hold is always allowed."""
+    Allowed at any stage (the Today page parks customers from every job list);
+    taking a customer off hold is always allowed."""
     db = get_db()
     oid = parse_object_id(customer_id)
     c = await db.customers.find_one({"_id": oid}, {"_id": 1, "installation_steps": 1, "on_hold": 1, "CONSUMER_NAME": 1})
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
-    if body.on_hold and not c.get("on_hold"):
-        if _summarize(merge_steps(c.get("installation_steps")))["done_count"]:
-            raise HTTPException(
-                status_code=409,
-                detail="Work has already started for this customer, so it can't be put on hold",
-            )
     now = datetime.now(timezone.utc).isoformat()
     if body.on_hold:
         hold = {

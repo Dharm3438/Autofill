@@ -252,7 +252,7 @@ class EndpointTest(unittest.TestCase):
 
         database.db = type("DB", (), {
             "customers": Coll(self.raw.customers), "inventory": Coll(self.raw.inventory),
-            "plan_items": Coll(self.raw.plan_items),
+            "plan_items": Coll(self.raw.plan_items), "catalog_items": Coll(self.raw.catalog_items),
         })()
         self.make_user = make_user
 
@@ -289,6 +289,44 @@ class EndpointTest(unittest.TestCase):
         self.assertFalse(r["ready"])
         self.assertEqual(r["notes"][0]["text"], "Need 6 × Waaree · 550 W, 4 in stock")
 
+
+    def test_paid_registered_and_workers(self):
+        self.raw.catalog_items.insert_one({"type": "worker", "value": "Sonu Jadhav", "phone": "9000000001"})
+        self.raw.customers.insert_many([
+            customer("Paid", received=5_000),
+            customer("Unpaid", CONSUMER_APP_DATE=None, created_at="2026-11-25T10:00:00+00:00"),
+        ])
+        d = self.call("admin")
+        by_name = {p["name"]: p for p in d["customers"].values()}
+        self.assertTrue(by_name["Paid"]["paid"])
+        self.assertEqual(by_name["Paid"]["received"], 5_000)
+        self.assertFalse(by_name["Unpaid"]["paid"])
+        self.assertEqual(by_name["Unpaid"]["registered"], "2026-11-25")
+        self.assertIn("Sonu Jadhav", d["workers"]["grouting"])
+        self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "inverter", "panels"})
+        self.assertEqual(d["worker_phones"], {"Sonu Jadhav": "9000000001"})
+
+    def test_assign_worker(self):
+        from fastapi import HTTPException
+        from test_permissions import run
+        cid = str(self.raw.customers.insert_one(customer("Asha")).inserted_id)
+        admin = self.make_user("admin")
+        worker = today_router.job_workers()["structure"][0]
+
+        def assign(job, name):
+            body = today_router.AssignBody(customer_id=cid, job=job, worker=name)
+            return run(today_router.assign_worker(body, user=admin))
+
+        assign("structure", worker)
+        p = next(iter(self.call("admin")["customers"].values()))
+        self.assertEqual(p["assigned"], {"structure": worker})
+        for job, name, code in (("structure", "Nobody", 422), ("office", worker, 400)):
+            with self.assertRaises(HTTPException) as ctx:
+                assign(job, name)
+            self.assertEqual(ctx.exception.status_code, code)
+        assign("structure", None)
+        p = next(iter(self.call("admin")["customers"].values()))
+        self.assertEqual(p["assigned"], {})
 
 
 @unittest.skipIf(mongomock is None, "pip install mongomock")

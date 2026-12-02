@@ -1,19 +1,16 @@
 import { useState } from 'react'
-import { PauseCircle, PlayCircle, Loader2, Lock } from 'lucide-react'
+import { PauseCircle, PlayCircle, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { updateInstallationHold } from '../api/installations'
 import { fmtDate } from '../utils/format'
 
 // Last section of Manage, admin only. On hold = left out of the New / Old lists
 // and of inventory demand; nothing else about the customer changes.
-// Only a customer whose work hasn't started (no step done) can be put on hold,
-// so a job in progress can't be parked by mistake (the server checks it too).
 // Putting on hold takes two clicks: the button opens the reason + Confirm.
-export default function HoldSection({ customerId, hold, onHold, doneCount, onSaved }) {
+export default function HoldSection({ customerId, hold, onHold, onSaved }) {
   const [confirming, setConfirming] = useState(false)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
-  const started = doneCount > 0
 
   async function save(putOnHold) {
     setSaving(true)
@@ -65,17 +62,11 @@ export default function HoldSection({ customerId, hold, onHold, doneCount, onSav
               </button>
             </div>
           </>
-        ) : started ? (
-          <p className="flex items-start gap-1.5 text-xs text-gray-500 dark:text-gray-400">
-            <Lock className="w-3.5 h-3.5 mt-px flex-shrink-0" />
-            Work has started ({doneCount} {doneCount === 1 ? 'step' : 'steps'} done), so this customer can't be put on hold.
-          </p>
         ) : (
           <>
             <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
               For a customer who isn't replying or following up. They leave the New / Old lists
               and stop counting toward inventory; find them under “On hold” or by searching.
-              Only possible before any work has started.
             </p>
             {confirming ? (
               <div className="space-y-2">

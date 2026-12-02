@@ -19,6 +19,13 @@ const PLACEHOLDERS = {
   inverter_capacity: 'Capacity, e.g. 7 or 3.3',
   panel_company: 'Panel company, e.g. Vikram',
   panel_watt: 'Watt, e.g. 550',
+  worker: 'Worker name (as on the task lists)',
+}
+
+// What a list's mobile number is for.
+const PHONE_USE = {
+  dealer: 'to WhatsApp the dealer from Request payments',
+  worker: 'to WhatsApp the worker their customers from the Today page',
 }
 
 const HELP = {
@@ -159,7 +166,7 @@ export default function CatalogModal({ onClose }) {
             inputMode="numeric"
             placeholder="Mobile"
             aria-label={`Mobile number for ${item.value}`}
-            title="Mobile — used to WhatsApp this dealer from Request payments"
+            title={`Mobile — used ${PHONE_USE[type.key] || 'for WhatsApp'}`}
             className="w-32 px-2 py-1 text-xs text-center rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
           />
         )}
@@ -287,7 +294,7 @@ export default function CatalogModal({ onClose }) {
             <p className="text-[11px] text-gray-400 dark:text-gray-500">
               {HELP[type.format] || ''}
               {type.has_warranty && 'The warranty auto-fills the guarantee when this make is picked. '}
-              {type.has_phone && 'The mobile number is used to WhatsApp the dealer from Request payments. '}
+              {type.has_phone && `The mobile number is used ${PHONE_USE[type.key] || 'for WhatsApp'}. `}
               Options can’t be renamed or deleted: customers keep the exact text. Hide an option to stop offering it.
             </p>
           </form>

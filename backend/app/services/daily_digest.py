@@ -113,7 +113,7 @@ async def build_digest(db, day: date) -> dict:
             "payments": c["payment_saved"],
             "quotations": c["quotation_created"],
             "documents": c["documents_generated"] + c["signing_link_sent"] + c["file_uploaded"],
-            "other": c["serials_saved"] + c["hold_changed"] + c["customer_deleted"]
+            "other": c["serials_saved"] + c["hold_changed"] + c["customer_deleted"] + c["worker_assigned"]
                      + c["quotation_updated"] + c["quotation_deleted"] + c["user_access_changed"],
             "work": work + max(0, added_by.get(uid, 0) - c["customer_created"]),
             "customers_touched": len(p["customers"]) if p else 0,

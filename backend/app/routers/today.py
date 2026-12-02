@@ -36,6 +36,7 @@ from typing import Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from ..services import activity
 from ..core.database import get_db
@@ -47,6 +48,7 @@ from ..models.installation import (
     merge_steps,
     payment_info,
     customer_subsidy,
+    workers_for,
 )
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
@@ -100,6 +102,20 @@ LEFT_LABEL = {
 }
 
 
+# Jobs with "Done by" workers (STEP_WORKERS): their lists are split into
+# Payment received / No payment, and each row can be assigned to a worker.
+# job → the checklist step whose worker list applies.
+JOB_WORKER_STEP = {
+    "structure": "structure", "grouting": "cement_grouting", "painting": "painting",
+    "wiring": WIRING_KEYS[0], "inverter": "inverter", "panels": "panels",
+}
+
+
+def job_workers() -> dict:
+    """job → the workers it can be assigned to (sorted)."""
+    return {job: workers_for(step) or [] for job, step in JOB_WORKER_STEP.items()}
+
+
 def work_left(done) -> list:
     """Labels of the work still to do before the subsidy (empty once the net meter is in)."""
     return [LEFT_LABEL[k] for k, keys in LEFT_STEPS if not all(s in done for s in keys)]
@@ -119,6 +135,7 @@ TODAY_FIELDS = {
     "SYSTEM_COST": 1, "received_payments.amount": 1,
     "installation_steps": 1, "CONSUMER_APP_DATE": 1, "created_at": 1,
     "portal.subsidy_amount": 1,
+    "CONSUMER_ADDRESS": 1, "PIN_CODE": 1, "today_assign": 1,
 }
 
 
@@ -181,6 +198,10 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         cid = str(c["_id"])
         eq = _equipment(c)
         kw = c.get("SOLAR_CAPACITY")
+        received = payment_info(c)["received_payment"]
+        registered = c.get("CONSUMER_APP_DATE") or _created_day(c.get("created_at"))
+        assigned = {job: a.get("name") for job, a in (c.get("today_assign") or {}).items()
+                    if job in JOB_WORKER_STEP and isinstance(a, dict) and a.get("name")}
         people[cid] = {
             "name": c.get("CONSUMER_NAME") or "",
             "phone": c.get("CONSUMER_PHONE") or None,
@@ -193,7 +214,14 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
             "panels": (f"{c.get('NO_OF_PANEL')} × {line_label(*eq['panel'][:3])}" if eq["panel"] else None),
             "inverter": (line_label(*eq["inverter"][:3]) if eq["inverter"] else None),
             "left": work_left(done),
+            "address": c.get("CONSUMER_ADDRESS") or None,
+            "pin": c.get("PIN_CODE") or None,
+            "registered": registered,   # newest first in both tables
+            "paid": received > 0,       # Payment received vs No payment table
+            "assigned": assigned,       # job → worker name
         }
+        if show_money:
+            people[cid]["received"] = received
 
         def row(job, since, **extra):
             wait = _days(since, today)
@@ -206,7 +234,6 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         def note(r, tone, text):
             r["notes"].append({"tone": tone, "text": text})
 
-        registered = c.get("CONSUMER_APP_DATE") or _created_day(c.get("created_at"))
         if "structure" not in done:
             row("structure", registered, actions=["structure"])
             continue
@@ -217,7 +244,6 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
 
         # Money: their own share (cost − subsidy) must be in before panels.
         cost = c.get("SYSTEM_COST") or 0
-        received = payment_info(c)["received_payment"]
         subsidy = customer_subsidy(c)
         due = max(cost - subsidy - received, 0) if cost > 0 else 0
 
@@ -344,6 +370,7 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool, sho
         "target_days": TARGET_DAYS,
         "late_days": LATE_DAYS,
         "wiring_keys": list(WIRING_KEYS),
+        "workers": job_workers(),
         "customers": people,
         "jobs": rows,
     }
@@ -380,6 +407,10 @@ async def _board(db, user) -> dict:
     items = [it async for it in db.plan_items.find({"date": {"$gte": since}})]
     done_by_customer = {str(c["_id"]): _done_keys(c) for c in customers}
     annotate_today(data, items, done_by_customer, today)
+    data["worker_phones"] = {
+        doc["value"]: doc.get("phone")
+        async for doc in db.catalog_items.find({"type": "worker"}, {"value": 1, "phone": 1})
+    }
     return data
 
 
@@ -428,6 +459,43 @@ async def today_customer(customer_id: str, user=Depends(require(P.TODAY_VIEW))):
     parse_object_id(customer_id)
     data = await _board(get_db(), user)
     return {"success": True, "data": customer_slice(data, customer_id)}
+
+
+class AssignBody(BaseModel):
+    customer_id: str
+    job: str
+    worker: Optional[str] = Field(default=None, max_length=80)   # None / "" = unassign
+
+
+@router.put("/assign")
+async def assign_worker(body: AssignBody, user=Depends(require(P.TODAY_VIEW, P.INSTALLATIONS_WRITE))):
+    """Assign a customer's job to one of that task's workers (STEP_WORKERS), or
+    clear it. Kept on the customer as `today_assign.<job>`; the row shows it
+    and the page WhatsApps the worker their customers."""
+    if body.job not in JOB_WORKER_STEP:
+        raise HTTPException(status_code=400, detail="This job has no workers to assign")
+    worker = (body.worker or "").strip() or None
+    if worker and worker not in job_workers()[body.job]:
+        raise HTTPException(status_code=422, detail=f"{worker} isn't on the list for this job")
+    db = get_db()
+    oid = parse_object_id(body.customer_id)
+    c = await db.customers.find_one({"_id": oid}, {"_id": 1, "CONSUMER_NAME": 1, "today_assign": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    old = ((c.get("today_assign") or {}).get(body.job) or {}).get("name")
+    now = datetime.now(timezone.utc).isoformat()
+    field = f"today_assign.{body.job}"
+    if worker:
+        update = {"$set": {field: {"name": worker, "at": now, "by": str(user["_id"]),
+                                   "by_name": user.get("name") or user.get("username")}}}
+    else:
+        update = {"$unset": {field: ""}}
+    if old != worker:
+        await db.customers.update_one({"_id": oid}, update)
+        await activity.record("worker_assigned", user, customer=c,
+                              detail={"job": body.job, "field_changes": {"worker": {"from": old, "to": worker}}})
+    return {"success": True, "data": {"customer_id": body.customer_id, "job": body.job, "worker": worker},
+            "message": f"Assigned to {worker}" if worker else "Unassigned"}
 
 
 # ── Phase 2: team day plans ──────────────────────────────────────────────────

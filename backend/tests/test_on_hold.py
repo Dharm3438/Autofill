@@ -104,13 +104,11 @@ class OnHoldTest(unittest.TestCase):
         self.hold("Amit", on=False)
         self.assertIn("Amit", self.names(category="old"))
 
-    def test_cannot_hold_once_work_has_started(self):
+    def test_can_hold_after_work_has_started(self):
         self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"},
                                       {"$set": {"installation_steps": steps(WORK_STEP_KEYS[:1])}})
-        with self.assertRaises(HTTPException) as ctx:
-            self.hold("Chetan")
-        self.assertEqual(ctx.exception.status_code, 409)
-        self.assertNotIn("on_hold", self.raw.customers.find_one({"CONSUMER_NAME": "Chetan"}))
+        self.hold("Chetan")
+        self.assertIsNotNone(self.raw.customers.find_one({"CONSUMER_NAME": "Chetan"})["on_hold"])
         # The Manage screen gets the hold details too.
         self.hold("Amit", reason="Waiting for loan")
         res = run(installations.get_installation(self.cid("Amit"), user=self.admin))["data"]
