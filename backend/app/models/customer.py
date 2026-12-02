@@ -158,15 +158,49 @@ def category_query(category: str) -> dict:
 SEARCH_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "SUBSIDY_APP_NO", "CONSUMER_APP_NO")
 
 
+# Separators people type inside a number ("98765 43210", "1234-5678-9012").
+_NUMBER_TOKEN = re.compile(r"^[\d\-/.]*\d[\d\-/.]*$")
+# Punctuation trimmed from the ends of a typed word ("Chavan," → "chavan").
+_WORD_EDGES = ".,;:()\"'"
+SEARCH_MAX_WORDS = 10
+
+
+def search_words(text: str) -> list[str]:
+    """The search box text as words. A number typed with spaces or dashes
+    ("98765 43210", "1234-5678") becomes one run of digits, so it still finds
+    the stored number, which is digits only."""
+    words = []
+    prev_number = False
+    for raw in (text or "").split():
+        # Only punctuation ("(", "."): keep it as typed, so it matches literally.
+        word = raw.strip(_WORD_EDGES) or raw
+        if _NUMBER_TOKEN.match(word):
+            digits = re.sub(r"\D", "", word)
+            if prev_number:
+                words[-1] += digits      # "98765 43210" → "9876543210"
+            else:
+                words.append(digits)
+            prev_number = True
+            continue
+        words.append(word)
+        prev_number = False
+    return words[:SEARCH_MAX_WORDS]
+
+
 def search_query(text: str) -> dict:
-    """Mongo filter for the search box ("" = no filter): the text anywhere in
-    the name, phone, consumer no, subsidy portal app no or application no,
-    ignoring case. Typed as literal text (regex characters escaped)."""
-    text = (text or "").strip()
-    if not text:
+    """Mongo filter for the search box ("" = no filter). The text is split into
+    words and a customer matches when EVERY word appears somewhere in its name,
+    phone, consumer no, subsidy portal app no or application no — in any order,
+    ignoring case. So "Ravindra Chavan" finds "Ravindra Govind Chavan", and
+    "Chavan 9876" finds the Chavan whose phone has 9876. Words are literal text
+    (regex characters escaped)."""
+    words = search_words(text)
+    if not words:
         return {}
-    pattern = {"$regex": re.escape(text), "$options": "i"}
-    return {"$or": [{f: pattern} for f in SEARCH_FIELDS]}
+    return {"$and": [
+        {"$or": [{f: {"$regex": re.escape(w), "$options": "i"}} for f in SEARCH_FIELDS]}
+        for w in words
+    ]}
 
 
 def portal_date_query(date_from: str = "", date_to: str = "") -> dict:
