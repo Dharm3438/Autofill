@@ -29,13 +29,13 @@ const TEAMS = [
   { id: 'painting', name: 'Colour / coating', who: 'Colour', section: 'Site work',
     rule: 'Structure done, colour not done. Can be done the same day as the structure.', since: 'since structure' },
   { id: 'wiring', name: 'Wiring', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done, wiring not done. Never waits for stock. The inverter usually goes in on the same visit (see Inverter).',
+    rule: 'Structure done, wiring not done. The inverter usually goes in on the same visit (see Inverter).',
     since: 'since structure' },
   { id: 'inverter', name: 'Inverter', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done, inverter not installed. Ready when one is in stock (longest waiting gets it first). The rest show what is missing, but can still be marked done.',
+    rule: 'Structure done, inverter not installed. Longest waiting first.',
     since: 'since structure' },
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done. Ready once their share (cost − subsidy) is paid and the panels are in stock; the rest show what is missing, but can still be marked done. Wiring and inverter can come before or after.',
+    rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be marked done. Wiring and inverter can come before or after.',
     since: 'since structure' },
   { id: 'office', name: 'Office papers', who: 'Office', section: 'After installation',
     rule: 'Panels installed. DCR ready, then RTS upload, then documents upload.', since: 'since last step' },
@@ -115,11 +115,6 @@ function splitByPayment(rows, people) {
   return { paid, unpaid }
 }
 
-// Marking these done can change other customers' rows: the structure puts a
-// customer in the stock queue, an inverter or panels use stock others wait for
-// (STOCK_STEPS in backend/app/routers/today.py).
-const STOCK_ACTIONS = ['structure', 'inverter', 'panels']
-
 // Put one customer's fresh rows (GET /today/customer/{id}) into the board:
 // drop their old rows and insert each new one at the position the server gave,
 // which is where a full reload would show it.
@@ -175,8 +170,7 @@ export default function TodayPage() {
   useEffect(() => { load() }, [load])
 
   // After a change for one customer, fetch only their rows and put them in
-  // place. Steps that use or queue for stock (STOCK_ACTIONS) can move other
-  // customers' rows too, so those reload the whole board.
+  // place (no stock is kept, so nobody else's rows change).
   const refreshCustomer = useCallback(async (id) => {
     try {
       const res = await getTodayCustomer(id)
@@ -186,8 +180,8 @@ export default function TodayPage() {
     }
   }, [load])
   const afterChange = useCallback(
-    (id, actions = []) => (actions.some((a) => STOCK_ACTIONS.includes(a)) ? load() : refreshCustomer(id)),
-    [load, refreshCustomer],
+    (id) => refreshCustomer(id),
+    [refreshCustomer],
   )
 
   function pickTeam(id) { setTeam(id); setShowMessage(false); save('today.team', id) }

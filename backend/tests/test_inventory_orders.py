@@ -1,6 +1,7 @@
 """
-Inventory & Orders tab (Today page, admin): what to order counts only
-customers whose structure is done; payments play no part. Run from backend/:
+Inventory & Orders tab (Today page, admin): panels / inverters required by
+customers whose structure is done. No stock is kept; payments play no part;
+marking the step done takes the customer off. Run from backend/:
 
     venv\\Scripts\\python -m unittest discover -s tests -p "test_inventory_orders.py" -v
 """
@@ -55,47 +56,38 @@ def person(data, name):
 
 
 class BuildOrdersTest(unittest.TestCase):
-    def test_need_counts_only_structure_done_and_ignores_payments(self):
+    def test_required_counts_only_structure_done_and_ignores_payments(self):
         d = build_orders([
             customer("Up, unpaid", {"structure": "2026-11-20"}),
             customer("Up, paid", {"structure": "2026-11-25"}, received_payments=[{"amount": 90000}]),
             customer("Not started"),
             customer("Installed", {"structure": "2026-11-01", "panels": "2026-11-05", "inverter": "2026-11-05"}),
-        ], {PANEL: 20, INVERTER: 1}, TODAY)
-        p = line(d, PANEL)
-        self.assertEqual((p["need"], p["later"], p["consumed"], p["in_stock"], p["order"], p["customers"]),
-                         (12, 6, 6, 14, 0, 2))
-        i = line(d, INVERTER)
-        self.assertEqual((i["need"], i["later"], i["consumed"], i["in_stock"], i["order"]), (2, 1, 1, 0, 2))
-        self.assertEqual(d["totals"], {"panel": {"order": 0, "short_lines": 0},
-                                       "inverter": {"order": 2, "short_lines": 1}})
+        ], TODAY)
+        self.assertEqual({k: line(d, k)["need"] for k in (PANEL, INVERTER)}, {PANEL: 12, INVERTER: 2})
+        self.assertEqual(line(d, PANEL)["customers"], 2)
+        self.assertEqual(d["totals"], {"panel": 12, "inverter": 2})
         self.assertEqual([c["name"] for c in d["customers"]], ["Up, unpaid", "Up, paid"])
         self.assertEqual(d["waiting"], 2)
+        self.assertNotIn("in_stock", str(d))
 
-    def test_stock_goes_to_the_longest_waiting_first(self):
+    def test_marking_a_step_done_takes_it_off(self):
         d = build_orders([
             customer("Newer", {"structure": "2026-11-28"}),
             customer("Older", {"structure": "2026-11-10"}),
             customer("Panels in", {"structure": "2026-11-01", "panels": "2026-11-20"}),
-        ], {PANEL: 12, INVERTER: 1}, TODAY)
+        ], TODAY)
         self.assertEqual([c["name"] for c in d["customers"]], ["Panels in", "Older", "Newer"])
-        # 12 panels in, 6 used: 6 left → Older gets them; 1 inverter → Panels in.
-        self.assertEqual(person(d, "Panels in")["status"], "in_stock")
         self.assertIsNone(person(d, "Panels in")["panel"])
-        self.assertEqual(person(d, "Older")["status"], "order_inverter")
-        self.assertTrue(person(d, "Older")["panel"]["in_stock"])
-        self.assertEqual(person(d, "Newer")["status"], "order_both")
+        self.assertEqual(person(d, "Panels in")["inverter"], {"label": "Growatt · 3 kW", "qty": 1})
+        self.assertEqual(person(d, "Older")["panel"], {"label": "Waaree · 550 W", "qty": 6})
         self.assertEqual(person(d, "Older")["wait"], 22)
-        self.assertEqual(d["covered"], 1)
-        self.assertEqual(line(d, PANEL)["order"], 6)
+        self.assertEqual((line(d, PANEL)["need"], line(d, INVERTER)["need"]), (12, 3))
 
-    def test_missing_make_and_stock_only_lines(self):
-        d = build_orders([customer("No make", {"structure": "2026-11-20"}, PANEL_COMPANY=None)],
-                         {("panel", "Adani", "540"): 10}, TODAY)
+    def test_missing_make(self):
+        d = build_orders([customer("No make", {"structure": "2026-11-20"}, PANEL_COMPANY=None)], TODAY)
         c = person(d, "No make")
-        self.assertEqual((c["status"], c["missing"]), ("order_inverter", ["panel"]))
-        adani = line(d, ("panel", "Adani", "540"))
-        self.assertEqual((adani["in_stock"], adani["need"], adani["order"]), (10, 0, 0))
+        self.assertEqual((c["panel"], c["missing"]), (None, ["panel"]))
+        self.assertEqual([r["category"] for r in d["lines"]], ["inverter"])
 
 
 @unittest.skipIf(mongomock is None, "pip install mongomock")
@@ -104,13 +96,12 @@ class EndpointTest(unittest.TestCase):
         from test_new_customer_focus import _Coll
         from test_permissions import run
         raw = mongomock.MongoClient().db
-        database.db = type("DB", (), {"customers": _Coll(raw.customers), "inventory": _Coll(raw.inventory)})()
+        database.db = type("DB", (), {"customers": _Coll(raw.customers)})()
         raw.customers.insert_many([customer("Up", {"structure": "2026-11-20"}),
                                    customer("Held", {"structure": "2026-11-20"}, on_hold={"reason": "x"})])
-        raw.inventory.insert_one({"category": "panel", "company": "Waaree", "spec": "550", "stock": 4})
         d = run(inventory.inventory_orders(_=None))["data"]
         self.assertEqual([c["name"] for c in d["customers"]], ["Up"])
-        self.assertEqual(line(d, PANEL)["order"], 2)
+        self.assertEqual(line(d, PANEL)["need"], 6)
 
 
 if __name__ == "__main__":
