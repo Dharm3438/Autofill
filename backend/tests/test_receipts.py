@@ -104,6 +104,21 @@ class ReceiptsTest(unittest.TestCase):
             run(installations.mark_receipt_sent(self.id, ReceiptSent(receipt_no="RA/26-27/0999")))
         self.assertEqual(e.exception.status_code, 404)
 
+    def test_printed_mark_is_kept_by_the_server(self):
+        rows = self.save({"amount": 50000, "date": "2026-11-05", "mode": "online"})
+        res = run(installations.mark_receipt_printed(self.id, ReceiptSent(receipt_no=rows[0]["receipt_no"])))
+        printed = self.stored()[0]["receipt_printed_at"]
+        self.assertTrue(printed)
+        self.assertIsNone(self.stored()[0]["receipt_sent_at"])  # printing is not sending
+        self.assertEqual(res["data"]["received_payments"][0]["receipt_printed_at"], printed)
+        rows = self.save({**rows[0], "receipt_printed_at": None})
+        self.assertEqual(rows[0]["receipt_printed_at"], printed)
+        rows = self.save({"amount": 1, "date": "2026-11-05", "mode": "cash", "receipt_printed_at": "2020-01-01"}, rows[0])
+        self.assertIsNone(rows[0]["receipt_printed_at"])
+        with self.assertRaises(HTTPException) as e:
+            run(installations.mark_receipt_printed(self.id, ReceiptSent(receipt_no="RA/26-27/0999")))
+        self.assertEqual(e.exception.status_code, 404)
+
     def test_old_payments_get_numbers_when_a_receipt_is_opened(self):
         self.raw.customers.update_one({}, {"$set": {"received_payments": [
             {"amount": 10000, "date": "2026-06-01", "mode": None},

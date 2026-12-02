@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
-import { X, Check, Loader2, Calendar, User, Save, IndianRupee, Plus, Trash2, Hash, CalendarCheck, Receipt } from 'lucide-react'
+import { X, Check, Loader2, Calendar, User, Save, IndianRupee, Plus, Trash2, Hash, CalendarCheck, Receipt, Printer } from 'lucide-react'
 import {
   getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationPayment, updateInstallationSerials,
   numberPaymentReceipts,
 } from '../api/installations'
 import toast from 'react-hot-toast'
 
-import { fmtDate, fmtINR as fmtINRBlank } from '../utils/format'
+import { fmtDate, fmtLocalDay, fmtINR as fmtINRBlank } from '../utils/format'
 import { useCatalog } from '../context/CatalogContext'
 import HoldSection from './HoldSection'
 import ReceiptModal from './ReceiptModal'
@@ -32,9 +32,10 @@ const toRows = (entries) =>
     cheque_no: p.cheque_no || '',
     cheque_bank: p.cheque_bank || '',
     // Kept so the server knows which saved entry this row is (its receipt
-    // number stays with it); the sent time is shown, never sent back.
+    // number stays with it); the sent / printed times are shown, never sent back.
     receipt_no: p.receipt_no || null,
     receipt_sent_at: p.receipt_sent_at || null,
+    receipt_printed_at: p.receipt_printed_at || null,
   }))
 
 const hasAmount = (r) => r.amount !== '' && !Number.isNaN(parseFloat(r.amount))
@@ -167,6 +168,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [payEntries, setPayEntries] = useState([])     // saved received_payments (receipts read these)
   const [receiptCustomer, setReceiptCustomer] = useState(null)  // what a receipt prints about the customer
   const [receiptFor, setReceiptFor] = useState(null)   // receipt_no open in the receipt window
+  const [receiptPrint, setReceiptPrint] = useState(false) // open it straight into the print dialog
   const [newReceipt, setNewReceipt] = useState(null)   // receipt_no of a payment just added: offer to send it
   const [openingReceipt, setOpeningReceipt] = useState(null)  // row index being numbered
   const changedRef = useRef(false)
@@ -662,8 +664,14 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                       <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100 dark:border-white/5">
                         <span className="text-xs text-gray-400 dark:text-gray-500 truncate">
                           {row.receipt_no && <span className="text-gray-500 dark:text-gray-400">{row.receipt_no} · </span>}
-                          {row.receipt_sent_at
-                            ? <span className="text-emerald-600 dark:text-emerald-400">✓ Receipt sent {fmtDate(row.receipt_sent_at.slice(0, 10))}</span>
+                          {row.receipt_sent_at || row.receipt_printed_at
+                            ? (
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                {row.receipt_sent_at && `✓ Receipt sent ${fmtLocalDay(row.receipt_sent_at)}`}
+                                {row.receipt_sent_at && row.receipt_printed_at && ' · '}
+                                {row.receipt_printed_at && `✓ Printed ${fmtLocalDay(row.receipt_printed_at)}`}
+                              </span>
+                            )
                             : 'Receipt not sent'}
                         </span>
                         <button
@@ -711,13 +719,19 @@ export default function InstallationModal({ customer, canPayments = false, canHo
               )}
               {!payDirty && newReceipt && payEntries.some((e) => e.receipt_no === newReceipt) && (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#1a3a2a] text-white">
-                  <span className="text-xs">Payment saved. Send the customer a receipt?</span>
+                  <span className="text-xs">Payment saved. Send or print the customer a receipt?</span>
                   <div className="flex items-center gap-1.5">
                     <button
-                      onClick={() => { setReceiptFor(newReceipt); setNewReceipt(null) }}
+                      onClick={() => { setReceiptPrint(false); setReceiptFor(newReceipt); setNewReceipt(null) }}
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-[#1a3a2a] hover:bg-emerald-50"
                     >
                       <Receipt className="w-3.5 h-3.5" /> Send receipt
+                    </button>
+                    <button
+                      onClick={() => { setReceiptPrint(true); setReceiptFor(newReceipt); setNewReceipt(null) }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-[#1a3a2a] hover:bg-emerald-50"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Print receipt
                     </button>
                     <button onClick={() => setNewReceipt(null)} className="p-1 rounded-md hover:bg-white/10" title="Not now">
                       <X className="w-3.5 h-3.5" />
@@ -830,8 +844,9 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         entries={payEntries}
         customer={receiptCustomer || { CONSUMER_NAME: customer.CONSUMER_NAME, CONSUMER_PHONE: customer.CONSUMER_PHONE }}
         total={pay.total_payment}
-        onSent={(d) => { changedRef.current = true; applyPayEntries(d.received_payments) }}
-        onClose={() => setReceiptFor(null)}
+        onChange={(d) => { changedRef.current = true; applyPayEntries(d.received_payments) }}
+        onClose={() => { setReceiptFor(null); setReceiptPrint(false) }}
+        autoPrint={receiptPrint}
       />
     )}
     </>

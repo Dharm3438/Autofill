@@ -268,3 +268,185 @@ export function receiptImageFile(r) {
     }, 'image/jpeg', 0.92)
   })
 }
+
+// ── Printed receipt: two copies on one A4 ──────────────────────────────────
+// Half an A4 page (194 × 138 mm inside 8 mm margins, utils/print.js) is
+// wider than tall, unlike the WhatsApp image, so the printed receipt has its
+// own two-column layout: who/what on the left, amount and payments on the
+// right. Light on ink (green text and outlines, no filled bands), since most
+// office printers are black and white. 8 px per mm ≈ 200 dpi.
+const PX_MM = 8
+const PW = Math.round(194 * PX_MM)
+const PH = Math.round(138 * PX_MM)
+const HISTORY_MAX = 4 // payments listed; earlier ones are summed in one line
+
+export const CUSTOMER_COPY = 'CUSTOMER COPY'
+export const OFFICE_COPY = 'OFFICE COPY'
+
+function fitLines(ctx, text, maxWidth, maxLines) {
+  const lines = wrap(ctx, text, maxWidth)
+  if (lines.length <= maxLines) return lines
+  const kept = lines.slice(0, maxLines)
+  let last = kept[maxLines - 1]
+  while (last && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1)
+  kept[maxLines - 1] = `${last}…`
+  return kept
+}
+
+// Draws one copy (copy = CUSTOMER_COPY / OFFICE_COPY). duplicate: the
+// receipt was printed before, so the copy says DUPLICATE.
+export function drawPrintReceipt(canvas, r, { copy = CUSTOMER_COPY, duplicate = false } = {}) {
+  canvas.width = PW
+  canvas.height = PH
+  const ctx = canvas.getContext('2d')
+  const font = (weight, size, style = '') => { ctx.font = `${style} ${weight} ${size}px ${FONT}`.trim() }
+  const text = (s, x, y, color = C.ink, align = 'left') => {
+    ctx.fillStyle = color
+    ctx.textAlign = align
+    ctx.fillText(String(s ?? ''), x, y)
+    ctx.textAlign = 'left'
+  }
+  const hline = (y, x1, x2, color = C.line, w = 2) => { ctx.fillStyle = color; ctx.fillRect(x1, y, x2 - x1, w) }
+  const box = (x, y, w, h, color, lw = 2) => {
+    ctx.strokeStyle = color
+    ctx.lineWidth = lw
+    ctx.strokeRect(x + lw / 2, y + lw / 2, w - lw, h - lw)
+  }
+  const p = r.payment
+  const M = 40 // inner margin
+  const R = PW - M
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = C.white
+  ctx.fillRect(0, 0, PW, PH)
+  box(0, 0, PW, PH, C.brand, 3)
+
+  // Header: company on the left, copy label on the right
+  font(800, 50)
+  text(COMPANY.name, M, 76, C.brand)
+  font(400, 22)
+  text(COMPANY.address, M, 112, C.muted)
+  text(COMPANY.contact, M, 142, C.muted)
+  font(700, 22)
+  const labelW = ctx.measureText(copy).width + 36
+  box(R - labelW, 36, labelW, 46, C.brand, 2)
+  text(copy, R - labelW / 2, 67, C.brand, 'center')
+  hline(166, M, R, C.brand, 3)
+
+  // Title row: PAYMENT RECEIPT [DUPLICATE]        No. … / Date: …
+  font(700, 36)
+  text('PAYMENT RECEIPT', M, 226, C.brand)
+  if (duplicate) {
+    const tw = ctx.measureText('PAYMENT RECEIPT').width
+    font(700, 20)
+    const dw = ctx.measureText('DUPLICATE').width + 24
+    box(M + tw + 20, 196, dw, 38, C.ink, 2)
+    text('DUPLICATE', M + tw + 20 + dw / 2, 223, C.ink, 'center')
+  }
+  for (const [label, value, y] of [['No. ', p.receipt_no, 210], ['Date: ', fmtDate(p.date) || '-', 246]]) {
+    font(700, 28)
+    const vw = ctx.measureText(value).width
+    text(value, R, y, C.ink, 'right')
+    font(400, 24)
+    text(label, R - vw, y, C.muted, 'right')
+  }
+  hline(268, M, R)
+
+  // Left column: who / what
+  const COL = 800 // left column ends, right column starts at COL + 40
+  const LABEL_W = 200
+  let y = 320
+  const rows = [
+    ['Received from', r.name, 2],
+    ['Mobile', r.phone, 1],
+    ['Consumer no.', r.consumerNo, 1],
+    ['Address', r.address, 2],
+    ['Towards', towards(r).replace(/^r/, 'R'), 1],
+    ['Paid by', modeText(p, { long: true }), 2],
+  ].filter(([, v]) => v)
+  for (const [label, value, max] of rows) {
+    font(700, 26)
+    const lines = fitLines(ctx, value, COL - M - LABEL_W, max)
+    font(400, 22)
+    text(label, M, y, C.muted)
+    font(700, 26)
+    lines.forEach((ln, k) => text(ln, M + LABEL_W, y + k * 34, C.ink))
+    y += 34 * (lines.length - 1) + 50
+  }
+
+  // Right column: amount box, payments so far, totals
+  const X = COL + 40
+  y = 296
+  font(400, 22, 'italic')
+  const words = fitLines(ctx, `Rupees ${amountInWords(p.amount)} Only`, R - X - 48, 2)
+  const boxH = 132 + words.length * 30
+  box(X, y, R - X, boxH, C.brand, 3)
+  font(700, 18)
+  text('AMOUNT RECEIVED', X + 24, y + 36, C.muted)
+  font(800, 58)
+  text(`${rupees(p.amount)}/-`, X + 24, y + 100, C.brand)
+  font(400, 22, 'italic')
+  words.forEach((ln, k) => text(ln, X + 24, y + 136 + k * 30, C.ink))
+  y += boxH + 46
+
+  font(700, 22)
+  text('Payments so far', X, y, C.brand)
+  y += 12
+  hline(y, X, R, C.brand, 2)
+  const earlier = r.history.slice(0, Math.max(r.history.length - HISTORY_MAX, 0))
+  const shown = r.history.slice(earlier.length)
+  const rowH = 36
+  if (earlier.length) {
+    font(400, 21, 'italic')
+    text(`Earlier payments (${earlier.length})`, X + 12, y + 26, C.muted)
+    text(rupees(earlier.reduce((s, e) => s + (e.amount || 0), 0)), R - 12, y + 26, C.muted, 'right')
+    y += rowH
+  }
+  for (const e of shown) {
+    const isThis = e.receipt_no === p.receipt_no
+    if (isThis) { ctx.fillStyle = C.stripe; ctx.fillRect(X, y + 2, R - X, rowH - 2) }
+    font(isThis ? 700 : 400, 21)
+    text(fmtDate(e.date) || '-', X + 12, y + 26)
+    text(modeText(e), X + 200, y + 26)
+    text(rupees(e.amount), R - 12, y + 26, C.ink, 'right')
+    y += rowH
+  }
+  hline(y + 2, X, R)
+  y += 38
+  const sumRow = (label, value, bold = false) => {
+    font(bold ? 700 : 400, bold ? 25 : 22)
+    text(label, X, y)
+    text(value, R, y, C.ink, 'right')
+    y += 34
+  }
+  if (r.total > 0) sumRow('Total cost', rupees(r.total))
+  sumRow('Received so far', rupees(r.received), r.total <= 0)
+  if (r.balance != null) sumRow('Balance', rupees(r.balance), true)
+
+  // Footer: notes + customer's signature (office copy) on the left,
+  // our signatory on the right.
+  const sigY = PH - 66
+  font(700, 23)
+  text(`For ${COMPANY.name}`, R, PH - 170, C.ink, 'right')
+  hline(sigY, R - 330, R, C.ink, 2)
+  font(400, 20)
+  text('Authorised signatory', R, sigY + 30, C.muted, 'right')
+  if (copy === OFFICE_COPY) {
+    hline(sigY, M, M + 330, C.ink, 2)
+    text("Customer's signature", M, sigY + 30, C.muted)
+  }
+  if (p.mode === 'cheque') {
+    font(400, 20, 'italic')
+    text('Cheque payments are subject to realisation.', M, copy === OFFICE_COPY ? sigY - 62 : sigY + 30, C.muted)
+  }
+  return canvas
+}
+
+// Both copies, ready for printCanvases(..., { layout: 'halves' }).
+export function printReceiptCanvases(r, { duplicate = false } = {}) {
+  return [CUSTOMER_COPY, OFFICE_COPY].map((copy) =>
+    drawPrintReceipt(document.createElement('canvas'), r, { copy, duplicate }))
+}
+
+export function receiptPrintTitle(r) {
+  return receiptFileName(r).replace(/\.jpg$/, '')
+}

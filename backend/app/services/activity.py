@@ -44,6 +44,7 @@ ACTIONS = {
     "quotation_deleted": "Deleted a quotation",
     "user_access_changed": "Changed a user's access",
     "receipt_sent": "Sent a payment receipt",
+    "receipt_printed": "Printed a payment receipt",
     "file_deleted": "Removed an uploaded file",
     "stock_set": "Set inventory stock",
     "catalog_added": "Added a dropdown option",

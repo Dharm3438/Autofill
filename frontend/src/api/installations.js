@@ -44,3 +44,7 @@ export const numberPaymentReceipts = (customerId) =>
 // Records that a receipt was sent to the customer. data: { receipt_no }
 export const markReceiptSent = (customerId, receiptNo) =>
   api.put(`/installations/${customerId}/receipts/sent`, { receipt_no: receiptNo })
+
+// Records that a receipt was printed (customer + office copy). data: { receipt_no }
+export const markReceiptPrinted = (customerId, receiptNo) =>
+  api.put(`/installations/${customerId}/receipts/printed`, { receipt_no: receiptNo })

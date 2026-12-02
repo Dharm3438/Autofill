@@ -595,6 +595,29 @@ async def mark_receipt_sent(
     return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
 
 
+@router.put("/{customer_id}/receipts/printed")
+async def mark_receipt_printed(
+    customer_id: str,
+    body: ReceiptSent,
+    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+):
+    """Record that a payment's receipt was printed (customer + office copy).
+
+    The time is that of the latest print; a receipt printed before shows
+    "DUPLICATE" on later prints (decided in the browser from this mark)."""
+    db = get_db()
+    oid = parse_object_id(customer_id)
+    c = await db.customers.find_one({"_id": oid}, _PAYMENT_READ)
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    entries = mark_sent(c.get("received_payments"), body.receipt_no, "receipt_printed_at")
+    if entries is None:
+        raise HTTPException(status_code=404, detail="No payment has that receipt number")
+    await db.customers.update_one({"_id": oid}, {"$set": {"received_payments": entries}})
+    await activity.record("receipt_printed", user, customer=c, detail={"receipt_no": body.receipt_no})
+    return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
+
+
 @router.put("/{customer_id}/steps/{step_key}")
 async def update_installation_step(
     customer_id: str,

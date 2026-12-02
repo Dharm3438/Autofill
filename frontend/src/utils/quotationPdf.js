@@ -8,6 +8,8 @@
 // address, mobile and GSTIN, so a dealer can print their own); every other
 // line of the template is the same for everyone and is written here.
 
+import { printCanvases } from './print'
+
 // Our company as printed on payment receipts (utils/receiptImage.js).
 // Quotations print their own, editable header (below) instead.
 export const COMPANY = {
@@ -342,4 +344,12 @@ export async function drawQuotationPreview(canvas, q, scale = 2) {
 export async function quotationPdfFile(q) {
   const bytes = await buildQuotationPdf(q)
   return new File([bytes], quotationFileName(q), { type: 'application/pdf' })
+}
+
+// Prints the quotation on A4. Drawn like the preview (no PDF is built) at
+// about 250 dpi, through utils/print.js, which works on phones too.
+export async function printQuotation(q) {
+  const canvas = document.createElement('canvas')
+  await drawQuotationPreview(canvas, q, 3.5)
+  await printCanvases([canvas], { layout: 'full', title: quotationFileName(q).replace(/\.pdf$/, '') })
 }

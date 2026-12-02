@@ -1,4 +1,4 @@
-"""Payment receipt numbers (RA/26-27/0001) and the "receipt sent" mark.
+"""Payment receipt numbers (RA/26-27/0001) and the "sent" / "printed" marks.
 
 Every received-payment entry gets a permanent receipt number the first time it
 is saved (or, for entries saved before receipts existed, the first time its
@@ -8,8 +8,8 @@ payment date, from a counter in the `counters` collection, so they never repeat
 
 The payment form sends the whole list back on every save, so the server is
 what keeps numbers attached to the right entries: a number is kept only if
-this customer's stored entries already had it (once), and `receipt_sent_at`
-is always copied from the stored entry with that number.
+this customer's stored entries already had it (once), and `receipt_sent_at` /
+`receipt_printed_at` are always copied from the stored entry with that number.
 """
 from datetime import date, datetime, timezone
 
@@ -18,6 +18,10 @@ from pymongo import ReturnDocument
 from ..core.localtime import local_today
 
 RECEIPT_PREFIX = "RA"  # Rajlaxmi Agency
+
+# Server-owned marks on a payment entry: when its receipt was sent on WhatsApp
+# and when it was (last) printed. Never taken from the client.
+MARKS = ("receipt_sent_at", "receipt_printed_at")
 
 
 def fy_label(day: date) -> str:
@@ -58,24 +62,28 @@ async def number_receipts(db, stored: list, entries: list) -> list:
         e = dict(e)
         no = e.get("receipt_no")
         if no in known and no not in used:
-            e["receipt_sent_at"] = known[no].get("receipt_sent_at")
+            for m in MARKS:
+                e[m] = known[no].get(m)
         else:
             no = await next_receipt_no(db, _day(e.get("date")))
-            e["receipt_sent_at"] = None
+            for m in MARKS:
+                e[m] = None
         e["receipt_no"] = no
         used.add(no)
         out.append(e)
     return out
 
 
-def mark_sent(entries: list, receipt_no: str) -> list | None:
-    """The list with that receipt marked sent now; None if no entry has it."""
+def mark_sent(entries: list, receipt_no: str, field: str = "receipt_sent_at") -> list | None:
+    """The list with that receipt's mark (`field`, one of MARKS) set to now;
+    None if no entry has that number."""
+    assert field in MARKS
     now = datetime.now(timezone.utc).isoformat()
     found = False
     out = []
     for e in entries or []:
         if e.get("receipt_no") == receipt_no:
-            e = {**e, "receipt_sent_at": now}
+            e = {**e, field: now}
             found = True
         out.append(e)
     return out if found else None
