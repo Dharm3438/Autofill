@@ -24,7 +24,7 @@ from pydantic import ValidationError  # noqa: E402
 from app.core import database  # noqa: E402
 from app.core.permissions import P, has_perm  # noqa: E402
 from app.models.installation import HoldUpdate, InstallationStepUpdate, WORK_STEP_KEYS, workers_for  # noqa: E402
-from app.routers import installations, inventory  # noqa: E402
+from app.routers import customers, installations, inventory  # noqa: E402
 from test_new_customer_focus import _Coll, steps  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
 
@@ -67,6 +67,31 @@ class OnHoldTest(unittest.TestCase):
             self.assertFalse(has_perm(make_user(role), P.CUSTOMERS_HOLD), role)
         with self.assertRaises(HTTPException) as ctx:
             self.overview(user=self.installer, category="on_hold")
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def customer_list(self, user=None, **kw):
+        params = dict(search="", page=1, limit=100, sort="name", category="", date_from="", date_to="")
+        params.update(kw)
+        return run(customers.list_customers(**params, user=user or self.admin))["data"]
+
+    def test_customers_page_follows_the_same_rule(self):
+        self.hold("Amit", reason="Not answering")
+        self.hold("Bharat")
+        names = lambda **kw: sorted(r["CONSUMER_NAME"] for r in self.customer_list(**kw))
+        self.assertEqual(names(category="new"), ["Chetan"])
+        self.assertEqual(names(category="old"), [])
+        self.assertEqual(names(category="on_hold"), ["Amit", "Bharat"])
+        # All and a search show everyone, marked; who / why only for admins.
+        self.assertEqual(names(), ["Amit", "Bharat", "Chetan"])
+        amit = self.customer_list(search="amit")[0]
+        self.assertTrue(amit["on_hold"])
+        self.assertEqual(amit["hold"]["reason"], "Not answering")
+        documents = make_user("documents")
+        row = self.customer_list(user=documents, search="amit")[0]
+        self.assertEqual((row["on_hold"], "hold" in row), (True, False))
+        self.assertFalse(self.customer_list(search="chetan")[0]["on_hold"])
+        with self.assertRaises(HTTPException) as ctx:
+            self.customer_list(user=documents, category="on_hold")
         self.assertEqual(ctx.exception.status_code, 403)
 
     def test_hold_moves_out_of_new_and_old_and_back(self):
