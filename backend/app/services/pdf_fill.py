@@ -31,6 +31,7 @@ their aspect ratio. A blank value or missing image leaves the area blank.
 from __future__ import annotations
 
 import json
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -47,6 +48,12 @@ _FONTS = {
     ("serif", False): "tiro",  # Times-Roman
 }
 TEXT_COLOR = (0, 0, 0)
+
+# PyMuPDF must not run on several threads at once, and generation runs in
+# executor threads (two customers generating together = two threads). Every
+# PyMuPDF use on the generation path takes this lock. Each hold is a few ms
+# and PyMuPDF keeps the GIL while working anyway, so it costs no throughput.
+FITZ_LOCK = threading.Lock()
 DEFAULT_MIN_SIZE = 6.5
 _LINE_HEIGHT = 1.2          # wrapped-line spacing, as a multiple of font size
 
@@ -59,6 +66,9 @@ def template_map_path(doc_type: str) -> Path:
     return PDF_TEMPLATE_DIR / f"{doc_type}.fields.json"
 
 
+# Cached: templates don't change while the server runs, and a disk check per
+# document per generation would run on the event loop.
+@lru_cache(maxsize=None)
 def has_pdf_template(doc_type: str) -> bool:
     return template_pdf_path(doc_type).exists() and template_map_path(doc_type).exists()
 
@@ -75,11 +85,29 @@ def _template_bytes(doc_type: str) -> bytes:
 
 # ── Text fitting (shared with customer_sheet.py) ──────────────────────────────
 
-def fit_text(page: fitz.Page, rect: fitz.Rect, text: str, *, fontname: str,
+def _wrap(text: str, fontname: str, size: float, width: float) -> list[str] | None:
+    """Greedy word wrap to `width`; None if a single word is wider than it."""
+    lines: list[str] = []
+    line = ""
+    for word in text.split(" "):
+        if fitz.get_text_length(word, fontname, size) > width:
+            return None
+        trial = f"{line} {word}" if line else word
+        if fitz.get_text_length(trial, fontname, size) <= width:
+            line = trial
+        else:
+            lines.append(line)
+            line = word
+    lines.append(line)
+    return lines
+
+
+def fit_text(canvas, rect: fitz.Rect, text: str, *, fontname: str,
              size: float, min_size: float = DEFAULT_MIN_SIZE,
              baseline: float | None = None, pad: float = 0.0) -> bool:
     """
-    Write `text` into `rect`.
+    Write `text` into `rect` on `canvas` (a Page, or a Shape that is
+    committed later: one commit per page is much cheaper than one per value).
 
     1. One line, shrinking slightly (to 85% of `size`). Written at `baseline`
        when given, else vertically centred.
@@ -96,32 +124,35 @@ def fit_text(page: fitz.Page, rect: fitz.Rect, text: str, *, fontname: str,
     x0 = rect.x0 + pad
     width = rect.width - 2 * pad
 
+    def put(y: float, body: str, s: float) -> None:
+        canvas.insert_text((x0, y), body, fontname=fontname, fontsize=s,
+                           lineheight=_LINE_HEIGHT, color=TEXT_COLOR)
+
     def one_line(floor: float) -> bool:
         s = size
         while s > floor and fitz.get_text_length(text, fontname, s) > width:
             s = max(floor, s - 0.25)
         if fitz.get_text_length(text, fontname, s) > width:
             return False
-        y = baseline if baseline is not None else (rect.y0 + rect.y1) / 2 + s * 0.35
-        page.insert_text((x0, y), text, fontname=fontname, fontsize=s, color=TEXT_COLOR)
+        put(baseline if baseline is not None else (rect.y0 + rect.y1) / 2 + s * 0.35, text, s)
         return True
 
     if one_line(max(min_size, size * 0.85)):
         return True
 
-    inner = fitz.Rect(x0, rect.y0, x0 + width, rect.y1)
     s = size
-    while s >= min_size and inner.height >= 2 * s * _LINE_HEIGHT:
-        # insert_textbox writes nothing and returns < 0 when the text doesn't fit.
-        if page.insert_textbox(inner, text, fontname=fontname, fontsize=s,
-                               lineheight=_LINE_HEIGHT, color=TEXT_COLOR) >= 0:
+    while s >= min_size and rect.height >= 2 * s * _LINE_HEIGHT:
+        lines = _wrap(text, fontname, s, width)
+        # First baseline one ascent below the top; last line's descent inside.
+        needed = 0.9 * s + (len(lines or []) - 1) * s * _LINE_HEIGHT + 0.25 * s
+        if lines and len(lines) > 1 and needed <= rect.height:
+            put(rect.y0 + 0.9 * s, "\n".join(lines), s)
             return True
         s -= 0.25
 
     if one_line(min_size):
         return True
-    y = baseline if baseline is not None else (rect.y0 + rect.y1) / 2 + min_size * 0.35
-    page.insert_text((x0, y), text, fontname=fontname, fontsize=min_size, color=TEXT_COLOR)
+    put(baseline if baseline is not None else (rect.y0 + rect.y1) / 2 + min_size * 0.35, text, min_size)
     return False
 
 
@@ -150,11 +181,16 @@ def fill_pdf_template(doc_type: str, values: dict, images: dict | None = None,
 
     Returns (pdf_bytes, warnings): a warning per value that overflowed its box.
     """
-    images = images or {}
+    with FITZ_LOCK:
+        return _fill(doc_type, values, images or {}, draw_boxes)
+
+
+def _fill(doc_type: str, values: dict, images: dict, draw_boxes: bool) -> tuple[bytes, list[str]]:
     fmap = load_field_map(doc_type)
     warnings: list[str] = []
 
     doc = fitz.open(stream=_template_bytes(doc_type), filetype="pdf")
+    shapes: dict[int, fitz.Shape] = {}   # all text for a page, committed once
     try:
         for f in fmap["fields"]:
             page = doc[f["page"]]
@@ -174,12 +210,16 @@ def fill_pdf_template(doc_type: str, values: dict, images: dict | None = None,
             value = values.get(f["key"])
             text = "" if value is None else " ".join(str(value).split())
             fontname = _FONTS[(f.get("font", "sans"), f.get("bold", True))]
-            ok = fit_text(page, rect, text, fontname=fontname, size=f["size"],
+            if f["page"] not in shapes:
+                shapes[f["page"]] = page.new_shape()
+            ok = fit_text(shapes[f["page"]], rect, text, fontname=fontname, size=f["size"],
                           min_size=f.get("min_size", DEFAULT_MIN_SIZE),
                           baseline=f.get("baseline"))
             if not ok:
                 warnings.append(f"{f['key']} on page {f['page'] + 1}: value too long for its box")
 
+        for shape in shapes.values():
+            shape.commit()
         return doc.tobytes(garbage=3, deflate=True), warnings
     finally:
         doc.close()
