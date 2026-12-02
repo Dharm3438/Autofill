@@ -207,7 +207,7 @@ CONSUMER_APP_NO (the DISCOM's application no: 8 digits), SUBSIDY_APP_NO (subsidy
 PIN_CODE, BANK_LOAN and NAME_CHANGE print only on the Customer Details sheet (a tick for NAME_CHANGE);
   DEALER_NAME prints there as "Attended By:".
 INVERTER_SR_NO                                 — comma-separated text ("A1, A2, A3"); set on the customer
-  form (Solar System) or the Installations page. Panel serial numbers are no longer collected
+  form (Solar System) or the Installations page (a box under the ticked Inverter Installation step). Panel serial numbers are no longer collected
   (old customers may still carry PANEL_SR_NO; nothing reads it).
 Derived by the server on every save (never sent by the client):
   TOTAL_PANEL_CAPACITY (W = watt × panels), INVERTER_GUARANTEE / PANEL_GUARANTEE (years, from the make's catalog warranty),
