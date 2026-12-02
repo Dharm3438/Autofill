@@ -201,6 +201,9 @@ def build_today(customers: list, stock: dict, today: date, show_money: bool) -> 
         }
         if show_money:
             people[cid]["received"] = received
+            # Balance as on the payment receipts: SYSTEM_COST − received (None without a cost).
+            cost_set = c.get("SYSTEM_COST") or 0
+            people[cid]["balance"] = max(cost_set - received, 0) if cost_set > 0 else None
 
         def row(job, since, **extra):
             wait = _days(since, today)

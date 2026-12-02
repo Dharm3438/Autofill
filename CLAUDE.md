@@ -345,7 +345,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   one WhatsApp button per assigned worker with all their customers on that list. Messages carry
   name, phone, address, panels, inverter and dealer (no kW, map link or consumer no). `/api/today` adds
   `workers`, `worker_phones` and per customer `address`, `pin`, `registered`, `paid`, `assigned`
-  (`received` only with `payments:manage`).
+  (`received` and `balance` = SYSTEM_COST − received, null without a cost, only with `payments:manage`;
+  rows show "₹X received" and "₹X balance" / "Fully paid").
 - **Payment receipts** (admin only — same `payments:manage` as payments): each saved payment row on the
   Installations Payment card has a Receipt button and a "✓ Receipt sent dd-mm-yyyy" mark; after saving a new
   payment a bar offers "Send receipt". One receipt per payment, drawn **in the browser** as a JPG

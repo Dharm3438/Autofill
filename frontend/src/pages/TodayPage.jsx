@@ -583,6 +583,11 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
         <div className="flex flex-wrap gap-1.5 mt-1.5">
           {!r.ready && <span className={`${chip} ${TONE.warn}`}>Not ready</span>}
           {workers && p.received > 0 && <span className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>}
+          {workers && p.balance != null && (
+            <span className={`${chip} ${p.balance > 0 ? TONE.warn : TONE.ok}`}>
+              {p.balance > 0 ? `${fmtINR(p.balance)} balance` : 'Fully paid'}
+            </span>
+          )}
           {assigned && <span className={`${chip} ${TONE.acc}`}>Assigned: {assigned}</span>}
           {r.office && Object.entries(r.office).map(([k, done]) => (
             <span key={k} className={`${chip} ${done ? `${TONE.ok} line-through` : TONE.plain}`}>{OFFICE_LABEL[k]}</span>

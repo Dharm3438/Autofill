@@ -224,6 +224,7 @@ class RoleTest(unittest.TestCase):
                   money=False)
         self.assertEqual(row_of(d, "panels", "Short")["notes"][0]["text"], "Waiting for office to clear payment")
         self.assertNotIn("₹", str(d))
+        self.assertNotIn("balance", next(iter(d["customers"].values())))
         self.assertTrue(row_of(d, "panels", "Short")["notes"])
 
 
@@ -291,6 +292,7 @@ class EndpointTest(unittest.TestCase):
         by_name = {p["name"]: p for p in d["customers"].values()}
         self.assertTrue(by_name["Paid"]["paid"])
         self.assertEqual(by_name["Paid"]["received"], 5_000)
+        self.assertEqual(by_name["Paid"]["balance"], 175_000)   # 1,80,000 − 5,000
         self.assertFalse(by_name["Unpaid"]["paid"])
         self.assertEqual(by_name["Unpaid"]["registered"], "2026-11-25")
         self.assertIn("Sonu Jadhav", d["workers"]["grouting"])
