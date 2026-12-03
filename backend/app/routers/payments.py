@@ -1,7 +1,7 @@
 """Request payments page (admin only — `payments:manage`).
 
 Lists every customer to ask for money now, in three stages (see
-models/installation.payment_due): wiring done → pay their own share so panels
+models/installation.payment_due): structure done → pay their own share so panels
 can be ordered; panels installed → own share still due; subsidy received →
 the whole balance. The page groups them by dealer and builds one WhatsApp
 message per dealer, so the answer carries each dealer's mobile number from the
@@ -15,6 +15,7 @@ from ..models.installation import (
     PANELS_STEP,
     PAYMENT_STAGES,
     SUBSIDY_STEP,
+    STRUCTURE_STEP,
     WIRING_STEP,
     merge_steps,
     payment_due,
@@ -26,14 +27,14 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 @router.get("/due")
 async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     db = get_db()
-    # Only customers with at least wiring done can owe anything yet.
+    # Only customers with at least the structure done can owe anything yet.
     # Only "new" customers that are not on hold (same rule as Sales): every
     # "old" one is left out. Those without a system cost can't be worked out:
     # they are listed apart (no_cost) so the office can set the cost.
     query = {
         **NEW_NOT_ON_HOLD,
         "installation_steps": {"$elemMatch": {
-            "key": {"$in": [WIRING_STEP, PANELS_STEP, SUBSIDY_STEP]}, "status": "done",
+            "key": {"$in": [STRUCTURE_STEP, WIRING_STEP, PANELS_STEP, SUBSIDY_STEP]}, "status": "done",
         }},
     }
     fields = {
@@ -54,7 +55,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
                 "kw": c.get("SOLAR_CAPACITY"),
                 "registered": c.get("REGISTERED_DATE"),
                 # How far the work is: the stage they'd be asked for money in.
-                "work": "subsidy" if SUBSIDY_STEP in done else "panels" if PANELS_STEP in done else "wiring",
+                "work": "subsidy" if SUBSIDY_STEP in done else "panels" if PANELS_STEP in done else "structure",
                 "received": sum(e.get("amount") or 0 for e in c.get("received_payments") or []),
             })
             continue

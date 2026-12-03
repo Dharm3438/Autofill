@@ -290,12 +290,14 @@ def customer_subsidy(customer: dict) -> int:
 
 
 # Request payments stages, in the order the money is asked for.
-#   before_panels — wiring done, panels not installed: ask for their own share
+#   before_panels — structure done, panels not installed: ask for their own share
 #                   now, so their panels can be ordered.
 #   installed     — panels installed, subsidy not received: own share still due.
 #   balance       — subsidy received, or panels installed with the own share paid
 #                   and only the subsidy part left (subsidy_pending): everything still due.
 PAYMENT_STAGES = ("before_panels", "installed", "balance")
+STRUCTURE_STEP = "structure"
+# Wiring done also counts, in case the structure step was never ticked.
 WIRING_STEP = "wiring"
 PANELS_STEP = "panels"
 
@@ -307,7 +309,7 @@ def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
       • else panels installed → "installed": own share − received; once the own
         share is paid, "balance" with subsidy_pending (SYSTEM_COST − received:
         the subsidy part is still owed even though nobody ticked Subsidy Received).
-      • else Solar Wiring done → "before_panels": own share − received.
+      • else Solar Structure done → "before_panels": own share − received.
     Own share = SYSTEM_COST − subsidy (customer_subsidy: the portal's amount, else from SOLAR_CAPACITY).
     Customers without a system cost (e.g. imported old ones) are left out."""
     total = customer.get("SYSTEM_COST") or 0
@@ -321,8 +323,9 @@ def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
         stage, target, step = "balance", total, SUBSIDY_STEP
     elif PANELS_STEP in done:
         stage, target, step = "installed", own_share, PANELS_STEP
-    elif WIRING_STEP in done:
-        stage, target, step = "before_panels", own_share, WIRING_STEP
+    elif STRUCTURE_STEP in done or WIRING_STEP in done:
+        step = STRUCTURE_STEP if STRUCTURE_STEP in done else WIRING_STEP
+        stage, target = "before_panels", own_share
     else:
         return None
     subsidy_pending = False

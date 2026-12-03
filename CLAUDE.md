@@ -322,7 +322,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   filter by line, a name opens Manage). Tests: `backend/tests/test_inventory_orders.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
-  customer in one stage: **before_panels** (Solar Wiring done, panels not) and **installed** (panels done) owe
+  customer in one stage: **before_panels** (Solar Structure done, or Solar Wiring if structure was never ticked; panels not) and **installed** (panels done) owe
   their own share `SYSTEM_COST − subsidy − received`; **balance** (Subsidy Received done, or panels done with
   the own share fully paid — `subsidy_pending: true`, the subsidy part is still owed even though nobody ticked
   Subsidy Received) owes `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
@@ -330,8 +330,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
   customers on hold and every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales). Each row carries `registered`; the page filters by
   registered month (April 2026 → the current month, with counts; a remembered month before April 2026 is dropped) or a custom date range in the browser (remembered in `localStorage`
-  `payments.period`), and the stage totals / dealers follow it. Customers with work started (wiring done or later) but no SYSTEM_COST
-  come back apart as `no_cost` (with `work`: wiring/panels/subsidy, `received`, `registered`): a 4th card,
+  `payments.period`), and the stage totals / dealers follow it. Customers with work started (structure done or later) but no SYSTEM_COST
+  come back apart as `no_cost` (with `work`: structure/panels/subsidy, `received`, `registered`): a 4th card,
   "System cost not set", lists them with a dealer pick-box (`ComboBox`, active dealers only) + a ₹ box + Save
   (`PUT /api/customers/{id}` with whichever of `DEALER_NAME` / `SYSTEM_COST` was filled in; either alone is fine).
   Once the cost is saved they move into their stage. The page shows stage totals, a dealer-wise list (per-stage amounts,

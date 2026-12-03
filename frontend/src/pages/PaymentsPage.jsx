@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   HandCoins, RefreshCw, ChevronDown, ChevronRight, Phone, ExternalLink, MessageCircle,
-  Copy, X, Cable, SunMedium, Landmark, AlertCircle, IndianRupee, Save,
+  Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getPaymentsDue } from '../api/payments'
@@ -19,9 +19,9 @@ import InstallationModal from '../components/InstallationModal'
 
 const STAGES = [
   {
-    key: 'before_panels', n: 1, label: 'Wiring done, pay to start panels', short: 'Before panels',
-    heading: 'Payment needed to start panel installation', since: 'wiring',
-    Icon: Cable,
+    key: 'before_panels', n: 1, label: 'Structure done, pay to start panels', short: 'Before panels',
+    heading: 'Payment needed to start panel installation', since: 'structure',
+    Icon: Construction,
     tag: 'bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30',
   },
   {
@@ -42,7 +42,7 @@ const STAGES = [
 // The 4th card: customers who'd be asked for money but have no system cost.
 const NO_COST = 'no_cost'
 const NO_COST_TAG = 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
-const WORK_LABEL = { wiring: 'Wiring done', panels: 'Panels installed', subsidy: 'Subsidy received' }
+const WORK_LABEL = { structure: 'Structure done', panels: 'Panels installed', subsidy: 'Subsidy received' }
 const STAGE = Object.fromEntries(STAGES.map((s) => [s.key, s]))
 const NO_DEALER = '__none__'
 const dealerKey = (name) => name ?? NO_DEALER
