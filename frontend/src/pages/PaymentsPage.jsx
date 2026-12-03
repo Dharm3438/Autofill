@@ -6,6 +6,8 @@ import {
 import toast from 'react-hot-toast'
 import { getPaymentsDue } from '../api/payments'
 import { updateCustomer } from '../api/customers'
+import { useCatalog } from '../context/CatalogContext'
+import ComboBox from '../components/ComboBox'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
@@ -52,6 +54,20 @@ const select = 'px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`
 const PERIOD_KEY = 'payments.period'
+const KIND_KEY = 'payments.kind'
+// New = registered from 1 April 2026; old = before (work done, payments being cross-checked).
+const kindOk = (c, kind) => !kind || (kind === 'old') === Boolean(c.old)
+
+function OldTag() {
+  return (
+    <span
+      title="Old customer (registered before 1 April 2026)"
+      className="ml-1.5 align-middle inline-block px-1.5 py-px rounded text-[10px] font-semibold bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300"
+    >
+      Old
+    </span>
+  )
+}
 
 // Registered-date filter: '' = every month, 'YYYY-MM' = that month, 'custom' = from/to.
 function inPeriod(c, period, from, to) {
@@ -102,6 +118,14 @@ export default function PaymentsPage() {
   const [period, setPeriod] = useState(() => {
     try { return JSON.parse(localStorage.getItem(PERIOD_KEY)) || { period: '', from: '', to: '' } } catch { return { period: '', from: '', to: '' } }
   })
+  // New / old customers, remembered on this device.
+  const [kind, setKindState] = useState(() => {
+    try { return localStorage.getItem(KIND_KEY) || '' } catch { return '' }
+  })
+  const setKind = (k) => {
+    setKindState(k)
+    try { localStorage.setItem(KIND_KEY, k) } catch { /* private mode */ }
+  }
   const setPeriodPart = (part) => setPeriod((p) => {
     const next = { ...p, ...part }
     try { localStorage.setItem(PERIOD_KEY, JSON.stringify(next)) } catch { /* private mode */ }
@@ -122,23 +146,29 @@ export default function PaymentsPage() {
 
   useEffect(() => { load() }, [load])
 
-  const allCustomers = useMemo(() => data?.customers || [], [data])
+  const kindCounts = useMemo(() => {
+    const t = { new: 0, old: 0 }
+    for (const c of [...(data?.customers || []), ...(data?.no_cost || [])]) t[c.old ? 'old' : 'new'] += 1
+    return t
+  }, [data])
+  const allCustomers = useMemo(() => (data?.customers || []).filter((c) => kindOk(c, kind)), [data, kind])
+  const allNoCost = useMemo(() => (data?.no_cost || []).filter((c) => kindOk(c, kind)), [data, kind])
   // Months that have someone to ask, newest first, with how many.
   const monthOptions = useMemo(() => {
     const m = new Map()
-    for (const c of [...allCustomers, ...(data?.no_cost || [])]) {
+    for (const c of [...allCustomers, ...allNoCost]) {
       const ym = (c.registered || '').slice(0, 7)
       if (ym) m.set(ym, (m.get(ym) || 0) + 1)
     }
     return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]))
-  }, [allCustomers, data])
+  }, [allCustomers, allNoCost])
   const customers = useMemo(
     () => allCustomers.filter((c) => inPeriod(c, period.period, period.from, period.to)),
     [allCustomers, period],
   )
   const noCost = useMemo(
-    () => (data?.no_cost || []).filter((c) => inPeriod(c, period.period, period.from, period.to)),
-    [data, period],
+    () => allNoCost.filter((c) => inPeriod(c, period.period, period.from, period.to)),
+    [allNoCost, period],
   )
   const shownNoCost = noCost.filter((c) => !dealer || dealerKey(c.dealer) === dealer)
   // Stage totals and dealers follow the month filter.
@@ -259,6 +289,17 @@ export default function PaymentsPage() {
           ))}
           </div>
           <span className="hidden sm:block flex-1" />
+          <select
+            className={`${select} w-full sm:w-auto`}
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+            aria-label="New or old customers"
+            title="New = registered from 1 April 2026; old = before"
+          >
+            <option value="">New + old</option>
+            <option value="new">New ({kindCounts.new})</option>
+            <option value="old">Old ({kindCounts.old})</option>
+          </select>
           <select
             className={`${select} w-full sm:w-auto`}
             value={period.period}
@@ -419,7 +460,8 @@ function NoCostList({ rows, onSaved, onOpen }) {
     <div className={`${card} overflow-hidden`}>
       <p className={`px-4 py-3 text-xs border-b border-gray-100 dark:border-white/10 ${muted}`}>
         Work has started for these customers but no system cost is saved, so the page can&apos;t work out what they owe.
-        Type the cost and Save: they move to their stage above.
+        Pick the dealer and type the cost, then Save (either one can be saved on its own). Once the cost is saved
+        they move to their stage above; then add their payments in Manage to see what is still owed.
       </p>
       <ul className="divide-y divide-gray-100 dark:divide-white/10">
         {rows.map((c) => <NoCostRow key={c.id} c={c} onSaved={onSaved} onOpen={() => onOpen(c)} />)}
@@ -429,20 +471,33 @@ function NoCostList({ rows, onSaved, onOpen }) {
 }
 
 function NoCostRow({ c, onSaved, onOpen }) {
+  const { values } = useCatalog()
   const [cost, setCost] = useState('')
+  const [dealerName, setDealerName] = useState(c.dealer || '')
   const [saving, setSaving] = useState(false)
   const value = Number(cost)
-  const ok = /^\d+$/.test(cost) && value > 0
+  const costOk = /^\d+$/.test(cost) && value > 0
+  const dealerOptions = values('dealer', { keep: c.dealer || undefined })
+  // Only a dealer from the list (half-typed text isn't one yet).
+  const dealerChanged = dealerOptions.includes(dealerName) && dealerName !== (c.dealer || '')
+  // Either one may be saved on its own.
+  const ok = costOk || dealerChanged
 
   async function save() {
     if (!ok || saving) return
+    const body = {}
+    if (costOk) body.SYSTEM_COST = value
+    if (dealerChanged) body.DEALER_NAME = dealerName
     setSaving(true)
     try {
-      await updateCustomer(c.id, { SYSTEM_COST: value })
-      toast.success(`System cost saved for ${c.name}`)
+      await updateCustomer(c.id, body)
+      const what = [dealerChanged && 'Dealer', costOk && 'system cost'].filter(Boolean).join(' and ')
+      toast.success(`${what.charAt(0).toUpperCase()}${what.slice(1)} saved for ${c.name}`)
+      setSaving(false)
+      setCost('')
       onSaved()
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Could not save the system cost')
+      toast.error(err?.response?.data?.detail || 'Could not save')
       setSaving(false)
     }
   }
@@ -450,14 +505,23 @@ function NoCostRow({ c, onSaved, onOpen }) {
   return (
     <li className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-3">
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">{c.name}</p>
+        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">{c.name}{c.old && <OldTag />}</p>
         <p className={`text-[11px] ${muted}`}>
           {[c.dealer || 'No dealer', c.kw ? `${c.kw} kW` : null, WORK_LABEL[c.work],
             c.registered ? `registered ${fmtDate(c.registered)}` : null,
             c.received ? `${fmtINR(c.received)} received` : null].filter(Boolean).join(' · ')}
         </p>
       </div>
-      <div className="flex items-center gap-1.5 w-full sm:w-auto">
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full sm:w-auto">
+        <div className="w-full sm:w-48">
+          <ComboBox
+            value={dealerName}
+            onChange={setDealerName}
+            options={dealerOptions}
+            placeholder="Dealer"
+            className={`${select} w-full`}
+          />
+        </div>
         <div className="relative flex-1 sm:flex-none">
           <span className={`absolute left-2.5 top-1/2 -translate-y-1/2 text-sm ${muted}`}>₹</span>
           <input
@@ -477,11 +541,11 @@ function NoCostRow({ c, onSaved, onOpen }) {
         >
           <Save className="w-3.5 h-3.5" /> {saving ? 'Saving…' : 'Save'}
         </button>
-        {c.phone && (
+        {c.phone ? (
           <a href={`tel:+${waNumber(c.phone)}`} title={`Call ${c.phone}`} className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
             <Phone className="w-4 h-4" />
           </a>
-        )}
+        ) : <span className="hidden sm:block w-7" aria-hidden="true" />}
         <button onClick={onOpen} title="Open installation" className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
           <ExternalLink className="w-4 h-4" />
         </button>
@@ -499,7 +563,7 @@ function CustomerRow({ c, onOpen }) {
         {s.n}
       </span>
       <div className="min-w-0">
-        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.name}</p>
+        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.name}{c.old && <OldTag />}</p>
         <p className={`text-[11px] ${muted} truncate`}>
           {c.kw ? `${c.kw} kW` : ''}
           {c.since ? `${c.kw ? ' · ' : ''}${c.subsidy_pending ? 'installed' : s.since} ${fmtDate(c.since)}` : ''}
