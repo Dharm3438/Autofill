@@ -147,7 +147,8 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   new customers not on hold, latest payment first, no payment last, max 100; a search looks at everyone and
   marks Old / On hold), and the picked customer's Payment card. The Payment card
   (`components/PaymentCard.jsx`: payments, receipts, send/print) is the same component Installations →
-  Manage uses — change it in one place.
+  Manage uses — change it in one place. Its Total (SYSTEM_COST) has an Edit button for admins only
+  (`payments:manage`): old → new confirmation, saved with `PUT /api/customers/{id}` `{SYSTEM_COST}`.
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
 - **The browser calls the backend on Render directly** (`VITE_API_URL`, required for production
   builds — `vite.config.js` fails the build without it; in dev it's unset and Vite proxies `/api`).
