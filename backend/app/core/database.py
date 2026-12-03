@@ -2,6 +2,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from .config import settings
 from datetime import datetime, timezone
 
+from ..models.customer import REGISTERED_DATE_PROJECTION, registered_date_fixes
 from ..models.catalog import (
     DEFAULTS as CATALOG_DEFAULTS,
     RENAMED_VALUES,
@@ -47,6 +48,7 @@ async def _ensure_indexes():
         await db.customers.create_index("created_at")
         await db.customers.create_index("created_by")
         await db.customers.create_index("SUBSIDY_APP_DATE")  # portal date filter + sort
+        await db.customers.create_index([("REGISTERED_DATE", -1), ("created_at", -1)])  # default list sort
         # One base-stock document per equipment combination.
         await db.inventory.create_index(
             [("category", 1), ("company", 1), ("spec", 1)], unique=True
@@ -84,6 +86,25 @@ async def _ensure_indexes():
     await rename_catalog_values(db)
     await seed_catalog(db)
     await seed_workers(db)
+    await sync_registered_dates(db)
+
+
+async def sync_registered_dates(database) -> int:
+    """Idempotent: set REGISTERED_DATE (models/customer.registered_date) on every
+    customer where it is missing or stale — after this field was added, and
+    after writes that bypass the API (portal import, data restore). The API
+    keeps it right on every save. Returns how many customers changed."""
+    try:
+        cursor = database.customers.find({}, dict(REGISTERED_DATE_PROJECTION))
+        fixes = registered_date_fixes([c async for c in cursor])
+        for _id, value in fixes:
+            await database.customers.update_one({"_id": _id}, {"$set": {"REGISTERED_DATE": value}})
+        if fixes:
+            print(f"Registered date set on {len(fixes)} customer(s)")
+        return len(fixes)
+    except Exception as e:
+        print(f"Registered date sync warning: {e}")
+        return 0
 
 
 async def seed_catalog(database):

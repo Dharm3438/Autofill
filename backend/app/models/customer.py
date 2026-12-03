@@ -22,16 +22,18 @@ calculate on it directly:
 
 Derived on the server at every save (never accepted from the client):
   TOTAL_PANEL_CAPACITY (W), INVERTER_GUARANTEE / PANEL_GUARANTEE (years, from
-  the make's warranty in the catalog).
+  the make's warranty in the catalog), REGISTERED_DATE (see registered_date).
 
 How these values are printed (DD-MM-YYYY, 1,50,000, ...) is decided in one
 place: services/formatting.py.
 """
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, List, Optional
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, EmailStr, Field
+
+from ..core.localtime import BUSINESS_TZ
 
 
 
@@ -62,6 +64,7 @@ FIELD_LABELS = {
     "PANEL_WATT":               "Panel Watt",
     "NO_OF_PANEL":              "No of Panels",
     "TOTAL_PANEL_CAPACITY":     "Total Panel Capacity",
+    "REGISTERED_DATE":          "Registered Date",
     "PANEL_GUARANTEE":          "Panel Guarantee",
     "CELL_MANUFACTURER":        "Cell Manufacturer",
     "INSTALLATION_DATE":        "Installation Date",
@@ -346,13 +349,55 @@ class CustomerUpdate(CustomerCreate):
     pass
 
 
+def created_day(value) -> Optional[str]:
+    """India day ("YYYY-MM-DD") of created_at (stored as ISO text in UTC)."""
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        return dt.date().isoformat()
+    return dt.astimezone(BUSINESS_TZ).date().isoformat()
+
+
+def registered_date(customer: dict) -> Optional[str]:
+    """The day a customer counts as registered — the one date every page sorts
+    and counts by (Customers, Installations, Today, Sales):
+
+      1. SUBSIDY_APP_DATE  (portal application date; the import fills it)
+      2. CONSUMER_APP_DATE (DISCOM application date)
+      3. the India day the customer was added (created_at)
+
+    A customer added by hand usually has no date yet, so it shows as added
+    today and moves to its portal date once that is typed in or imported.
+    (Imported customers always have the portal date: their created_at is just
+    the import day.) Stored as REGISTERED_DATE so MongoDB can index and sort
+    on it; sync_registered_dates() repairs it after writes that bypass the API."""
+    return (customer.get("SUBSIDY_APP_DATE") or customer.get("CONSUMER_APP_DATE")
+            or created_day(customer.get("created_at")))
+
+
+def registered_date_fixes(customers) -> list:
+    """(_id, REGISTERED_DATE) for every customer whose stored value is wrong.
+    `customers` need _id, SUBSIDY_APP_DATE, CONSUMER_APP_DATE, created_at and
+    REGISTERED_DATE (REGISTERED_DATE_PROJECTION)."""
+    return [(c["_id"], want) for c in customers if c.get("REGISTERED_DATE") != (want := registered_date(c))]
+
+
+REGISTERED_DATE_PROJECTION = {
+    "SUBSIDY_APP_DATE": 1, "CONSUMER_APP_DATE": 1, "created_at": 1, "REGISTERED_DATE": 1,
+}
+
+
 def derived_fields(customer: dict, warranty_years=lambda list_type, make: None) -> dict:
     """Values calculated from other fields. Recomputed on every save from the
     full (merged) customer, so they can never disagree with their inputs.
-    `warranty_years(list_type, make)` looks a make's warranty up in the catalog."""
+    `warranty_years(list_type, make)` looks a make's warranty up in the catalog.
+    On create, pass created_at in `customer` (REGISTERED_DATE falls back to it)."""
     watt, qty = customer.get("PANEL_WATT"), customer.get("NO_OF_PANEL")
     return {
         "TOTAL_PANEL_CAPACITY": watt * qty if watt and qty else None,
         "INVERTER_GUARANTEE": warranty_years("inverter_make", customer.get("INVERTER_MAKE")),
         "PANEL_GUARANTEE": warranty_years("panel_company", customer.get("PANEL_COMPANY")),
+        "REGISTERED_DATE": registered_date(customer),
     }

@@ -49,15 +49,17 @@ function fieldCls(active) {
 const SORT_LABEL = {
   progress: 'Sort: Progress',
   money_ahead: 'Sort: Money ahead of work',
-  portal_date_desc: 'Sort: Portal date (latest)',
-  portal_date_asc: 'Sort: Portal date (earliest)',
+  registered_desc: 'Sort: Registered date (latest)',
+  registered_asc: 'Sort: Registered date (earliest)',
   missing_desc: 'Sort: Most missing fields',
 }
+// Registered date = portal date, else application date, else the day added
+// (the same order Customers, Today and Sales use).
 const SORT_HINT = {
-  progress: 'Most steps done first; equal progress shows the latest portal (else application) date first',
-  money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first; ties show the latest portal (else application) date first',
-  portal_date_desc: 'Most recent government portal application first',
-  portal_date_asc: 'Oldest government portal application first',
+  progress: 'Most steps done first; equal progress shows the latest registered date first',
+  money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first; ties show the latest registered date first',
+  registered_desc: 'Latest registered first (portal date, else application date, else the day added)',
+  registered_asc: 'Earliest registered first (portal date, else application date, else the day added)',
   missing_desc: 'Customers with the most blank customer details first, so they can be filled in',
 }
 
@@ -66,7 +68,9 @@ const SORT_HINT = {
 const SORT_STORAGE_KEY = 'installations.sort'
 function loadSort() {
   try {
-    const v = localStorage.getItem(SORT_STORAGE_KEY)
+    const saved = localStorage.getItem(SORT_STORAGE_KEY)
+    // The portal-date sorts were replaced by the registered date.
+    const v = { portal_date_desc: 'registered_desc', portal_date_asc: 'registered_asc' }[saved] || saved
     return v && SORT_LABEL[v] ? v : 'progress'
   } catch {
     return 'progress'

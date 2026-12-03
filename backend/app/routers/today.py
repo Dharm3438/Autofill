@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 
 from ..services import activity
 from ..core.database import get_db
-from ..core.localtime import BUSINESS_TZ, local_today
+from ..core.localtime import local_today
 from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.installation import (
     SUBSIDY_STEP,
@@ -48,6 +48,7 @@ from ..models.installation import (
     customer_subsidy,
     workers_for,
 )
+from ..models.customer import registered_date
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
 from .inventory import _demand_lines
@@ -116,7 +117,8 @@ TODAY_FIELDS = {
     "PANEL_COMPANY": 1, "PANEL_WATT": 1, "NO_OF_PANEL": 1,
     "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
     "SYSTEM_COST": 1, "received_payments.amount": 1,
-    "installation_steps": 1, "CONSUMER_APP_DATE": 1, "created_at": 1,
+    "installation_steps": 1, "SUBSIDY_APP_DATE": 1, "CONSUMER_APP_DATE": 1, "created_at": 1,
+    "REGISTERED_DATE": 1,
     "portal.subsidy_amount": 1,
     "CONSUMER_ADDRESS": 1, "PIN_CODE": 1, "today_assign": 1, "INVERTER_SR_NO": 1,
 }
@@ -129,17 +131,6 @@ def _num(v) -> str:
     except (TypeError, ValueError):
         return ""
     return str(int(f)) if f == int(f) else f"{f:g}"
-
-
-def _created_day(value) -> Optional[str]:
-    """India day of created_at (stored as ISO text in UTC)."""
-    try:
-        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-    except (TypeError, ValueError):
-        return None
-    if dt.tzinfo is None:
-        return dt.date().isoformat()
-    return dt.astimezone(BUSINESS_TZ).date().isoformat()
 
 
 def _days(since: Optional[str], today: date) -> Optional[int]:
@@ -178,7 +169,8 @@ def build_today(customers: list, today: date, show_money: bool) -> dict:
         eq = _equipment(c)
         kw = c.get("SOLAR_CAPACITY")
         received = payment_info(c)["received_payment"]
-        registered = c.get("CONSUMER_APP_DATE") or _created_day(c.get("created_at"))
+        # Portal date, else application date, else the day added (same as every page).
+        registered = c.get("REGISTERED_DATE") or registered_date(c)
         assigned = {job: a.get("name") for job, a in (c.get("today_assign") or {}).items()
                     if job in JOB_WORKER_STEP and isinstance(a, dict) and a.get("name")}
         people[cid] = {

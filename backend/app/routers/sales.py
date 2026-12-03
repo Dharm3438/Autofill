@@ -6,8 +6,9 @@ period, and payments received in the period) return only totals, small ranked
 lists and a monthly series — never customer documents. The answer is a few KB
 before gzip, whatever the number of customers.
 
-When a sale counts: the customer's application date (CONSUMER_APP_DATE); if
-that is blank, the India day the customer was created (created_at).
+When a sale counts: the customer's registered date (models/customer.
+registered_date: portal date, else application date, else the India day the
+customer was added) — the same date every page sorts by.
 Money is SYSTEM_COST (the real price), never AGREEMENT_SYSTEM_COST.
 """
 import asyncio
@@ -89,8 +90,8 @@ def period_range(period: str, today: date, from_: Optional[str] = None, to: Opti
 
 # ── Aggregation pieces ────────────────────────────────────────────────────────
 
-# The day a sale counts on, as "YYYY-MM-DD" (same shape as CONSUMER_APP_DATE,
-# so ranges compare as plain strings).
+# The day a sale counts on, as "YYYY-MM-DD" (so ranges compare as plain
+# strings): REGISTERED_DATE, worked out the same way for a record not synced yet.
 #
 # created_at is stored as ISO text in UTC ("2026-11-29T20:15:03.123456+00:00",
 # from datetime.isoformat()), so it is parsed first: the first 19 characters
@@ -118,7 +119,8 @@ _CREATED_DAY = {"$switch": {
     ],
     "default": None,
 }}
-SALE_DATE = {"$ifNull": ["$CONSUMER_APP_DATE", _CREATED_DAY]}
+SALE_DATE = {"$ifNull": ["$REGISTERED_DATE", {"$ifNull": [
+    "$SUBSIDY_APP_DATE", {"$ifNull": ["$CONSUMER_APP_DATE", _CREATED_DAY]}]}]}
 
 _COST = {"$ifNull": ["$SYSTEM_COST", 0]}
 _KW = {"$ifNull": ["$SOLAR_CAPACITY", 0]}
