@@ -233,10 +233,11 @@ class OverviewTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx:
                 self.overview(roles=["installation"], **kw)
             self.assertEqual(ctx.exception.status_code, 403)
+        # The Manage window's Payment card is theirs too (payments:record).
         detail = run(installations.get_installation(str(self.raw.customers.find_one()["_id"]),
                                                     user={"roles": ["installation"]}))["data"]
-        self.assertNotIn("received_payments", detail)
-        self.assertNotIn("total_payment", detail)
+        self.assertEqual(detail["received_payment"], 20000)
+        self.assertEqual(detail["total_payment"], 100000)
 
     def test_done_step_filter(self):
         self.add("has_first", done=KEYS[:1])

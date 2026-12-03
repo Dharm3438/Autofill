@@ -34,7 +34,8 @@ class P:
     INVENTORY_MANAGE = "inventory:manage"      # view inventory + set stock (admin only)
     INSTALLATIONS_PRINT = "installations:print"  # print the Installations report (admin only)
     SALES_VIEW = "sales:view"                  # Sales page: totals, dealers, outstanding (admin only)
-    PAYMENTS_MANAGE = "payments:manage"        # see / record received payments (admin only)
+    PAYMENTS_MANAGE = "payments:manage"        # payments everywhere: Request payments, list filters, removing payments (admin only)
+    PAYMENTS_RECORD = "payments:record"        # Installations → Manage: see / add / edit payments, send / print receipts (no removing)
     CUSTOMERS_HOLD = "customers:hold"          # put customers on hold / see the On Hold list (admin only)
     TODAY_VIEW = "today:view"                  # Today page: each team's jobs (admin only for now)
     QUOTATIONS_MANAGE = "quotations:manage"    # Quotations page: make / share / edit / delete your own quotations (every role)
@@ -54,6 +55,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "installation": frozenset({
         P.INSTALLATIONS_READ,
         P.INSTALLATIONS_WRITE,
+        P.PAYMENTS_RECORD,
         P.QUOTATIONS_MANAGE,
     }),
     "documents": frozenset({

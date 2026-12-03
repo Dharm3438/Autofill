@@ -8,7 +8,7 @@ import { apiError, usernameProblem } from '../utils/authForm'
 const ROLE_HINTS = {
   admin: "Everything, including user management; sees everyone's quotations",
   data_entry: 'Add customers and edit only their own; own quotations',
-  installation: 'Installation steps for all customers (payments are admin-only); own quotations',
+  installation: 'Installation steps for all customers, add / edit payments in Manage (removing is admin-only); own quotations',
   documents: 'Generate, upload, print and send documents; edit customers; own quotations',
   dealer: 'Only the Quotations page: make, send, edit and delete their own quotations',
 }

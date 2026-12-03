@@ -106,7 +106,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [installationDate, setInstallationDate] = useState('')  // server-derived, read-only
   const [serialMissing, setSerialMissing] = useState(false)  // tried to save the inverter step without a serial
   const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
-  const [payData, setPayData] = useState(null)  // the Payment card's starting data (admin only)
+  const [payData, setPayData] = useState(null)  // the Payment card's starting data (payments:record)
   const [payDirty, setPayDirty] = useState(false)  // the Payment card has unsaved edits
   const [confirm, confirmDialog] = useConfirm()
   const changedRef = useRef(false)
@@ -500,7 +500,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
           </button>
         </div>
 
-        {/* Payment — admin only (the server sends no payment data to anyone else) */}
+        {/* Payment — admin + installation staff (payments:record; only admins remove saved payments) */}
         {!loading && canPayments && payData && (
           <div className="px-6 pt-6">
             <PaymentCard

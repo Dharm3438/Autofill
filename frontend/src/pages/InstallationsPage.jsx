@@ -259,6 +259,8 @@ export default function InstallationsPage() {
   const { can } = useAuth()
   // Payments (amounts, the ₹ circle, payment filter, money sort) are admin-only.
   const canPayments = can(PERM.PAYMENTS_MANAGE)
+  // The Payment card in Manage: installation staff too (add / edit, no removing).
+  const canRecordPayments = can(PERM.PAYMENTS_RECORD)
   // A remembered money sort from an admin session falls back for everyone else.
   const sortBy = !canPayments && savedSort === 'money_ahead' ? 'progress' : savedSort
   // Printing the report is admin-only too.
@@ -811,7 +813,7 @@ export default function InstallationsPage() {
       {manageCustomer && (
         <InstallationModal
           customer={manageCustomer}
-          canPayments={canPayments}
+          canPayments={canRecordPayments}
           canHold={canHold}
           onClose={() => setManageCustomer(null)}
           onChanged={() => { fetchData({ fresh: true }) }}
