@@ -8,10 +8,14 @@ import { useCatalog } from '../context/CatalogContext'
 import ReceiptModal from './ReceiptModal'
 import { Change } from './ConfirmDialog'
 import { useConfirm } from '../utils/useConfirm'
+import { useAuth } from '../context/AuthContext'
+import { PERM } from '../utils/access'
 
-// The Payment card (admin only — payments:manage): received payments, add /
-// edit / remove, and each payment's receipt (send on WhatsApp, print). Used by
-// Installations → Manage and the Dashboard's Payment Receipt window.
+// The Payment card (payments:record — admin and installation staff): received
+// payments, add / edit / remove, and each payment's receipt (send on WhatsApp,
+// print). Removing a saved payment is admin-only (payments:manage; the server
+// refuses it for anyone else), so the bin shows only on new rows for others.
+// Used by Installations → Manage and the Dashboard's Payment Receipt window.
 //
 // `customer`: { id, CONSUMER_NAME, CONSUMER_PHONE }. `initial`: the
 // installation answer (GET /installations/{id}): total_payment,
@@ -136,6 +140,8 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
   const [openingReceipt, setOpeningReceipt] = useState(null)  // row index being numbered
   const savedRowsRef = useRef(serializeRows(toRows(initial?.received_payments)))  // last-saved rows
   const [confirm, confirmDialog] = useConfirm()
+  const { can } = useAuth()
+  const canRemoveSaved = can(PERM.PAYMENTS_MANAGE)
 
   function addPayRow() {
     setPayRows((rows) => [...rows, { amount: '', date: today(), mode: '', cheque_no: '', cheque_bank: '', isNew: true }])
@@ -359,13 +365,13 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
                   className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none"
                 />
               </label>
-              <button
+              {(row.isNew || canRemoveSaved) && <button
                 onClick={() => removePayRow(i)}
                 title={row.isNew ? 'Remove this row' : 'Remove payment (asks before saving)'}
                 className="p-2 rounded-lg text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 flex-shrink-0 transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
-              </button>
+              </button>}
             </div>
             {/* Mode of payment */}
             <div className="flex flex-wrap items-center gap-1.5">

@@ -208,9 +208,12 @@ def _summary_from_group(doc: dict | None) -> dict:
     }
 
 
-def _payment_fields(c: dict, user: dict) -> dict:
-    """payment_info for users allowed to see payments, nothing for anyone else."""
-    return payment_info(c) if has_perm(user, P.PAYMENTS_MANAGE) else {}
+def _payment_fields(c: dict, user: dict, perm: str = P.PAYMENTS_MANAGE) -> dict:
+    """payment_info for users allowed to see payments, nothing for anyone else.
+
+    List rows (₹ circle, payment line) need `payments:manage`; the Manage
+    window's Payment card needs only `payments:record`."""
+    return payment_info(c) if has_perm(user, perm) else {}
 
 
 # What a payment receipt prints about the customer (payments users only).
@@ -230,7 +233,7 @@ _DETAIL_READ = {
 
 
 def _receipt_customer(c: dict, user: dict) -> dict:
-    if not has_perm(user, P.PAYMENTS_MANAGE):
+    if not has_perm(user, P.PAYMENTS_RECORD):
         return {}
     return {"receipt_customer": {k: c.get(k) for k in _RECEIPT_FIELDS}}
 
@@ -431,7 +434,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
             "INVERTER_SR_NO": c.get("INVERTER_SR_NO") or "",
             "INSTALLATION_DATE": c.get("INSTALLATION_DATE") or "",
             **_summarize(steps),
-            **_payment_fields(c, user),
+            **_payment_fields(c, user, P.PAYMENTS_RECORD),
             **_receipt_customer(c, user),
             **_hold_fields(c, user),
         },
@@ -522,7 +525,7 @@ async def update_installation_hold(
 async def update_installation_payment(
     customer_id: str,
     body: PaymentUpdate,
-    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD)),
 ):
     db = get_db()
     c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _PAYMENT_READ)
@@ -532,6 +535,10 @@ async def update_installation_payment(
     submitted = [p.model_dump() for p in body.received_payments]
     # Removing saved payments needs the form's confirmation (confirm_removals).
     removed = removed_payments(c.get("received_payments"), submitted)
+    # Installation staff (payments:record) may add and edit payments; only an
+    # admin (payments:manage) may remove a saved one.
+    if removed and not has_perm(user, P.PAYMENTS_MANAGE):
+        raise HTTPException(status_code=403, detail="Only an admin can remove a saved payment")
     if removed and not body.confirm_removals:
         n = len(removed)
         amount = sum(int(p.get("amount") or 0) for p in removed)
@@ -568,7 +575,7 @@ async def update_installation_payment(
 @router.post("/{customer_id}/receipts")
 async def number_payment_receipts(
     customer_id: str,
-    _=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+    _=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD)),
 ):
     """Give receipt numbers to payments saved before receipts existed.
 
@@ -596,7 +603,7 @@ async def number_payment_receipts(
 async def mark_receipt_sent(
     customer_id: str,
     body: ReceiptSent,
-    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD)),
 ):
     """Record that a payment's receipt was sent to the customer (WhatsApp)."""
     db = get_db()
@@ -616,7 +623,7 @@ async def mark_receipt_sent(
 async def mark_receipt_printed(
     customer_id: str,
     body: ReceiptSent,
-    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_MANAGE)),
+    user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD)),
 ):
     """Record that a payment's receipt was printed (customer + office copy).
 

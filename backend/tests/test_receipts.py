@@ -58,9 +58,10 @@ class ReceiptsTest(unittest.TestCase):
         self.admin = make_user("admin")
         self.id = str(self.raw.customers.insert_one({"CONSUMER_NAME": "Amit", "SYSTEM_COST": 180000}).inserted_id)
 
-    def save(self, *entries, confirm=True):
+    def save(self, *entries, confirm=True, user=None):
         body = PaymentUpdate(received_payments=[dict(e) for e in entries], confirm_removals=confirm)
-        return run(installations.update_installation_payment(self.id, body))["data"]["received_payments"]
+        return run(installations.update_installation_payment(
+            self.id, body, user=user or self.admin))["data"]["received_payments"]
 
     def test_removing_a_payment_needs_confirmation(self):
         rows = self.save({"amount": 50000, "date": "2026-11-05", "mode": "online"},
@@ -167,7 +168,40 @@ class ReceiptsTest(unittest.TestCase):
         admin = run(installations.get_installation(self.id, user=self.admin))["data"]
         self.assertEqual(admin["receipt_customer"]["CONSUMER_PHONE"], "9000000001")
         installer = run(installations.get_installation(self.id, user=make_user("installation")))["data"]
-        self.assertNotIn("receipt_customer", installer)
+        self.assertEqual(installer["receipt_customer"]["CONSUMER_PHONE"], "9000000001")
+        documents = run(installations.get_installation(self.id, user=make_user("documents")))["data"]
+        self.assertNotIn("receipt_customer", documents)
+
+    def test_installation_staff_add_and_edit_but_cannot_remove(self):
+        installer = make_user("installation")
+        rows = self.save({"amount": 50000, "date": "2026-11-05", "mode": "online"}, user=installer)
+        rows = self.save({**rows[0], "amount": 55000},
+                         {"amount": 12000, "date": "2026-11-18", "mode": "cash"}, user=installer)
+        self.assertEqual([r["amount"] for r in self.stored()], [55000, 12000])
+        # Removing one — even confirmed — is refused and changes nothing.
+        with self.assertRaises(HTTPException) as ctx:
+            self.save(rows[0], user=installer)
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(len(self.stored()), 2)
+        # Swapping a saved entry for a new one is a removal too.
+        with self.assertRaises(HTTPException):
+            self.save(rows[0], {"amount": 12000, "date": "2026-11-18", "mode": "cash"}, user=installer)
+        # An admin may remove it.
+        self.assertEqual(len(self.save(rows[0], user=self.admin)), 1)
+        # Installation staff see the Payment card's data and can mark receipts.
+        data = run(installations.get_installation(self.id, user=installer))["data"]
+        self.assertEqual(data["received_payment"], 55000)
+        run(installations.mark_receipt_sent(self.id, ReceiptSent(receipt_no=rows[0]["receipt_no"]), user=installer))
+        run(installations.mark_receipt_printed(self.id, ReceiptSent(receipt_no=rows[0]["receipt_no"]), user=installer))
+
+    def test_payment_routes_need_payments_record(self):
+        from app.core.permissions import P
+        paths = {"/{customer_id}/payment", "/{customer_id}/receipts",
+                 "/{customer_id}/receipts/sent", "/{customer_id}/receipts/printed"}
+        for route in installations.router.routes:
+            if route.path.removeprefix(installations.router.prefix) in paths:
+                perms = route.dependant.dependencies[-1].call.__required_permissions__
+                self.assertEqual(set(perms), {P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD}, route.path)
 
 
 if __name__ == "__main__":
