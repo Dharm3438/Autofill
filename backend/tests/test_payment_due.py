@@ -116,17 +116,29 @@ class PaymentsDueTest(unittest.TestCase):
         no_cost = {r["name"]: (r["work"], r["received"]) for r in data["no_cost"]}
         self.assertEqual(no_cost, {"Old import": ("subsidy", 5_000), "Zero cost": ("wiring", 0)})
 
-    def test_on_hold_and_imported_old_left_out(self):
+    def test_on_hold_left_out_old_included_and_flagged(self):
         self.add("Normal", done=["wiring"])
         self.add("Held", done=["wiring"], on_hold={"since": "2026-11-01", "by": "x", "reason": None})
-        self.add("Imported old", done=["panels", "subsidy_received"],
+        self.add("Held old", done=["panels", "subsidy_received"], customer_category="old",
+                 on_hold={"since": "2026-11-01", "by": "x", "reason": None})
+        # Old customers (before 1 April 2026) are listed too, so the office can
+        # cross-check their payments; they carry old=True.
+        self.add("Imported old", done=["panels", "subsidy_received"], payments=pay(100_000),
                  customer_category="old", import_batch="b1")
-        # Every "old" customer is left out, even an app one that finished the work.
-        self.add("App old", done=["panels", "subsidy_received"], customer_category="old")
-        # "new" (or no category yet) stays, imported or not.
+        self.add("Old no cost", done=["panels", "subsidy_received"], cost=None,
+                 customer_category="old", dealer=None)
+        self.add("Old paid up", done=["panels", "subsidy_received"], payments=pay(185_000),
+                 customer_category="old")
         self.add("Imported new", done=["wiring"], customer_category="new", import_batch="b1")
-        names = sorted(r["name"] for r in self.due()["customers"])
-        self.assertEqual(names, ["Imported new", "Normal"])
+        data = self.due()
+        rows = {r["name"]: (r["stage"], r["due"], r["old"]) for r in data["customers"]}
+        self.assertEqual(rows, {
+            "Normal": ("before_panels", 107_000, False),
+            "Imported new": ("before_panels", 107_000, False),
+            "Imported old": ("balance", 85_000, True),
+        })
+        self.assertEqual([(r["name"], r["old"], r["dealer"]) for r in data["no_cost"]],
+                         [("Old no cost", True, None)])
 
     def test_dealer_totals_and_phone(self):
         self.add("A", done=["wiring"])                                   # 1,07,000 stage 1

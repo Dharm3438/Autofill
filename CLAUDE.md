@@ -258,9 +258,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   that customer detail blank) and sort `missing_desc` (most blank first); the fields checked are
   `EXPECTED_CUSTOMER_FIELDS` in `models/customer.py` (not email, bank loan, name change, inverter serial,
   agreement cost or derived ones). Each row lists its `missing_fields`; users with `customers:update` get
-  a "Fill in" button that opens the customer form. Sales, Request payments and the Dashboard look
+  a "Fill in" button that opens the customer form. Sales and the Dashboard look
   only at "new" customers not on hold (the Dashboard asks the overview for `category=new`) (`NEW_NOT_ON_HOLD` in `models/customer.py`): every "old" one, imported
-  or turned old by finishing the work, is left out.
+  or turned old by finishing the work, is left out. Request payments looks at new AND old customers (not on
+  hold), see below.
 - `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
   Print's `all=true` rows run separately to stay under the 16 MB document limit). The summary counts
   follow every filter except `status` (the cards split the filtered list by status; clicking a card
@@ -328,12 +329,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Subsidy Received) owes `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
   when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
   + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
-  customers on hold and every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales). Each row carries `registered`; the page filters by
+  customers on hold. Old customers are included (rows carry `old: true`, an "Old" tag, and a New / Old filter
+  remembered in `localStorage` `payments.kind`): their work is done, so the office sets their dealer + cost here
+  and enters their payments to cross-check what is still owed. Each row carries `registered`; the page filters by
   registered month (with counts) or a custom date range in the browser (remembered in `localStorage`
   `payments.period`), and the stage totals / dealers follow it. Customers with work started (wiring done or later) but no SYSTEM_COST
   come back apart as `no_cost` (with `work`: wiring/panels/subsidy, `received`, `registered`): a 4th card,
-  "System cost not set", lists them with a ₹ box + Save (`PUT /api/customers/{id}` `{SYSTEM_COST}`) so
-  they move into their stage. The page shows stage totals, a dealer-wise list (per-stage amounts,
+  "System cost not set", lists them with a dealer pick-box (`ComboBox`, active dealers only) + a ₹ box + Save
+  (`PUT /api/customers/{id}` with whichever of `DEALER_NAME` / `SYSTEM_COST` was filled in; either alone is fine).
+  Once the cost is saved they move into their stage. The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
   one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
