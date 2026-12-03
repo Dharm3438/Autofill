@@ -25,7 +25,8 @@ from fastapi import HTTPException  # noqa: E402
 
 from app.core import database  # noqa: E402
 from app.models.customer import portal_date_query, search_query, search_words  # noqa: E402
-from app.models.installation import INSTALLATION_STEPS, WORK_STEP_KEYS, category_for_steps  # noqa: E402
+from app.models.customer import NEW_FROM  # noqa: E402
+from app.models.installation import INSTALLATION_STEPS, WORK_STEP_KEYS  # noqa: E402
 from app.models.installation import InstallationStepUpdate  # noqa: E402
 from app.routers import customers, installations  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
@@ -39,13 +40,28 @@ def steps(done):
 
 
 class CategoryRuleTest(unittest.TestCase):
-    def test_old_once_all_work_steps_are_done(self):
+    def test_new_from_1_april_2026(self):
+        self.assertEqual(NEW_FROM, "2026-04-01")
         self.assertEqual(len(WORK_STEP_KEYS), 14)
         self.assertNotIn("subsidy_received", WORK_STEP_KEYS)
-        self.assertEqual(category_for_steps(steps(WORK_STEP_KEYS)), "old")
-        self.assertEqual(category_for_steps(steps(KEYS)), "old")
-        self.assertEqual(category_for_steps(steps(WORK_STEP_KEYS[:-1])), "new")
-        self.assertEqual(category_for_steps(steps(["subsidy_received"])), "new")
+
+    @unittest.skipIf(mongomock is None, "pip install mongomock")
+    def test_startup_turns_old_customers_from_april_new(self):
+        raw = mongomock.MongoClient().db
+        raw.customers.insert_many([
+            {"CONSUMER_NAME": "March", "customer_category": "old", "REGISTERED_DATE": "2026-03-31"},
+            {"CONSUMER_NAME": "April", "customer_category": "old", "REGISTERED_DATE": "2026-04-01"},
+            {"CONSUMER_NAME": "Nov", "customer_category": "old", "REGISTERED_DATE": "2026-11-10"},
+            {"CONSUMER_NAME": "Made here", "customer_category": "new", "REGISTERED_DATE": "2025-12-01"},
+        ])
+        class Customers:
+            async def update_many(self, q, u):
+                return raw.customers.update_many(q, u)
+        db = type("DB", (), {"customers": Customers()})()
+        self.assertEqual(run(database.sync_new_from_date(db)), 2)
+        cats = {c["CONSUMER_NAME"]: c["customer_category"] for c in raw.customers.find()}
+        self.assertEqual(cats, {"March": "old", "April": "new", "Nov": "new", "Made here": "new"})
+        self.assertEqual(run(database.sync_new_from_date(db)), 0)
 
 
 class QueryHelpersTest(unittest.TestCase):
@@ -214,19 +230,18 @@ class ListsTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.overview(date_to="2026-13-01")
 
-    def test_finishing_the_work_moves_a_customer_to_old_and_back(self):
+    def test_finishing_the_work_keeps_a_customer_new(self):
         cid = str(self.raw.customers.find_one({"CONSUMER_NAME": "Amit"})["_id"])
         self.raw.customers.update_one({"CONSUMER_NAME": "Amit"},
                                       {"$set": {"installation_steps": steps(WORK_STEP_KEYS[:-1])}})
         last = WORK_STEP_KEYS[-1]
-        res = run(installations.update_installation_step(cid, last, InstallationStepUpdate(status="done"), user=None))
-        self.assertEqual(res["data"]["customer_category"], "old")
-        self.assertEqual(self.raw.customers.find_one({"CONSUMER_NAME": "Amit"})["customer_category"], "old")
-        self.assertNotIn("Amit", self.overview(category="new"))
-        # Subsidy still pending: that doesn't keep it New.
-        res = run(installations.update_installation_step(cid, last, InstallationStepUpdate(status="pending"), user=None))
-        self.assertEqual(res["data"]["customer_category"], "new")
+        run(installations.update_installation_step(cid, last, InstallationStepUpdate(status="done"), user=None))
+        self.assertEqual(self.raw.customers.find_one({"CONSUMER_NAME": "Amit"})["customer_category"], "new")
         self.assertIn("Amit", self.overview(category="new"))
+        # Un-ticking doesn't touch an old customer's type either.
+        bid = str(self.raw.customers.find_one({"CONSUMER_NAME": "Bharat"})["_id"])
+        run(installations.update_installation_step(bid, last, InstallationStepUpdate(status="pending"), user=None))
+        self.assertEqual(self.raw.customers.find_one({"CONSUMER_NAME": "Bharat"})["customer_category"], "old")
 
 
 if __name__ == "__main__":

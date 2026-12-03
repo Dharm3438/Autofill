@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   HandCoins, RefreshCw, ChevronDown, ChevronRight, Phone, ExternalLink, MessageCircle,
-  Copy, X, Cable, SunMedium, Landmark, AlertCircle,
+  Copy, X, Cable, SunMedium, Landmark, AlertCircle, IndianRupee, Save,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getPaymentsDue } from '../api/payments'
+import { updateCustomer } from '../api/customers'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
@@ -36,6 +37,10 @@ const STAGES = [
     tag: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
   },
 ]
+// The 4th card: customers who'd be asked for money but have no system cost.
+const NO_COST = 'no_cost'
+const NO_COST_TAG = 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
+const WORK_LABEL = { wiring: 'Wiring done', panels: 'Panels installed', subsidy: 'Subsidy received' }
 const STAGE = Object.fromEntries(STAGES.map((s) => [s.key, s]))
 const NO_DEALER = '__none__'
 const dealerKey = (name) => name ?? NO_DEALER
@@ -43,6 +48,18 @@ const dealerKey = (name) => name ?? NO_DEALER
 const card = 'bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 shadow-sm'
 const muted = 'text-gray-500 dark:text-gray-400'
 const select = 'px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25'
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`
+const PERIOD_KEY = 'payments.period'
+
+// Registered-date filter: '' = every month, 'YYYY-MM' = that month, 'custom' = from/to.
+function inPeriod(c, period, from, to) {
+  if (!period) return true
+  const d = c.registered || ''
+  if (period === 'custom') return (!from || d >= from) && (!to || (d && d <= to))
+  return d.slice(0, 7) === period
+}
 
 function waNumber(phone) {
   const d = (phone || '').replace(/\D/g, '')
@@ -81,6 +98,15 @@ export default function PaymentsPage() {
   const [open, setOpen] = useState({})            // dealerKey -> expanded
   const [messageFor, setMessageFor] = useState(null)  // dealerKey with the message panel open
   const [manageCustomer, setManageCustomer] = useState(null)
+  // Registered month / custom range, remembered on this device.
+  const [period, setPeriod] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(PERIOD_KEY)) || { period: '', from: '', to: '' } } catch { return { period: '', from: '', to: '' } }
+  })
+  const setPeriodPart = (part) => setPeriod((p) => {
+    const next = { ...p, ...part }
+    try { localStorage.setItem(PERIOD_KEY, JSON.stringify(next)) } catch { /* private mode */ }
+    return next
+  })
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -96,8 +122,46 @@ export default function PaymentsPage() {
 
   useEffect(() => { load() }, [load])
 
-  const customers = useMemo(() => data?.customers || [], [data])
-  const dealers = data?.dealers || []
+  const allCustomers = useMemo(() => data?.customers || [], [data])
+  // Months that have someone to ask, newest first, with how many.
+  const monthOptions = useMemo(() => {
+    const m = new Map()
+    for (const c of [...allCustomers, ...(data?.no_cost || [])]) {
+      const ym = (c.registered || '').slice(0, 7)
+      if (ym) m.set(ym, (m.get(ym) || 0) + 1)
+    }
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+  }, [allCustomers, data])
+  const customers = useMemo(
+    () => allCustomers.filter((c) => inPeriod(c, period.period, period.from, period.to)),
+    [allCustomers, period],
+  )
+  const noCost = useMemo(
+    () => (data?.no_cost || []).filter((c) => inPeriod(c, period.period, period.from, period.to)),
+    [data, period],
+  )
+  const shownNoCost = noCost.filter((c) => !dealer || dealerKey(c.dealer) === dealer)
+  // Stage totals and dealers follow the month filter.
+  const stageTotals = useMemo(() => {
+    const t = Object.fromEntries(STAGES.map((s) => [s.key, { due: 0, count: 0 }]))
+    for (const c of customers) { t[c.stage].due += c.due; t[c.stage].count += 1 }
+    return t
+  }, [customers])
+  const totalDue = customers.reduce((a, c) => a + c.due, 0)
+  const dealers = useMemo(() => {
+    const keys = new Set(customers.map((c) => dealerKey(c.dealer)))
+    return (data?.dealers || []).filter((d) => keys.has(dealerKey(d.dealer)))
+  }, [data, customers])
+  // Dealer dropdown: the dealers above plus those with a cost-not-set customer.
+  const dealerOptions = useMemo(() => {
+    const seen = new Set(dealers.map((d) => dealerKey(d.dealer)))
+    const extra = []
+    for (const c of noCost) {
+      const k = dealerKey(c.dealer)
+      if (!seen.has(k)) { seen.add(k); extra.push({ dealer: c.dealer }) }
+    }
+    return [...dealers, ...extra]
+  }, [dealers, noCost])
 
   // Customers grouped by dealer, after the stage filter.
   const byDealer = useMemo(() => {
@@ -130,7 +194,7 @@ export default function PaymentsPage() {
             </h1>
             <p className={`text-xs mt-0.5 ${muted}`}>
               {data
-                ? `${customers.length} customers · ${dealers.length} dealers · ${fmtINR(data.total_due)} to collect`
+                ? `${customers.length} customers · ${dealers.length} dealers · ${fmtINR(totalDue)} to collect${period.period ? ` (of ${fmtINR(data.total_due)} in all)` : ''}`
                 : 'Loading…'}
             </p>
           </div>
@@ -140,9 +204,9 @@ export default function PaymentsPage() {
         </div>
 
         {/* Stage totals — click to filter */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
           {STAGES.map((s) => {
-            const t = data?.stages?.[s.key] || { due: 0, count: 0 }
+            const t = stageTotals[s.key]
             const active = stage === s.key
             return (
               <button
@@ -160,13 +224,27 @@ export default function PaymentsPage() {
               </button>
             )
           })}
+          <button
+            onClick={() => setStage(stage === NO_COST ? '' : NO_COST)}
+            className={`${card} p-3 sm:p-4 text-left min-w-0 transition-colors ${stage === NO_COST ? 'ring-2 ring-rose-500' : 'hover:border-gray-300 dark:hover:border-white/20'}`}
+            title="Work started but no system cost saved, so nothing can be asked for. Set the cost to track them."
+          >
+            <div className={`flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs ${muted}`}>
+              <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border flex-shrink-0 ${NO_COST_TAG}`}>
+                <IndianRupee className="w-3 h-3" />
+              </span>
+              <span>System cost not set</span>
+            </div>
+            <p className="mt-1.5 sm:mt-2 text-sm sm:text-2xl font-bold text-rose-600 dark:text-rose-400 tabular-nums">{noCost.length}</p>
+            <p className={`text-[11px] sm:text-xs ${muted}`}>customer{noCost.length === 1 ? '' : 's'} to set</p>
+          </button>
         </div>
 
         {/* Filters */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           <div className="flex items-center gap-2 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 sm:pb-0">
           <span className={`text-xs flex-shrink-0 ${muted}`}>Stage</span>
-          {[{ key: '', short: 'All' }, ...STAGES].map((s) => (
+          {[{ key: '', short: 'All' }, ...STAGES, { key: NO_COST, short: `Cost not set (${noCost.length})` }].map((s) => (
             <button
               key={s.key || 'all'}
               onClick={() => setStage(s.key)}
@@ -181,22 +259,47 @@ export default function PaymentsPage() {
           ))}
           </div>
           <span className="hidden sm:block flex-1" />
+          <select
+            className={`${select} w-full sm:w-auto`}
+            value={period.period}
+            onChange={(e) => setPeriodPart({ period: e.target.value })}
+            aria-label="Registered month"
+            title="Registered date (portal date)"
+          >
+            <option value="">All months</option>
+            {monthOptions.map(([ym, n]) => <option key={ym} value={ym}>{monthLabel(ym)} ({n})</option>)}
+            {period.period && period.period !== 'custom' && !monthOptions.some(([ym]) => ym === period.period) && (
+              <option value={period.period}>{monthLabel(period.period)} (0)</option>
+            )}
+            <option value="custom">Custom dates…</option>
+          </select>
+          {period.period === 'custom' && (
+            <div className="flex items-center gap-2">
+              <input type="date" className={`${select} flex-1 sm:flex-none`} value={period.from} max={period.to || undefined}
+                onChange={(e) => setPeriodPart({ from: e.target.value })} aria-label="Registered from" />
+              <span className={`text-xs ${muted}`}>to</span>
+              <input type="date" className={`${select} flex-1 sm:flex-none`} value={period.to} min={period.from || undefined}
+                onChange={(e) => setPeriodPart({ to: e.target.value })} aria-label="Registered to" />
+            </div>
+          )}
           <select className={`${select} w-full sm:w-auto`} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
             <option value="">All dealers</option>
-            {dealers.map((d) => (
+            {dealerOptions.map((d) => (
               <option key={dealerKey(d.dealer)} value={dealerKey(d.dealer)}>{d.dealer || 'No dealer'}</option>
             ))}
           </select>
         </div>
 
-        {/* Dealer list */}
-        {loading && !data ? (
+        {/* Dealer list (or, on the 4th card, the customers to set a cost for) */}
+        {stage === NO_COST && data ? (
+          <NoCostList rows={shownNoCost} onSaved={load} onOpen={(c) => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
+        ) : loading && !data ? (
           <div className="flex justify-center py-16">
             <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
           </div>
         ) : shownDealers.length === 0 ? (
           <div className={`${card} p-10 text-center text-sm ${muted}`}>
-            Nobody to ask for money{stage ? ' in this stage' : ''} right now.
+            Nobody to ask for money{stage ? ' in this stage' : ''}{period.period ? ' registered in this period' : ''} right now.
           </div>
         ) : (
           <div className="space-y-3">
@@ -288,7 +391,7 @@ export default function PaymentsPage() {
                 </div>
               )
             })}
-            {(stage || dealer) && (
+            {(stage || dealer || period.period) && (
               <p className={`text-xs text-right ${muted}`}>Shown: {fmtINR(shownTotal)}</p>
             )}
           </div>
@@ -308,6 +411,85 @@ export default function PaymentsPage() {
   )
 }
 
+function NoCostList({ rows, onSaved, onOpen }) {
+  if (!rows.length) {
+    return <div className={`${card} p-10 text-center text-sm ${muted}`}>Every customer here has a system cost.</div>
+  }
+  return (
+    <div className={`${card} overflow-hidden`}>
+      <p className={`px-4 py-3 text-xs border-b border-gray-100 dark:border-white/10 ${muted}`}>
+        Work has started for these customers but no system cost is saved, so the page can&apos;t work out what they owe.
+        Type the cost and Save: they move to their stage above.
+      </p>
+      <ul className="divide-y divide-gray-100 dark:divide-white/10">
+        {rows.map((c) => <NoCostRow key={c.id} c={c} onSaved={onSaved} onOpen={() => onOpen(c)} />)}
+      </ul>
+    </div>
+  )
+}
+
+function NoCostRow({ c, onSaved, onOpen }) {
+  const [cost, setCost] = useState('')
+  const [saving, setSaving] = useState(false)
+  const value = Number(cost)
+  const ok = /^\d+$/.test(cost) && value > 0
+
+  async function save() {
+    if (!ok || saving) return
+    setSaving(true)
+    try {
+      await updateCustomer(c.id, { SYSTEM_COST: value })
+      toast.success(`System cost saved for ${c.name}`)
+      onSaved()
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Could not save the system cost')
+      setSaving(false)
+    }
+  }
+
+  return (
+    <li className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">{c.name}</p>
+        <p className={`text-[11px] ${muted}`}>
+          {[c.dealer || 'No dealer', c.kw ? `${c.kw} kW` : null, WORK_LABEL[c.work],
+            c.registered ? `registered ${fmtDate(c.registered)}` : null,
+            c.received ? `${fmtINR(c.received)} received` : null].filter(Boolean).join(' · ')}
+        </p>
+      </div>
+      <div className="flex items-center gap-1.5 w-full sm:w-auto">
+        <div className="relative flex-1 sm:flex-none">
+          <span className={`absolute left-2.5 top-1/2 -translate-y-1/2 text-sm ${muted}`}>₹</span>
+          <input
+            inputMode="numeric"
+            value={cost}
+            onChange={(e) => setCost(e.target.value.replace(/\D/g, ''))}
+            onKeyDown={(e) => e.key === 'Enter' && save()}
+            placeholder="System cost"
+            aria-label={`System cost for ${c.name}`}
+            className={`${select} w-full sm:w-36 pl-6`}
+          />
+        </div>
+        <button
+          onClick={save}
+          disabled={!ok || saving}
+          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-40"
+        >
+          <Save className="w-3.5 h-3.5" /> {saving ? 'Saving…' : 'Save'}
+        </button>
+        {c.phone && (
+          <a href={`tel:+${waNumber(c.phone)}`} title={`Call ${c.phone}`} className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
+            <Phone className="w-4 h-4" />
+          </a>
+        )}
+        <button onClick={onOpen} title="Open installation" className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
+          <ExternalLink className="w-4 h-4" />
+        </button>
+      </div>
+    </li>
+  )
+}
+
 function CustomerRow({ c, onOpen }) {
   const s = STAGE[c.stage]
   const paidPct = c.target ? Math.min(c.received / c.target, 1) * 100 : 0
@@ -322,6 +504,7 @@ function CustomerRow({ c, onOpen }) {
           {c.kw ? `${c.kw} kW` : ''}
           {c.since ? `${c.kw ? ' · ' : ''}${c.subsidy_pending ? 'installed' : s.since} ${fmtDate(c.since)}` : ''}
           {c.subsidy_pending ? ' · subsidy pending' : ''}
+          {c.registered ? `${c.kw || c.since ? ' · ' : ''}registered ${fmtDate(c.registered)}` : ''}
         </p>
       </div>
       <div className="min-w-0 col-start-2 order-4 sm:order-none sm:col-start-auto">

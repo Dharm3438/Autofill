@@ -107,9 +107,14 @@ class PaymentsDueTest(unittest.TestCase):
 
     def test_small_system_and_no_cost(self):
         self.add("Small", done=["panels"], payments=pay(10_000), cost=120_000, kw=2)   # share 60,000
-        self.add("Old import", done=["panels", "subsidy_received"], cost=None)
-        rows = self.due()["customers"]
-        self.assertEqual([(r["name"], r["due"]) for r in rows], [("Small", 50_000)])
+        self.add("Old import", done=["panels", "subsidy_received"], cost=None, payments=pay(5_000))
+        self.add("Zero cost", done=["wiring"], cost=0)
+        self.add("Not started", done=[], cost=None)   # nothing to ask yet: not listed at all
+        data = self.due()
+        self.assertEqual([(r["name"], r["due"]) for r in data["customers"]], [("Small", 50_000)])
+        # Without a system cost: listed apart so the office can set it.
+        no_cost = {r["name"]: (r["work"], r["received"]) for r in data["no_cost"]}
+        self.assertEqual(no_cost, {"Old import": ("subsidy", 5_000), "Zero cost": ("wiring", 0)})
 
     def test_on_hold_and_imported_old_left_out(self):
         self.add("Normal", done=["wiring"])
