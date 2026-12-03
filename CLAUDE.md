@@ -327,9 +327,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
   when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
   + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
-  customers on hold, every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales) and customers without SYSTEM_COST. Each row carries `registered`; the page filters by
+  customers on hold and every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales). Each row carries `registered`; the page filters by
   registered month (with counts) or a custom date range in the browser (remembered in `localStorage`
-  `payments.period`), and the stage totals / dealers follow it. The page shows stage totals, a dealer-wise list (per-stage amounts,
+  `payments.period`), and the stage totals / dealers follow it. Customers with work started (wiring done or later) but no SYSTEM_COST
+  come back apart as `no_cost` (with `work`: wiring/panels/subsidy, `received`, `registered`): a 4th card,
+  "System cost not set", lists them with a ₹ box + Save (`PUT /api/customers/{id}` `{SYSTEM_COST}`) so
+  they move into their stage. The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
   one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in

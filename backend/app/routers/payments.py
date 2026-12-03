@@ -26,12 +26,12 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 @router.get("/due")
 async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     db = get_db()
-    # Only customers with a cost and at least wiring done can owe anything yet.
+    # Only customers with at least wiring done can owe anything yet.
     # Only "new" customers that are not on hold (same rule as Sales): every
-    # "old" one — imported or turned old by finishing the work — is left out.
+    # "old" one is left out. Those without a system cost can't be worked out:
+    # they are listed apart (no_cost) so the office can set the cost.
     query = {
         **NEW_NOT_ON_HOLD,
-        "SYSTEM_COST": {"$gt": 0},
         "installation_steps": {"$elemMatch": {
             "key": {"$in": [WIRING_STEP, PANELS_STEP, SUBSIDY_STEP]}, "status": "done",
         }},
@@ -41,9 +41,24 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
         "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
         "portal.subsidy_amount": 1, "REGISTERED_DATE": 1,
     }
-    customers = []
+    customers, no_cost = [], []
     async for c in db.customers.find(query, fields):
-        due = payment_due(c, merge_steps(c.get("installation_steps")))
+        steps = merge_steps(c.get("installation_steps"))
+        if not (c.get("SYSTEM_COST") or 0) > 0:
+            done = {s["key"] for s in steps if s.get("status") == "done"}
+            no_cost.append({
+                "id": str(c["_id"]),
+                "name": c.get("CONSUMER_NAME") or "",
+                "phone": c.get("CONSUMER_PHONE") or None,
+                "dealer": c.get("DEALER_NAME") or None,
+                "kw": c.get("SOLAR_CAPACITY"),
+                "registered": c.get("REGISTERED_DATE"),
+                # How far the work is: the stage they'd be asked for money in.
+                "work": "subsidy" if SUBSIDY_STEP in done else "panels" if PANELS_STEP in done else "wiring",
+                "received": sum(e.get("amount") or 0 for e in c.get("received_payments") or []),
+            })
+            continue
+        due = payment_due(c, steps)
         if not due:
             continue
         customers.append({
@@ -57,6 +72,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
             **due,
         })
     customers.sort(key=lambda r: (-r["due"], r["name"].lower()))
+    no_cost.sort(key=lambda r: ((r["registered"] or ""), r["name"].lower()), reverse=True)
 
     # Per dealer: amount + count per stage, and the dealer's mobile number.
     phones = {}
@@ -85,6 +101,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
 
     return {"success": True, "data": {
         "customers": customers,
+        "no_cost": no_cost,
         "dealers": dealer_rows,
         "stages": stages,
         "total_due": sum(r["due"] for r in customers),
