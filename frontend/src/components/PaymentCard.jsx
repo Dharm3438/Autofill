@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
-import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2 } from 'lucide-react'
+import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check } from 'lucide-react'
 import { updateInstallationPayment, numberPaymentReceipts } from '../api/installations'
+import { updateCustomer } from '../api/customers'
 import toast from 'react-hot-toast'
 
 import { fmtLocalDay, fmtDate, fmtINR as fmtINRBlank } from '../utils/format'
@@ -15,6 +16,8 @@ import { PERM } from '../utils/access'
 // payments, add / edit / remove, and each payment's receipt (send on WhatsApp,
 // print). Removing a saved payment is admin-only (payments:manage; the server
 // refuses it for anyone else), so the bin shows only on new rows for others.
+// The Total (the customer's SYSTEM_COST) can be changed here by admins only
+// (payments:manage); it saves through PUT /customers/{id}.
 // Used by Installations → Manage and the Dashboard's Payment Receipt window.
 //
 // `customer`: { id, CONSUMER_NAME, CONSUMER_PHONE }. `initial`: the
@@ -142,6 +145,53 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
   const [confirm, confirmDialog] = useConfirm()
   const { can } = useAuth()
   const canRemoveSaved = can(PERM.PAYMENTS_MANAGE)
+  const canEditTotal = can(PERM.PAYMENTS_MANAGE)  // admins only
+  const [editingTotal, setEditingTotal] = useState(false)
+  const [totalInput, setTotalInput] = useState('')
+  const [savingTotal, setSavingTotal] = useState(false)
+
+  function startEditTotal() {
+    setTotalInput(pay.total_payment ? String(pay.total_payment) : '')
+    setEditingTotal(true)
+  }
+
+  // Change the customer's System Cost (the Total), after a confirmation that
+  // shows old → new and what it does to the balance.
+  async function saveTotal() {
+    const value = toRupees(totalInput)
+    if (!(value > 0)) { toast.error('Enter the system cost in rupees'); return }
+    const old = pay.total_payment || 0
+    if (value === old) { setEditingTotal(false); return }
+    const savedReceived = payEntries.reduce((sum, e) => sum + (e.amount || 0), 0)
+    const ok = await confirm({
+      title: `Change the system cost for ${customer.CONSUMER_NAME}?`,
+      confirmLabel: 'Save system cost',
+      body: (
+        <div>
+          <Change label="Total (System Cost)" from={old ? fmtINR(old) : 'Not set'} to={fmtINR(value)} />
+          <Change label="Balance" from={fmtINR(Math.max(old - savedReceived, 0))} to={fmtINR(Math.max(value - savedReceived, 0))} />
+        </div>
+      ),
+    })
+    if (!ok) return
+    setSavingTotal(true)
+    try {
+      await updateCustomer(customer.id, { SYSTEM_COST: value })
+      const next = {
+        total_payment: value,
+        received_payment: savedReceived,
+        remaining_payment: Math.max(value - savedReceived, 0),
+      }
+      setPay(next)
+      setEditingTotal(false)
+      onChange?.(next)
+      toast.success('System cost updated')
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Couldn't update the system cost")
+    } finally {
+      setSavingTotal(false)
+    }
+  }
 
   function addPayRow() {
     setPayRows((rows) => [...rows, { amount: '', date: today(), mode: '', cheque_no: '', cheque_bank: '', isNew: true }])
@@ -303,10 +353,58 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
         <IndianRupee className="w-4 h-4 text-[#1a3a2a] dark:text-emerald-400" />
         <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">Payment</p>
       </div>
-      {/* Total — read-only, sourced from the customer's System Cost */}
+      {/* Total — the customer's System Cost; only admins can change it here */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] mb-3">
         <span className="text-xs text-gray-400 flex-shrink-0">Total (System Cost)</span>
-        <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">{fmtINR(pay.total_payment)}</span>
+        {editingTotal ? (
+          <span className="flex items-center gap-1.5">
+            <span className="text-sm text-gray-400">₹</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              autoFocus
+              value={totalInput}
+              onChange={(e) => setTotalInput(e.target.value.replace(/[^0-9]/g, ''))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveTotal()
+                if (e.key === 'Escape') setEditingTotal(false)
+              }}
+              disabled={savingTotal}
+              aria-label="System cost in rupees"
+              className="w-28 px-2 py-1 text-sm text-right font-semibold rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-[#0f1713] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/30"
+            />
+            <button
+              onClick={saveTotal}
+              disabled={savingTotal}
+              title="Save system cost"
+              className="p-1 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50"
+            >
+              {savingTotal ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={() => setEditingTotal(false)}
+              disabled={savingTotal}
+              title="Cancel"
+              className="p-1 rounded-md text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-50"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">{pay.total_payment ? fmtINR(pay.total_payment) : 'Not set'}</span>
+            {canEditTotal && (
+              <button
+                onClick={startEditTotal}
+                title="Change system cost"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-semibold rounded-md text-[#1a3a2a] dark:text-emerald-400 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Edit
+              </button>
+            )}
+          </span>
+        )}
       </div>
 
       {/* Received — one dated entry per payment */}
