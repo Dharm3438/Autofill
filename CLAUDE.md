@@ -279,7 +279,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   A separate field, not a `customer_category` value, because ticking steps rewrites the category.
   On the Installations overview `category=new|old` leaves on-hold customers out, `category=on_hold`
   lists them (403 for non-admins), All/search show everyone with an "On hold" badge (who/why only
-  for admins). On-hold customers don't count on Inventory & Orders. The Customers page follows the
+  for admins). Every Installations row also shows "Dealer: … | Type: New / Old / On hold"
+  (`TypeTag`; rows carry `customer_category`, missing = new). On-hold customers don't count on Inventory & Orders. The Customers page follows the
   same rule as Installations (`GET /api/customers?category=new|old|on_hold`: New / Old leave them out,
   On hold is admin-only, All/search show them with an "On hold" badge; list rows carry `on_hold` (bool) and,
   for admins, `hold`). Sales and Request payments leave on-hold customers out. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.

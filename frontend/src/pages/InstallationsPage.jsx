@@ -163,6 +163,22 @@ function MissingLine({ customer: c, labelOf, onFill }) {
   )
 }
 
+// The customer's type, as the category filter splits them: On hold wins over
+// New / Old (a held customer keeps its category underneath).
+const TYPE_TAG = {
+  on_hold: ['On hold', 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/20'],
+  old: ['Old', 'bg-gray-100 text-gray-700 border-gray-200 dark:bg-white/10 dark:text-gray-300 dark:border-white/15'],
+  new: ['New', 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20'],
+}
+
+function TypeTag({ customer: c }) {
+  const type = c.on_hold ? 'on_hold' : c.customer_category === 'old' ? 'old' : 'new'
+  const [label, cls] = TYPE_TAG[type]
+  return (
+    <span className={`inline-block text-[11px] font-medium px-1.5 py-px rounded border ${cls}`}>{label}</span>
+  )
+}
+
 function EquipmentLine({ customer: c }) {
   const inverter = [c.INVERTER_MAKE, fmtKw(c.INVERTER_CAPACITY)].filter(Boolean).join(' · ')
   const panels = [c.PANEL_COMPANY, panelWatt(c.PANEL_WATT), panelCount(c.NO_OF_PANEL)].filter(Boolean).join(' · ')
@@ -716,9 +732,15 @@ export default function InstallationsPage() {
                           <p className="mt-0.5 text-xs text-sky-700 dark:text-sky-300">Hold reason: {c.hold.reason}</p>
                         )}
                         <div className="mt-0.5 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
-                          {c.DEALER_NAME && (
-                            <p>Dealer: <span className="text-gray-600 dark:text-gray-300">{c.DEALER_NAME}</span></p>
-                          )}
+                          <p className="flex items-center flex-wrap gap-x-2">
+                            {c.DEALER_NAME && (
+                              <>
+                                <span>Dealer: <span className="text-gray-600 dark:text-gray-300">{c.DEALER_NAME}</span></span>
+                                <span aria-hidden="true" className="text-gray-300 dark:text-white/20">|</span>
+                              </>
+                            )}
+                            <span>Type: <TypeTag customer={c} /></span>
+                          </p>
                           {c.SUBSIDY_APP_DATE && (
                             <p>Portal date: <span className="text-gray-600 dark:text-gray-300">{fmtDate(c.SUBSIDY_APP_DATE)}</span></p>
                           )}
