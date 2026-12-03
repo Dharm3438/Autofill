@@ -219,7 +219,7 @@ export default function SalesPage() {
             </h1>
             {data?.period?.from && (
               <p className={`text-xs mt-0.5 ${muted}`}>
-                {fmtDate(data.period.from)} to {fmtDate(data.period.to)} · by application date
+                {fmtDate(data.period.from)} to {fmtDate(data.period.to)} · by registered date
               </p>
             )}
           </div>

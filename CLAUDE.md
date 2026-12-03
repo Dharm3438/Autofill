@@ -223,7 +223,8 @@ INVERTER_SR_NO                                 — comma-separated text ("A1, A2
   (old customers may still carry PANEL_SR_NO; nothing reads it).
 Derived by the server on every save (never sent by the client):
   TOTAL_PANEL_CAPACITY (W = watt × panels), INVERTER_GUARANTEE / PANEL_GUARANTEE (years, from the make's catalog warranty),
-  INSTALLATION_DATE (from the Inverter / Solar Panel checklist steps)
+  INSTALLATION_DATE (from the Inverter / Solar Panel checklist steps),
+  REGISTERED_DATE (see "Registered date" below)
 installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY-MM-DD",
   mode: cash|online|cheque|null (null = saved before modes; the form demands a mode for new
   entries), cheque_no, cheque_bank (required for cheque, cleared otherwise), receipt_no,
@@ -241,9 +242,19 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   consumer no, subsidy portal no, app no; split into words, each word must appear in one of those
   fields in any order — "Ravindra Chavan" finds "Ravindra Govind Chavan"; a number typed with
   spaces/dashes is joined into one run of digits, `search_words`). Both also take `date_from`/`date_to` on the portal
-  application date (SUBSIDY_APP_DATE, indexed) and sort `portal_date_desc|asc`. On Installations the
-  Progress and Money-ahead sorts break ties latest-first on the portal date, else CONSUMER_APP_DATE
-  (`_date_sort`; no date = last), then name. Installations also takes `missing=any|<FIELD>` (customers with
+  application date (SUBSIDY_APP_DATE, indexed) and sort `registered_desc|asc` (and the older
+  `portal_date_desc|asc`, no longer offered in the UI). On Installations the Progress, Money-ahead and
+  Missing sorts break ties latest-first on the registered date (`_date_sort`), then name.
+- **Registered date** (`REGISTERED_DATE`, `registered_date()` in `models/customer.py`) = the one date every
+  page sorts and counts by: SUBSIDY_APP_DATE (portal), else CONSUMER_APP_DATE, else the India day the
+  customer was added (`created_day(created_at)`). Both app dates are optional on the form, so a customer
+  added by hand usually shows as added today and moves to its portal date once that is typed or
+  imported; imported customers always have the portal date (their created_at is only the import day).
+  Stored (derived on every save, indexed with created_at) so MongoDB can sort on it — mongomock can't
+  parse dates in a pipeline. Startup `sync_registered_dates` (`core/database.py`) fixes any that are
+  missing or stale after writes that bypass the API. Customers page default sort = `registered_desc`
+  (`customers.sort.v2` in localStorage); Today's "registered", Sales' sale day
+  (`SALE_DATE`) and Installations' `_date_sort` all use it. Tests: `backend/tests/test_registered_date.py`. Installations also takes `missing=any|<FIELD>` (customers with
   that customer detail blank) and sort `missing_desc` (most blank first); the fields checked are
   `EXPECTED_CUSTOMER_FIELDS` in `models/customer.py` (not email, bank loan, name change, inverter serial,
   agreement cost or derived ones). Each row lists its `missing_fields`; users with `customers:update` get
@@ -348,7 +359,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Assign/Send but stays one flat list with no Hold, and DCR/RTS need no worker — `workerAction` on the
   office entry of `TEAMS` in `TodayPage.jsx`) — the site jobs are split into **Payment received** (any
   payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
-  registered first; registered = CONSUMER_APP_DATE, else created day); both tables start folded.
+  registered first; registered = the registered date, see above); both tables start folded.
   Not-ready rows stay in their table. Each row: Assign (that task's workers; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
   assigned worker; mobile from the Workers dropdown list), Mark done (off until a worker is assigned),
@@ -459,7 +470,7 @@ submitted_at, ip_address
   totals, top-N lists and a monthly series (~4 KB before gzip, whatever the customer count). Never return
   customer documents from it; add a facet instead. The page (`pages/SalesPage.jsx`) keeps answers for the
   visit and draws its chart in plain SVG (no chart library).
-- A sale counts on CONSUMER_APP_DATE, else the India day of `created_at`. Money is SYSTEM_COST.
+- A sale counts on the registered date (portal date, else CONSUMER_APP_DATE, else the India day of `created_at`). Money is SYSTEM_COST.
   FY = 1 April–31 March; running periods compare with the same stretch of the previous period.
 - Tests: `backend/tests/test_sales.py` (needs `pip install mongomock`; mongomock lacks `$substrCP` and
   `$dateToString` timezones, so the pipeline uses `$substr` and tests give every customer an app date).
@@ -475,7 +486,7 @@ submitted_at, ip_address
 
 ### Customers
 - `GET    /api/customers`         — list with search + pagination + `sort`
-  (newest/oldest/name/app_date_desc/app_date_asc/cost_desc/cost_asc/capacity_desc)
+  (registered_desc (default)/registered_asc/newest/oldest/name/app_date_desc/app_date_asc/cost_desc/cost_asc/capacity_desc/portal_date_desc/portal_date_asc)
 - `POST   /api/customers`         — create new customer
 - `GET    /api/customers/{id}`    — get one
 - `PUT    /api/customers/{id}`    — update

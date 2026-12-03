@@ -131,7 +131,8 @@ class ValidationTest(unittest.TestCase):
         years = {"Polycab": 8, "UTL": 27}
         d = derived_fields({"PANEL_WATT": 540, "NO_OF_PANEL": 6, "INVERTER_MAKE": "Polycab",
                             "PANEL_COMPANY": "UTL"}, lambda _list, make: years.get(make))
-        self.assertEqual(d, {"TOTAL_PANEL_CAPACITY": 3240, "INVERTER_GUARANTEE": 8, "PANEL_GUARANTEE": 27})
+        self.assertEqual(d, {"TOTAL_PANEL_CAPACITY": 3240, "INVERTER_GUARANTEE": 8, "PANEL_GUARANTEE": 27,
+                             "REGISTERED_DATE": None})
         self.assertIsNone(derived_fields({"PANEL_WATT": 540})["TOTAL_PANEL_CAPACITY"])
 
 

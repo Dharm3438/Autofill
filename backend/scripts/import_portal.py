@@ -136,7 +136,8 @@ FILL_IF_EMPTY = ("SUBSIDY_APP_NO", "SUBSIDY_APP_DATE", "CONSUMER_APP_DATE", "SOL
                  "CONSUMER_ADDRESS", "SANCTIONED_CAPACITY", "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
                  "INVERTER_MAKE", "INVERTER_CAPACITY", "BANK_LOAN")
 # Filling any of these changes the calculated fields (panel total, guarantees).
-DERIVED_INPUTS = {"PANEL_WATT", "NO_OF_PANEL", "PANEL_COMPANY", "INVERTER_MAKE"}
+DERIVED_INPUTS = {"PANEL_WATT", "NO_OF_PANEL", "PANEL_COMPANY", "INVERTER_MAKE",
+                  "SUBSIDY_APP_DATE", "CONSUMER_APP_DATE"}  # the last two feed REGISTERED_DATE
 # Which customer field each dropdown list feeds (for the MIS equipment items).
 LIST_FIELD = {"panel_company": "PANEL_COMPANY", "inverter_make": "INVERTER_MAKE",
               "panel_watt": "PANEL_WATT", "inverter_capacity": "INVERTER_CAPACITY"}
@@ -434,7 +435,7 @@ def new_customer_doc(entry, catalog: Catalog, user: dict, batch: str, now: str) 
     steps = date_steps(installation_steps(category, row["status"], subsidy_done(row)), entry.get("step_dates") or {})
     return {
         **fields,
-        **derived_fields(fields, catalog.warranty_years),
+        **derived_fields({**fields, "created_at": now}, catalog.warranty_years),
         "doc_status": "none",
         "signing_status": "none",
         "uploads": {"installation": False, "np_stamp": False, "dcr": False},

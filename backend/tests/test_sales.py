@@ -74,7 +74,11 @@ class PeriodTest(unittest.TestCase):
         # created_at is ISO text (customers.py stores datetime.isoformat()), not a
         # BSON date: $dateToString on it failed the whole page in production.
         # mongomock can't run timezones, so check the expression's shape.
-        app_date, created = sales.SALE_DATE["$ifNull"]
+        registered, rest = sales.SALE_DATE["$ifNull"]
+        self.assertEqual(registered, "$REGISTERED_DATE")
+        portal, rest = rest["$ifNull"]
+        self.assertEqual(portal, "$SUBSIDY_APP_DATE")
+        app_date, created = rest["$ifNull"]
         self.assertEqual(app_date, "$CONSUMER_APP_DATE")
         by_type = {b["case"]["$eq"][1]: b["then"] for b in created["$switch"]["branches"]}
         self.assertEqual(set(by_type), {"date", "string"})

@@ -67,7 +67,7 @@ _OVERVIEW_FIELDS = (
     "INSTALLATION_CITY", "INVERTER_MAKE", "INVERTER_CAPACITY",
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
-    "CONSUMER_APP_DATE", "on_hold",
+    "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold",
 )
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
@@ -76,11 +76,15 @@ _TOTAL_STEPS = len(_STEP_KEY_LIST)
 OVERVIEW_PAGE_SIZE_MAX = 100
 
 # Overview sort orders. Each ends in name then _id so paging is stable.
-# Progress and money ahead break ties latest-first on _date_sort (portal date,
-# else application date); customers with neither date come last in their group.
+# Progress, money ahead and missing break ties latest-first on _date_sort, the
+# registered date (models/customer.registered_date: portal date, else
+# application date, else the day added).
 SORTS = {
     "progress": {"_done_count": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
     "money_ahead": {"_money_ahead": -1, "paid_percent": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
+    # Registered date — the same order as the Customers page's default.
+    "registered_desc": {"_date_sort": -1, "_name_sort": 1, "_id": 1},
+    "registered_asc": {"_no_date": 1, "_date_sort": 1, "_name_sort": 1, "_id": 1},
     # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
     "portal_date_desc": {"SUBSIDY_APP_DATE": -1, "_name_sort": 1, "_id": 1},
     # Customers without a portal date go last either way (an ascending sort
@@ -112,8 +116,10 @@ def _overview_base_pipeline(query: dict) -> list:
       _status      — not_started / in_progress / completed
       _name_sort   — lower-cased name, for a case-insensitive A→Z tiebreak
       _missing     — EXPECTED_CUSTOMER_FIELDS that are blank; _missing_count its size
-      _date_sort   — SUBSIDY_APP_DATE, else CONSUMER_APP_DATE ("YYYY-MM-DD", so
-                     text order is date order), for the latest-first tiebreak
+      _date_sort   — REGISTERED_DATE ("YYYY-MM-DD", so text order is date
+                     order; portal date, else application date for a record
+                     not synced yet), for the registered sorts and tiebreaks
+      _no_date     — 1 when _date_sort is blank (last in the earliest-first sort)
       _no_portal_date — 1 when SUBSIDY_APP_DATE is blank, so the earliest-first
                      sort puts those customers last
       paid_percent, payment_status — from SYSTEM_COST and received_payments
@@ -154,9 +160,11 @@ def _overview_base_pipeline(query: dict) -> list:
             "_done_count": {"$size": "$_done_keys"},
             "_missing_count": {"$size": "$_missing"},
             "_name_sort": {"$toLower": {"$ifNull": ["$CONSUMER_NAME", ""]}},
-            "_date_sort": {"$ifNull": ["$SUBSIDY_APP_DATE", "$CONSUMER_APP_DATE"]},
+            "_date_sort": {"$ifNull": [
+                "$REGISTERED_DATE", {"$ifNull": ["$SUBSIDY_APP_DATE", "$CONSUMER_APP_DATE"]}]},
             "_no_portal_date": {"$cond": [{"$gt": [{"$ifNull": ["$SUBSIDY_APP_DATE", ""]}, ""]}, 0, 1]},
         }},
+        {"$addFields": {"_no_date": {"$cond": [{"$gt": [{"$ifNull": ["$_date_sort", ""]}, ""]}, 0, 1]}}},
         *({"$addFields": stage} for stage in PAYMENT_EXPRESSIONS),
         {"$addFields": {
             "_money_ahead": {"$subtract": [
@@ -309,6 +317,7 @@ async def installations_overview(
 
     `sort`:
       progress    — most steps done first, then name (the default)
+      registered_desc / registered_asc — by the registered date
       portal_date_desc / portal_date_asc — by the portal application date
       missing_desc — most blank customer fields first
       money_ahead — paid % minus work-done % (highest first), so customers who

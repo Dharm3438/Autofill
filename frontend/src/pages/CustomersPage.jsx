@@ -10,27 +10,30 @@ import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 
 // Sort options — values match the server's `sort` param (customers router).
+// Registered date = portal date, else application date, else the day added
+// (the same order Installations, Today and Sales use).
 const SORTS = {
+  registered_desc: 'Sort: Registered date (latest)',
+  registered_asc: 'Sort: Registered date (earliest)',
   newest: 'Sort: Newest added',
   oldest: 'Sort: Oldest added',
   name: 'Sort: Name A–Z',
-  app_date_desc: 'Sort: Application date (latest)',
-  app_date_asc: 'Sort: Application date (earliest)',
   cost_desc: 'Sort: System cost (highest)',
   cost_asc: 'Sort: System cost (lowest)',
   capacity_desc: 'Sort: Solar capacity (largest)',
-  portal_date_desc: 'Sort: Portal date (latest)',
-  portal_date_asc: 'Sort: Portal date (earliest)',
 }
+const DEFAULT_SORT = 'registered_desc'
 
 // Remembered per browser; storage can be unavailable (private window).
-const SORT_STORAGE_KEY = 'customers.sort'
+// v2: everyone starts on the registered date once (the old default was Newest
+// added, and the application / portal date sorts were replaced by it).
+const SORT_STORAGE_KEY = 'customers.sort.v2'
 function loadSort() {
   try {
     const v = localStorage.getItem(SORT_STORAGE_KEY)
-    return v && SORTS[v] ? v : 'newest'
+    return v && SORTS[v] ? v : DEFAULT_SORT
   } catch {
-    return 'newest'
+    return DEFAULT_SORT
   }
 }
 function saveSort(v) {

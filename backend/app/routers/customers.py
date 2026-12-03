@@ -86,6 +86,10 @@ def scoped(user: dict, query: dict) -> dict:
 # Customer list sort orders. Each ends in _id so paging is stable. Missing
 # values (null) sort last when descending and first when ascending.
 LIST_SORTS = {
+    # Registered date (portal date, else application date, else the day added;
+    # see models/customer.registered_date) — the default, same order as every page.
+    "registered_desc": [("REGISTERED_DATE", -1), ("created_at", -1), ("_id", -1)],
+    "registered_asc":  [("REGISTERED_DATE", 1), ("created_at", 1), ("_id", 1)],
     "newest":        [("created_at", -1), ("_id", -1)],
     "oldest":        [("created_at", 1), ("_id", 1)],
     "name":          [("CONSUMER_NAME", 1), ("_id", 1)],
@@ -119,7 +123,7 @@ async def list_customers(
     search: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
-    sort: str = Query(default="newest"),
+    sort: str = Query(default="registered_desc"),
     category: str = Query(default=""),   # new | old | on_hold (see hold_query)
     date_from: str = Query(default=""),  # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
@@ -242,7 +246,7 @@ async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS
     now = datetime.now(timezone.utc).isoformat()
     doc = {
         **data,
-        **derived_fields(data, catalog.warranty_years),
+        **derived_fields({**data, "created_at": now}, catalog.warranty_years),
         "doc_status": "none",
         "signing_status": "none",
         "uploads": {"installation": False, "np_stamp": False, "dcr": False},
