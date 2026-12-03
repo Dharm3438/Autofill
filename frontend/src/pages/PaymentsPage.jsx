@@ -54,19 +54,22 @@ const select = 'px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`
 const PERIOD_KEY = 'payments.period'
-const KIND_KEY = 'payments.kind'
-// New = registered from 1 April 2026; old = before (work done, payments being cross-checked).
-const kindOk = (c, kind) => !kind || (kind === 'old') === Boolean(c.old)
-
-function OldTag() {
-  return (
-    <span
-      title="Old customer (registered before 1 April 2026)"
-      className="ml-1.5 align-middle inline-block px-1.5 py-px rounded text-[10px] font-semibold bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300"
-    >
-      Old
-    </span>
-  )
+// The page lists new customers only (registered from 1 April 2026), so the
+// month filter runs from April 2026 to the current month.
+const FIRST_MONTH = '2026-04'
+function monthsSinceStart() {
+  const now = new Date()
+  const last = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  const out = []
+  let [y, m] = FIRST_MONTH.split('-').map(Number)
+  for (;;) {
+    const ym = `${y}-${String(m).padStart(2, '0')}`
+    if (ym > last) break
+    out.push(ym)
+    m += 1
+    if (m > 12) { m = 1; y += 1 }
+  }
+  return out.reverse()   // newest first
 }
 
 // Registered-date filter: '' = every month, 'YYYY-MM' = that month, 'custom' = from/to.
@@ -116,16 +119,13 @@ export default function PaymentsPage() {
   const [manageCustomer, setManageCustomer] = useState(null)
   // Registered month / custom range, remembered on this device.
   const [period, setPeriod] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(PERIOD_KEY)) || { period: '', from: '', to: '' } } catch { return { period: '', from: '', to: '' } }
+    const none = { period: '', from: '', to: '' }
+    try {
+      const p = JSON.parse(localStorage.getItem(PERIOD_KEY)) || none
+      // A month remembered from before April 2026 isn't offered any more.
+      return /^\d{4}-\d{2}$/.test(p.period) && p.period < FIRST_MONTH ? none : p
+    } catch { return none }
   })
-  // New / old customers, remembered on this device.
-  const [kind, setKindState] = useState(() => {
-    try { return localStorage.getItem(KIND_KEY) || '' } catch { return '' }
-  })
-  const setKind = (k) => {
-    setKindState(k)
-    try { localStorage.setItem(KIND_KEY, k) } catch { /* private mode */ }
-  }
   const setPeriodPart = (part) => setPeriod((p) => {
     const next = { ...p, ...part }
     try { localStorage.setItem(PERIOD_KEY, JSON.stringify(next)) } catch { /* private mode */ }
@@ -146,21 +146,16 @@ export default function PaymentsPage() {
 
   useEffect(() => { load() }, [load])
 
-  const kindCounts = useMemo(() => {
-    const t = { new: 0, old: 0 }
-    for (const c of [...(data?.customers || []), ...(data?.no_cost || [])]) t[c.old ? 'old' : 'new'] += 1
-    return t
-  }, [data])
-  const allCustomers = useMemo(() => (data?.customers || []).filter((c) => kindOk(c, kind)), [data, kind])
-  const allNoCost = useMemo(() => (data?.no_cost || []).filter((c) => kindOk(c, kind)), [data, kind])
-  // Months that have someone to ask, newest first, with how many.
+  const allCustomers = useMemo(() => data?.customers || [], [data])
+  const allNoCost = useMemo(() => data?.no_cost || [], [data])
+  // April 2026 → this month, newest first, with how many customers each.
   const monthOptions = useMemo(() => {
-    const m = new Map()
+    const m = new Map(monthsSinceStart().map((ym) => [ym, 0]))
     for (const c of [...allCustomers, ...allNoCost]) {
       const ym = (c.registered || '').slice(0, 7)
-      if (ym) m.set(ym, (m.get(ym) || 0) + 1)
+      if (m.has(ym)) m.set(ym, m.get(ym) + 1)
     }
-    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+    return [...m.entries()]
   }, [allCustomers, allNoCost])
   const customers = useMemo(
     () => allCustomers.filter((c) => inPeriod(c, period.period, period.from, period.to)),
@@ -289,17 +284,6 @@ export default function PaymentsPage() {
           ))}
           </div>
           <span className="hidden sm:block flex-1" />
-          <select
-            className={`${select} w-full sm:w-auto`}
-            value={kind}
-            onChange={(e) => setKind(e.target.value)}
-            aria-label="New or old customers"
-            title="New = registered from 1 April 2026; old = before"
-          >
-            <option value="">New + old</option>
-            <option value="new">New ({kindCounts.new})</option>
-            <option value="old">Old ({kindCounts.old})</option>
-          </select>
           <select
             className={`${select} w-full sm:w-auto`}
             value={period.period}
@@ -505,7 +489,7 @@ function NoCostRow({ c, onSaved, onOpen }) {
   return (
     <li className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-3">
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">{c.name}{c.old && <OldTag />}</p>
+        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">{c.name}</p>
         <p className={`text-[11px] ${muted}`}>
           {[c.dealer || 'No dealer', c.kw ? `${c.kw} kW` : null, WORK_LABEL[c.work],
             c.registered ? `registered ${fmtDate(c.registered)}` : null,
@@ -563,7 +547,7 @@ function CustomerRow({ c, onOpen }) {
         {s.n}
       </span>
       <div className="min-w-0">
-        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.name}{c.old && <OldTag />}</p>
+        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.name}</p>
         <p className={`text-[11px] ${muted} truncate`}>
           {c.kw ? `${c.kw} kW` : ''}
           {c.since ? `${c.kw ? ' · ' : ''}${c.subsidy_pending ? 'installed' : s.since} ${fmtDate(c.since)}` : ''}
