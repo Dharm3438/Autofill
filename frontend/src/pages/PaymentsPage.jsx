@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   HandCoins, RefreshCw, ChevronDown, ChevronRight, Phone, ExternalLink, MessageCircle,
-  Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save,
+  Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save, Check,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getPaymentsDue } from '../api/payments'
@@ -78,6 +78,21 @@ function inPeriod(c, period, from, to) {
   const d = c.registered || ''
   if (period === 'custom') return (!from || d >= from) && (!to || (d && d <= to))
   return d.slice(0, 7) === period
+}
+
+// Small green tick before the name of a customer whose Subsidy Received step is
+// ticked (same colours as a done circle on the Installations page). In the
+// balance stage that's everyone except the panels-done, subsidy-pending ones.
+function SubsidyTick() {
+  return (
+    <span
+      title="Subsidy received"
+      aria-label="Subsidy received"
+      className="inline-flex items-center justify-center w-4 h-4 mr-1.5 align-[-2px] rounded-full flex-shrink-0 bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
+    >
+      <Check className="w-2.5 h-2.5" strokeWidth={3.5} />
+    </span>
+  )
 }
 
 function waNumber(phone) {
@@ -490,7 +505,7 @@ function NoCostRow({ c, onSaved, onOpen }) {
   return (
     <li className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-3">
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">{c.name}</p>
+        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">{c.work === 'subsidy' && <SubsidyTick />}{c.name}</p>
         <p className={`text-[11px] ${muted}`}>
           {[c.dealer || 'No dealer', c.kw ? `${c.kw} kW` : null, WORK_LABEL[c.work],
             c.registered ? `registered ${fmtDate(c.registered)}` : null,
@@ -548,7 +563,7 @@ function CustomerRow({ c, onOpen }) {
         {s.n}
       </span>
       <div className="min-w-0">
-        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.name}</p>
+        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.stage === 'balance' && !c.subsidy_pending && <SubsidyTick />}{c.name}</p>
         <p className={`text-[11px] ${muted} truncate`}>
           {c.kw ? `${c.kw} kW` : ''}
           {c.since ? `${c.kw ? ' · ' : ''}${c.subsidy_pending ? 'installed' : s.since} ${fmtDate(c.since)}` : ''}
