@@ -42,6 +42,18 @@ const card = 'bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark
 const muted = 'text-gray-500 dark:text-gray-400'
 const select = 'px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25'
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`
+const PERIOD_KEY = 'payments.period'
+
+// Registered-date filter: '' = every month, 'YYYY-MM' = that month, 'custom' = from/to.
+function inPeriod(c, period, from, to) {
+  if (!period) return true
+  const d = c.registered || ''
+  if (period === 'custom') return (!from || d >= from) && (!to || (d && d <= to))
+  return d.slice(0, 7) === period
+}
+
 function waNumber(phone) {
   const d = (phone || '').replace(/\D/g, '')
   return d.length === 10 ? `91${d}` : d
@@ -78,6 +90,15 @@ export default function PaymentsPage() {
   const [open, setOpen] = useState({})            // dealerKey -> expanded
   const [messageFor, setMessageFor] = useState(null)  // dealerKey with the message panel open
   const [manageCustomer, setManageCustomer] = useState(null)
+  // Registered month / custom range, remembered on this device.
+  const [period, setPeriod] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(PERIOD_KEY)) || { period: '', from: '', to: '' } } catch { return { period: '', from: '', to: '' } }
+  })
+  const setPeriodPart = (part) => setPeriod((p) => {
+    const next = { ...p, ...part }
+    try { localStorage.setItem(PERIOD_KEY, JSON.stringify(next)) } catch { /* private mode */ }
+    return next
+  })
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -93,8 +114,31 @@ export default function PaymentsPage() {
 
   useEffect(() => { load() }, [load])
 
-  const customers = useMemo(() => data?.customers || [], [data])
-  const dealers = data?.dealers || []
+  const allCustomers = useMemo(() => data?.customers || [], [data])
+  // Months that have someone to ask, newest first, with how many.
+  const monthOptions = useMemo(() => {
+    const m = new Map()
+    for (const c of allCustomers) {
+      const ym = (c.registered || '').slice(0, 7)
+      if (ym) m.set(ym, (m.get(ym) || 0) + 1)
+    }
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+  }, [allCustomers])
+  const customers = useMemo(
+    () => allCustomers.filter((c) => inPeriod(c, period.period, period.from, period.to)),
+    [allCustomers, period],
+  )
+  // Stage totals and dealers follow the month filter.
+  const stageTotals = useMemo(() => {
+    const t = Object.fromEntries(STAGES.map((s) => [s.key, { due: 0, count: 0 }]))
+    for (const c of customers) { t[c.stage].due += c.due; t[c.stage].count += 1 }
+    return t
+  }, [customers])
+  const totalDue = customers.reduce((a, c) => a + c.due, 0)
+  const dealers = useMemo(() => {
+    const keys = new Set(customers.map((c) => dealerKey(c.dealer)))
+    return (data?.dealers || []).filter((d) => keys.has(dealerKey(d.dealer)))
+  }, [data, customers])
 
   // Customers grouped by dealer, after the stage filter.
   const byDealer = useMemo(() => {
@@ -127,7 +171,7 @@ export default function PaymentsPage() {
             </h1>
             <p className={`text-xs mt-0.5 ${muted}`}>
               {data
-                ? `${customers.length} customers · ${dealers.length} dealers · ${fmtINR(data.total_due)} to collect`
+                ? `${customers.length} customers · ${dealers.length} dealers · ${fmtINR(totalDue)} to collect${period.period ? ` (of ${fmtINR(data.total_due)} in all)` : ''}`
                 : 'Loading…'}
             </p>
           </div>
@@ -139,7 +183,7 @@ export default function PaymentsPage() {
         {/* Stage totals — click to filter */}
         <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {STAGES.map((s) => {
-            const t = data?.stages?.[s.key] || { due: 0, count: 0 }
+            const t = stageTotals[s.key]
             const active = stage === s.key
             return (
               <button
@@ -178,6 +222,29 @@ export default function PaymentsPage() {
           ))}
           </div>
           <span className="hidden sm:block flex-1" />
+          <select
+            className={`${select} w-full sm:w-auto`}
+            value={period.period}
+            onChange={(e) => setPeriodPart({ period: e.target.value })}
+            aria-label="Registered month"
+            title="Registered date (portal date)"
+          >
+            <option value="">All months</option>
+            {monthOptions.map(([ym, n]) => <option key={ym} value={ym}>{monthLabel(ym)} ({n})</option>)}
+            {period.period && period.period !== 'custom' && !monthOptions.some(([ym]) => ym === period.period) && (
+              <option value={period.period}>{monthLabel(period.period)} (0)</option>
+            )}
+            <option value="custom">Custom dates…</option>
+          </select>
+          {period.period === 'custom' && (
+            <div className="flex items-center gap-2">
+              <input type="date" className={`${select} flex-1 sm:flex-none`} value={period.from} max={period.to || undefined}
+                onChange={(e) => setPeriodPart({ from: e.target.value })} aria-label="Registered from" />
+              <span className={`text-xs ${muted}`}>to</span>
+              <input type="date" className={`${select} flex-1 sm:flex-none`} value={period.to} min={period.from || undefined}
+                onChange={(e) => setPeriodPart({ to: e.target.value })} aria-label="Registered to" />
+            </div>
+          )}
           <select className={`${select} w-full sm:w-auto`} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
             <option value="">All dealers</option>
             {dealers.map((d) => (
@@ -193,7 +260,7 @@ export default function PaymentsPage() {
           </div>
         ) : shownDealers.length === 0 ? (
           <div className={`${card} p-10 text-center text-sm ${muted}`}>
-            Nobody to ask for money{stage ? ' in this stage' : ''} right now.
+            Nobody to ask for money{stage ? ' in this stage' : ''}{period.period ? ' registered in this period' : ''} right now.
           </div>
         ) : (
           <div className="space-y-3">
@@ -285,7 +352,7 @@ export default function PaymentsPage() {
                 </div>
               )
             })}
-            {(stage || dealer) && (
+            {(stage || dealer || period.period) && (
               <p className={`text-xs text-right ${muted}`}>Shown: {fmtINR(shownTotal)}</p>
             )}
           </div>
@@ -318,6 +385,7 @@ function CustomerRow({ c, onOpen }) {
         <p className={`text-[11px] ${muted} truncate`}>
           {c.kw ? `${c.kw} kW` : ''}
           {c.since ? `${c.kw ? ' · ' : ''}${s.since} ${fmtDate(c.since)}` : ''}
+          {c.registered ? `${c.kw || c.since ? ' · ' : ''}registered ${fmtDate(c.registered)}` : ''}
         </p>
       </div>
       <div className="min-w-0 col-start-2 order-4 sm:order-none sm:col-start-auto">

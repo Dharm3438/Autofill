@@ -125,11 +125,11 @@ class OnHoldTest(unittest.TestCase):
         for key in WORK_STEP_KEYS:
             run(installations.update_installation_step(cid, key, InstallationStepUpdate(status="done"), user=None))
         doc = self.raw.customers.find_one({"CONSUMER_NAME": "Amit"})
-        self.assertEqual(doc["customer_category"], "old")
+        self.assertNotEqual(doc.get("customer_category"), "old")   # finishing the work keeps a customer New
         self.assertIsNotNone(doc["on_hold"])
-        self.assertNotIn("Amit", self.names(category="old"))
+        self.assertNotIn("Amit", self.names(category="new"))
         self.hold("Amit", on=False)
-        self.assertIn("Amit", self.names(category="old"))
+        self.assertIn("Amit", self.names(category="new"))
 
     def test_inverter_needs_its_serial_first(self):
         cid = self.cid("Chetan")

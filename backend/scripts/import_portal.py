@@ -20,12 +20,14 @@ backend/ with the venv active (needs `pip install openpyxl`):
     # Undo one run (removes the customers it added and clears what it filled in):
     python scripts/import_portal.py undo --batch portal-20261129-170000
 
-Old / new (customer_category):
+Steps (the "category" column of the report):
   new — portal status "Upload Agreement (Pending)" or "Installation (Pending)":
         everything is tracked; all 15 installation steps start pending.
   old — every other status (installed before the app): the first 14 steps are
         marked done (no date, done by "Portal import"); "Subsidy Received" is
         done only when the status is "Subsidy Disbursal (Disbursed)".
+Customer type (customer_category) is "new" for a pending status or a portal
+date on or after NEW_FROM (1 April 2026), else "old" (models/customer.py).
 
 Is it already in the app? A row matches a customer when the consumer number's
 digits match (the app often stores a suffix: "119762079493-U2" matches
@@ -64,7 +66,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(BACKEND_DIR / "scripts"))
 
 from app.models.catalog import normalize_value, value_key  # noqa: E402
-from app.models.customer import CustomerCreate, derived_fields  # noqa: E402
+from app.models.customer import NEW_FROM, CustomerCreate, derived_fields, registered_date  # noqa: E402
 from app.models.installation import INSTALLATION_STEPS, compute_installation_date  # noqa: E402
 from app.services.catalog_rules import Catalog  # noqa: E402
 
@@ -412,6 +414,8 @@ def plan(rows: list[dict], customers: list[dict], catalog: Catalog) -> dict:
         entry["dated_steps"] = dated if dated != steps else None
         # Customers already in the app are "new" whatever the portal says: the app tracks them fully.
         entry["set_category"] = None if match.get("customer_category") else "new"
+        if match.get("customer_category") == "old" and (registered_date({**match, **entry["fill"]}) or "") >= NEW_FROM:
+            entry["set_category"] = "new"
         result["update"].append(entry)
         if flags:
             result["review"].append({**entry, "reasons": flags + ["Matched and updated; check by hand"]})
@@ -433,9 +437,12 @@ def _same_choice(item: dict, value) -> bool:
 def new_customer_doc(entry, catalog: Catalog, user: dict, batch: str, now: str) -> dict:
     fields, row, category = entry["fields"], entry["row"], entry["category"]
     steps = date_steps(installation_steps(category, row["status"], subsidy_done(row)), entry.get("step_dates") or {})
+    derived = derived_fields({**fields, "created_at": now}, catalog.warranty_years)
+    if (derived.get("REGISTERED_DATE") or "") >= NEW_FROM:
+        category = "new"   # registered from 1 April 2026: a New customer whatever its steps
     return {
         **fields,
-        **derived_fields({**fields, "created_at": now}, catalog.warranty_years),
+        **derived,
         "doc_status": "none",
         "signing_status": "none",
         "uploads": {"installation": False, "np_stamp": False, "dcr": False},

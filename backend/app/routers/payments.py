@@ -39,7 +39,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     fields = {
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
         "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
-        "portal.subsidy_amount": 1,
+        "portal.subsidy_amount": 1, "REGISTERED_DATE": 1,
     }
     customers = []
     async for c in db.customers.find(query, fields):
@@ -52,6 +52,8 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
             "phone": c.get("CONSUMER_PHONE") or None,
             "dealer": c.get("DEALER_NAME") or None,
             "kw": c.get("SOLAR_CAPACITY"),
+            # The registered date (portal date): the page filters by month / range on it.
+            "registered": c.get("REGISTERED_DATE"),
             **due,
         })
     customers.sort(key=lambda r: (-r["due"], r["name"].lower()))

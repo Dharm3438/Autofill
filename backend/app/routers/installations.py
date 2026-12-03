@@ -14,7 +14,6 @@ from ..models.installation import (
     merge_steps,
     compute_overall_status,
     compute_installation_date,
-    category_for_steps,
     hold_query,
     HoldUpdate,
     payment_info,
@@ -746,16 +745,12 @@ async def _save_steps(db, customer_id: str, steps: list,
     # INSTALLATION_DATE tracks the Inverter / Solar Panel Installation steps:
     # the later of their two completion dates (or whichever is present).
     installation_date = compute_installation_date(steps)
-    # A customer moves to Old once all the work steps are done (and back to
-    # New if one is un-ticked), so the New lists show only work still to do.
-    category = category_for_steps(steps)
     await db.customers.update_one(
         {"_id": parse_object_id(customer_id)},
         {
             "$set": {
                 "installation_steps": _storable(steps),
                 "INSTALLATION_DATE": installation_date,
-                "customer_category": category,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
         },
@@ -770,7 +765,6 @@ async def _save_steps(db, customer_id: str, steps: list,
         "data": {
             "customer_id": customer_id,
             "INSTALLATION_DATE": installation_date,
-            "customer_category": category,
             **_summarize(steps),
         },
     }

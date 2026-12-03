@@ -7,7 +7,7 @@ from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..services import activity
 from ..models.customer import (
-    CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
+    NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
     EDIT_MAY_STAY_BLANK,
     portal_date_query, search_query,
 )
@@ -322,6 +322,9 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
     # fields (doc_status, created_by, payments, …) can't be written through here.
     # Derived fields are recomputed from the merged record.
     update_data.update(derived_fields({**current, **update_data}, catalog.warranty_years))
+    # Registered on or after 1 April 2026 → New (models/customer.NEW_FROM).
+    if current.get("customer_category") == "old" and (update_data.get("REGISTERED_DATE") or "") >= NEW_FROM:
+        update_data["customer_category"] = "new"
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     update_data["updated_by"] = str(user["_id"])
 

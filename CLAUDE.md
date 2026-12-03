@@ -232,12 +232,12 @@ installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY
 doc_status (none/generating/complete), signing_status (none/sent/signed),
 signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_at
 ```
-- `customer_category`: every customer has one. "new" = created in the app (set on create; the 54
-  customers from before the field were tagged once on 2026-11-29) or already in the app when the portal
-  list was imported; "old" = installed before the app, added by the import. Missing would count as new
-  (`category_query` in `models/customer.py`). A customer turns "old" once every work step (all 14 but
-  Subsidy Received) is done, and back to "new" if one is un-ticked (`category_for_steps`, applied in
-  installations `_save_steps`). Customers and Installations take `?category=new|old|on_hold` and both pages
+- `customer_category`: every customer has one. "new" = registered on or after `NEW_FROM` = 1 April 2026
+  (REGISTERED_DATE, i.e. the portal date), created in the app, or already in the app when the portal list was
+  imported; "old" = added by the import and registered before 1 April 2026. Missing would count as new
+  (`category_query` in `models/customer.py`). Finishing (or un-ticking) work steps never changes it. Startup
+  `sync_new_from_date` (`core/database.py`) turns any "old" customer registered from 1 April 2026 "new"; a
+  customer edit and the portal import do the same. Customers and Installations take `?category=new|old|on_hold` and both pages
   default to New (not on hold); a search ignores the category and looks at everyone (`search_query`: name, phone,
   consumer no, subsidy portal no, app no; split into words, each word must appear in one of those
   fields in any order — "Ravindra Chavan" finds "Ravindra Govind Chavan"; a number typed with
@@ -327,12 +327,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
   when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
   + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
-  customers on hold, every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales) and customers without SYSTEM_COST. The page shows stage totals, a dealer-wise list (per-stage amounts,
+  customers on hold, every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales) and customers without SYSTEM_COST. Each row carries `registered`; the page filters by
+  registered month (with counts) or a custom date range in the browser (remembered in `localStorage`
+  `payments.period`), and the stage totals / dealers follow it. The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
   one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
-  `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not an imported old
-  one and without Subsidy Received lands on each job list it can be worked on now: Structure (nothing
+  `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
+  added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without
+  Subsidy Received lands on each job list it can be worked on now: Structure (nothing
   done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; no stock is
   checked) → Panels (structure
   up; wiring/inverter not needed first) → Office (panels done; one button each for Documents ready, DCR ready, RTS uploaded, in any order;

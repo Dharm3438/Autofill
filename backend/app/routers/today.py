@@ -104,12 +104,18 @@ def work_left(done) -> list:
     """Labels of the work still to do before the subsidy (empty once the net meter is in)."""
     return [LEFT_LABEL[k] for k, keys in LEFT_STEPS if not all(s in done for s in keys)]
 
-# Who can show up at all: not on hold, and not an imported pre-app customer
-# that is already "old" (same rule as Sales). Subsidy-received customers are
+# Who can show up at all: not on hold, and not a customer the portal import
+# added as already installed (its steps were ticked by the import, so the
+# office only chases its subsidy on the portal, not here) — whether New
+# (registered from 1 April 2026) or Old. Subsidy-received customers are
 # dropped in Python (mongomock can't do $not + $elemMatch).
+IMPORTED_BY = "Portal import"   # scripts/import_portal.IMPORTED_BY
 TODAY_QUERY = {
     "on_hold": None,
-    "$or": [{"customer_category": {"$ne": "old"}}, {"import_batch": {"$exists": False}}],
+    "$nor": [{
+        "import_batch": {"$exists": True},
+        "installation_steps": {"$elemMatch": {"key": "net_meter", "performed_by": IMPORTED_BY}},
+    }],
 }
 TODAY_FIELDS = {
     "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "DEALER_NAME": 1,
