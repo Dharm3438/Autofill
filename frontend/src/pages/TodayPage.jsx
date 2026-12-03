@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ListChecks, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown } from 'lucide-react'
+import { ListChecks, Search, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker } from '../api/today'
 import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
 import { openWhatsApp } from '../utils/share'
+import { searchWords, matchesWords } from '../utils/search'
 import InstallationModal from '../components/InstallationModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
@@ -20,6 +21,8 @@ import {
 // received first) and No payment (newest registered first); each row can be
 // assigned to one of that task's workers, sent to them on WhatsApp, or put on
 // hold. Both tables start folded; the admin opens the one they want.
+// The search box filters the list on screen (and the counts on every list) in
+// the browser, with the same rules as the Customers / Installations search.
 
 const TEAMS = [
   { id: 'structure', name: 'Structure', who: 'Structure team', section: 'Site work',
@@ -148,6 +151,8 @@ export default function TodayPage() {
   const [team, setTeam] = useState(() => saved('today.team', 'structure'))
   const [district, setDistrict] = useState('')
   const [dealer, setDealer] = useState('')
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')         // `search`, once typing pauses
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
   const [showMessage, setShowMessage] = useState(false)
   const [manageCustomer, setManageCustomer] = useState(null)
@@ -192,11 +197,19 @@ export default function TodayPage() {
 
   function pickTeam(id) { setTeam(id); setShowMessage(false); save('today.team', id) }
 
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search), 150)
+    return () => clearTimeout(t)
+  }, [search])
+  const words = useMemo(() => searchWords(query), [query])
+  const searching = words.length > 0
+
   const people = useMemo(() => data?.customers || {}, [data])
   const shown = useCallback((id) => {
     const p = people[id]
     return p && (!district || p.district === district) && (!dealer || p.dealer === dealer)
-  }, [people, district, dealer])
+      && matchesWords(words, [p.name, p.phone, p.consumer_no, p.subsidy_app_no, p.app_no])
+  }, [people, district, dealer, words])
   const rowsFor = useCallback((job) => (data?.jobs?.[job] || []).filter((r) => shown(r.id)), [data, shown])
 
   const districts = useMemo(() => [...new Set(Object.values(people).map((p) => p.district).filter(Boolean))].sort(), [people])
@@ -255,6 +268,10 @@ export default function TodayPage() {
     const list = rowsFor(t.id)
     return { all: list.length, ready: list.filter((r) => r.ready).length, notReady: list.filter((r) => !r.ready).length }
   }
+  // While searching, the other lists the matches are on ("Found in").
+  const elsewhere = searching
+    ? TEAMS.filter((t) => t.id !== current.id).map((t) => ({ t, n: rowsFor(t.id).length })).filter((x) => x.n > 0)
+    : []
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
   const workers = data?.workers?.[current.id] || null   // null = no workers for this job
@@ -368,6 +385,27 @@ export default function TodayPage() {
             </p>
           </div>
           {tab === 'today' && <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') { setSearch(''); setQuery('') } }}
+                placeholder={`Search in ${current.name}: name, phone, consumer no…`}
+                aria-label={`Search in ${current.name}`}
+                className={`${select} w-full pl-9 pr-8 ${searching ? 'ring-2 ring-[#1a3a2a]/25 dark:ring-emerald-500/30' : ''}`}
+              />
+              {search && (
+                <button
+                  onClick={() => { setSearch(''); setQuery('') }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                  aria-label="Clear search" title="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             <>
                 <select className={select} value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">
                   <option value="">All districts</option>
@@ -504,15 +542,32 @@ export default function TodayPage() {
 
                 <div className="px-4 sm:px-5 pb-4">
                   {rows.length === 0 ? (
-                    <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
+                    searching ? (
+                      <div className={`py-8 text-center text-sm ${muted} space-y-2`}>
+                        <p>No match in {current.name}.</p>
+                        {elsewhere.length > 0 && (
+                          <p className="flex flex-wrap justify-center items-center gap-2">
+                            Found in:
+                            {elsewhere.map(({ t, n }) => (
+                              <button key={t.id} onClick={() => pickTeam(t.id)} className={`${btnPlain} font-semibold`}>
+                                {t.name} ({n})
+                              </button>
+                            ))}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
+                    )
                   ) : split ? (
                     [['paid', 'Payment received', 'Most received first', split.paid], ['unpaid', 'No payment', 'Newest registered first', split.unpaid]].map(([kind, title, sub, list]) => {
                       const key = `${current.id}|${kind}`
-                      const shownNow = openTables.has(key)
+                      // A search opens both tables, so no match hides in a folded one.
+                      const shownNow = searching || openTables.has(key)
                       return (
                         <div key={kind} className="pt-3">
                           <button
-                            onClick={() => toggleTable(key)}
+                            onClick={searching ? undefined : () => toggleTable(key)}
                             aria-expanded={shownNow}
                             className="w-full flex items-center gap-1.5 py-2 px-2 -mx-2 rounded-lg text-left hover:bg-gray-50 dark:hover:bg-white/5"
                           >

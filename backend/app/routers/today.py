@@ -113,6 +113,7 @@ TODAY_QUERY = {
 }
 TODAY_FIELDS = {
     "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "DEALER_NAME": 1,
+    "SUBSIDY_APP_NO": 1, "CONSUMER_APP_NO": 1,   # the page's search box (with name/phone/consumer no)
     "INSTALLATION_CITY": 1, "INSTALLATION_DISTRICT": 1, "SOLAR_CAPACITY": 1,
     "PANEL_COMPANY": 1, "PANEL_WATT": 1, "NO_OF_PANEL": 1,
     "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
@@ -177,6 +178,8 @@ def build_today(customers: list, today: date, show_money: bool) -> dict:
             "name": c.get("CONSUMER_NAME") or "",
             "phone": c.get("CONSUMER_PHONE") or None,
             "consumer_no": c.get("CONSUMER_NO") or None,
+            "subsidy_app_no": c.get("SUBSIDY_APP_NO") or None,   # searched in the browser
+            "app_no": c.get("CONSUMER_APP_NO") or None,
             "dealer": c.get("DEALER_NAME") or None,
             "city": c.get("INSTALLATION_CITY") or None,
             "district": c.get("INSTALLATION_DISTRICT") or None,
