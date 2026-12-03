@@ -301,7 +301,8 @@ def customer_subsidy(customer: dict) -> int:
 #   before_panels — wiring done, panels not installed: ask for their own share
 #                   now, so their panels can be ordered.
 #   installed     — panels installed, subsidy not received: own share still due.
-#   balance       — subsidy received: everything still due.
+#   balance       — subsidy received, or panels installed with the own share paid
+#                   and only the subsidy part left (subsidy_pending): everything still due.
 PAYMENT_STAGES = ("before_panels", "installed", "balance")
 WIRING_STEP = "wiring"
 PANELS_STEP = "panels"
@@ -311,7 +312,9 @@ def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
     """Money to ask a customer for now, or None.
 
       • Subsidy Received done → "balance": SYSTEM_COST − received.
-      • else panels installed → "installed": own share − received.
+      • else panels installed → "installed": own share − received; once the own
+        share is paid, "balance" with subsidy_pending (SYSTEM_COST − received:
+        the subsidy part is still owed even though nobody ticked Subsidy Received).
       • else Solar Wiring done → "before_panels": own share − received.
     Own share = SYSTEM_COST − subsidy (customer_subsidy: the portal's amount, else from SOLAR_CAPACITY).
     Customers without a system cost (e.g. imported old ones) are left out."""
@@ -330,12 +333,16 @@ def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
         stage, target, step = "before_panels", own_share, WIRING_STEP
     else:
         return None
+    subsidy_pending = False
+    if stage == "installed" and received >= own_share:
+        stage, target, subsidy_pending = "balance", total, True
     due = target - received
     if due <= 0:
         return None
     return {
         "stage": stage, "due": due, "received": received, "total": total,
         "subsidy": subsidy, "target": target, "since": done[step].get("completed_date"),
+        "subsidy_pending": subsidy_pending,
     }
 
 

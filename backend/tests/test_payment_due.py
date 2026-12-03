@@ -84,11 +84,26 @@ class PaymentsDueTest(unittest.TestCase):
         self.add("Installed", done=["wiring", "panels"], payments=pay(60_000))
         self.assertEqual(self.stage_of("Installed"), ("installed", 47_000))
 
+    def test_installed_share_paid_moves_to_balance_subsidy_pending(self):
+        # Own share 1,07,000 paid (more, even): the subsidy part is still owed, so
+        # they show under Subsidy / balance even though Subsidy Received isn't ticked.
+        self.add("Share paid", done=["wiring", "panels"], payments=pay(110_000))
+        self.add("Exactly share", done=["panels"], payments=pay(107_000))
+        self.add("All paid", done=["panels"], payments=pay(185_000))
+        self.add("Share due", done=["panels"], payments=pay(60_000))
+        rows = {r["name"]: r for r in self.due()["customers"]}
+        self.assertEqual(set(rows), {"Share paid", "Exactly share", "Share due"})
+        r = rows["Share paid"]
+        self.assertEqual((r["stage"], r["due"], r["target"], r["subsidy_pending"]), ("balance", 75_000, 185_000, True))
+        self.assertEqual((rows["Exactly share"]["stage"], rows["Exactly share"]["due"]), ("balance", 78_000))
+        self.assertEqual((rows["Share due"]["stage"], rows["Share due"]["subsidy_pending"]), ("installed", False))
+
     def test_subsidy_received_owes_whole_balance(self):
         self.add("Subsidy in", done=["wiring", "panels", "subsidy_received"], payments=pay(107_000, 43_000))
         self.add("Settled", done=["panels", "subsidy_received"], payments=pay(185_000))
         rows = self.due()["customers"]
-        self.assertEqual([(r["name"], r["stage"], r["due"]) for r in rows], [("Subsidy in", "balance", 35_000)])
+        self.assertEqual([(r["name"], r["stage"], r["due"], r["subsidy_pending"]) for r in rows],
+                         [("Subsidy in", "balance", 35_000, False)])
 
     def test_small_system_and_no_cost(self):
         self.add("Small", done=["panels"], payments=pay(10_000), cost=120_000, kw=2)   # share 60,000
