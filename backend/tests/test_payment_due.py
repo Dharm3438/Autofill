@@ -68,17 +68,21 @@ class PaymentsDueTest(unittest.TestCase):
     def stage_of(self, name):
         return next((r["stage"], r["due"]) for r in self.due()["customers"] if r["name"] == name)
 
-    def test_wiring_done_owes_own_share_before_panels(self):
+    def test_structure_done_owes_own_share_before_panels(self):
         # 3 kW, ₹1,85,000: own share = 1,85,000 − 78,000 = 1,07,000.
-        self.add("Wired", done=["wiring"], payments=pay(20_000))
-        self.add("Only structure", done=["structure"])
-        self.add("Wired, share paid", done=["wiring"], payments=pay(107_000))
+        self.add("Structure up", done=["structure"], payments=pay(20_000))
+        self.add("Not started", done=[])
+        self.add("Structure up, share paid", done=["structure"], payments=pay(107_000))
         rows = self.due()["customers"]
         self.assertEqual([(r["name"], r["stage"], r["due"]) for r in rows],
-                         [("Wired", "before_panels", 87_000)])
+                         [("Structure up", "before_panels", 87_000)])
         r = rows[0]
         self.assertEqual((r["target"], r["subsidy"], r["received"], r["phone"], r["kw"]),
                          (107_000, 78_000, 20_000, "9876543210", 3))
+
+    def test_wiring_ticked_without_structure_still_counts(self):
+        self.add("Wired only", done=["wiring"])
+        self.assertEqual(self.stage_of("Wired only"), ("before_panels", 107_000))
 
     def test_installed_owes_rest_of_own_share(self):
         self.add("Installed", done=["wiring", "panels"], payments=pay(60_000))
@@ -108,13 +112,13 @@ class PaymentsDueTest(unittest.TestCase):
     def test_small_system_and_no_cost(self):
         self.add("Small", done=["panels"], payments=pay(10_000), cost=120_000, kw=2)   # share 60,000
         self.add("Old import", done=["panels", "subsidy_received"], cost=None, payments=pay(5_000))
-        self.add("Zero cost", done=["wiring"], cost=0)
+        self.add("Zero cost", done=["structure"], cost=0)
         self.add("Not started", done=[], cost=None)   # nothing to ask yet: not listed at all
         data = self.due()
         self.assertEqual([(r["name"], r["due"]) for r in data["customers"]], [("Small", 50_000)])
         # Without a system cost: listed apart so the office can set it.
         no_cost = {r["name"]: (r["work"], r["received"]) for r in data["no_cost"]}
-        self.assertEqual(no_cost, {"Old import": ("subsidy", 5_000), "Zero cost": ("wiring", 0)})
+        self.assertEqual(no_cost, {"Old import": ("subsidy", 5_000), "Zero cost": ("structure", 0)})
 
     def test_on_hold_and_imported_old_left_out(self):
         self.add("Normal", done=["wiring"])
@@ -129,7 +133,7 @@ class PaymentsDueTest(unittest.TestCase):
         self.assertEqual(names, ["Imported new", "Normal"])
 
     def test_dealer_totals_and_phone(self):
-        self.add("A", done=["wiring"])                                   # 1,07,000 stage 1
+        self.add("A", done=["structure"])                                # 1,07,000 stage 1
         self.add("B", done=["panels"], payments=pay(100_000))            # 7,000 stage 2
         self.add("C", done=["subsidy_received"], dealer="Om Traders")    # 1,85,000 stage 3
         self.add("D", done=["wiring"], dealer=None, cost=100_000, kw=1)  # 70,000 stage 1, no dealer
