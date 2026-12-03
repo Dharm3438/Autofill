@@ -323,8 +323,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
   customer in one stage: **before_panels** (Solar Wiring done, panels not) and **installed** (panels done) owe
-  their own share `SYSTEM_COST − subsidy − received`; **balance** (Subsidy Received done) owes
-  `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
+  their own share `SYSTEM_COST − subsidy − received`; **balance** (Subsidy Received done, or panels done with
+  the own share fully paid — `subsidy_pending: true`, the subsidy part is still owed even though nobody ticked
+  Subsidy Received) owes `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
   when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
   + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
   customers on hold and every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales). Each row carries `registered`; the page filters by

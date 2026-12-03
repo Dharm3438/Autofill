@@ -29,8 +29,10 @@ const STAGES = [
     tag: 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
   },
   {
-    key: 'balance', n: 3, label: 'Subsidy received, balance due', short: 'Subsidy in',
-    heading: 'Subsidy received, balance pending', since: 'subsidy',
+    // Subsidy Received ticked, or panels in with the own share paid and only the
+    // subsidy part left (subsidyPending: nobody has ticked Subsidy Received yet).
+    key: 'balance', n: 3, label: 'Subsidy / balance due', short: 'Balance',
+    heading: 'Balance pending (subsidy amount)', since: 'subsidy',
     Icon: Landmark,
     tag: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
   },
@@ -76,7 +78,8 @@ function dealerMessage(dealer, customers) {
       const bits = [c.name]
       if (c.phone) bits.push(`(${c.phone})`)
       const kw = c.kw ? ` ${c.kw} kW` : ''
-      lines.push(`${i + 1}. ${bits.join(' ')}${kw}: ${fmtINR(c.due)}`)
+      const pending = c.subsidy_pending ? ' (subsidy pending)' : ''
+      lines.push(`${i + 1}. ${bits.join(' ')}${kw}: ${fmtINR(c.due)}${pending}`)
       total += c.due
     })
     lines.push('')
@@ -499,7 +502,8 @@ function CustomerRow({ c, onOpen }) {
         <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.name}</p>
         <p className={`text-[11px] ${muted} truncate`}>
           {c.kw ? `${c.kw} kW` : ''}
-          {c.since ? `${c.kw ? ' · ' : ''}${s.since} ${fmtDate(c.since)}` : ''}
+          {c.since ? `${c.kw ? ' · ' : ''}${c.subsidy_pending ? 'installed' : s.since} ${fmtDate(c.since)}` : ''}
+          {c.subsidy_pending ? ' · subsidy pending' : ''}
           {c.registered ? `${c.kw || c.since ? ' · ' : ''}registered ${fmtDate(c.registered)}` : ''}
         </p>
       </div>
