@@ -229,15 +229,25 @@ class EndpointTest(unittest.TestCase):
         from test_permissions import run
         return run(today_router.today_board(user=self.make_user(*roles)))["data"]
 
-    def test_leaves_out_on_hold_and_imported_old(self):
+    def test_leaves_out_on_hold_and_imported_installed(self):
+        def imported_installed(name, category):
+            c = customer(name, {s["key"]: "2026-01-01" for s in INSTALLATION_STEPS[:-1]},
+                         customer_category=category, import_batch="b1")
+            for s in c["installation_steps"]:
+                if s["status"] == "done":
+                    s["performed_by"] = today_router.IMPORTED_BY
+            return c
         self.raw.customers.insert_many([
             customer("Active"),
             customer("Held", on_hold={"reason": "x"}),
-            customer("Imported old", {s["key"]: "2026-01-01" for s in INSTALLATION_STEPS[:-1]},
-                     customer_category="old", import_batch="b1"),
+            imported_installed("Imported old", "old"),
+            # Registered from 1 April 2026 (New), but installed before the import: not on Today either.
+            imported_installed("Imported new", "new"),
+            # Imported while still pending: tracked here like any other.
+            customer("Imported pending", customer_category="new", import_batch="b1"),
         ])
         d = self.call("admin")
-        self.assertEqual([p["name"] for p in d["customers"].values()], ["Active"])
+        self.assertEqual(sorted(p["name"] for p in d["customers"].values()), ["Active", "Imported pending"])
         self.assertEqual(d["on_hold"], 1)
         self.assertNotIn("collect", d)
         self.assertNotIn("order", d)

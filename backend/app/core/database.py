@@ -2,7 +2,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from .config import settings
 from datetime import datetime, timezone
 
-from ..models.customer import REGISTERED_DATE_PROJECTION, registered_date_fixes
+from ..models.customer import NEW_FROM, REGISTERED_DATE_PROJECTION, registered_date_fixes
 from ..models.catalog import (
     DEFAULTS as CATALOG_DEFAULTS,
     RENAMED_VALUES,
@@ -87,6 +87,7 @@ async def _ensure_indexes():
     await seed_catalog(db)
     await seed_workers(db)
     await sync_registered_dates(db)
+    await sync_new_from_date(db)
 
 
 async def sync_registered_dates(database) -> int:
@@ -104,6 +105,24 @@ async def sync_registered_dates(database) -> int:
         return len(fixes)
     except Exception as e:
         print(f"Registered date sync warning: {e}")
+        return 0
+
+
+async def sync_new_from_date(database) -> int:
+    """Idempotent: every customer registered on or after NEW_FROM (1 April 2026)
+    is "new" (models/customer.py). Turns "old" ones back to new — the imported
+    customers, those once moved to old by finishing their work, and any whose
+    portal date was later typed in. Runs after sync_registered_dates."""
+    try:
+        res = await database.customers.update_many(
+            {"customer_category": "old", "REGISTERED_DATE": {"$gte": NEW_FROM}},
+            {"$set": {"customer_category": "new"}},
+        )
+        if res.modified_count:
+            print(f"Customer type set to New on {res.modified_count} customer(s) registered from {NEW_FROM}")
+        return res.modified_count
+    except Exception as e:
+        print(f"New-from-date sync warning: {e}")
         return 0
 
 

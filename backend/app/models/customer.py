@@ -141,11 +141,13 @@ def missing_required_fields(
 
 
 # ── Old / new customers ───────────────────────────────────────────────────────
-# customer_category: "old" = installed before the app existed (imported from the
-# government portal list: only payments and subsidy are tracked); "new" = every
-# other customer. Set by the server (never by the form). A customer without the
-# field counts as new.
+# customer_category: "new" = every customer registered on or after NEW_FROM
+# (1 April 2026, by REGISTERED_DATE — the portal date) and every customer created
+# in the app; "old" = imported from the portal and registered before NEW_FROM.
+# Finishing the work never changes it. Set by the server (never by the form).
+# A customer without the field counts as new.
 CUSTOMER_CATEGORIES = ("new", "old")
+NEW_FROM = "2026-04-01"
 
 
 def category_query(category: str) -> dict:
