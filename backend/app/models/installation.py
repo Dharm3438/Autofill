@@ -71,7 +71,7 @@ STEP_WORKERS = {
     "wiring": _ELECTRICAL_TEAM,  # the Wiring & Electrical group
     "inverter": _ELECTRICAL_TEAM,
     "panels": ["Vaibhav Gaikwad", "Siddhesh Patil & Kalpesh Ahire", "Swapnil Jane",
-               "Firoz Bhai", "Satish Khairnar"],
+               "Firoz Bhai", "Satish Khairnar", "Manoj Agone"],
     "document_upload": ["Ayush"],   # Documents Ready
 }
 _STEP_BY_KEY = {s["key"]: s for s in INSTALLATION_STEPS}
