@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import PaymentCard from './PaymentCard'
 import InstallationModal from './InstallationModal'
+import { useConfirm } from '../utils/useConfirm'
 
 const fmtINR = (n) => fmtINRBlank(n || 0)
 
@@ -48,6 +49,8 @@ export default function PaymentReceiptModal({ onClose }) {
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [showInstallation, setShowInstallation] = useState(false)
   const requestRef = useRef(0)
+  const [payDirty, setPayDirty] = useState(false)  // the Payment card has unsaved edits
+  const [confirm, confirmDialog] = useConfirm()
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300)
@@ -83,7 +86,28 @@ export default function PaymentReceiptModal({ onClose }) {
     }
   }, [])
 
-  function pick(row) {
+  // Leaving the open customer (closing, picking another, Back) asks first
+  // when its Payment card has unsaved edits. Resolves true to go ahead.
+  async function mayLeave() {
+    if (!payDirty) return true
+    const ok = await confirm({
+      title: 'Discard unsaved payment changes?',
+      tone: 'danger',
+      confirmLabel: 'Discard changes',
+      cancelLabel: 'Keep editing',
+      body: <p>The payment changes for <b>{selected?.name}</b> are not saved yet. Choose Keep editing and press Save to keep them.</p>,
+    })
+    if (ok) setPayDirty(false)
+    return ok
+  }
+
+  async function close() {
+    if (await mayLeave()) onClose()
+  }
+
+  async function pick(row) {
+    if (row.id === selected?.id) return
+    if (!(await mayLeave())) return
     setSelected(row)
     setDetail(null)
     loadDetail(row)
@@ -91,10 +115,12 @@ export default function PaymentReceiptModal({ onClose }) {
 
   // Close on Escape (unless a window on top of this one is open).
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape' && !showInstallation) onClose() }
+    const onKey = (e) => { if (e.key === 'Escape' && !showInstallation) closeRef.current() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, showInstallation])
+  }, [showInstallation])
+  const closeRef = useRef(close)
+  closeRef.current = close
 
   const sel = (selected && list.customers.find((c) => c.id === selected.id)) || selected
   const customer = sel && { id: sel.id, CONSUMER_NAME: sel.name, CONSUMER_PHONE: sel.phone }
@@ -115,7 +141,7 @@ export default function PaymentReceiptModal({ onClose }) {
 
   return (
     <>
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-0 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-0 sm:p-4" onClick={close}>
       <div
         role="dialog"
         aria-label="Payment receipts"
@@ -131,7 +157,7 @@ export default function PaymentReceiptModal({ onClose }) {
             <h2 className="font-semibold">Payment Receipts</h2>
             <p className="text-xs text-white/70 truncate">New customers only · search looks at everyone</p>
           </div>
-          <button onClick={onClose} aria-label="Close" className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors">
+          <button onClick={close} aria-label="Close" className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -233,7 +259,7 @@ export default function PaymentReceiptModal({ onClose }) {
             ) : (
               <div className="p-4 sm:p-6 space-y-4">
                 <div className="flex items-start gap-3">
-                  <button onClick={() => setSelected(null)} aria-label="Back to the list" className="md:hidden p-1.5 -ml-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10">
+                  <button onClick={async () => { if (await mayLeave()) setSelected(null) }} aria-label="Back to the list" className="md:hidden p-1.5 -ml-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10">
                     <ArrowLeft className="w-4 h-4" />
                   </button>
                   <div className="flex-1 min-w-0">
@@ -274,6 +300,7 @@ export default function PaymentReceiptModal({ onClose }) {
                     customer={customer}
                     initial={detail}
                     onChange={onPaymentChange}
+                    onDirtyChange={setPayDirty}
                   />
                 )}
               </div>
@@ -291,6 +318,7 @@ export default function PaymentReceiptModal({ onClose }) {
         onChanged={() => { loadList(); loadDetail(sel) }}
       />
     )}
+    {confirmDialog}
     </>
   )
 }

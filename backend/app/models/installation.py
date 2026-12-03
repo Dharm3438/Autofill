@@ -371,6 +371,10 @@ class ReceivedPayment(BaseModel):
 
 class PaymentUpdate(BaseModel):
     received_payments: List[ReceivedPayment] = Field(default_factory=list)
+    # A save that drops saved payments must say so (the form sets it after its
+    # confirmation popup). Without it the server answers 409, so a stale tab or
+    # an old cached page can't wipe payments by accident.
+    confirm_removals: bool = False
 
 
 class ReceiptSent(BaseModel):

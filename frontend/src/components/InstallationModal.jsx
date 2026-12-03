@@ -8,6 +8,7 @@ import toast from 'react-hot-toast'
 import { fmtDate } from '../utils/format'
 import HoldSection from './HoldSection'
 import PaymentCard from './PaymentCard'
+import { useConfirm } from '../utils/useConfirm'
 
 // The checklist step that carries the inverter serial number box.
 const INVERTER_STEP = 'inverter'
@@ -106,6 +107,8 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [serialMissing, setSerialMissing] = useState(false)  // tried to save the inverter step without a serial
   const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
   const [payData, setPayData] = useState(null)  // the Payment card's starting data (admin only)
+  const [payDirty, setPayDirty] = useState(false)  // the Payment card has unsaved edits
+  const [confirm, confirmDialog] = useConfirm()
   const changedRef = useRef(false)
   const savedSerialsRef = useRef('')           // JSON snapshot of last-saved serials
 
@@ -136,7 +139,40 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer.id])
 
-  function handleClose() {
+  // What still has unsaved edits: the Payment card, and each step / group
+  // whose Save button is showing.
+  function unsavedParts() {
+    const parts = []
+    if (payDirty) parts.push('Payment')
+    toItems(steps).forEach((item) => {
+      if (item.type === 'group' ? groupDirty(item) : stepDirty(item.step)) {
+        parts.push(item.type === 'group' ? item.label : item.step.label)
+      }
+    })
+    return parts
+  }
+
+  // Closing (X, Done, clicking outside) asks first when something isn't saved.
+  async function handleClose() {
+    const parts = unsavedParts()
+    if (parts.length) {
+      const ok = await confirm({
+        title: 'Discard unsaved changes?',
+        tone: 'danger',
+        confirmLabel: 'Discard changes',
+        cancelLabel: 'Keep editing',
+        body: (
+          <div>
+            <p>These changes for <b>{customer.CONSUMER_NAME}</b> are not saved yet:</p>
+            <ul className="mt-2 list-disc pl-5 space-y-0.5">
+              {parts.map((p) => <li key={p} className="font-medium text-gray-900 dark:text-gray-100">{p}</li>)}
+            </ul>
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Choose Keep editing and press Save on each to keep them.</p>
+          </div>
+        ),
+      })
+      if (!ok) return
+    }
     if (changedRef.current) onChanged?.()
     onClose()
   }
@@ -303,15 +339,33 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const doneCount = steps.filter((s) => s.status === 'done').length
   const serialsDirty = JSON.stringify(serials) !== savedSerialsRef.current
 
+  function stepDirty(step) {
+    const e = edits[step.key] || {}
+    return (
+      e.status !== step.status ||
+      (e.completed_date || '') !== (step.completed_date || '') ||
+      (e.performed_by || '') !== (step.performed_by || '') ||
+      (step.key === INVERTER_STEP && e.status === 'done' && serialsDirty)
+    )
+  }
+
+  function groupDirty(item) {
+    const g = groupEdits[item.key] || {}
+    const anyDone = item.steps.some((m) => edits[m.key]?.status === 'done')
+    const saved = groupShared(item.steps)
+    return (
+      item.steps.some((m) => (edits[m.key]?.status || m.status) !== m.status) ||
+      (anyDone &&
+        ((g.completed_date || '') !== saved.completed_date ||
+          (g.performed_by || '') !== saved.performed_by))
+    )
+  }
+
   function renderStep(step) {
     const e = edits[step.key] || {}
     const done = e.status === 'done'
     const isInverter = step.key === INVERTER_STEP
-    const dirty =
-      e.status !== step.status ||
-      (e.completed_date || '') !== (step.completed_date || '') ||
-      (e.performed_by || '') !== (step.performed_by || '') ||
-      (isInverter && done && serialsDirty)
+    const dirty = stepDirty(step)
     return (
       <div
         key={step.key}
@@ -375,12 +429,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     const doneMembers = item.steps.filter((m) => edits[m.key]?.status === 'done')
     const allDone = doneMembers.length === item.steps.length
     const anyDone = doneMembers.length > 0
-    const saved = groupShared(item.steps)
-    const dirty =
-      item.steps.some((m) => (edits[m.key]?.status || m.status) !== m.status) ||
-      (anyDone &&
-        ((g.completed_date || '') !== saved.completed_date ||
-          (g.performed_by || '') !== saved.performed_by))
+    const dirty = groupDirty(item)
     return (
       <div
         key={`group-${item.key}`}
@@ -459,6 +508,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
               customer={customer}
               initial={payData}
               onChange={() => { changedRef.current = true }}
+              onDirtyChange={setPayDirty}
             />
           </div>
         )}
@@ -514,6 +564,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         </div>
       </div>
     </div>
+    {confirmDialog}
     </>
   )
 }

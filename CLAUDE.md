@@ -359,6 +359,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `workers`, `worker_phones` and per customer `address`, `pin`, `registered`, `paid`, `assigned`
   (`received` and `balance` = SYSTEM_COST − received, null without a cost, only with `payments:manage`;
   rows show "₹X received" and "₹X balance" / "Fully paid").
+- **Confirmation popups** (`components/ConfirmDialog.jsx` + `utils/useConfirm.jsx`: `const [confirm, dialog] =
+  useConfirm()`, `await confirm({title, body, tone, confirmLabel, requireText?})`). Use it, never `window.confirm`,
+  for anything important that can't be done by mistake; show what changes as old → new (`<Change>`). `tone="danger"`
+  focuses Cancel (Enter never confirms). Payment card (`PaymentCard.jsx`): every Save lists payments added / edited
+  (old → new) / removed and Received/Balance before → after; the bin on a saved row strikes it through with Undo until
+  Save. The Installation window and the Dashboard's Payment Receipts window ask before closing (or switching customer)
+  with unsaved edits. Server: `PUT /installations/{id}/payment` answers 409 if the save drops saved payments
+  (`removed_payments` in `services/receipts.py`) unless `confirm_removals: true`. Tests: `test_receipts.py`.
 - **Payment receipts** (admin only — same `payments:manage` as payments): each saved payment row on the
   Installations Payment card has a Receipt button and a "✓ Receipt sent dd-mm-yyyy" mark; after saving a new
   payment a bar offers "Send receipt". One receipt per payment, drawn **in the browser** as a JPG
