@@ -441,7 +441,8 @@ function NoCostList({ rows, onSaved, onOpen }) {
     return <div className={`${card} p-10 text-center text-sm ${muted}`}>Every customer here has a system cost.</div>
   }
   return (
-    <div className={`${card} overflow-hidden`}>
+    // No overflow-hidden here: it would clip each row's dealer pick-list.
+    <div className={card}>
       <p className={`px-4 py-3 text-xs border-b border-gray-100 dark:border-white/10 ${muted}`}>
         Work has started for these customers but no system cost is saved, so the page can&apos;t work out what they owe.
         Pick the dealer and type the cost, then Save (either one can be saved on its own). Once the cost is saved
