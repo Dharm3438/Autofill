@@ -5,11 +5,7 @@ models/installation.payment_due): wiring done → pay their own share so panels
 can be ordered; panels installed → own share still due; subsidy received →
 the whole balance. The page groups them by dealer and builds one WhatsApp
 message per dealer, so the answer carries each dealer's mobile number from the
-dealer list. Only what the page shows is returned — no customer documents.
-
-Old customers (registered before 1 April 2026) are included too, marked `old`:
-their work is done, so the office sets their dealer + system cost here and then
-enters their payments to cross-check what is still owed."""
+dealer list. Only what the page shows is returned — no customer documents."""
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..core.database import get_db
@@ -30,12 +26,12 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 @router.get("/due")
 async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     db = get_db()
-    # Only customers with at least wiring done can owe anything yet. New and
-    # old alike (old ones are flagged), never those on hold. Those without a
-    # system cost can't be worked out: they are listed apart (no_cost) so the
-    # office can set the dealer and cost.
+    # Only customers with at least wiring done can owe anything yet.
+    # Only "new" customers that are not on hold (same rule as Sales): every
+    # "old" one is left out. Those without a system cost can't be worked out:
+    # they are listed apart (no_cost) so the office can set the cost.
     query = {
-        "on_hold": None,
+        **NEW_NOT_ON_HOLD,
         "installation_steps": {"$elemMatch": {
             "key": {"$in": [WIRING_STEP, PANELS_STEP, SUBSIDY_STEP]}, "status": "done",
         }},
@@ -43,12 +39,11 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     fields = {
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
         "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
-        "portal.subsidy_amount": 1, "REGISTERED_DATE": 1, "customer_category": 1,
+        "portal.subsidy_amount": 1, "REGISTERED_DATE": 1,
     }
     customers, no_cost = [], []
     async for c in db.customers.find(query, fields):
         steps = merge_steps(c.get("installation_steps"))
-        old = c.get("customer_category") == "old"
         if not (c.get("SYSTEM_COST") or 0) > 0:
             done = {s["key"] for s in steps if s.get("status") == "done"}
             no_cost.append({
@@ -58,7 +53,6 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
                 "dealer": c.get("DEALER_NAME") or None,
                 "kw": c.get("SOLAR_CAPACITY"),
                 "registered": c.get("REGISTERED_DATE"),
-                "old": old,
                 # How far the work is: the stage they'd be asked for money in.
                 "work": "subsidy" if SUBSIDY_STEP in done else "panels" if PANELS_STEP in done else "wiring",
                 "received": sum(e.get("amount") or 0 for e in c.get("received_payments") or []),
@@ -75,7 +69,6 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
             "kw": c.get("SOLAR_CAPACITY"),
             # The registered date (portal date): the page filters by month / range on it.
             "registered": c.get("REGISTERED_DATE"),
-            "old": old,
             **due,
         })
     customers.sort(key=lambda r: (-r["due"], r["name"].lower()))
