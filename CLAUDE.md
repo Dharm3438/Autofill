@@ -370,6 +370,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `workers`, `worker_phones` and per customer `address`, `pin`, `registered`, `paid`, `assigned`
   (`received` and `balance` = SYSTEM_COST − received, null without a cost, only with `payments:manage`;
   rows show "₹X received" and "₹X balance" / "Fully paid").
+  **Search box** (Today tab header): filters the list on screen in the browser — no request — with
+  the same rules as the Customers/Installations search (`utils/search.js`, a copy of `search_words` /
+  `search_query`: change both together) over name, phone, consumer no, `subsidy_app_no`, `app_no`
+  (sent per customer for this). The counts on every list follow it, as they do District/Dealer; while
+  searching both folded tables open, and an empty list offers "Found in: <other lists>".
 - **Confirmation popups** (`components/ConfirmDialog.jsx` + `utils/useConfirm.jsx`: `const [confirm, dialog] =
   useConfirm()`, `await confirm({title, body, tone, confirmLabel, requireText?})`). Use it, never `window.confirm`,
   for anything important that can't be done by mistake; show what changes as old → new (`<Change>`). `tone="danger"`

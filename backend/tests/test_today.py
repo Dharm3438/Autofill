@@ -265,6 +265,20 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "inverter", "panels", "office"})
         self.assertEqual(d["worker_phones"], {"Sonu Jadhav": "9000000001"})
 
+    def test_search_fields_are_sent(self):
+        # The page's search box looks at name, phone, consumer no and both app numbers.
+        self.raw.customers.insert_many([
+            customer("Numbered", CONSUMER_NO="123456789012", SUBSIDY_APP_NO="NP-MHSED26-0001",
+                     CONSUMER_APP_NO="12345678"),
+            customer("Blank"),
+        ])
+        by_name = {p["name"]: p for p in self.call("admin")["customers"].values()}
+        p = by_name["Numbered"]
+        self.assertEqual((p["phone"], p["consumer_no"], p["subsidy_app_no"], p["app_no"]),
+                         ("9876543210", "123456789012", "NP-MHSED26-0001", "12345678"))
+        self.assertIsNone(by_name["Blank"]["subsidy_app_no"])
+        self.assertIsNone(by_name["Blank"]["app_no"])
+
     def test_assign_worker(self):
         from fastapi import HTTPException
         from test_permissions import run
