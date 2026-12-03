@@ -250,8 +250,10 @@ class HooksTest(unittest.TestCase):
 
     def test_payment_entries_are_logged(self):
         body = PaymentUpdate(received_payments=[{"amount": 20000, "date": "2026-12-01", "mode": "online"}])
-        run(installations.update_installation_payment(str(self.cid), body, user=self.user))
-        run(installations.update_installation_payment(str(self.cid), body, user=self.user))  # unchanged
+        saved = run(installations.update_installation_payment(str(self.cid), body, user=self.user))
+        # Unchanged: the form sends the saved entry back with its receipt number.
+        again = PaymentUpdate(received_payments=saved["data"]["received_payments"])
+        run(installations.update_installation_payment(str(self.cid), again, user=self.user))
         logs = self.logs("payment_saved")
         self.assertEqual(len(logs), 1)
         self.assertEqual((logs[0]["detail"]["added_count"], logs[0]["detail"]["added_amount"]), (1, 20000))

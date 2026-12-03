@@ -58,9 +58,41 @@ class ReceiptsTest(unittest.TestCase):
         self.admin = make_user("admin")
         self.id = str(self.raw.customers.insert_one({"CONSUMER_NAME": "Amit", "SYSTEM_COST": 180000}).inserted_id)
 
-    def save(self, *entries):
-        body = PaymentUpdate(received_payments=[dict(e) for e in entries])
+    def save(self, *entries, confirm=True):
+        body = PaymentUpdate(received_payments=[dict(e) for e in entries], confirm_removals=confirm)
         return run(installations.update_installation_payment(self.id, body))["data"]["received_payments"]
+
+    def test_removing_a_payment_needs_confirmation(self):
+        rows = self.save({"amount": 50000, "date": "2026-11-05", "mode": "online"},
+                         {"amount": 12000, "date": "2026-11-18", "mode": "cash"}, confirm=False)
+        # Adding and editing need no confirmation.
+        rows = self.save({**rows[0], "amount": 55000}, rows[1],
+                         {"amount": 3000, "date": "2026-11-20", "mode": "cash"}, confirm=False)
+        self.assertEqual(len(rows), 3)
+        # Dropping one without it is refused, and nothing changes.
+        with self.assertRaises(HTTPException) as ctx:
+            self.save(rows[0], rows[2], confirm=False)
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("1 saved payment", ctx.exception.detail)
+        self.assertIn("12,000", ctx.exception.detail)
+        self.assertEqual(len(self.stored()), 3)
+        # Replacing an entry with a new one (no receipt number) is a removal too.
+        with self.assertRaises(HTTPException):
+            self.save(rows[0], rows[1], {"amount": 3000, "date": "2026-11-20", "mode": "cash"}, confirm=False)
+        # Confirmed, it goes.
+        left = self.save(rows[0], rows[2])
+        self.assertEqual([r["receipt_no"] for r in left], [rows[0]["receipt_no"], rows[2]["receipt_no"]])
+
+    def test_old_unnumbered_payments_count_too(self):
+        self.raw.customers.update_one({}, {"$set": {"received_payments": [
+            {"amount": 1000, "date": "2026-05-01"}, {"amount": 2000, "date": "2026-06-01"}]}})
+        # Re-saving both (the form sends them without numbers) is not a removal.
+        rows = self.save({"amount": 1000, "date": "2026-05-01"}, {"amount": 2500, "date": "2026-06-01"}, confirm=False)
+        self.assertEqual(len(rows), 2)
+        self.raw.customers.update_one({}, {"$set": {"received_payments": [
+            {"amount": 1000, "date": "2026-05-01"}, {"amount": 2000, "date": "2026-06-01"}]}})
+        with self.assertRaises(HTTPException):
+            self.save({"amount": 1000, "date": "2026-05-01"}, confirm=False)
 
     def stored(self):
         return self.raw.customers.find_one()["received_payments"]

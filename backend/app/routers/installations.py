@@ -27,7 +27,8 @@ from ..models.installation import (
     ReceiptSent,
     SerialsUpdate,
 )
-from ..services.receipts import mark_sent, number_receipts
+from ..services.formatting import fmt_inr
+from ..services.receipts import mark_sent, number_receipts, removed_payments
 from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
@@ -528,11 +529,22 @@ async def update_installation_payment(
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 
+    submitted = [p.model_dump() for p in body.received_payments]
+    # Removing saved payments needs the form's confirmation (confirm_removals).
+    removed = removed_payments(c.get("received_payments"), submitted)
+    if removed and not body.confirm_removals:
+        n = len(removed)
+        amount = sum(int(p.get("amount") or 0) for p in removed)
+        raise HTTPException(
+            status_code=409,
+            detail=f"This would remove {n} saved payment{'s' if n != 1 else ''} (₹{fmt_inr(amount)}). "
+                   "Reopen the customer and confirm the removal.",
+        )
+
     # Persist the full list of dated received-payment entries. The total is
     # SYSTEM_COST and is never written here; status / paid % are calculated.
     # Each entry keeps (or gets) its permanent receipt number.
-    entries = await number_receipts(
-        db, c.get("received_payments"), [p.model_dump() for p in body.received_payments])
+    entries = await number_receipts(db, c.get("received_payments"), submitted)
     merged = {**c, "received_payments": entries}
     await db.customers.update_one(
         {"_id": parse_object_id(customer_id)},

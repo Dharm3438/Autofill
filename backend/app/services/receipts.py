@@ -48,6 +48,22 @@ async def next_receipt_no(db, day: date) -> str:
     return f"{RECEIPT_PREFIX}/{fy}/{doc['seq']:04d}"
 
 
+def removed_payments(stored: list, entries: list) -> list:
+    """Stored payments a save would drop. A stored entry stays when a submitted
+    entry carries its receipt number (edits keep the number); entries saved
+    before receipt numbers are matched by count against the submitted entries
+    that carry no stored number."""
+    stored = stored or []
+    known = {e.get("receipt_no") for e in stored if e.get("receipt_no")}
+    kept = {e.get("receipt_no") for e in entries or [] if e.get("receipt_no") in known}
+    removed = [e for e in stored if e.get("receipt_no") and e.get("receipt_no") not in kept]
+    unnumbered = [e for e in stored if not e.get("receipt_no")]
+    fresh = sum(1 for e in entries or [] if e.get("receipt_no") not in known)
+    if len(unnumbered) > fresh:
+        removed += unnumbered[fresh:]
+    return removed
+
+
 async def number_receipts(db, stored: list, entries: list) -> list:
     """`entries` (as about to be stored) with receipt numbers kept / given.
 

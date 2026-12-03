@@ -1,11 +1,13 @@
-import { useState, useRef } from 'react'
-import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer } from 'lucide-react'
+import { useState, useRef, useEffect } from 'react'
+import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2 } from 'lucide-react'
 import { updateInstallationPayment, numberPaymentReceipts } from '../api/installations'
 import toast from 'react-hot-toast'
 
-import { fmtLocalDay, fmtINR as fmtINRBlank } from '../utils/format'
+import { fmtLocalDay, fmtDate, fmtINR as fmtINRBlank } from '../utils/format'
 import { useCatalog } from '../context/CatalogContext'
 import ReceiptModal from './ReceiptModal'
+import { Change } from './ConfirmDialog'
+import { useConfirm } from '../utils/useConfirm'
 
 // The Payment card (admin only — payments:manage): received payments, add /
 // edit / remove, and each payment's receipt (send on WhatsApp, print). Used by
@@ -16,7 +18,8 @@ import ReceiptModal from './ReceiptModal'
 // received_payment, remaining_payment, received_payments, receipt_customer.
 // Mount it with key={customer.id}: it keeps its own state from `initial`.
 // `onChange(data)` runs after anything is saved (payments or a receipt mark),
-// with the server's answer.
+// with the server's answer. `onDirtyChange(bool)`: whether there are unsaved
+// payment edits (the window around it asks before closing).
 
 const fmtINR = (n) => fmtINRBlank(n || 0)
 
@@ -32,7 +35,8 @@ const PAY_MODES = [
 
 // Map server received_payments → editable form rows.
 const toRows = (entries) =>
-  (entries || []).map((p) => ({
+  (entries || []).map((p, i) => ({
+    orig: i,  // which saved entry this row started as (for the confirmation's diff)
     amount: p.amount != null ? String(p.amount) : '',
     date: p.date || '',
     mode: p.mode || '',
@@ -49,7 +53,7 @@ const hasAmount = (r) => r.amount !== '' && !Number.isNaN(parseFloat(r.amount))
 
 // Rows → the server's entries (empty rows dropped; cheque details only for cheques).
 const toEntries = (rows) =>
-  rows.filter(hasAmount).map((r) => {
+  rows.filter((r) => !r.removed && hasAmount(r)).map((r) => {
     const cheque = r.mode === 'cheque'
     return {
       amount: toRupees(r.amount),
@@ -67,12 +71,46 @@ const serializeRows = (rows) => JSON.stringify(toEntries(rows))
 // What's missing before a row can be saved: a mode for newly added rows (old
 // entries from before modes existed may have none), and cheque details.
 function rowProblem(r) {
-  if (!hasAmount(r)) return ''
+  if (r.removed || !hasAmount(r)) return ''
   if (r.isNew && !r.mode) return 'choose how it was paid'
   if (r.mode === 'cheque' && !r.cheque_no.trim()) return 'enter the cheque number'
   if (r.mode === 'cheque' && !r.cheque_bank.trim()) return 'enter the bank name'
   return ''
 }
+
+const MODE_LABEL = Object.fromEntries(PAY_MODES.map((m) => [m.value, m.label]))
+const modeText = (r) => MODE_LABEL[r.mode] || 'Mode not recorded'
+const chequeText = (r) => (r.mode === 'cheque' ? [r.cheque_no.trim(), r.cheque_bank.trim()].filter(Boolean).join(', ') : '')
+
+// One payment in a line: "₹50,000 · 05-11-2026 · Cheque 123456, SBI".
+function describe(r) {
+  const cheque = chequeText(r)
+  return [fmtINR(toRupees(r.amount)), fmtDate(r.date) || 'No date', modeText(r) + (cheque ? ` ${cheque}` : '')].join(' · ')
+}
+
+// What a save would change, comparing the rows with the saved entries:
+// { added: [row], edited: [{ row, before, changes: [{label, from, to}] }], removed: [savedRow] }.
+function paymentChanges(savedRows, rows) {
+  const live = (r) => r && !r.removed && hasAmount(r)
+  const added = rows.filter((r) => r.isNew && live(r))
+  const removed = savedRows.filter((s) => !live(rows.find((r) => !r.isNew && r.orig === s.orig)))
+  const edited = []
+  rows.filter((r) => !r.isNew && live(r)).forEach((r) => {
+    const s = savedRows[r.orig]
+    if (!s) return
+    const changes = []
+    if (toRupees(r.amount) !== toRupees(s.amount)) changes.push({ label: 'Amount', from: fmtINR(toRupees(s.amount)), to: fmtINR(toRupees(r.amount)) })
+    if ((r.date || '') !== (s.date || '')) changes.push({ label: 'Date', from: fmtDate(s.date), to: fmtDate(r.date) })
+    if ((r.mode || '') !== (s.mode || '')) changes.push({ label: 'Mode', from: MODE_LABEL[s.mode], to: MODE_LABEL[r.mode] })
+    if (chequeText(r) !== chequeText(s) && (r.mode === 'cheque' || s.mode === 'cheque')) {
+      changes.push({ label: 'Cheque', from: chequeText(s), to: chequeText(r) })
+    }
+    if (changes.length) edited.push({ row: r, before: s, changes })
+  })
+  return { added, edited, removed }
+}
+
+const receiptOut = (r) => r.receipt_sent_at || r.receipt_printed_at
 
 // The user's local calendar day. (toISOString() is UTC: in India it gave
 // yesterday's date between midnight and 05:30.)
@@ -81,7 +119,7 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export default function PaymentCard({ customer, initial, onChange }) {
+export default function PaymentCard({ customer, initial, onChange, onDirtyChange }) {
   const { values: catalogValues } = useCatalog()
   const [pay, setPay] = useState({
     total_payment: initial?.total_payment || 0,
@@ -97,6 +135,7 @@ export default function PaymentCard({ customer, initial, onChange }) {
   const [newReceipt, setNewReceipt] = useState(null)   // receipt_no of a payment just added: offer to send it
   const [openingReceipt, setOpeningReceipt] = useState(null)  // row index being numbered
   const savedRowsRef = useRef(serializeRows(toRows(initial?.received_payments)))  // last-saved rows
+  const [confirm, confirmDialog] = useConfirm()
 
   function addPayRow() {
     setPayRows((rows) => [...rows, { amount: '', date: today(), mode: '', cheque_no: '', cheque_bank: '', isNew: true }])
@@ -106,8 +145,16 @@ export default function PaymentCard({ customer, initial, onChange }) {
     setPayRows((rows) => rows.map((r, idx) => (idx === i ? { ...r, [field]: value } : r)))
   }
 
+  // A new (unsaved) row just goes; a saved one is struck through until Save
+  // (and its confirmation), with Undo.
   function removePayRow(i) {
-    setPayRows((rows) => rows.filter((_, idx) => idx !== i))
+    setPayRows((rows) => (rows[i]?.isNew
+      ? rows.filter((_, idx) => idx !== i)
+      : rows.map((r, idx) => (idx === i ? { ...r, removed: true } : r))))
+  }
+
+  function restorePayRow(i) {
+    setPayRows((rows) => rows.map((r, idx) => (idx === i ? { ...r, removed: false } : r)))
   }
 
   // Saved entries from the server -> the editable rows and the receipts.
@@ -143,11 +190,16 @@ export default function PaymentCard({ customer, initial, onChange }) {
       toast.error(`Payment ${bad + 1}: ${rowProblem(payRows[bad])}`)
       return
     }
+    const diff = paymentChanges(toRows(payEntries), payRows)
+    if (!(await confirm(saveConfirmation(diff)))) return
     const entries = toEntries(payRows)
     setSavingPay(true)
     try {
-      const res = await updateInstallationPayment(customer.id, { received_payments: entries })
-            const d = res.data.data
+      const res = await updateInstallationPayment(customer.id, {
+        received_payments: entries,
+        confirm_removals: diff.removed.length > 0,
+      })
+      const d = res.data.data
       setPay({
         total_payment: d.total_payment,
         received_payment: d.received_payment,
@@ -167,8 +219,76 @@ export default function PaymentCard({ customer, initial, onChange }) {
   }
 
   const payDirty = serializeRows(payRows) !== savedRowsRef.current
-  const liveReceived = payRows.reduce((sum, r) => sum + toRupees(r.amount), 0)
+  const liveReceived = payRows.reduce((sum, r) => sum + (r.removed ? 0 : toRupees(r.amount)), 0)
   const remaining = Math.max(pay.total_payment - liveReceived, 0)
+
+  useEffect(() => { onDirtyChange?.(payDirty) }, [payDirty, onDirtyChange])
+
+  // The confirmation popup: every payment added, edited (old → new) or
+  // removed, and what it does to Received / Balance.
+  function saveConfirmation({ added, edited, removed }) {
+    const savedReceived = payEntries.reduce((sum, e) => sum + (e.amount || 0), 0)
+    const total = pay.total_payment
+    const n = added.length + edited.length + removed.length
+    const section = (title, cls, children) => (
+      <div className="mb-3">
+        <p className={`text-xs font-semibold uppercase tracking-wide mb-1 ${cls}`}>{title}</p>
+        <div className="space-y-1.5">{children}</div>
+      </div>
+    )
+    const sentNote = (r) => receiptOut(r) && (
+      <p className="text-xs text-amber-700 dark:text-amber-400">
+        Receipt {r.receipt_no} was already {r.receipt_sent_at ? `sent ${fmtLocalDay(r.receipt_sent_at)}` : `printed ${fmtLocalDay(r.receipt_printed_at)}`} — the customer's copy will no longer match.
+      </p>
+    )
+    return {
+      title: removed.length
+        ? `Remove ${removed.length === 1 ? 'a payment' : `${removed.length} payments`} for ${customer.CONSUMER_NAME}?`
+        : `Save ${n === 1 ? 'this payment change' : `${n} payment changes`} for ${customer.CONSUMER_NAME}?`,
+      tone: removed.length ? 'danger' : 'default',
+      confirmLabel: removed.length ? 'Remove and save' : 'Save payment',
+      body: (
+        <div>
+          {added.length > 0 && section('Adding', 'text-emerald-700 dark:text-emerald-400',
+            added.map((r, i) => <p key={i} className="font-medium text-gray-900 dark:text-gray-100">+ {describe(r)}</p>))}
+          {edited.length > 0 && section('Changing', 'text-[#1a3a2a] dark:text-emerald-300',
+            edited.map(({ row, before, changes }, i) => (
+              <div key={i} className="rounded-lg border border-gray-200 dark:border-white/10 px-3 py-2">
+                <p className="text-xs text-gray-500 dark:text-gray-400 mb-1">{row.receipt_no || `Payment of ${describe(before)}`}</p>
+                {changes.map((c) => <Change key={c.label} {...c} />)}
+                {sentNote(before)}
+              </div>
+            )))}
+          {removed.length > 0 && section('Removing — cannot be undone', 'text-red-600 dark:text-red-400',
+            removed.map((r, i) => (
+              <div key={i} className="rounded-lg border border-red-200 bg-red-50/60 dark:border-red-500/30 dark:bg-red-500/10 px-3 py-2">
+                <p className="font-medium text-red-800 dark:text-red-200 line-through">{describe(r)}</p>
+                {r.receipt_no && <p className="text-xs text-red-700 dark:text-red-300">Receipt {r.receipt_no} will be cancelled (its number is never reused).</p>}
+                {sentNote(r)}
+              </div>
+            )))}
+          <div className="mt-2 rounded-lg bg-gray-50 dark:bg-white/5 px-3 py-2 space-y-0.5">
+            <div className="flex justify-between gap-2">
+              <span className="text-gray-500 dark:text-gray-400">Received</span>
+              <span>
+                <span className="text-gray-400 line-through mr-1.5">{fmtINR(savedReceived)}</span>
+                <span className="font-semibold text-gray-900 dark:text-gray-100">{fmtINR(liveReceived)}</span>
+              </span>
+            </div>
+            {total > 0 && (
+              <div className="flex justify-between gap-2">
+                <span className="text-gray-500 dark:text-gray-400">Balance (of {fmtINR(total)})</span>
+                <span>
+                  <span className="text-gray-400 line-through mr-1.5">{fmtINR(Math.max(total - savedReceived, 0))}</span>
+                  <span className="font-semibold text-gray-900 dark:text-gray-100">{fmtINR(Math.max(total - liveReceived, 0))}</span>
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      ),
+    }
+  }
 
   return (
     <>
@@ -199,7 +319,22 @@ export default function PaymentCard({ customer, initial, onChange }) {
         <p className="text-xs text-gray-400 dark:text-gray-500 italic">No payments recorded yet.</p>
       ) : (
         <div className="space-y-2">
-          {payRows.map((row, i) => (
+          {payRows.map((row, i) => row.removed ? (
+            <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/60 dark:border-red-500/30 dark:bg-red-500/10 px-3 py-2">
+              <span className="min-w-0 text-xs">
+                <span className="block font-semibold text-red-600 dark:text-red-400">Will be removed when you save</span>
+                <span className="block text-red-800/70 dark:text-red-200/70 line-through truncate">
+                  {row.receipt_no && `${row.receipt_no} · `}{describe(row)}
+                </span>
+              </span>
+              <button
+                onClick={() => restorePayRow(i)}
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-lg border border-red-300 text-red-700 hover:bg-red-100 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-500/20 flex-shrink-0"
+              >
+                <Undo2 className="w-3.5 h-3.5" /> Undo
+              </button>
+            </div>
+          ) : (
             <div key={i} className="rounded-lg border border-gray-200/70 dark:border-white/5 p-2 space-y-2">
             <div className="flex items-center gap-2">
               <label className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] flex-1 min-w-0">
@@ -226,7 +361,7 @@ export default function PaymentCard({ customer, initial, onChange }) {
               </label>
               <button
                 onClick={() => removePayRow(i)}
-                title="Remove payment"
+                title={row.isNew ? 'Remove this row' : 'Remove payment (asks before saving)'}
                 className="p-2 rounded-lg text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 flex-shrink-0 transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
@@ -365,6 +500,7 @@ export default function PaymentCard({ customer, initial, onChange }) {
       autoPrint={receiptPrint}
     />
   )}
+    {confirmDialog}
     </>
   )
 }
