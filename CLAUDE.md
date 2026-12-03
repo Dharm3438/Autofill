@@ -357,13 +357,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
   structure, grouting, colour, wiring, inverter, panels, and office = Documents ready only: its row has
   Assign/Send but stays one flat list with no Hold, and DCR/RTS need no worker — `workerAction` on the
-  office entry of `TEAMS` in `TodayPage.jsx`) — the site jobs are split into **Payment received** (any
+  office entry of `TEAMS` in `TodayPage.jsx`) — the site jobs are split into **Assigned** (on top, open at first: rows with a worker assigned for that
+  job, grouped by worker; assigning moves a row there at once, un-assigning moves it back, Mark done takes it
+  off), **Payment received** (any
   payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
-  registered first; registered = the registered date, see above); both tables start folded.
+  registered first; registered = the registered date, see above); the last two start folded (`splitByPayment` in `TodayPage.jsx`).
   Not-ready rows stay in their table. Each row: Assign (that task's workers; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
   assigned worker; mobile from the Workers dropdown list), Mark done (off until a worker is assigned),
-  Hold (No payment table only; one tap, no reason asked; the row leaves every list at once
+  Hold (customers with no payment only, so the No payment table and those rows in Assigned; one tap, no reason asked; the row leaves every list at once
   and the save runs behind it — no reload, nothing reorders; Undo in the toast). The list header has
   one WhatsApp button per assigned worker with all their customers on that list. Messages carry
   name, phone, address, panels, inverter and dealer (no kW, map link or consumer no). `/api/today` adds

@@ -17,8 +17,9 @@ import {
 
 // Today page: the server (GET /api/today) decides which list each customer is
 // on, what blocks them and how long they've waited. Jobs with workers
-// (data.workers: structure … panels) are split into Payment received (most
-// received first) and No payment (newest registered first); each row can be
+// (data.workers: structure … panels) are split into Assigned (a worker is
+// assigned for this job; on top, open), Payment received (most received first)
+// and No payment (newest registered first); each row can be
 // assigned to one of that task's workers, sent to them on WhatsApp, or put on
 // hold. Both tables start folded; the admin opens the one they want.
 // The search box filters the list on screen (and the counts on every list) in
@@ -116,12 +117,18 @@ function workerText(team, worker, ids, people, today) {
 // Payment received: most received first; No payment: newest registered first.
 // Equal amounts → newest registered first. No date → last.
 const newestFirst = (a, b) => (b.registered || '').localeCompare(a.registered || '')
-function splitByPayment(rows, people) {
+// Assigned: rows with a worker for this job, grouped by worker (A–Z), each
+// worker's in the same order as the two tables below. Assigning moves a row
+// there at once; Mark done takes it off the board.
+function splitByPayment(rows, people, job) {
   const paid = [], unpaid = []
   for (const r of rows) (people[r.id]?.paid ? paid : unpaid).push(r)
   paid.sort((a, b) => (people[b.id].received || 0) - (people[a.id].received || 0) || newestFirst(people[a.id], people[b.id]))
   unpaid.sort((a, b) => newestFirst(people[a.id], people[b.id]))
-  return { paid, unpaid }
+  const worker = (r) => people[r.id]?.assigned?.[job]
+  const assigned = [...paid, ...unpaid].filter(worker)
+    .sort((a, b) => worker(a).localeCompare(worker(b)))   // stable: keeps the order above per worker
+  return { assigned, paid: paid.filter((r) => !worker(r)), unpaid: unpaid.filter((r) => !worker(r)) }
 }
 
 // Put one customer's fresh rows (GET /today/customer/{id}) into the board:
@@ -156,7 +163,7 @@ export default function TodayPage() {
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
   const [showMessage, setShowMessage] = useState(false)
   const [manageCustomer, setManageCustomer] = useState(null)
-  const [openTables, setOpenTables] = useState(() => new Set())   // `${job}|paid|unpaid` shown; all closed at first
+  const [openTables, setOpenTables] = useState(() => new Set())   // `${job}|paid|unpaid` = shown (folded at first); `${job}|assigned` = folded (open at first)
   // Tabs: the day's work, and (admins with inventory:manage) Inventory & Orders.
   const canInventory = can(PERM.INVENTORY_MANAGE)
   const [view, setView] = useState(() => saved('today.view', 'today'))
@@ -275,11 +282,11 @@ export default function TodayPage() {
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
   const workers = data?.workers?.[current.id] || null   // null = no workers for this job
-  const split = workers && !current.noSplit ? splitByPayment(rows, people) : null
+  const split = workers && !current.noSplit ? splitByPayment(rows, people, current.id) : null
   // Assigned customers per worker on this list, in the order shown.
   const byWorker = new Map()
   if (workers) {
-    for (const r of split ? [...split.paid, ...split.unpaid] : rows) {
+    for (const r of split ? [...split.assigned, ...split.paid, ...split.unpaid] : rows) {
       const w = people[r.id]?.assigned?.[current.id]
       if (!w) continue
       if (!byWorker.has(w)) byWorker.set(w, [])
@@ -362,11 +369,11 @@ export default function TodayPage() {
     canHold: can(PERM.CUSTOMERS_HOLD), onDone: markDone, onAssign: assign, onHold: hold,
     onSend: (r) => sendToWorker(people[r.id].assigned[current.id], [r.id]),
   }
-  // paid = the Payment received table: no Hold there.
-  const renderRows = (list, paid = false) => (
+  // Hold only for customers with no payment (on any table).
+  const renderRows = (list) => (
     <ul className="divide-y divide-gray-100 dark:divide-white/5">
       {list.map((r) => (
-        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !!split && !paid} since={r.since_what || current.since} onOpen={() => open(r.id)} />
+        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !!split && !people[r.id]?.paid} since={r.since_what || current.since} onOpen={() => open(r.id)} />
       ))}
     </ul>
   )
@@ -560,10 +567,12 @@ export default function TodayPage() {
                       <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
                     )
                   ) : split ? (
-                    [['paid', 'Payment received', 'Most received first', split.paid], ['unpaid', 'No payment', 'Newest registered first', split.unpaid]].map(([kind, title, sub, list]) => {
+                    [['assigned', 'Assigned', 'By worker', split.assigned], ['paid', 'Payment received', 'Most received first', split.paid], ['unpaid', 'No payment', 'Newest registered first', split.unpaid]].map(([kind, title, sub, list]) => {
                       const key = `${current.id}|${kind}`
-                      // A search opens both tables, so no match hides in a folded one.
-                      const shownNow = searching || openTables.has(key)
+                      // Assigned starts open (its key in openTables means folded);
+                      // the other two start folded. A search opens all three, so
+                      // no match hides in a folded one.
+                      const shownNow = searching || (kind === 'assigned' ? !openTables.has(key) : openTables.has(key))
                       return (
                         <div key={kind} className="pt-3">
                           <button
@@ -575,7 +584,7 @@ export default function TodayPage() {
                             <span className="text-sm font-bold text-[#1a3a2a] dark:text-emerald-400">{title}</span>
                             <span className={`text-xs ${muted}`}>· {list.length} · {sub}</span>
                           </button>
-                          {shownNow && (list.length ? renderRows(list, kind === 'paid') : <p className={`py-4 text-sm ${muted}`}>None.</p>)}
+                          {shownNow && (list.length ? renderRows(list) : <p className={`py-4 text-sm ${muted}`}>None.</p>)}
                         </div>
                       )
                     })
