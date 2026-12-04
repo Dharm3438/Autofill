@@ -192,8 +192,12 @@ async def verify_token(token: str):
         stamp_key = prefix + NP_STAMP_UPLOAD_KEY
         if await asyncio.to_thread(storage.object_exists, stamp_key):
             stamp_url = storage.presigned_url(stamp_key, REVIEW_LINK_SECONDS)
+    from ..services.doc_generation import doc_type_of, preview_image_layout
     for d in manifest:
-        doc = {"key": d["key"], "name": d["label"], "url": None}
+        doc = {"key": d["key"], "name": d["label"], "url": None,
+               # Boxes where the page draws the customer's signature / Aadhaar
+               # onto the preview (the reviewed PDFs predate the signature).
+               "overlay": preview_image_layout(doc_type_of(d["r2_key"].rsplit("/", 1)[-1]))}
         if settings.R2_PRESIGNED_REVIEW:
             url = storage.presigned_url(d["r2_key"], REVIEW_LINK_SECONDS)
             if d.get("merge_stamp") and stamp_url:

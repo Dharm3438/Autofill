@@ -572,13 +572,22 @@
   .review-check input { accent-color: var(--accent-light); width: 16px; height: 16px; cursor: pointer; }
   .sig-preview-small {
     height: 36px;
-    opacity: 0.5;
-    display: none;
+    max-width: 110px;
+    object-fit: contain;
+    opacity: 0.55;
+    display: block;
+    margin-left: auto;
+    mix-blend-mode: multiply;
   }
-  .sig-preview-small.show { display: block; opacity: 1; }
+  .sig-preview-small.show { opacity: 1; }
+  .pdf-preview-note {
+    max-width: 900px; margin: 0 auto 10px; padding: 8px 12px; border-radius: 8px;
+    background: #f0f8f4; border: 1px solid #c3e0cf; color: var(--accent); font-size: 0.8rem;
+  }
 
   /* ── Document review (PDF viewer) ── */
   .doc-review-body {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
     padding: 16px 20px;
     background: #fafaf8;
     border-bottom: 1px solid var(--border);
@@ -1005,6 +1014,11 @@
   .aadhar-src-btn input[type=file] { display: none; }
   /* Aadhaar camera: card-shaped guide frame over the live picture. */
   .camera-wrap.aadhar-cam { aspect-ratio: 4/3; max-height: 340px; }
+  .sig-cam-guide {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 86%; aspect-ratio: 2.5; border: 2px dashed rgba(255,255,255,0.8);
+    border-radius: 8px; pointer-events: none; box-shadow: 0 0 0 999px rgba(0,0,0,0.25);
+  }
   .aadhar-cam-guide {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
     width: 84%; aspect-ratio: 1.585; border: 2px dashed rgba(255,255,255,0.75);
@@ -1252,6 +1266,7 @@
           <div class="camera-wrap landscape" id="sig-camera-wrap">
             <video id="sig-camera-video" autoplay playsinline muted></video>
             <canvas id="sig-camera-canvas" style="display:none"></canvas>
+            <div class="sig-cam-guide" id="sig-camera-guide"></div>
             <div class="camera-overlay" id="sig-camera-overlay">
               <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
               <span>Starting camera…</span>
@@ -1269,7 +1284,7 @@
             </button>
           </div>
           <p style="font-size:0.75rem;color:var(--ink-faint);margin-top:10px;">
-            📷 Photograph your signature on paper. You'll position it in the crop box next, then we'll clean it to pure black on white.
+            📷 Hold your signature on paper inside the frame and tap the button — it's cut to the frame and cleaned to pure black on white automatically.
           </p>
         </div>
       </div>
@@ -1307,7 +1322,10 @@
       <div class="sig-processed" id="upload-preview">
         <div class="sig-processed-header">
           <span><strong style="color:var(--ink);">Processed signature</strong> · <span id="upload-filename">signature.png</span></span>
-          <button class="btn-clear" onclick="clearUpload()">✕ Remove</button>
+          <span>
+            <button class="btn-clear" id="btn-sig-adjust" style="display:none" onclick="sigAdjustCrop()">↺ Adjust</button>
+            <button class="btn-clear" onclick="clearUpload()">✕ Remove</button>
+          </span>
         </div>
         <div class="sig-processed-body">
           <img id="upload-preview-img" src="" alt="Processed signature"/>
@@ -1402,7 +1420,7 @@
         <div class="camera-wrap landscape aadhar-cam">
           <video id="aadhar-camera-video" autoplay playsinline muted></video>
           <canvas id="aadhar-camera-canvas" style="display:none"></canvas>
-          <div class="aadhar-cam-guide"></div>
+          <div class="aadhar-cam-guide" id="aadhar-camera-guide"></div>
           <div class="camera-overlay" id="aadhar-camera-overlay">
             <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
             <span>Starting camera…</span>
@@ -1416,7 +1434,7 @@
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/></svg>
           </button>
         </div>
-        <p class="cropper-hint">📷 Hold the card inside the frame in good light, then tap the button. You'll fit it exactly in the next step.</p>
+        <p class="cropper-hint">📷 Fill the frame with the card in good light, then tap the button — the photo is cut to the frame automatically. (Re-fit later if needed.)</p>
       </div>
 
       <!-- Shared fixed-size rectangular cropper (zoom + rotate with fingers) -->
@@ -1671,6 +1689,13 @@
     return new Uint8Array(await res.arrayBuffer());
   }
 
+  async function pageCount(bytes) {
+    try {
+      const { PDFDocument } = await loadLib('pdfLib');
+      return (await PDFDocument.load(bytes, { ignoreEncryption: true })).getPageCount();
+    } catch (e) { return null; }
+  }
+
   // The stamped first page(s), then the agreement — as the server merges them.
   async function stampInFront(stamp, base) {
     const { PDFDocument } = await loadLib('pdfLib');
@@ -1701,6 +1726,58 @@
 
   // Merged NP Agreement per document key, so reopening it doesn't refetch.
   const mergedDocs = {};
+  const stampPages = {};   // doc key -> page count of the stamped first page put in front
+
+  // ── Live preview of the signature / Aadhaar on the documents ──
+  // The PDFs shown for review were generated before the customer signed, so
+  // they have no signature or Aadhaar. The server sends, per document, the
+  // boxes where those images will be placed (doc.overlay, from the PDF field
+  // maps); each page is drawn with the customer's own images in them.
+  const overlayImgCache = {};
+  function overlayImage(dataUrl) {
+    if (!dataUrl) return Promise.resolve(null);
+    if (!overlayImgCache[dataUrl]) {
+      overlayImgCache[dataUrl] = new Promise((resolve) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = () => resolve(null);
+        im.src = dataUrl;
+      });
+    }
+    return overlayImgCache[dataUrl];
+  }
+  function overlaySource(field) {
+    if (field === 'CUSTOMER_SIGN') return state.signatureDataURL;
+    if (field === 'AADHAR_FRONT') return state.aadhar.front;
+    if (field === 'AADHAR_BACK') return state.aadhar.back;
+    return null;
+  }
+  // Pages put in front of the generated PDF (the stamped NP first page).
+  function overlayOffset(doc, numPages) {
+    if (!doc || !doc.overlay) return 0;
+    if (stampPages[doc.key] != null) return stampPages[doc.key];
+    return Math.max(0, numPages - doc.overlay.pages);
+  }
+  async function drawOverlay(canvas, doc, pageIndex, offset) {
+    if (!doc || !doc.overlay) return;
+    const boxes = doc.overlay.boxes.filter(b => b.page + offset === pageIndex);
+    if (!boxes.length) return;
+    const k = (+canvas.dataset.scale) * (+canvas.dataset.dpr);
+    const ctx = canvas.getContext('2d');
+    for (const b of boxes) {
+      const im = await overlayImage(overlaySource(b.field));
+      if (!im) continue;
+      const [x0, y0, x1, y1] = b.box;
+      const bw = (x1 - x0) * k, bh = (y1 - y0) * k;
+      const f = Math.min(bw / im.naturalWidth, bh / im.naturalHeight);   // fit, keep shape
+      const w = im.naturalWidth * f, h = im.naturalHeight * f;
+      ctx.save();
+      // The signature is black on white: multiply keeps the page's lines visible.
+      if (b.field === 'CUSTOMER_SIGN') ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(im, x0 * k + (bw - w) / 2, y0 * k + (bh - h) / 2, w, h);
+      ctx.restore();
+    }
+  }
 
   // PDF.js worker (renders document pages to canvas — reliable on mobile and
   // lets us detect scroll-to-end for the review gate).
@@ -2090,6 +2167,7 @@
 
     document.getElementById('upload-preview-img').src = dataUrl;
     document.getElementById('upload-filename').textContent = uploadedFilename;
+    document.getElementById('btn-sig-adjust').style.display = sigLastFrame && uploadedFilename === 'signature-photo.jpg' ? '' : 'none';
     document.getElementById('upload-preview').classList.add('show');
 
     cropperInstance.destroy();
@@ -2107,6 +2185,33 @@
     setSigSourceVisible(true);
     if (activeTab === 'camera') setTimeout(sigStartCamera, 80);
     updateSigNextBtn();
+  }
+
+  // The part of the camera frame that is inside the on-screen guide box.
+  // The video is shown with object-fit: cover (scaled to fill, edges cut), so
+  // the guide's screen rectangle is mapped back into video pixels.
+  function cropVideoToGuide(video, guide) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const vr = video.getBoundingClientRect(), gr = guide.getBoundingClientRect();
+    if (!vw || !vh || !vr.width || !gr.width) return null;
+    const scale = Math.max(vr.width / vw, vr.height / vh);
+    const ox = (vr.width - vw * scale) / 2, oy = (vr.height - vh * scale) / 2;
+    let sx = (gr.left - vr.left - ox) / scale, sy = (gr.top - vr.top - oy) / scale;
+    let sw = gr.width / scale, sh = gr.height / scale;
+    sx = Math.max(0, sx); sy = Math.max(0, sy);
+    sw = Math.min(sw, vw - sx); sh = Math.min(sh, vh - sy);
+    const c = document.createElement('canvas');
+    c.width = Math.round(sw); c.height = Math.round(sh);
+    c.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  // The whole camera frame (kept so Re-fit / Adjust can open the manual cropper).
+  function grabVideoFrame(video) {
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth; c.height = video.videoHeight;
+    c.getContext('2d').drawImage(video, 0, 0);
+    return c;
   }
 
   // ══════════════════════════════════════
@@ -2151,23 +2256,33 @@
     else await sigStartCamera();
   }
 
+  let sigLastFrame = null;   // full camera photo, for "Adjust crop"
+
+  // Camera signature: cut to the frame the customer lined up, cleaned to black
+  // on white and trimmed — no manual crop step (that is for gallery uploads).
   function sigCapturePhoto() {
     const video = document.getElementById('sig-camera-video');
-    if (!video || !video.srcObject) { sigStartCamera(); return; }
-    const canvas = document.getElementById('sig-camera-canvas');
-    const W = video.videoWidth || 1280;
-    const H = video.videoHeight || 960;
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    if (sigFacingMode === 'user') {
-      ctx.translate(W, 0);
-      ctx.scale(-1, 1);
-    }
-    ctx.drawImage(video, 0, 0, W, H);
-    const dataURL = canvas.toDataURL('image/jpeg', 0.92);
+    if (!video || !video.srcObject || !video.videoWidth) { sigStartCamera(); return; }
+    const inFrame = cropVideoToGuide(video, document.getElementById('sig-camera-guide'));
+    sigLastFrame = grabVideoFrame(video).toDataURL('image/jpeg', 0.92);
     uploadedFilename = 'signature-photo.jpg';
-    openCropper(dataURL);   // openCropper itself stops the camera
+    const processed = inFrame && processDrawnSignature(inFrame);
+    if (!processed) {
+      alert('No signature found inside the frame. Hold the paper steady in good light and try again.');
+      return;
+    }
+    sigStopCamera();
+    setSigSourceVisible(false);
+    state.signatureDataURL = processed;
+    document.getElementById('upload-preview-img').src = processed;
+    document.getElementById('upload-filename').textContent = 'from camera';
+    document.getElementById('btn-sig-adjust').style.display = '';
+    document.getElementById('upload-preview').classList.add('show');
+    updateSigNextBtn();
+  }
+
+  function sigAdjustCrop() {
+    if (sigLastFrame) openCropper(sigLastFrame);
   }
 
 
@@ -2276,20 +2391,22 @@
     await aadharStartCamera();
   }
 
+  // Camera Aadhaar: cut to the card-shaped frame and used as it is — no
+  // zooming or pinching (the manual fit is for gallery uploads, and Re-fit).
   function aadharCapturePhoto() {
     const video = document.getElementById('aadhar-camera-video');
     if (!video || !video.srcObject || !video.videoWidth) return;
-    const canvas = document.getElementById('aadhar-camera-canvas');
-    const W = video.videoWidth, H = video.videoHeight;
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    if (aadharCamFacing === 'user') { ctx.translate(W, 0); ctx.scale(-1, 1); }
-    ctx.drawImage(video, 0, 0, W, H);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const inFrame = cropVideoToGuide(video, document.getElementById('aadhar-camera-guide'));
+    if (!inFrame) return;
+    state.aadharOrig[aadharCamSide] = grabVideoFrame(video).toDataURL('image/jpeg', 0.92);
+    const out = document.createElement('canvas');
+    out.width = AAD_OUT_W; out.height = AAD_OUT_H;
+    const octx = out.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(inFrame, 0, 0, AAD_OUT_W, AAD_OUT_H);
     aadharCloseCamera();
-    state.aadharOrig[aadharCamSide] = dataUrl;
-    openAadharCropper(aadharCamSide, dataUrl);
+    setAadharImage(aadharCamSide, out.toDataURL('image/jpeg', 0.9));
   }
 
   function openAadharCropper(side, dataUrl) {
@@ -2408,16 +2525,17 @@
     if (!canvas) { alert('Could not crop. Please try again.'); return; }
 
     // Keep the colour image as-is (no black/white filter for Aadhaar).
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-    state.aadhar[activeSide] = dataUrl;
-
-    document.getElementById(`aadhar-img-${activeSide}`).src = dataUrl;
-    document.getElementById(`aadhar-preview-${activeSide}`).classList.add('show');
-    document.getElementById(`aadhar-drop-${activeSide}`).style.display = 'none';
-
     aadharCropper.destroy();
     aadharCropper = null;
     document.getElementById('aadhar-cropper-wrap').classList.remove('show');
+    setAadharImage(activeSide, canvas.toDataURL('image/jpeg', 0.9));
+  }
+
+  function setAadharImage(side, dataUrl) {
+    state.aadhar[side] = dataUrl;
+    document.getElementById(`aadhar-img-${side}`).src = dataUrl;
+    document.getElementById(`aadhar-preview-${side}`).classList.add('show');
+    document.getElementById(`aadhar-drop-${side}`).style.display = 'none';
     updateAadharNextBtn();
   }
 
@@ -2517,6 +2635,7 @@
             <svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
             View document
           </button>
+          ${state.signatureDataURL ? `<img class="sig-preview-small ${reviewed ? 'show' : ''}" id="sig-prev-${doc.key}" src="${state.signatureDataURL}" alt="Your signature" title="Your signature on this document"/>` : ''}
           <span class="doc-view-status" id="status-${doc.key}" style="display:${viewed ? 'inline-flex' : 'none'};">
             <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> Reviewed
           </span>
@@ -2527,7 +2646,6 @@
             <span>I have read this document</span>
             ${viewed ? '' : `<span class="review-check-hint" id="hint-${doc.key}">— open &amp; scroll to the end first</span>`}
           </label>
-          ${state.signatureDataURL ? `<img class="sig-preview-small ${reviewed ? 'show' : ''}" id="sig-prev-${doc.key}" src="${state.signatureDataURL}" alt="sig"/>` : ''}
         </div>`;
       container.appendChild(card);
     });
@@ -2548,7 +2666,7 @@
   }
 
   // ── PDF document viewer (modal + scroll-to-end gating) ─────────
-  let pdfViewer = { key: null, pdf: null, io: null, onScroll: null, reachedEnd: false };
+  let pdfViewer = { key: null, pdf: null, io: null, onScroll: null, reachedEnd: false, doc: null, offset: 0 };
 
   async function openDocViewer(key) {
     const doc = state.documents.find(d => d.key === key);
@@ -2581,6 +2699,7 @@
           if (!mergedDocs[key]) {
             const [stamp, base] = await Promise.all([fetchBytes(doc.parts.stamp_url), fetchBytes(doc.parts.url)]);
             mergedDocs[key] = await stampInFront(stamp, base);
+            stampPages[key] = await pageCount(stamp);
           }
           // PDF.js takes ownership of the bytes it's given: hand it a copy.
           pdf = await pdfjsLib.getDocument({ data: mergedDocs[key].slice() }).promise;
@@ -2592,7 +2711,15 @@
         pdf = await pdfjsLib.getDocument({ url: doc.url || streamUrl }).promise;
       }
       pdfViewer.pdf = pdf;
+      pdfViewer.doc = doc;
+      pdfViewer.offset = overlayOffset(doc, pdf.numPages);
       body.innerHTML = '';
+      if (doc.overlay && (state.signatureDataURL || state.aadhar.front || state.aadhar.back)) {
+        const note = document.createElement('div');
+        note.className = 'pdf-preview-note';
+        note.textContent = '✍️ Preview: your signature and Aadhaar are shown where they will be placed.';
+        body.appendChild(note);
+      }
 
       // Lazy-render: pages render to canvas only as they scroll into view, but
       // placeholders are pre-sized to true page dimensions so the scrollbar
@@ -2601,7 +2728,7 @@
         entries.forEach(en => {
           if (en.isIntersecting && !en.target.dataset.rendered) {
             en.target.dataset.rendered = '1';
-            renderPdfPage(pdf, +en.target.dataset.page, en.target);
+            renderPdfPage(pdf, +en.target.dataset.page, en.target, doc, pdfViewer.offset);
             io.unobserve(en.target);
           }
         });
@@ -2651,11 +2778,12 @@
     }
   }
 
-  async function renderPdfPage(pdf, num, canvas) {
+  async function renderPdfPage(pdf, num, canvas, doc, offset) {
     try {
       const page = await pdf.getPage(num);
       const vp = page.getViewport({ scale: (+canvas.dataset.scale) * (+canvas.dataset.dpr) });
       await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      await drawOverlay(canvas, doc, num - 1, offset || 0);
     } catch (e) { /* a single page failing to paint shouldn't break the viewer */ }
   }
 
@@ -2693,7 +2821,7 @@
     if (pdfViewer.onScroll) body.removeEventListener('scroll', pdfViewer.onScroll);
     if (pdfViewer.io) pdfViewer.io.disconnect();
     if (pdfViewer.pdf) { try { pdfViewer.pdf.destroy(); } catch (e) {} }
-    pdfViewer = { key: null, pdf: null, io: null, onScroll: null, reachedEnd: false };
+    pdfViewer = { key: null, pdf: null, io: null, onScroll: null, reachedEnd: false, doc: null, offset: 0 };
     body.innerHTML = '';
     modal.classList.remove('show');
     modal.setAttribute('aria-hidden', 'true');
