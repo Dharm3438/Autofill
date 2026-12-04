@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   HandCoins, RefreshCw, ChevronDown, ChevronRight, Phone, ExternalLink, MessageCircle,
-  Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save, Check,
+  Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save, Check, Search,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getPaymentsDue } from '../api/payments'
@@ -12,10 +12,14 @@ import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
+import { searchWords, matchesWords } from '../utils/search'
 
 // Admin Request payments page. The server (GET /api/payments/due) decides who
 // owes what in which stage; this page groups by dealer, filters, and builds the
-// WhatsApp message for a dealer.
+// WhatsApp message for a dealer. The search box filters in the browser with
+// the Customers / Installations rules (utils/search.js) over name, phone,
+// consumer no, subsidy portal no and app no; like those pages, a search
+// ignores the month filter and looks at everyone (stage and dealer still apply).
 
 const STAGES = [
   {
@@ -132,6 +136,7 @@ export default function PaymentsPage() {
   const [open, setOpen] = useState({})            // dealerKey -> expanded
   const [messageFor, setMessageFor] = useState(null)  // dealerKey with the message panel open
   const [manageCustomer, setManageCustomer] = useState(null)
+  const [search, setSearch] = useState('')
   // Registered month / custom range, remembered on this device.
   const [period, setPeriod] = useState(() => {
     const none = { period: '', from: '', to: '' }
@@ -172,14 +177,17 @@ export default function PaymentsPage() {
     }
     return [...m.entries()]
   }, [allCustomers, allNoCost])
-  const customers = useMemo(
-    () => allCustomers.filter((c) => inPeriod(c, period.period, period.from, period.to)),
-    [allCustomers, period],
+  const words = useMemo(() => searchWords(search), [search])
+  const searching = words.length > 0
+  // A search looks at every month; without one, the month filter applies.
+  const keep = useCallback(
+    (c) => (searching
+      ? matchesWords(words, [c.name, c.phone, c.consumer_no, c.subsidy_app_no, c.app_no])
+      : inPeriod(c, period.period, period.from, period.to)),
+    [searching, words, period],
   )
-  const noCost = useMemo(
-    () => allNoCost.filter((c) => inPeriod(c, period.period, period.from, period.to)),
-    [allNoCost, period],
-  )
+  const customers = useMemo(() => allCustomers.filter(keep), [allCustomers, keep])
+  const noCost = useMemo(() => allNoCost.filter(keep), [allNoCost, keep])
   const shownNoCost = noCost.filter((c) => !dealer || dealerKey(c.dealer) === dealer)
   // Stage totals and dealers follow the month filter.
   const stageTotals = useMemo(() => {
@@ -234,7 +242,7 @@ export default function PaymentsPage() {
             </h1>
             <p className={`text-xs mt-0.5 ${muted}`}>
               {data
-                ? `${customers.length} customers · ${dealers.length} dealers · ${fmtINR(totalDue)} to collect${period.period ? ` (of ${fmtINR(data.total_due)} in all)` : ''}`
+                ? `${customers.length} customers · ${dealers.length} dealers · ${fmtINR(totalDue)} to collect${(searching || period.period) ? ` (of ${fmtINR(data.total_due)} in all)` : ''}`
                 : 'Loading…'}
             </p>
           </div>
@@ -279,6 +287,32 @@ export default function PaymentsPage() {
             <p className={`text-[11px] sm:text-xs ${muted}`}>customer{noCost.length === 1 ? '' : 's'} to set</p>
           </button>
         </div>
+
+        {/* Search — filters on screen, no request */}
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') setSearch('') }}
+            placeholder="Search name, phone, consumer no, portal no…"
+            aria-label="Search customers"
+            className={`${select} w-full pl-9 pr-9`}
+          />
+          {search && (
+            <button
+              onClick={() => setSearch('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+              title="Clear search"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+        {searching && period.period && (
+          <p className={`-mt-3 text-[11px] ${muted}`}>Searching every month — the month filter is set aside while you search.</p>
+        )}
 
         {/* Filters */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
@@ -332,14 +366,30 @@ export default function PaymentsPage() {
 
         {/* Dealer list (or, on the 4th card, the customers to set a cost for) */}
         {stage === NO_COST && data ? (
-          <NoCostList rows={shownNoCost} onSaved={load} onOpen={(c) => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
+          <NoCostList rows={shownNoCost} searching={searching} onSaved={load} onOpen={(c) => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
         ) : loading && !data ? (
           <div className="flex justify-center py-16">
             <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
           </div>
         ) : shownDealers.length === 0 ? (
           <div className={`${card} p-10 text-center text-sm ${muted}`}>
-            Nobody to ask for money{stage ? ' in this stage' : ''}{period.period ? ' registered in this period' : ''} right now.
+            {searching ? (
+              <>
+                <p>Nobody matching “{search.trim()}”{stage ? ' in this stage' : ''}{dealer ? ' for this dealer' : ''}.</p>
+                {(stage || dealer) && customers.length > 0 && (
+                  <button onClick={() => { setStage(''); setDealer('') }} className="mt-2 text-xs font-semibold text-[#1a3a2a] dark:text-emerald-400 hover:underline">
+                    Show all stages and dealers ({customers.length} found)
+                  </button>
+                )}
+                {noCost.length > 0 && (
+                  <button onClick={() => { setStage(NO_COST); setDealer('') }} className="mt-2 ml-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">
+                    Found in System cost not set ({noCost.length})
+                  </button>
+                )}
+              </>
+            ) : (
+              <>Nobody to ask for money{stage ? ' in this stage' : ''}{period.period ? ' registered in this period' : ''} right now.</>
+            )}
           </div>
         ) : (
           <div className="space-y-3">
@@ -353,7 +403,7 @@ export default function PaymentsPage() {
               const k = dealerKey(d.dealer)
               const rows = byDealer.get(k)
               const total = rows.reduce((a, c) => a + c.due, 0)
-              const isOpen = open[k] ?? shownDealers.length === 1
+              const isOpen = open[k] ?? (searching || shownDealers.length === 1)
               return (
                 <div key={k} className={`${card} overflow-hidden`}>
                   <div
@@ -431,7 +481,7 @@ export default function PaymentsPage() {
                 </div>
               )
             })}
-            {(stage || dealer || period.period) && (
+            {(stage || dealer || period.period || searching) && (
               <p className={`text-xs text-right ${muted}`}>Shown: {fmtINR(shownTotal)}</p>
             )}
           </div>
@@ -451,9 +501,13 @@ export default function PaymentsPage() {
   )
 }
 
-function NoCostList({ rows, onSaved, onOpen }) {
+function NoCostList({ rows, searching, onSaved, onOpen }) {
   if (!rows.length) {
-    return <div className={`${card} p-10 text-center text-sm ${muted}`}>Every customer here has a system cost.</div>
+    return (
+      <div className={`${card} p-10 text-center text-sm ${muted}`}>
+        {searching ? 'Nobody matching the search is missing a system cost.' : 'Every customer here has a system cost.'}
+      </div>
+    )
   }
   return (
     // No overflow-hidden here: it would clip each row's dealer pick-list.

@@ -337,7 +337,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`PUT /api/customers/{id}` with whichever of `DEALER_NAME` / `SYSTEM_COST` was filled in; either alone is fine).
   Once the cost is saved they move into their stage. The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
-  one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
+  one) sent to the dealer's mobile from the dealer list. **Search box**: filters on screen in the browser
+  (`utils/search.js`, the Customers/Installations rules) over name, phone, `consumer_no`, `subsidy_app_no`,
+  `app_no` (sent per row for this); a search sets the month filter aside (stage and dealer still apply), opens
+  every dealer, and an empty result offers "Found in System cost not set". Tests: `backend/tests/test_payment_due.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without

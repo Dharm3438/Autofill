@@ -24,6 +24,15 @@ from ..models.installation import (
 router = APIRouter(prefix="/payments", tags=["payments"])
 
 
+def _search_fields(c: dict) -> dict:
+    """The numbers the Request payments search box looks in (besides name / phone)."""
+    return {
+        "consumer_no": c.get("CONSUMER_NO") or None,
+        "subsidy_app_no": c.get("SUBSIDY_APP_NO") or None,
+        "app_no": c.get("CONSUMER_APP_NO") or None,
+    }
+
+
 @router.get("/due")
 async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     db = get_db()
@@ -41,6 +50,8 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
         "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
         "portal.subsidy_amount": 1, "REGISTERED_DATE": 1,
+        # Only for the page's search box (filters in the browser).
+        "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "CONSUMER_APP_NO": 1,
     }
     customers, no_cost = [], []
     async for c in db.customers.find(query, fields):
@@ -51,6 +62,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
                 "id": str(c["_id"]),
                 "name": c.get("CONSUMER_NAME") or "",
                 "phone": c.get("CONSUMER_PHONE") or None,
+                **_search_fields(c),
                 "dealer": c.get("DEALER_NAME") or None,
                 "kw": c.get("SOLAR_CAPACITY"),
                 "registered": c.get("REGISTERED_DATE"),
@@ -66,6 +78,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
             "id": str(c["_id"]),
             "name": c.get("CONSUMER_NAME") or "",
             "phone": c.get("CONSUMER_PHONE") or None,
+            **_search_fields(c),
             "dealer": c.get("DEALER_NAME") or None,
             "kw": c.get("SOLAR_CAPACITY"),
             # The registered date (portal date): the page filters by month / range on it.
