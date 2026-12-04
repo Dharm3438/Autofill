@@ -473,6 +473,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `PAYMENT_EXPRESSIONS` (MongoDB pipeline) in `models/installation.py` compute them from
   SYSTEM_COST + received_payments; a test checks the two agree.
 - Validation errors come back as one readable sentence in `detail` (handler in `main.py`).
+- **Number boxes never change by accident** (`utils/numberInputGuard.js`, installed once in `main.jsx`):
+  one document-wide listener blurs a focused `<input type="number">` when the mouse wheel / trackpad
+  scrolls over it (value kept, page scrolls) and ignores ↑/↓ in number boxes. It covers every page,
+  modal and form, present and future — don't add per-field `onWheel` handlers.
 
 ### SigningSubmission
 ```
