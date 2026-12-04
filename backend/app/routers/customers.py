@@ -284,10 +284,17 @@ async def get_customer(
 
 
 @router.get("/{customer_id}/details-sheet")
-async def customer_details_sheet(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE))):
-    """The filled one-page Customer Details PDF, opened inline for printing."""
+async def customer_details_sheet(
+    customer_id: str,
+    user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
+):
+    """The filled one-page Customer Details PDF, opened inline for printing.
+
+    Anyone who can see the customer may print it: data entry staff print the
+    customers they added (their scope), document staff and admins everyone.
+    """
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)})
+    c = await db.customers.find_one(scoped(user, {"_id": parse_object_id(customer_id)}))
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 
