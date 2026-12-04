@@ -566,6 +566,12 @@ submitted_at, ip_address
   PDF field maps): the reviewed PDFs were generated before signing, so the page draws the customer's
   signature / Aadhaar onto each preview page at those boxes (shifted by the stamped page in front of
   the NP Agreement). The real documents get them only from the regeneration after submit.
+  `otp_verified` says the code was already entered on this link. The page keeps its progress in
+  `localStorage` (`signing.progress.<token>`, 72 h: step, signature, Aadhaar photos, documents read) and,
+  reopened, restores it; it skips the OTP step (and sends no new code, which would reset the flag) only
+  when both this device saved it as verified and `otp_verified` is true. Cleared on submit, or on a
+  409/410 from verify; "Start over" clears it. Each step is a history entry, so Back goes to the
+  previous step (and closes an open document first).
 - `POST /api/signing/send-otp/{token}`          — send OTP to customer phone
 - `POST /api/signing/verify-otp/{token}`        — verify OTP
 - `POST /api/signing/submit/{token}`            — submit signature + Aadhaar (front/back); the

@@ -580,6 +580,14 @@
     mix-blend-mode: multiply;
   }
   .sig-preview-small.show { opacity: 1; }
+  .resume-note {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; font-size: 0.82rem;
+    background: #f0f8f4; border: 1px solid #c3e0cf; color: var(--accent);
+    transition: opacity 0.6s;
+  }
+  .resume-note.fade { opacity: 0.6; }
+  .resume-note .btn-clear { white-space: nowrap; }
   .pdf-preview-note {
     max-width: 900px; margin: 0 auto 10px; padding: 8px 12px; border-radius: 8px;
     background: #f0f8f4; border: 1px solid #c3e0cf; color: var(--accent); font-size: 0.8rem;
@@ -1799,10 +1807,110 @@
     customerName: '',
     appNo: '',
     emailMasked: '',                           // "ra•••••l@gmail.com" — where the OTP goes
+    otpVerified: false,
   };
 
+  // ── Progress kept on this device ───────
+  // If the customer closes the page, reloads or taps Back out of it, reopening
+  // the link brings back the step they were on, their signature, Aadhaar photos
+  // and the documents they already read. Kept in this browser only (per link,
+  // for the link's 72 hours) and wiped once the documents are signed.
+  const SAVE_KEY = `signing.progress.${TOKEN}`;
+  const SAVE_MAX_AGE_MS = 72 * 3600 * 1000;
+  let restoring = false;
+
+  function docFingerprint() {
+    return state.documents.map(d => `${d.key}:${d.name}`).join('|');
+  }
+
+  function saveProgress() {
+    if (restoring || !TOKEN || state.currentPanel >= 6) return;
+    const data = {
+      v: 1, at: Date.now(),
+      panel: state.currentPanel,
+      otpVerified: state.otpVerified,
+      signature: state.signatureDataURL,
+      aadhar: state.aadhar,
+      aadharOrig: state.aadharOrig,
+      docs: docFingerprint(),
+      viewed: [...state.viewedDocs],
+      reviewed: [...state.reviewedDocs],
+    };
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch (e) {
+      // Storage full: drop the full-size originals (only used for Re-fit).
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify({ ...data, aadharOrig: { front: null, back: null } }));
+      } catch (e2) { /* private mode / no space: carry on without saving */ }
+    }
+  }
+
+  function loadProgress() {
+    try {
+      const data = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+      if (!data || data.v !== 1 || Date.now() - data.at > SAVE_MAX_AGE_MS) return null;
+      return data;
+    } catch (e) { return null; }
+  }
+
+  function clearProgress() {
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+  }
+
+  // Put saved answers back on the page. Returns the step to show.
+  function restoreProgress(saved, otpStillVerified) {
+    restoring = true;
+    try {
+      if (saved.signature) {
+        state.signatureDataURL = saved.signature;
+        setSigSourceVisible(false);
+        document.getElementById('upload-preview-img').src = saved.signature;
+        document.getElementById('upload-filename').textContent = 'saved earlier';
+        document.getElementById('upload-preview').classList.add('show');
+        updateSigNextBtn();
+      }
+      ['front', 'back'].forEach(side => {
+        if (saved.aadharOrig && saved.aadharOrig[side]) state.aadharOrig[side] = saved.aadharOrig[side];
+        if (saved.aadhar && saved.aadhar[side]) setAadharImage(side, saved.aadhar[side]);
+      });
+      // Reviews count only for the same documents.
+      if (saved.docs === docFingerprint()) {
+        state.viewedDocs = new Set(saved.viewed || []);
+        state.reviewedDocs = new Set(saved.reviewed || []);
+      }
+    } finally {
+      restoring = false;
+    }
+    if (!otpStillVerified) return 1;
+    state.otpVerified = true;
+    // Never past a step whose answer is missing.
+    let panel = Math.min(Math.max(saved.panel || 2, 2), 5);
+    if (!state.signatureDataURL) panel = 2;
+    else if (panel > 3 && !(state.aadhar.front && state.aadhar.back)) panel = 3;
+    return panel;
+  }
+
+  function showResumeNote() {
+    const note = document.createElement('div');
+    note.className = 'resume-note';
+    note.innerHTML = `<span>✓ We kept what you filled in last time — carry on where you left off.</span>
+      <button type="button" class="btn-clear">Start over</button>`;
+    note.querySelector('button').onclick = () => {
+      if (!confirm('Clear your signature, Aadhaar photos and reviews and start again?')) return;
+      clearProgress();
+      location.reload();
+    };
+    document.querySelector('.container').prepend(note);
+    setTimeout(() => note.classList.add('fade'), 12000);
+  }
+
   // ── Panel navigation ───────────────────
-  function goTo(n) {
+  function goTo(n, fromHistory = false) {
+    if (!fromHistory && n !== state.currentPanel) {
+      if (n === 6) history.replaceState({ panel: 6 }, '');   // nothing to go back to once signed
+      else history.pushState({ panel: n }, '');
+    }
     document.getElementById(`panel-${state.currentPanel}`).classList.remove('active');
     document.querySelectorAll('.step').forEach((s, i) => {
       s.classList.remove('active');
@@ -1821,7 +1929,24 @@
     if (n === 4) renderDocReview();
     if (n === 5) renderConsent();
     if (n === 6) renderSuccess();
+    saveProgress();
   }
+
+  history.replaceState({ panel: 1 }, '');
+  window.addEventListener('popstate', (e) => {
+    const want = (e.state && e.state.panel) || 1;
+    if (state.currentPanel === 6) {                 // signed: stay on the done page
+      history.pushState({ panel: 6 }, '');
+      return;
+    }
+    if (typeof closeDocViewer === 'function' && document.getElementById('pdf-modal').classList.contains('show')) {
+      closeDocViewer();                             // Back closes an open document first
+      history.pushState({ panel: state.currentPanel }, '');
+      return;
+    }
+    // Steps after the OTP need the code first.
+    goTo(want >= 2 && !state.otpVerified ? 1 : Math.min(want, 5), true);
+  });
 
   // ── OTP logic ─────────────────────────
   const otpInputs = document.querySelectorAll('.otp-input');
@@ -1915,6 +2040,7 @@
 
   function updateSigNextBtn() {
     document.getElementById('btn-sig-next').disabled = !state.signatureDataURL;
+    saveProgress();
   }
 
   window.addEventListener('load', () => {
@@ -2555,6 +2681,7 @@
   function updateAadharNextBtn() {
     document.getElementById('btn-aadhar-next').disabled =
       !(state.aadhar.front && state.aadhar.back);
+    saveProgress();
   }
 
   // ── Two-finger twist gesture → rotate the image ──────────────
@@ -2663,6 +2790,7 @@
   function checkAllReviewed() {
     const allDone = state.documents.length > 0 && state.documents.every(d => state.reviewedDocs.has(d.key));
     document.getElementById('btn-review-next').disabled = !allDone;
+    saveProgress();
   }
 
   // ── PDF document viewer (modal + scroll-to-end gating) ─────────
@@ -2796,6 +2924,7 @@
   function markDocViewed(key) {
     if (state.viewedDocs.has(key)) return;
     state.viewedDocs.add(key);
+    saveProgress();
     const cb = document.getElementById(`chk-doc-${key}`);
     if (cb) cb.disabled = false;
     document.getElementById(`check-wrap-${key}`)?.classList.remove('disabled');
@@ -2924,6 +3053,7 @@
       const res = await apiFetch(`${API_BASE}/signing/verify/${TOKEN}`);
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 409 || res.status === 410) clearProgress();   // signed already / expired
         showLinkError(data.detail || 'Invalid or expired link.');
         return;
       }
@@ -2946,6 +3076,19 @@
       if (sigConfirm) sigConfirm.textContent = state.customerName;
       const aadharConfirm = document.getElementById('aadhar-confirm-name');
       if (aadharConfirm) aadharConfirm.textContent = state.customerName;
+
+      const saved = loadProgress();
+      if (saved) {
+        const panel = restoreProgress(saved, !!(saved.otpVerified && data.data.otp_verified));
+        showResumeNote();
+        if (panel >= 2) {
+          // The code was entered before on this device: no new OTP (sending one
+          // would undo the verification on the server).
+          showOtpDestination();
+          goTo(panel);
+          return;
+        }
+      }
 
       // Send OTP automatically. The backend only emails one code per 10-min
       // window, so page reloads or re-clicking the email link won't trigger
@@ -3009,6 +3152,7 @@
         alert(data.detail || 'Invalid OTP. Please try again.');
         return;
       }
+      state.otpVerified = true;
       goTo(2);
     } catch (e) {
       btn.disabled = false;
@@ -3047,6 +3191,7 @@
         alert(data.detail || 'Submission failed. Please try again.');
         return;
       }
+      clearProgress();
       goTo(6);
     } catch (e) {
       btn.disabled = false;

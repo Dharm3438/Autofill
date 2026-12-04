@@ -212,6 +212,10 @@ async def verify_token(token: str):
         # customer knows which inbox to check (the full address isn't sent).
         "email_masked": mask_email(customer.get("CONSUMER_EMAIL")),
         "app_no": customer.get("CONSUMER_APP_NO"),
+        # The code was already entered on this link: a page reopened on the same
+        # device (which also kept the step locally) resumes after the OTP step
+        # instead of asking for a new code (asking would reset this flag).
+        "otp_verified": bool(submission.get("otp_verified")),
         "documents": documents,
     }}
 

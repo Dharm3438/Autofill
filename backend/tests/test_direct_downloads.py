@@ -190,6 +190,13 @@ class SigningLinksTests(unittest.TestCase):
         self.assertEqual(docs[1]["overlay"]["pages"], dg.preview_image_layout("NP_Agreement")["pages"])
         self.assertIn("CUSTOMER_SIGN", {b["field"] for b in docs[1]["overlay"]["boxes"]})
 
+    def test_verify_says_whether_the_code_was_already_entered(self):
+        """A reopened page resumes after the OTP step only if the server agrees."""
+        with FakeStorage(FULL_FOLDER), mock.patch.object(signing, "get_db", lambda: self.db):
+            self.assertFalse(run(signing.verify_token("tok"))["data"]["otp_verified"])
+            run(self.db.signing_submissions.update_one({"token": "tok"}, {"$set": {"otp_verified": True}}))
+            self.assertTrue(run(signing.verify_token("tok"))["data"]["otp_verified"])
+
     def test_unstamped_agreement_is_a_plain_link(self):
         folder = [o for o in FULL_FOLDER if not o["key"].endswith(dg.NP_STAMP_UPLOAD_KEY)]
         docs = self._verify(folder)
