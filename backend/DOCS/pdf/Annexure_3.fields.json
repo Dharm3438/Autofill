@@ -1,20 +1,20 @@
 {
  "version": 1,
  "source": "Annexure-3-Net-Metering.docx",
- "source_sha256": "6593be75ae570bc0ac439fb747b7bd4de5e58708c1ed1a8f28849daa4bab3891",
- "converter": "word",
+ "source_sha256": "6c308c11dcd91ff8fc4f0bd793230b1fedf1275d82b1378461c4d73621bd98c2",
+ "converter": "libreoffice",
  "fields": [
   {
    "key": "CONSUMER_APP_DATE",
    "type": "text",
    "page": 0,
    "box": [
-    77.06,
-    635.13,
-    233.71,
-    649.97
+    77.1,
+    634.46,
+    133.1,
+    649.31
    ],
-   "baseline": 645.82,
+   "baseline": 645.15,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -24,12 +24,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    77.06,
-    650.97,
-    269.11,
-    665.81
+    77.1,
+    650.31,
+    517.1,
+    665.16
    ],
-   "baseline": 661.66,
+   "baseline": 661.0,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -39,12 +39,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    77.06,
-    666.81,
-    565.32,
-    697.13
+    77.1,
+    682.01,
+    517.1,
+    712.31
    ],
-   "baseline": 677.5,
+   "baseline": 692.7,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -54,12 +54,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    183.62,
-    698.13,
-    297.79,
-    712.97
+    183.8,
+    713.31,
+    259.5,
+    728.16
    ],
-   "baseline": 708.82,
+   "baseline": 724.0,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -69,12 +69,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    199.49,
-    729.81,
-    399.09,
-    760.6
+    192.45,
+    745.01,
+    341.8,
+    759.86
    ],
-   "baseline": 740.5,
+   "baseline": 755.7,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -84,12 +84,12 @@
    "type": "text",
    "page": 1,
    "box": [
-    184.34,
-    112.09,
-    313.77,
-    125.37
+    184.75,
+    112.11,
+    228.75,
+    125.39
    ],
-   "baseline": 122.78,
+   "baseline": 122.8,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -99,10 +99,10 @@
    "type": "image",
    "page": 4,
    "box": [
-    97.58,
-    616.57,
-    187.58,
-    656.57
+    97.6,
+    643.09,
+    187.6,
+    683.09
    ]
   }
  ]

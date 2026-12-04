@@ -266,7 +266,8 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
   function actions(c) {
     return (
       <div className="flex items-center gap-0.5">
-        {showDocs && (<>
+        {/* Customer Details sheet: everyone on the Customers page (data entry
+            prints the customers they added); the rest are document staff only. */}
         <button
           title="Print Customer Details"
           onClick={() => handlePrintDetails(c)}
@@ -276,6 +277,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           {loadingId === `details-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <ClipboardList className="w-4 h-4" />}
         </button>
 
+        {showDocs && (<>
         <button
           title="Generate Documents"
           onClick={() => handleGenerateDocs(c)}

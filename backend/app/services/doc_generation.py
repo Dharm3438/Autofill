@@ -77,9 +77,58 @@ NP_FIRST_PAGE_SUFFIX = "_NP_Agreement_First_Page.pdf"
 # Base NP agreement (pages 2+). The stamped first page is merged in front of it.
 NP_AGREEMENT_SUFFIX = "_NP_Agreement.pdf"
 
+# Short markers for use INSIDE a sentence. A marker's printed width in Word is
+# the room its value gets on the PDF template (the marker is erased and the
+# value written in its place), so "${AGREEMENT_SYSTEM_COST}$" left a 66 mm hole
+# for "2,40,000". A short marker sized to the value keeps the sentence intact.
+# Table cells can keep the full names. Both engines accept either form.
+SHORT_MARKERS = {
+    "KW":       "SOLAR_CAPACITY",
+    "SKW":      "SANCTIONED_CAPACITY",
+    "IKW":      "INVERTER_CAPACITY",
+    "WP":       "PANEL_WATT",
+    "NOP":      "NO_OF_PANEL",
+    "TPC":      "TOTAL_PANEL_CAPACITY",
+    "COST":     "AGREEMENT_SYSTEM_COST",
+    "APPDT":    "CONSUMER_APP_DATE",
+    "INSTDT":   "INSTALLATION_DATE",
+    "CONNO":    "CONSUMER_NO",
+    "CITY":     "INSTALLATION_CITY",
+    "DIST":     "INSTALLATION_DISTRICT",
+    "OFFICE":   "DISCOM_REGISTERED_OFFICE",
+    "IMAKE":    "INVERTER_MAKE",
+    "PMAKE":    "PANEL_COMPANY",
+}
+
+
+def field_key(marker: str) -> str:
+    """The customer field a ${MARKER}$ stands for (short markers resolved)."""
+    return SHORT_MARKERS.get(marker, marker)
+
+
+# The organisation's signed stamp: the same image on every document, at the
+# vendor's signature place (${VENDOR_STAMP}$ in the templates).
+VENDOR_STAMP_PATH = TEMPLATE_DIR / "vendor_stamp.png"
+
+# Images that float over blank space instead of sitting in the text line, in
+# BOTH engines, so they never push the text down: box (width, height) in
+# points; the image's bottom sits on the marker's line and it grows upward.
+# Leave that much blank space above the marker in Word.
+FLOATING_IMAGES = {
+    "CUSTOMER_SIGN": (90, 40),
+    "VENDOR_STAMP":  (72, 72),    # 1 inch square, the same on every document
+    "AADHAR_FRONT":  (200, 126),
+    "AADHAR_BACK":   (200, 126),
+}
+# Images whose markers share a line sit side by side, 8 pt apart: the PDF
+# builder moves the second one right of the first; in Word the second marker
+# is a space after the first, so its picture is shifted by one box + gap.
+FLOAT_SIDE_BY_SIDE_GAP = 8
+
 # placeholder -> (image-key, render width)
 IMAGE_PLACEHOLDERS = {
     "${CUSTOMER_SIGN}$":   ("signature",    Inches(1.25)),
+    "${VENDOR_STAMP}$":    ("vendor_stamp", Inches(1.0)),
     "${CUSTOMER_PHOTO}$":  ("photo",        Inches(2.5)),
     # Aadhaar card images uploaded by the customer on the signing page.
     # Kept under half the ~6.27in usable page width so FRONT and BACK sit
@@ -96,11 +145,15 @@ def sanitize(name: str) -> str:
 def build_replacements(customer: dict) -> dict:
     """${FIELD}$ -> printed text. Formatting (DD-MM-YYYY dates, 1,50,000
     amounts, plain kW numbers) lives in services/formatting.py."""
-    return {
+    out = {
         f"${{{key}}}$": document_value(key, value)
         for key, value in customer.items()
         if not key.startswith("_") and value is not None and not isinstance(value, (dict, list))
     }
+    for short, key in SHORT_MARKERS.items():
+        if f"${{{key}}}$" in out:
+            out[f"${{{short}}}$"] = out[f"${{{key}}}$"]
+    return out
 
 
 # ── Placeholder discovery & pre-generation validation ─────────────────────────
@@ -146,7 +199,7 @@ def _placeholders_in_template(template_path: Path) -> set[str]:
         # Join runs so placeholders split across runs are still detected — this
         # mirrors how process_paragraph reconstructs the text before replacing.
         text = "".join(r.text for r in paragraph.runs)
-        keys.update(_PLACEHOLDER_RE.findall(text))
+        keys.update(field_key(k) for k in _PLACEHOLDER_RE.findall(text))
 
     for para in doc.paragraphs:
         scan(para)
@@ -242,58 +295,132 @@ def validate_customer_for_generation(customer: dict) -> dict | None:
     return {"missing_fields": missing_fields, "documents": documents}
 
 
-def _copy_run_format(src_run, dst_run):
-    """Copy character-level formatting from src_run to dst_run (font name, size, italic, underline, color)."""
-    sf, df = src_run.font, dst_run.font
-    df.name      = sf.name
-    df.size      = sf.size
-    df.italic    = sf.italic
-    df.underline = sf.underline
-    if sf.color and sf.color.type is not None:
-        try:
-            df.color.rgb = sf.color.rgb
-        except Exception:
-            pass
+_EMU_PER_PT = 12700
+
+
+def _float_picture(run, img_path: Path, box: tuple[float, float], dx: float = 0) -> None:
+    """
+    Add `img_path` to `run` as a floating picture (no text wrapping), fitted
+    into `box` (points) keeping its aspect ratio, its bottom on the run's line
+    and growing upward. The PDF engine places FLOATING_IMAGES the same way, so
+    the image never moves the text in either engine.
+    """
+    from PIL import Image
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls, qn
+    from docx.shared import Pt
+
+    with Image.open(img_path) as im:
+        iw, ih = im.size
+    scale = min(box[0] / iw, box[1] / ih)
+    w, h = iw * scale, ih * scale
+    # Centred in its box, like PyMuPDF's insert_image(keep_proportion=True).
+    dx += (box[0] - w) / 2
+    dy = (box[1] - h) / 2
+    run.add_picture(str(img_path), width=Pt(w), height=Pt(h))
+    inline = run._r.findall(".//" + qn("wp:inline"))[-1]
+    line_h = 14                                   # ~ a 11-12 pt text line
+    anchor = parse_xml(
+        f'<wp:anchor {nsdecls("wp")} distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+        f'relativeHeight="251660000" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+        f'<wp:simplePos x="0" y="0"/>'
+        f'<wp:positionH relativeFrom="character"><wp:posOffset>{int(dx * _EMU_PER_PT)}</wp:posOffset></wp:positionH>'
+        f'<wp:positionV relativeFrom="line"><wp:posOffset>{int((line_h - box[1] + dy) * _EMU_PER_PT)}</wp:posOffset></wp:positionV>'
+        f'<wp:extent cx="{int(w * _EMU_PER_PT)}" cy="{int(h * _EMU_PER_PT)}"/>'
+        f'<wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/></wp:anchor>'
+    )
+    for tag in ("wp:docPr", "wp:cNvGraphicFramePr", "a:graphic"):
+        el = inline.find(qn(tag))
+        if el is not None:
+            anchor.append(el)
+    inline.getparent().replace(inline, anchor)
+
+
+def with_fixed_images(images: dict) -> dict:
+    """The customer's images plus the ones every document carries (the stamp)."""
+    out = dict(images or {})
+    if VENDOR_STAMP_PATH.exists():
+        out["vendor_stamp"] = VENDOR_STAMP_PATH
+    return out
+
+
+def _split_run(run, offset: int) -> None:
+    """Split `run` in two at `offset` (its text before / after), same formatting."""
+    import copy
+    from docx.text.run import Run
+    text = run.text
+    clone = copy.deepcopy(run._r)
+    run._r.addnext(clone)
+    run.text = text[:offset]
+    Run(clone, run._parent).text = text[offset:]
+
+
+def _isolate(paragraph, start: int, end: int) -> list:
+    """Split runs so paragraph text [start, end) is covered by whole runs; return them."""
+    for cut in (end, start):
+        pos = 0
+        for r in paragraph.runs:
+            t = r.text
+            if pos < cut < pos + len(t):
+                _split_run(r, cut - pos)
+                break
+            pos += len(t)
+    out, pos = [], 0
+    for r in paragraph.runs:
+        n = len(r.text)
+        if n and pos >= start and pos + n <= end:
+            out.append(r)
+        pos += n
+    return out
 
 
 def process_paragraph(paragraph, replacements: dict, images: dict):
+    """
+    Replace the ${...}$ markers in one paragraph IN PLACE: only the runs that
+    make up a marker change; every other run keeps its own formatting (bold
+    "CHALISGAON", the underlined vendor name...). A value takes the formatting
+    of the marker's first run, bolded, the same font the PDF engine uses.
+    """
     all_keys = list(replacements.keys()) + list(IMAGE_PLACEHOLDERS.keys())
-    original = "".join(r.text for r in paragraph.runs)
-    if not any(k in original for k in all_keys):
+    if not any(k in paragraph.text for k in all_keys):
         return
-
-    # Capture formatting from the first non-empty run before clearing all runs.
-    # All runs in a template paragraph are typically uniform, so this covers the
-    # whole paragraph (font name, size, color, etc.).
-    fmt_run = next((r for r in paragraph.runs if r.text), None) or (paragraph.runs[0] if paragraph.runs else None)
-
-    for run in paragraph.runs:
-        run.text = ""
-
-    pattern = "|".join(re.escape(k) for k in all_keys)
-    parts = re.split(f"({pattern})", original)
-    for part in parts:
+    pattern = re.compile("|".join(re.escape(k) for k in sorted(all_keys, key=len, reverse=True)))
+    last_float_at = None     # where the previous floating picture's marker was
+    while True:
+        m = pattern.search("".join(r.text for r in paragraph.runs))
+        if not m:
+            return
+        runs = _isolate(paragraph, *m.span())
+        if not runs:
+            return
+        first = runs[0]
+        for r in runs[1:]:
+            r._r.getparent().remove(r._r)
+        part = m.group(0)
+        first.text = ""
         if part in IMAGE_PLACEHOLDERS:
             img_key, width = IMAGE_PLACEHOLDERS[part]
             img_path = images.get(img_key)
-            if img_path and img_path.exists():
+            if img_path and Path(img_path).exists():
                 try:
-                    new_run = paragraph.add_run()
-                    if fmt_run:
-                        _copy_run_format(fmt_run, new_run)
-                    new_run.add_picture(str(img_path), width=width)
+                    floating = FLOATING_IMAGES.get(part.strip("${}$"))
+                    if floating:
+                        # A second picture right after the first (only a space
+                        # between the markers) goes beside it, not on top of it.
+                        between = "".join(r.text for r in paragraph.runs)[last_float_at or 0:m.start()]
+                        dx = 0
+                        if last_float_at is not None and between and not between.strip(" \xa0"):
+                            dx = floating[0] + FLOAT_SIDE_BY_SIDE_GAP - 2.5   # less the space's width
+                        _float_picture(first, Path(img_path), floating, dx)
+                        last_float_at = m.start()
+                    else:
+                        first.add_picture(str(img_path), width=width)
                 except Exception as e:
                     print(f"Failed to embed image {img_path}: {e}")
             # else: leave blank — image not available yet
-        elif part in replacements:
-            new_run = paragraph.add_run(replacements[part])
-            if fmt_run:
-                _copy_run_format(fmt_run, new_run)
-            new_run.bold = True  # filled values are always bolded
         else:
-            new_run = paragraph.add_run(part)
-            if fmt_run:
-                _copy_run_format(fmt_run, new_run)
+            first.text = replacements[part]
+            first.bold = True  # filled values are always bolded
 
 
 @lru_cache(maxsize=None)
@@ -338,6 +465,7 @@ def fill_pdf_document(doc_type: str, customer: dict, images: dict,
     """
     # Same printed text as the DOCX path (DD-MM-YYYY dates, 1,50,000 amounts).
     values = {ph.strip("${}$"): text for ph, text in build_replacements(customer).items()}
+    images = with_fixed_images(images)
     by_field = {}
     for placeholder, (img_key, _width) in IMAGE_PLACEHOLDERS.items():
         path = images.get(img_key)
@@ -347,6 +475,7 @@ def fill_pdf_document(doc_type: str, customer: dict, images: dict,
 
 
 def fill_template(template_path: Path, output_path: Path, replacements: dict, images: dict):
+    images = with_fixed_images(images)
     doc = Document(template_path)
     for para in doc.paragraphs:
         process_paragraph(para, replacements, images)
