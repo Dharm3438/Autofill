@@ -416,6 +416,9 @@ async def _signed_customer(token: str) -> dict:
 
     if customer.get("doc_status") == "generating":
         raise HTTPException(status_code=425, detail="Your documents are still being finalized. Please try again in a few seconds.")
+    if customer.get("doc_status") == "failed":
+        # The rebuild with the signature failed: don't hand out the old files.
+        raise HTTPException(status_code=503, detail="We couldn't finish your signed documents. Please contact us and we'll send them to you.")
     return customer
 
 
