@@ -235,7 +235,8 @@ class FormattingTest(unittest.TestCase):
             "CONSUMER_NAME": "Ramesh", "installation_steps": [{"key": "x"}],
         })
         self.assertEqual(r["${CONSUMER_APP_DATE}$"], "05-03-2026")
-        self.assertEqual(r["${INVERTER_CAPACITY}$"], "5")      # template adds "KW"
+        self.assertEqual(r["${INVERTER_CAPACITY}$"], "5 kW")   # table cell: value carries the unit
+        self.assertEqual(r["${IKW}$"], "5")                    # in a sentence the template adds "KW"
         self.assertEqual(r["${AGREEMENT_SYSTEM_COST}$"], "2,40,000")
         self.assertEqual(r["${PANEL_GUARANTEE}$"], "30 YEAR")
         self.assertNotIn("${SUBSIDY_APP_DATE}$", r)

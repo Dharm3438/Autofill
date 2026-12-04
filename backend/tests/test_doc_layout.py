@@ -26,7 +26,8 @@ class ShortMarkerTest(unittest.TestCase):
     def test_replacements_include_short_markers(self):
         r = dg.build_replacements({"SOLAR_CAPACITY": 5.4, "AGREEMENT_SYSTEM_COST": 240000,
                                    "SYSTEM_COST": 275000, "CONSUMER_APP_DATE": "2026-01-15"})
-        self.assertEqual(r["${KW}$"], "5.4")
+        self.assertEqual(r["${KW}$"], "5.4")              # "${KW}$ kWp": the template has the unit
+        self.assertEqual(r["${SOLAR_CAPACITY}$"], "5.4 kW")
         self.assertEqual(r["${COST}$"], "2,40,000")      # the agreement amount, never SYSTEM_COST
         self.assertEqual(r["${APPDT}$"], "15-01-2026")
         self.assertNotIn("${IKW}$", r)                   # no value, no marker
@@ -44,6 +45,67 @@ class ShortMarkerTest(unittest.TestCase):
         for short, key in dg.SHORT_MARKERS.items():
             self.assertIn(key, FIELD_LABELS, short)
             self.assertNotIn(short, FIELD_LABELS, f"{short} clashes with a field name")
+
+
+class UnitTest(unittest.TestCase):
+    """Capacities and watts print with their unit wherever the template
+    doesn't already carry one."""
+    C = {"SOLAR_CAPACITY": 3.0, "SANCTIONED_CAPACITY": 3.3, "INVERTER_CAPACITY": 3.0,
+         "PANEL_WATT": 600, "NO_OF_PANEL": 6, "TOTAL_PANEL_CAPACITY": 3600}
+
+    def test_table_cells_carry_units(self):
+        r = dg.build_replacements(self.C)
+        self.assertEqual(r["${SOLAR_CAPACITY}$"], "3 kW")
+        self.assertEqual(r["${SANCTIONED_CAPACITY}$"], "3.3 kW")
+        self.assertEqual(r["${INVERTER_CAPACITY}$"], "3 kW")
+        self.assertEqual(r["${PANEL_WATT}$"], "600 W")
+        self.assertEqual(r["${TOTAL_PANEL_CAPACITY}$"], "3.6 kWp")
+        self.assertEqual(r["${NO_OF_PANEL}$"], "6")              # a count, no unit
+
+    def test_short_markers_in_sentences(self):
+        r = dg.build_replacements(self.C)
+        self.assertEqual((r["${KW}$"], r["${IKW}$"], r["${WP}$"]), ("3", "3", "600"))
+        self.assertEqual(r["${TPC}$"], "3.6 kWp")                # template has no unit after it
+
+    def test_every_number_on_a_document_has_a_unit(self):
+        """No capacity / watt prints as a bare number unless the template's
+        own text right after the marker is the unit."""
+        import re
+        unit_fields = {"SOLAR_CAPACITY", "SANCTIONED_CAPACITY", "INVERTER_CAPACITY",
+                       "PANEL_WATT", "TOTAL_PANEL_CAPACITY"}
+        for doc_type, f in dg.TEMPLATES.items():
+            d = Document(dg.TEMPLATE_DIR / f)
+            paras = list(d.paragraphs) + [p for t in d.tables for row in t.rows
+                                          for c in row.cells for p in c.paragraphs]
+            for p in paras:
+                text = "".join(r.text for r in p.runs)
+                for m in re.finditer(r"\$\{([A-Z_]+)\}\$", text):
+                    marker = m.group(1)
+                    if dg.field_key(marker) not in unit_fields:
+                        continue
+                    after = text[m.end():].replace("\xa0", " ").lstrip().lower()
+                    has_unit_after = re.match(r"(kwp|kw|wp|w|kilowatt)\b", after) is not None
+                    prints_unit = marker == dg.field_key(marker) or marker in dg.SHORT_MARKERS_WITH_UNIT
+                    self.assertTrue(has_unit_after or prints_unit, f"{doc_type}: ${{{marker}}}$ prints a bare number")
+                    self.assertFalse(has_unit_after and prints_unit, f"{doc_type}: ${{{marker}}}$ unit printed twice")
+
+    def test_pdf_maps_mark_short_unit_markers(self):
+        """The PDF engine looks a short marker up by its own name (bare number)."""
+        for doc_type in ("Annexure_1", "Annexure_3", "NP_Agreement"):
+            fmap = pdf_fill.load_field_map(doc_type)
+            markers = {f.get("marker") for f in fmap["fields"]}
+            self.assertIn("KW", markers, doc_type)
+        data, _ = dg.fill_pdf_document("NP_Agreement", self.C, {})
+        page = fitz.open(stream=data, filetype="pdf")[0]
+        printed = {}
+        for f in pdf_fill.load_field_map("NP_Agreement")["fields"]:
+            if f["type"] == "text" and f["page"] == 0 and f["key"] in self.C:
+                words = page.get_text("words", clip=fitz.Rect(f["box"]))
+                printed.setdefault(f.get("marker", f["key"]), []).append(" ".join(w[4] for w in words))
+        self.assertEqual(printed["KW"], ["3"])            # "minimum ${KW}$ kWp"
+        self.assertEqual(printed["TPC"], ["3.6 kWp"])     # "make ${TPC}$ MONO HALF CUT"
+        self.assertEqual(printed["WP"], ["600"])          # "${WP}$ WP capacity"
+        self.assertEqual(printed["IKW"], ["3", "3"])      # "${IKW}$ KW model"
 
 
 class InPlaceReplacementTest(unittest.TestCase):

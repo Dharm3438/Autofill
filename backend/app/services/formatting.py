@@ -2,9 +2,11 @@
 How stored values are printed — the one place that turns typed data into text
 for documents, the Customer Details sheet and inventory labels.
 
-Units are NOT added here for capacities and watts: the DOCX templates already
-carry them ("${SOLAR_CAPACITY}$ kW", "${INVERTER_CAPACITY}$ KW model", ...), so
-the value alone is printed.
+`document_value` prints capacities and watts as plain numbers ("3.3", "540");
+`document_value_with_unit` adds the unit ("3.3 kW", "540 W"). Documents use the
+unit form for table cells (full ${FIELD}$ markers) and the plain form for the
+short markers inside sentences, where the template already carries the unit
+("${KW}$ kWp capacity", "${IKW}$ KW model") — see build_replacements.
 """
 from datetime import date
 
@@ -45,6 +47,21 @@ def fmt_years(n) -> str:
     return "" if n is None else f"{int(n)} YEAR"
 
 
+def fmt_kw(n) -> str:
+    """5.4 -> '5.4 kW'."""
+    return "" if n is None else f"{fmt_number(n)} kW"
+
+
+def fmt_watt(n) -> str:
+    """540 -> '540 W'."""
+    return "" if n is None else f"{fmt_number(n)} W"
+
+
+def fmt_kwp_from_watts(n) -> str:
+    """Total panel capacity is stored in watts: 5400 -> '5.4 kWp'."""
+    return "" if n is None else f"{fmt_number(float(n) / 1000)} kWp"
+
+
 # Field -> formatter. Every field not listed here is text and printed as-is.
 DOCUMENT_FORMATS = {
     "SYSTEM_COST":           fmt_inr,
@@ -69,3 +86,21 @@ def document_value(key: str, value) -> str:
         return ""
     fmt = DOCUMENT_FORMATS.get(key)
     return fmt(value) if fmt else str(value).strip()
+
+
+# Fields printed with their unit on documents (see module docstring).
+UNIT_FORMATS = {
+    "SOLAR_CAPACITY":       fmt_kw,
+    "SANCTIONED_CAPACITY":  fmt_kw,
+    "INVERTER_CAPACITY":    fmt_kw,
+    "PANEL_WATT":           fmt_watt,
+    "TOTAL_PANEL_CAPACITY": fmt_kwp_from_watts,
+}
+
+
+def document_value_with_unit(key: str, value) -> str:
+    """Like document_value, with the unit for capacities / watts ('3.3 kW')."""
+    if value is None:
+        return ""
+    fmt = UNIT_FORMATS.get(key)
+    return fmt(value) if fmt else document_value(key, value)

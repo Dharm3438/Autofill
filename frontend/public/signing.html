@@ -227,6 +227,8 @@
   .info-field-value { font-size: 0.9rem; font-weight: 500; color: var(--ink); }
 
   /* ── OTP ── */
+  .otp-mail { white-space: nowrap; color: var(--ink); }
+  .otp-mail-hint { font-size: 0.74rem; color: var(--ink-faint); text-align: center; margin: 0; }
   .otp-wrap { display: flex; gap: 10px; justify-content: center; margin: 24px 0; }
   .otp-input {
     width: 52px; height: 60px;
@@ -991,8 +993,22 @@
     border-color: var(--accent-light);
     background: #f0f8f4;
   }
-  .aadhar-drop input[type=file] {
-    position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+  .aadhar-drop { cursor: default; }
+  .aadhar-src-btns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 10px 0 6px; }
+  .aadhar-src-btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 8px 14px; border-radius: 8px; font: inherit; font-size: 0.82rem; font-weight: 600;
+    border: 1px solid var(--border); background: var(--white); color: var(--ink); cursor: pointer;
+  }
+  .aadhar-src-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .aadhar-src-btn:hover { border-color: var(--accent-light); }
+  .aadhar-src-btn input[type=file] { display: none; }
+  /* Aadhaar camera: card-shaped guide frame over the live picture. */
+  .camera-wrap.aadhar-cam { aspect-ratio: 4/3; max-height: 340px; }
+  .aadhar-cam-guide {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 84%; aspect-ratio: 1.585; border: 2px dashed rgba(255,255,255,0.75);
+    border-radius: 10px; pointer-events: none; box-shadow: 0 0 0 999px rgba(0,0,0,0.25);
   }
   .aadhar-preview {
     display: none;
@@ -1127,7 +1143,7 @@
   <div class="panel active" id="panel-1">
     <div class="section-eyebrow">Step 1 of 4</div>
     <div class="section-title">Verify your identity</div>
-    <div class="section-subtitle">We've sent a 6-digit code to your registered mobile number ending in <strong>••••••7890</strong></div>
+    <div class="section-subtitle" id="otp-subtitle">We're sending a 6-digit code to your registered <strong>email address</strong>…</div>
 
     <div class="card">
       <div class="info-grid mb-16">
@@ -1151,7 +1167,8 @@
 
       <div class="divider"></div>
 
-      <p style="font-size:0.82rem;color:var(--ink-muted);text-align:center;margin-bottom:4px;">Enter the OTP sent to your mobile</p>
+      <p style="font-size:0.82rem;color:var(--ink-muted);text-align:center;margin-bottom:4px;">Enter the 6-digit code sent to your email</p>
+      <p class="otp-mail-hint" id="otp-mail-hint">Didn't get it? Check your <strong>Spam / Promotions</strong> folder, or tap Resend OTP.</p>
       <div class="otp-wrap">
         <input class="otp-input" type="text" maxlength="1" inputmode="numeric" id="otp-0"/>
         <input class="otp-input" type="text" maxlength="1" inputmode="numeric" id="otp-1"/>
@@ -1167,7 +1184,7 @@
     </div>
 
     <p style="font-size:0.75rem;color:var(--ink-faint);text-align:center;margin-top:16px;">
-      🔒 This link is unique to you and expires in 48 hours
+      🔒 This link is unique to you and expires in 72 hours
     </p>
   </div>
 
@@ -1317,8 +1334,8 @@
   ══════════════════════════════════════ -->
   <div class="panel" id="panel-3">
     <div class="section-eyebrow">Step 3 of 5</div>
-    <div class="section-title">Upload your Aadhaar card</div>
-    <div class="section-subtitle">Add clear photos of the <strong>front</strong> and <strong>back</strong> of your Aadhaar card. After picking each image, fit it inside the box — drag to move, pinch to zoom and twist two fingers to rotate.</div>
+    <div class="section-title">Add your Aadhaar card</div>
+    <div class="section-subtitle">Take a photo with your camera or upload clear pictures of the <strong>front</strong> and <strong>back</strong> of your Aadhaar card. After each picture, fit it inside the box — drag to move, pinch to zoom and twist two fingers to rotate.</div>
 
     <div class="card">
       <div class="aadhar-grid">
@@ -1326,11 +1343,16 @@
         <div class="aadhar-box">
           <div class="aadhar-box-label">Aadhaar — Front</div>
           <div class="aadhar-drop" id="aadhar-drop-front">
-            <input type="file" accept="image/png,image/jpeg,image/jpg,image/webp,image/heic" onchange="handleAadharUpload('front', this)"/>
             <div class="upload-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             </div>
-            <div class="upload-title">Tap to upload front</div>
+            <div class="upload-title">Add the front side</div>
+            <div class="aadhar-src-btns">
+              <button type="button" class="aadhar-src-btn primary" onclick="aadharOpenCamera('front')">📷 Take photo</button>
+              <label class="aadhar-src-btn">📁 Upload
+                <input type="file" accept="image/png,image/jpeg,image/jpg,image/webp,image/heic" onchange="handleAadharUpload('front', this)"/>
+              </label>
+            </div>
             <div class="upload-sub">JPG, PNG or WEBP · Max 12MB</div>
           </div>
           <div class="aadhar-preview" id="aadhar-preview-front">
@@ -1345,11 +1367,16 @@
         <div class="aadhar-box">
           <div class="aadhar-box-label">Aadhaar — Back</div>
           <div class="aadhar-drop" id="aadhar-drop-back">
-            <input type="file" accept="image/png,image/jpeg,image/jpg,image/webp,image/heic" onchange="handleAadharUpload('back', this)"/>
             <div class="upload-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             </div>
-            <div class="upload-title">Tap to upload back</div>
+            <div class="upload-title">Add the back side</div>
+            <div class="aadhar-src-btns">
+              <button type="button" class="aadhar-src-btn primary" onclick="aadharOpenCamera('back')">📷 Take photo</button>
+              <label class="aadhar-src-btn">📁 Upload
+                <input type="file" accept="image/png,image/jpeg,image/jpg,image/webp,image/heic" onchange="handleAadharUpload('back', this)"/>
+              </label>
+            </div>
             <div class="upload-sub">JPG, PNG or WEBP · Max 12MB</div>
           </div>
           <div class="aadhar-preview" id="aadhar-preview-back">
@@ -1360,6 +1387,36 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- Shared live camera for the Aadhaar photos (rear camera by default).
+           Where the browser has no live camera, "Take photo" opens the phone's
+           own camera through this file input instead. -->
+      <input type="file" id="aadhar-capture-input" accept="image/*" capture="environment" hidden
+             onchange="handleAadharUpload(aadharCamSide, this)"/>
+      <div class="cropper-wrap" id="aadhar-camera-wrap" style="margin-top:16px;">
+        <div class="cropper-wrap-header">
+          <span id="aadhar-camera-title">Photograph your Aadhaar</span>
+          <button class="btn-clear" onclick="aadharCloseCamera()">✕ Cancel</button>
+        </div>
+        <div class="camera-wrap landscape aadhar-cam">
+          <video id="aadhar-camera-video" autoplay playsinline muted></video>
+          <canvas id="aadhar-camera-canvas" style="display:none"></canvas>
+          <div class="aadhar-cam-guide"></div>
+          <div class="camera-overlay" id="aadhar-camera-overlay">
+            <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <span>Starting camera…</span>
+          </div>
+        </div>
+        <div class="camera-toolbar">
+          <button class="btn-cam-switch" title="Switch camera" onclick="aadharSwitchCamera()">
+            <svg viewBox="0 0 24 24"><path d="M1 4v6h6"/><path d="M23 20v-6h-6"/><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/></svg>
+          </button>
+          <button class="btn-capture" onclick="aadharCapturePhoto()" title="Take photo">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/></svg>
+          </button>
+        </div>
+        <p class="cropper-hint">📷 Hold the card inside the frame in good light, then tap the button. You'll fit it exactly in the next step.</p>
       </div>
 
       <!-- Shared fixed-size rectangular cropper (zoom + rotate with fingers) -->
@@ -1664,6 +1721,7 @@
     sessionId: Math.random().toString(36).substr(2,9).toUpperCase(),
     customerName: '',
     appNo: '',
+    emailMasked: '',                           // "ra•••••l@gmail.com" — where the OTP goes
   };
 
   // ── Panel navigation ───────────────────
@@ -1680,6 +1738,7 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     if (n !== 2) sigStopCamera();
+    if (n !== 3) aadharCloseCamera();
     if (n === 2 && activeTab === 'draw') setTimeout(initSigPad, 80);
     if (n === 2 && activeTab === 'camera') setTimeout(sigStartCamera, 100);
     if (n === 4) renderDocReview();
@@ -2155,6 +2214,82 @@
     };
     reader.readAsDataURL(file);
     input.value = '';   // allow re-selecting the same file later
+  }
+
+  // ── Aadhaar camera (like the signature camera; its own state) ──
+  let aadharCamStream = null;
+  let aadharCamFacing = 'environment';  // rear camera: the card is in front of the phone
+  let aadharCamSide = 'front';
+
+  async function aadharOpenCamera(side) {
+    aadharCamSide = side;
+    cancelAadharCrop();
+    // No live camera in this browser (or not a secure page): use the phone's
+    // own camera app through the capture file input.
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      document.getElementById('aadhar-capture-input').click();
+      return;
+    }
+    document.getElementById('aadhar-camera-title').textContent =
+      `Photograph the ${side === 'front' ? 'front' : 'back'} of your Aadhaar`;
+    const wrap = document.getElementById('aadhar-camera-wrap');
+    wrap.classList.add('show');
+    setTimeout(() => wrap.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+    await aadharStartCamera();
+  }
+
+  async function aadharStartCamera() {
+    const overlay = document.getElementById('aadhar-camera-overlay');
+    try {
+      aadharStopCamera();
+      overlay.style.display = 'flex';
+      aadharCamStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: aadharCamFacing, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false,
+      });
+      const video = document.getElementById('aadhar-camera-video');
+      video.srcObject = aadharCamStream;
+      await video.play().catch(() => {});
+      overlay.style.display = 'none';
+    } catch (err) {
+      // Camera refused or missing: fall back to the phone's camera app / picker.
+      aadharCloseCamera();
+      document.getElementById('aadhar-capture-input').click();
+    }
+  }
+
+  function aadharStopCamera() {
+    if (aadharCamStream) {
+      aadharCamStream.getTracks().forEach(t => t.stop());
+      aadharCamStream = null;
+    }
+    const video = document.getElementById('aadhar-camera-video');
+    if (video) video.srcObject = null;
+  }
+
+  function aadharCloseCamera() {
+    aadharStopCamera();
+    document.getElementById('aadhar-camera-wrap').classList.remove('show');
+  }
+
+  async function aadharSwitchCamera() {
+    aadharCamFacing = aadharCamFacing === 'user' ? 'environment' : 'user';
+    await aadharStartCamera();
+  }
+
+  function aadharCapturePhoto() {
+    const video = document.getElementById('aadhar-camera-video');
+    if (!video || !video.srcObject || !video.videoWidth) return;
+    const canvas = document.getElementById('aadhar-camera-canvas');
+    const W = video.videoWidth, H = video.videoHeight;
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (aadharCamFacing === 'user') { ctx.translate(W, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(video, 0, 0, W, H);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    aadharCloseCamera();
+    state.aadharOrig[aadharCamSide] = dataUrl;
+    openAadharCropper(aadharCamSide, dataUrl);
   }
 
   function openAadharCropper(side, dataUrl) {
@@ -2665,6 +2800,7 @@
         return;
       }
       state.customerName = data.data.customer_name || 'Customer';
+      state.emailMasked = data.data.email_masked || '';
       state.appNo = data.data.app_no || '—';
       state.documents = Array.isArray(data.data.documents) ? data.data.documents : [];
 
@@ -2705,11 +2841,25 @@
   async function sendOtp(force = false) {
     try {
       await apiFetch(`${API_BASE}/signing/send-otp/${TOKEN}?force=${force}`, { method: 'POST' });
-      document.querySelector('.section-subtitle').innerHTML =
-        `We've sent a 6-digit code to <strong>${state.customerName}</strong>'s registered email`;
+      showOtpDestination();
     } catch (e) {
       console.error('Failed to send OTP', e);
     }
+  }
+
+  // "We've sent a 6-digit code to your email ra•••••l@gmail.com" (masked by the server).
+  function showOtpDestination() {
+    const el = document.getElementById('otp-subtitle');
+    el.textContent = '';
+    el.append("We've sent a 6-digit code to your registered email address");
+    if (state.emailMasked) {
+      el.append(' ');
+      const b = document.createElement('strong');
+      b.className = 'otp-mail';
+      b.textContent = state.emailMasked;
+      el.append(b);
+    }
+    el.append('.');
   }
 
   // ── API: verify OTP then go to panel 2 ─

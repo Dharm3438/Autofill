@@ -320,11 +320,16 @@ def find_fields(page: fitz.Page, pno: int, image_keys: set[str]) -> list[dict]:
                 bottom = min(bottom, y - 1.5)
         bottom = max(bottom, m.y1)
 
-        fields.append({
+        field = {
             "key": dg.field_key(key), "type": "text", "page": pno,
             "box": [round(m.x0, 2), round(m.y0, 2), round(right, 2), round(bottom, 2)],
             **style, "min_size": DEFAULT_MIN_SIZE, "_marker": m, "_pieces": pieces,
-        })
+        }
+        if key != field["key"]:
+            # A short marker (${KW}$) prints the bare number where the
+            # template carries the unit; the filler looks it up by marker.
+            field["marker"] = key
+        fields.append(field)
     return fields
 
 

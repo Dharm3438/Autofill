@@ -92,7 +92,8 @@
    "baseline": 122.8,
    "size": 12.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "KW"
   },
   {
    "key": "CUSTOMER_SIGN",
