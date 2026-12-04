@@ -617,6 +617,16 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   No R2 files. Tests: `backend/tests/test_db_backup.py`.
 - PDF conversion uses LibreOffice headless (`libreoffice --headless --convert-to pdf`) — works on Windows and Linux.
 - **PDF-template engine (being rolled out):** with `DOCGEN_ENGINE=pdf`, documents that have a prebuilt template in `backend/DOCS/pdf/` are filled directly by `app/services/pdf_fill.py` (ms, no LibreOffice); others still use DOCX. The DOCX stays the editable source: after editing one, run `venv\Scripts\python scripts\build_pdf_templates.py [KEY ...]` (uses Word if installed) and commit `DOCS/pdf/`. Leave blank space after each `${FIELD}$` in Word — that space is the value's box. Reserve it with non-breaking spaces (Ctrl+Shift+Space) right after the marker, or put a long value on its own line with Shift+Enter; plain spaces get squeezed by justification. Hand tweaks go in `DOCS/pdf/overrides.json` (survives rebuilds). Preview: `python docgen_test.py --engine pdf --boxes`. A PDF template older than its DOCX is ignored (DOCX fallback) and fails `tests/test_pdf_templates.py`.
+  **Template rules** (`backend/DOCS/FIELD_SPACING.md`): a marker's width in Word is the value's room, so
+  inside a sentence use a short marker (`SHORT_MARKERS` in `doc_generation.py`: `${KW}$`, `${APPDT}$`,
+  `${COST}$`, `${CONNO}$`…; both engines accept short and full names); name and address get their own
+  line/cell. `${VENDOR_STAMP}$` = `DOCS/vendor_stamp.png`, the signed stamp, 1 inch square, at the vendor's
+  signature place (WCR, Annexure-1, Aadhaar, NP Agreement). The stamp, `${CUSTOMER_SIGN}$` and the
+  Aadhaar images float in both engines (`FLOATING_IMAGES`): bottom on the marker's line, growing up, so
+  leave that much blank space above the marker. The DOCX engine replaces only a marker's own runs
+  (`process_paragraph`), keeping the rest of the paragraph's formatting. PDF sans values print in Carlito
+  Bold (= Calibri widths, `DOCS/pdf/fonts/`). Check boxes against the longest values with
+  `python scripts/field_space_report.py --fill DIR`. Tests: `tests/test_doc_layout.py`.
 - Generated files stored in Cloudflare R2 (S3-compatible). Never commit customer data.
 - Render's free plan includes 5 GB/month of outbound bandwidth for the whole workspace (answers
   to browsers + data the server pushes to R2/MongoDB/Brevo; incoming data is free). Keep bytes off
