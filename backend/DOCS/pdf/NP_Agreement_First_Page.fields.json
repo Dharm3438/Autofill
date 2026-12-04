@@ -1,20 +1,20 @@
 {
  "version": 1,
  "source": "np_agreement_first_page.docx",
- "source_sha256": "f9cc029160ae521a157f87da553b5abf10ad45f211956d4e2068099f11f133c6",
- "converter": "word",
+ "source_sha256": "6c977b3bf0f29df5c050d1070ee196a7b01ac344f2c88ce2045adf211f1ff238",
+ "converter": "libreoffice",
  "fields": [
   {
    "key": "CONSUMER_APP_DATE",
    "type": "text",
    "page": 0,
    "box": [
-    251.69,
-    587.49,
-    421.68,
-    600.77
+    216.35,
+    587.46,
+    280.4,
+    600.74
    ],
-   "baseline": 598.18,
+   "baseline": 598.15,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -24,12 +24,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    56.06,
-    642.69,
-    226.51,
-    655.97
+    56.1,
+    642.66,
+    552.48,
+    655.94
    ],
-   "baseline": 653.38,
+   "baseline": 653.35,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -39,12 +39,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    146.3,
-    656.49,
-    258.91,
-    669.77
+    146.42,
+    670.26,
+    221.3,
+    683.54
    ],
-   "baseline": 667.18,
+   "baseline": 680.95,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -54,12 +54,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    56.66,
-    725.49,
-    565.56,
-    738.77
+    56.7,
+    739.26,
+    552.48,
+    752.54
    ],
-   "baseline": 736.18,
+   "baseline": 749.95,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5

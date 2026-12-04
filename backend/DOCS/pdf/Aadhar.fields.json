@@ -1,18 +1,18 @@
 {
  "version": 1,
  "source": "Aadhar.docx",
- "source_sha256": "5e5a519df1e44cd8b026bbf907ffd20d7ee592392849301b15e426f254f187db",
- "converter": "word",
+ "source_sha256": "38eec251eeb9aad7458ab47cf97b0fba112aebb22d482bf4c0900832b5f1d77c",
+ "converter": "libreoffice",
  "fields": [
   {
-   "key": "CUSTOMER_SIGN",
+   "key": "VENDOR_STAMP",
    "type": "image",
    "page": 0,
    "box": [
-    80.3,
-    204.34,
-    170.3,
-    244.34
+    80.35,
+    169.25,
+    152.35,
+    241.25
    ]
   },
   {
@@ -20,13 +20,13 @@
    "type": "text",
    "page": 0,
    "box": [
-    209.09,
-    360.65,
-    565.32,
-    385.09
+    209.81,
+    355.38,
+    489.76,
+    379.88
    ],
-   "baseline": 368.93,
-   "size": 11.04,
+   "baseline": 365.85,
+   "size": 11.0,
    "font": "sans",
    "min_size": 6.5
   },
@@ -35,13 +35,13 @@
    "type": "text",
    "page": 0,
    "box": [
-    148.7,
-    386.09,
-    565.32,
-    435.12
+    149.1,
+    380.88,
+    489.76,
+    447.1
    ],
-   "baseline": 394.37,
-   "size": 11.04,
+   "baseline": 391.35,
+   "size": 11.0,
    "font": "sans",
    "min_size": 6.5
   },
@@ -50,10 +50,10 @@
    "type": "image",
    "page": 0,
    "box": [
-    72.02,
-    398.13,
-    272.02,
-    524.13
+    72.1,
+    402.53,
+    272.1,
+    528.53
    ]
   },
   {
@@ -61,10 +61,21 @@
    "type": "image",
    "page": 0,
    "box": [
-    280.02,
-    398.13,
-    480.02,
-    524.13
+    280.1,
+    402.53,
+    480.1,
+    528.53
+   ]
+  },
+  {
+   "key": "CUSTOMER_SIGN",
+   "type": "image",
+   "page": 0,
+   "box": [
+    80.35,
+    553.05,
+    170.35,
+    593.05
    ]
   }
  ]

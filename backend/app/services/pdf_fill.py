@@ -39,14 +39,37 @@ import fitz  # PyMuPDF
 
 PDF_TEMPLATE_DIR = Path(__file__).parent.parent.parent / "DOCS" / "pdf"
 
-# Filled values are bold (the DOCX pipeline bolds them too). Base-14 fonts need
-# no embedding, so output stays small and identical on Windows and Linux.
+# Filled values are bold (the DOCX pipeline bolds them too). Serif values use
+# the base-14 Times-Bold, which matches Times New Roman. Sans values use
+# Carlito Bold, metric-identical to Calibri (the templates' sans font), so a
+# value takes the same width as in Word; it is embedded as a subset (~20 KB).
+# Without the font file, Helvetica-Bold is used (wider than Calibri).
+FONT_FILES = {"carb": PDF_TEMPLATE_DIR / "fonts" / "Carlito-Bold.ttf"}
+_SANS_BOLD = "carb" if FONT_FILES["carb"].exists() else "hebo"
 _FONTS = {
-    ("sans", True): "hebo",    # Helvetica-Bold
+    ("sans", True): _SANS_BOLD,
     ("sans", False): "helv",   # Helvetica
     ("serif", True): "tibo",   # Times-Bold
     ("serif", False): "tiro",  # Times-Roman
 }
+
+
+@lru_cache(maxsize=None)
+def _font(fontname: str) -> fitz.Font:
+    path = FONT_FILES.get(fontname)
+    return fitz.Font(fontfile=str(path)) if path else fitz.Font(fontname)
+
+
+def text_length(text: str, fontname: str, size: float) -> float:
+    """Width of `text` in points (base-14 names or an embedded FONT_FILES font)."""
+    return _font(fontname).text_length(text, fontsize=size)
+
+
+def _fontfile(fontname: str):
+    path = FONT_FILES.get(fontname)
+    return str(path) if path else None
+
+
 TEXT_COLOR = (0, 0, 0)
 
 # PyMuPDF must not run on several threads at once, and generation runs in
@@ -90,10 +113,10 @@ def _wrap(text: str, fontname: str, size: float, width: float) -> list[str] | No
     lines: list[str] = []
     line = ""
     for word in text.split(" "):
-        if fitz.get_text_length(word, fontname, size) > width:
+        if text_length(word, fontname, size) > width:
             return None
         trial = f"{line} {word}" if line else word
-        if fitz.get_text_length(trial, fontname, size) <= width:
+        if text_length(trial, fontname, size) <= width:
             line = trial
         else:
             lines.append(line)
@@ -125,14 +148,14 @@ def fit_text(canvas, rect: fitz.Rect, text: str, *, fontname: str,
     width = rect.width - 2 * pad
 
     def put(y: float, body: str, s: float) -> None:
-        canvas.insert_text((x0, y), body, fontname=fontname, fontsize=s,
-                           lineheight=_LINE_HEIGHT, color=TEXT_COLOR)
+        canvas.insert_text((x0, y), body, fontname=fontname, fontfile=_fontfile(fontname),
+                           fontsize=s, lineheight=_LINE_HEIGHT, color=TEXT_COLOR)
 
     def one_line(floor: float) -> bool:
         s = size
-        while s > floor and fitz.get_text_length(text, fontname, s) > width:
+        while s > floor and text_length(text, fontname, s) > width:
             s = max(floor, s - 0.25)
-        if fitz.get_text_length(text, fontname, s) > width:
+        if text_length(text, fontname, s) > width:
             return False
         put(baseline if baseline is not None else (rect.y0 + rect.y1) / 2 + s * 0.35, text, s)
         return True
@@ -141,7 +164,11 @@ def fit_text(canvas, rect: fitz.Rect, text: str, *, fontname: str,
         return True
 
     s = size
-    while s >= min_size and rect.height >= 2 * s * _LINE_HEIGHT:
+    while s >= min_size:
+        # A box sized for two lines a touch smaller than the marker (a name
+        # cell with one blank line under it) may wrap at up to 75% size.
+        if rect.height < 2 * s * _LINE_HEIGHT and s < 0.75 * size:
+            break
         lines = _wrap(text, fontname, s, width)
         # First baseline one ascent below the top; last line's descent inside.
         needed = 0.9 * s + (len(lines or []) - 1) * s * _LINE_HEIGHT + 0.25 * s
@@ -220,6 +247,9 @@ def _fill(doc_type: str, values: dict, images: dict, draw_boxes: bool) -> tuple[
 
         for shape in shapes.values():
             shape.commit()
+        if shapes and any(f.get("font", "sans") == "sans" for f in fmap["fields"] if f["type"] == "text") \
+                and _SANS_BOLD in FONT_FILES:
+            doc.subset_fonts()     # embed only the glyphs used
         return doc.tobytes(garbage=3, deflate=True), warnings
     finally:
         doc.close()

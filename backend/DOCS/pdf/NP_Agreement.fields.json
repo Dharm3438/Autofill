@@ -1,20 +1,20 @@
 {
  "version": 1,
  "source": "np_agreement.docx",
- "source_sha256": "7b686f6943daac524ad3460d59832b1589cbd0c1022ef1796be604426bc90f1d",
- "converter": "word",
+ "source_sha256": "d80e3b4ad2ada950865c49433e4b65d11b1f22dd09494c09790d938e04eb8ce7",
+ "converter": "libreoffice",
  "fields": [
   {
    "key": "SOLAR_CAPACITY",
    "type": "text",
    "page": 0,
    "box": [
-    325.63,
-    423.78,
-    454.92,
-    437.06
+    325.15,
+    424.76,
+    369.4,
+    438.04
    ],
-   "baseline": 434.47,
+   "baseline": 435.45,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -24,12 +24,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    180.29,
-    465.18,
-    309.93,
-    478.46
+    183.88,
+    466.16,
+    252.14,
+    479.44
    ],
-   "baseline": 475.87,
+   "baseline": 476.85,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -39,12 +39,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    342.43,
-    465.18,
-    517.46,
-    478.46
+    285.89,
+    466.16,
+    334.44,
+    479.85
    ],
-   "baseline": 475.87,
+   "baseline": 476.85,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -54,12 +54,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    255.05,
-    478.98,
-    358.53,
-    492.26
+    92.1,
+    479.96,
+    128.1,
+    509.01
    ],
-   "baseline": 489.67,
+   "baseline": 490.65,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -69,12 +69,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    189.89,
-    521.58,
-    320.13,
-    534.86
+    173.83,
+    510.01,
+    264.34,
+    523.29
    ],
-   "baseline": 532.27,
+   "baseline": 520.7,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -84,12 +84,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    360.07,
-    521.58,
-    515.06,
-    534.86
+    298.83,
+    510.01,
+    346.94,
+    523.29
    ],
-   "baseline": 532.27,
+   "baseline": 520.7,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -99,12 +99,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    132.02,
-    535.38,
-    285.45,
-    548.66
+    409.85,
+    510.01,
+    457.95,
+    536.61
    ],
-   "baseline": 546.07,
+   "baseline": 520.7,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -114,12 +114,12 @@
    "type": "text",
    "page": 0,
    "box": [
-    271.73,
-    645.93,
-    467.76,
-    659.21
+    275.26,
+    620.21,
+    338.64,
+    633.49
    ],
-   "baseline": 656.62,
+   "baseline": 630.9,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5
@@ -129,10 +129,21 @@
    "type": "image",
    "page": 4,
    "box": [
-    92.66,
-    246.2,
-    182.66,
-    286.2
+    92.75,
+    260.04,
+    182.75,
+    300.04
+   ]
+  },
+  {
+   "key": "VENDOR_STAMP",
+   "type": "image",
+   "page": 4,
+   "box": [
+    416.8,
+    228.04,
+    488.8,
+    300.04
    ]
   }
  ]

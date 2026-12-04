@@ -71,7 +71,7 @@ MARKER_RE = re.compile(r"\$\{([A-Za-z0-9_]+)\}\$")
 # bottom-left and growing upward into the blank space above it, which is where
 # the "Signature" line usually leaves room. Override per template if needed.
 IMAGE_DEFAULTS = {
-    "CUSTOMER_SIGN":  {"w": 90,  "h": 40},
+    **{k: {"w": w, "h": h} for k, (w, h) in dg.FLOATING_IMAGES.items()},
     "CUSTOMER_PHOTO": {"w": 180, "h": 180},
     "AADHAR_FRONT":   {"w": 200, "h": 126},
     "AADHAR_BACK":    {"w": 200, "h": 126},
@@ -180,7 +180,14 @@ def _style(chars: list[dict]) -> dict:
     fonts = [c["font"] for c in chars]
     font = max(set(fonts), key=fonts.count)
     flags = next(c["flags"] for c in chars if c["font"] == font)
-    serif = bool(flags & 4) or any(k in font.lower() for k in ("times", "roman", "serif", "georgia", "cambria"))
+    name = font.lower()
+    # By name first: some fonts (Carlito, LibreOffice's Calibri) set the
+    # "serif" flag although they are sans.
+    if any(k in name for k in ("carlito", "calibri", "arial", "helvetica", "liberationsans",
+                               "verdana", "tahoma", "segoe", "sans")):
+        serif = False
+    else:
+        serif = bool(flags & 4) or any(k in name for k in ("times", "roman", "serif", "georgia", "cambria"))
     return {
         "baseline": round(max(c["y"] for c in chars), 2),
         "size": round(max(c["size"] for c in chars), 2),
@@ -195,8 +202,8 @@ def _union(chars: list[dict]) -> fitz.Rect:
     return rect
 
 
-_HEAD_RE = re.compile(r"\$\{([A-Za-z0-9_]*)$")           # "${CUSTOMER_S" ending a run
-_TAIL_RE = re.compile(r"(?:^|(?<=\s))([A-Za-z0-9_]*)\}\$")  # "IGN}$" starting a run
+_HEAD_RE = re.compile(r"(?<!\})\$(\{[A-Za-z0-9_]*)?$")       # "${CUSTOMER_S" or a lone "$" ending a run (not "}$")
+_TAIL_RE = re.compile(r"(?:^|(?<=\s))(\{?[A-Za-z0-9_]*)\}\$")  # "IGN}$" or "{CITY}$" starting a run
 
 
 def _find_markers(page: fitz.Page) -> list[tuple[str, fitz.Rect, dict, list[fitz.Rect]]]:
@@ -230,9 +237,17 @@ def _find_markers(page: fitz.Page) -> list[tuple[str, fitz.Rect, dict, list[fitz
                 for tail in _TAIL_RE.finditer(texts[j]):
                     t_chars = lines[j][tail.start():tail.end()]
                     t_rect = _union(t_chars)
+                    joined = (head.group(1) or "") + tail.group(1)
+                    if joined.count("{") != 1 or not joined.startswith("{"):
+                        continue
+                    # Same column (a narrow cell), or a sentence that wrapped
+                    # the marker onto the start of the next line.
+                    key = joined[1:]
                     if h_rect.x0 - 5 <= t_rect.x0 <= h_rect.x1:
-                        key = head.group(1) + tail.group(1)
                         found.append((key, h_rect | t_rect, _style(h_chars + t_chars), [h_rect, t_rect]))
+                        break
+                    if t_rect.x0 < h_rect.x0:   # the value prints where the text resumes
+                        found.append((key, t_rect, _style(t_chars), [h_rect, t_rect]))
                         break
                 else:
                     continue
@@ -269,6 +284,11 @@ def find_fields(page: fitz.Page, pno: int, image_keys: set[str]) -> list[dict]:
     words = [fitz.Rect(w[:4]) for w in page.get_text("words") if not is_marker_word(w)]
     vert, horiz = _segments(page)
     pw, ph = page.rect.width, page.rect.height
+    # The text's right margin: a value with nothing after it on its line stops
+    # here, in line with the paragraph, instead of running on to the page edge.
+    text_right = max([w.x1 for w in words] + [x for x, *_ in vert] + [0])
+    if text_right < pw / 2:
+        text_right = pw - PAGE_MARGIN
 
     fields = []
     for key, m, style, pieces in markers:
@@ -281,7 +301,7 @@ def find_fields(page: fitz.Page, pno: int, image_keys: set[str]) -> list[dict]:
             continue
 
         # Right edge: next obstacle on the same line.
-        right = pw - PAGE_MARGIN
+        right = min(pw - PAGE_MARGIN, text_right)
         for w in words + others:
             if w.x0 >= m.x1 - 1 and w.y0 < band[1] and w.y1 > band[0]:
                 right = min(right, w.x0 - GAP)
@@ -301,7 +321,7 @@ def find_fields(page: fitz.Page, pno: int, image_keys: set[str]) -> list[dict]:
         bottom = max(bottom, m.y1)
 
         fields.append({
-            "key": key, "type": "text", "page": pno,
+            "key": dg.field_key(key), "type": "text", "page": pno,
             "box": [round(m.x0, 2), round(m.y0, 2), round(right, 2), round(bottom, 2)],
             **style, "min_size": DEFAULT_MIN_SIZE, "_marker": m, "_pieces": pieces,
         })
@@ -319,6 +339,20 @@ def apply_overrides(fields: list[dict], overrides: dict) -> None:
         if f["type"] == "image":
             d = {**IMAGE_DEFAULTS.get(f["key"], {"w": 100, "h": 50}), **o}
             free_top, free_bottom = f["_free"]
+            if f["key"] in dg.FLOATING_IMAGES and "box" not in o:
+                # Same place as the DOCX engine's floating picture: bottom on
+                # the marker's line, growing upward, always full size.
+                bottom = m.y1 + d.get("dy", 0)
+                x0 = m.x0 + d.get("dx", 0)
+                for prev in placed_images:   # Aadhaar front + back: side by side
+                    if prev.y0 < bottom and prev.y1 > bottom - d["h"] and prev.x0 - 1 <= x0 < prev.x1 + dg.FLOAT_SIDE_BY_SIDE_GAP:
+                        x0 = prev.x1 + dg.FLOAT_SIDE_BY_SIDE_GAP
+                f["box"] = [round(x0, 2), round(bottom - d["h"], 2), round(x0 + d["w"], 2), round(bottom, 2)]
+                placed_images.append(fitz.Rect(f["box"]))
+                if bottom - d["h"] < free_top - 1:
+                    f["_warn"] = (f"{f['key']} needs {d['h']}pt of blank space above its marker but has "
+                                  f"{bottom - free_top:.0f}pt: it will cover the text above. Add blank lines in Word.")
+                continue
             # Sit on the marker's line and grow upward into blank space; if
             # there isn't enough above, use blank space below too. Never
             # cover neighbouring text.
