@@ -110,5 +110,14 @@ class SigningLinkTests(unittest.TestCase):
         self.assertEqual(e.exception.status_code, 404)
 
 
+class MaskEmailTests(unittest.TestCase):
+    def test_masks_the_name_keeps_the_domain(self):
+        self.assertEqual(signing.mask_email("ramesh.patel@gmail.com"), "ra•••••••••l@gmail.com")
+        self.assertEqual(signing.mask_email("abcd@y.com"), "a••d@y.com")
+        self.assertEqual(signing.mask_email("ab@x.in"), "a•@x.in")
+        self.assertIsNone(signing.mask_email(None))
+        self.assertIsNone(signing.mask_email("not-an-email"))
+
+
 if __name__ == "__main__":
     unittest.main()

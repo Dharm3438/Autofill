@@ -17,7 +17,8 @@ Field map format (<KEY>.fields.json):
         {"key": "CONSUMER_NAME", "type": "text", "page": 0,
          "box": [x0, y0, x1, y1],      # writable area, PDF points
          "baseline": 80.2,             # the marker's baseline (aligns with labels)
-         "font": "sans" | "serif", "size": 11.0, "min_size": 6.5},
+         "font": "sans" | "serif", "size": 11.0, "min_size": 6.5,
+         "marker": "KW"},              # only for a short marker (see doc_generation.SHORT_MARKERS)
         {"key": "CUSTOMER_SIGN", "type": "image", "page": 0, "box": [...]},
         ...
       ]
@@ -234,7 +235,9 @@ def _fill(doc_type: str, values: dict, images: dict, draw_boxes: bool) -> tuple[
                         warnings.append(f"{f['key']}: image not embedded ({e})")
                 continue
 
-            value = values.get(f["key"])
+            # A short marker (${KW}$ in "${KW}$ kWp") has its own text: the
+            # bare number, where the full field prints "5.4 kW".
+            value = values.get(f.get("marker", f["key"]), values.get(f["key"]))
             text = "" if value is None else " ".join(str(value).split())
             fontname = _FONTS[(f.get("font", "sans"), f.get("bold", True))]
             if f["page"] not in shapes:

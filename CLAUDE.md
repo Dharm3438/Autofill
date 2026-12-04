@@ -560,10 +560,14 @@ submitted_at, ip_address
   (or Copy). We can't know they pressed Send in WhatsApp, so this tap is what's recorded: `signing_status: sent`
   (a signed customer stays signed), `signing_link_sent_at/_by/_via`, activity `signing_link_sent`.
   Tests: `backend/tests/test_signing_link.py`.
-- `GET  /api/signing/verify/{token}`            — load signing page data
+- `GET  /api/signing/verify/{token}`            — load signing page data (`email_masked`: the OTP's
+  address as `ra•••••l@gmail.com`, shown on step 1; the full address is never sent)
 - `POST /api/signing/send-otp/{token}`          — send OTP to customer phone
 - `POST /api/signing/verify-otp/{token}`        — verify OTP
-- `POST /api/signing/submit/{token}`            — submit signature + photos
+- `POST /api/signing/submit/{token}`            — submit signature + Aadhaar (front/back); the
+  regeneration that embeds them gets the images directly (`generate_for_customer(customer, image_bytes)`),
+  not by reading them back from R2. The page's Aadhaar step has "Take photo" (live rear camera; the
+  phone's camera app via `capture` where there's no live camera) and "Upload".
 - `GET  /api/signing/status/{customer_id}`      — check signing status
 - `GET  /api/signing/download/{token}/links`   — signed bundle as R2 links (signing page zips them;
   `/signing/download/{token}` is the fallback). With `R2_PRESIGNED_REVIEW` on, `verify` gives each
@@ -588,8 +592,13 @@ Location: `backend/DOCS/`
 Placeholder format in templates: `${FIELD_NAME}$`
 
 How values print is decided only in `backend/app/services/formatting.py` (used by document
-generation and the Customer Details sheet): dates DD-MM-YYYY, money `1,50,000`, kW/watts as
-plain numbers (`3.3` — the templates carry the unit text), guarantees `10 YEAR`.
+generation and the Customer Details sheet): dates DD-MM-YYYY, money `1,50,000`, guarantees `10 YEAR`.
+Capacities and watts carry their unit on documents: a full marker (table cell) prints `3.3 kW`,
+`600 W`, total panel capacity `3.6 kWp` (`document_value_with_unit`); a short marker inside a sentence
+whose template already has the unit after it (`${KW}$ kWp`, `${WP}$ WP`, `${IKW}$ KW model`) prints the
+bare number, except `SHORT_MARKERS_WITH_UNIT` (`${TPC}$`). PDF field maps keep a short marker's name as
+`"marker"` so the PDF engine looks up the same text. `test_doc_layout.UnitTest` fails on a bare number
+or a doubled unit.
 
 ---
 

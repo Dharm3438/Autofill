@@ -1,7 +1,7 @@
 {
  "version": 1,
  "source": "np_agreement_first_page.docx",
- "source_sha256": "6c977b3bf0f29df5c050d1070ee196a7b01ac344f2c88ce2045adf211f1ff238",
+ "source_sha256": "6fe2f7f955f9a85136d706f6d853250931266207a8154927d894a920dbb28a8d",
  "converter": "libreoffice",
  "fields": [
   {
@@ -17,16 +17,17 @@
    "baseline": 598.15,
    "size": 12.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "APPDT"
   },
   {
    "key": "CONSUMER_NAME",
    "type": "text",
    "page": 0,
    "box": [
-    56.1,
+    56.7,
     642.66,
-    552.48,
+    552.96,
     655.94
    ],
    "baseline": 653.35,
@@ -39,15 +40,16 @@
    "type": "text",
    "page": 0,
    "box": [
-    146.42,
-    670.26,
-    221.3,
-    683.54
+    478.05,
+    656.46,
+    552.96,
+    696.86
    ],
-   "baseline": 680.95,
+   "baseline": 667.15,
    "size": 12.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "CONNO"
   },
   {
    "key": "DISCOM_REGISTERED_OFFICE",
@@ -55,11 +57,11 @@
    "page": 0,
    "box": [
     56.7,
-    739.26,
-    552.48,
-    752.54
+    725.46,
+    552.96,
+    738.74
    ],
-   "baseline": 749.95,
+   "baseline": 736.15,
    "size": 12.0,
    "font": "serif",
    "min_size": 6.5

@@ -17,7 +17,8 @@
    "baseline": 435.45,
    "size": 12.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "KW"
   },
   {
    "key": "PANEL_COMPANY",
@@ -47,7 +48,8 @@
    "baseline": 476.85,
    "size": 12.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "TPC"
   },
   {
    "key": "PANEL_WATT",
@@ -62,7 +64,8 @@
    "baseline": 490.65,
    "size": 12.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "WP"
   },
   {
    "key": "INVERTER_MAKE",
@@ -92,7 +95,8 @@
    "baseline": 520.7,
    "size": 12.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "IKW"
   },
   {
    "key": "INVERTER_CAPACITY",
@@ -107,7 +111,8 @@
    "baseline": 520.7,
    "size": 12.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "IKW"
   },
   {
    "key": "AGREEMENT_SYSTEM_COST",

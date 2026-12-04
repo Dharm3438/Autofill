@@ -197,7 +197,8 @@
    "baseline": 595.8,
    "size": 11.0,
    "font": "serif",
-   "min_size": 6.5
+   "min_size": 6.5,
+   "marker": "KW"
   },
   {
    "key": "INSTALLATION_CITY",

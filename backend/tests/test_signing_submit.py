@@ -84,6 +84,44 @@ class SubmitTests(unittest.TestCase):
         c = run(self.db.customers.find_one({"_id": self.cid}))
         self.assertEqual(c["signing_status"], "signed")
 
+    def test_regen_gets_the_submitted_images(self):
+        """The signed documents are built from the images just submitted, not
+        from a read back from R2 that could fail."""
+        tasks = BackgroundTasks()
+        with mock.patch.object(signing, "get_db", lambda: self.db), \
+                mock.patch.object(storage, "upload_bytes", lambda data, key, mime: None), \
+                mock.patch.object(activity, "record", mock.AsyncMock()):
+            run(signing.submit_signing("tok", signing.SubmitBody(
+                signature=_data_url((400, 200), "PNG", "image/png"),
+                aadhar_front=_data_url((800, 500)), aadhar_back=_data_url((800, 500))), tasks))
+        task = tasks.tasks[0]
+        self.assertIs(task.func, signing._regen_after_signing)
+        images = task.args[1]
+        self.assertEqual(set(images), {"signature", "aadhar_front", "aadhar_back"})
+        self.assertTrue(images["signature"].startswith(b"\x89PNG"))
+
+    def test_generation_uses_given_images_without_r2(self):
+        from app.services import doc_generation as dg
+        seen = {}
+        def fake_fill(doc_type, customer, images, draw_boxes=False):
+            seen.update({k: v for k, v in images.items() if v})
+            return b"%PDF-1.4", []
+        def no_r2(key):
+            raise AssertionError(f"read {key} from R2")
+        sig = Image.new("RGB", (10, 10)); buf = io.BytesIO(); sig.save(buf, "PNG")
+        with mock.patch.object(dg, "use_pdf_engine", lambda t: True), \
+                mock.patch.object(dg, "fill_pdf_document", fake_fill), \
+                mock.patch.object(dg, "_merge_pdf_files", lambda paths, out: out.write_bytes(b"%PDF")), \
+                mock.patch.object(storage, "download_bytes", no_r2), \
+                mock.patch.object(storage, "list_objects", lambda prefix: []), \
+                mock.patch.object(storage, "upload_file", lambda *a, **k: None):
+            run(dg.generate_for_customer(
+                {"_id": self.cid, "CONSUMER_NAME": "Ramesh", "signing_status": "signed"},
+                {"signature": buf.getvalue(), "aadhar_front": buf.getvalue(), "aadhar_back": buf.getvalue(),
+                 "photo": None}))
+        # photo wasn't given -> fetched from R2 (no_r2 raised, so it's simply absent)
+        self.assertEqual(set(seen), {"signature", "aadhar_front", "aadhar_back"})
+
     def test_missing_images_upload_nothing(self):
         res, _ = self._submit(signing.SubmitBody(signature=_data_url((400, 200), "PNG", "image/png")))
         self.assertTrue(res["success"])

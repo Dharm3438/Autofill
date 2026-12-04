@@ -32,6 +32,22 @@ router = APIRouter(prefix="/signing", tags=["signing"])
 # Copy link) is what marks it sent (`PUT /sent/{customer_id}`). The OTP still
 # goes to the customer's email, so an email is required as well as a mobile.
 
+def mask_email(email) -> str | None:
+    """'ramesh.patel@gmail.com' -> 'ra•••••••••l@gmail.com' (domain kept, so the
+    customer can tell which inbox; most of the name hidden)."""
+    email = str(email or "").strip()
+    if "@" not in email:
+        return None
+    name, domain = email.rsplit("@", 1)
+    if len(name) <= 2:
+        shown = name[:1] + "•" * max(len(name) - 1, 1)
+    elif len(name) <= 4:
+        shown = name[:1] + "•" * (len(name) - 2) + name[-1]
+    else:
+        shown = name[:2] + "•" * (len(name) - 3) + name[-1]
+    return f"{shown}@{domain}"
+
+
 def _ten_digit_phone(value) -> str | None:
     digits = "".join(ch for ch in str(value or "") if ch.isdigit())
     return digits if len(digits) == 10 else None
@@ -188,7 +204,9 @@ async def verify_token(token: str):
 
     return {"success": True, "data": {
         "customer_name": customer.get("CONSUMER_NAME"),
-        "customer_email": customer.get("CONSUMER_EMAIL"),
+        # The OTP goes to this address; the page shows it masked so the
+        # customer knows which inbox to check (the full address isn't sent).
+        "email_masked": mask_email(customer.get("CONSUMER_EMAIL")),
         "app_no": customer.get("CONSUMER_APP_NO"),
         "documents": documents,
     }}
@@ -358,8 +376,12 @@ async def submit_signing(token: str, body: SubmitBody, background_tasks: Backgro
         {"$set": {"signing_status": "signed", "doc_status": "generating"}}
     )
 
-    # Regenerate docs so they embed the freshly-saved signature & photo
-    background_tasks.add_task(_regen_after_signing, customer_id)
+    # Regenerate docs so they embed the freshly-saved signature & Aadhaar. The
+    # images go straight to the generator (no read back from R2), so the signed
+    # documents carry them even if that read would fail.
+    background_tasks.add_task(_regen_after_signing, customer_id, {
+        IMAGE_FOR_KEY[key]: data for data, key, _mime in images
+    })
     await activity.record("customer_signed", None, customer=customer)
 
     return {"success": True, "message": "Documents signed successfully"}
@@ -427,14 +449,18 @@ async def download_signed_docs(token: str):
     )
 
 
-async def _regen_after_signing(customer_id: str):
+# R2 file name -> the generator's image key.
+IMAGE_FOR_KEY = {SIGNATURE_KEY: "signature", AADHAR_FRONT_KEY: "aadhar_front", AADHAR_BACK_KEY: "aadhar_back"}
+
+
+async def _regen_after_signing(customer_id: str, image_bytes: dict | None = None):
     from ..services.doc_generation import generate_for_customer
     db = get_db()
     try:
         customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
         if not customer:
             return
-        prefix = await generate_for_customer(customer)
+        prefix = await generate_for_customer(customer, image_bytes)
         await db.customers.update_one(
             {"_id": parse_object_id(customer_id)},
             {"$set": {"doc_status": "complete", "r2_prefix": prefix}}

@@ -27,7 +27,7 @@ from docx import Document
 from docx.shared import Inches
 
 from . import storage, pdf_fill
-from .formatting import document_value
+from .formatting import document_value, document_value_with_unit
 from ..models.customer import field_label
 from ..core.config import settings
 
@@ -101,6 +101,13 @@ SHORT_MARKERS = {
 }
 
 
+# Short markers whose template text has NO unit after them, so the value
+# carries it: NP Agreement "${PMAKE}$ make ${TPC}$ MONO HALF CUT ..." -> "5.4 kWp".
+# Every other short marker is followed by its unit in the template
+# ("${KW}$ kWp", "${WP}$ WP", "${IKW}$ KW model") and prints the bare number.
+SHORT_MARKERS_WITH_UNIT = {"TPC"}
+
+
 def field_key(marker: str) -> str:
     """The customer field a ${MARKER}$ stands for (short markers resolved)."""
     return SHORT_MARKERS.get(marker, marker)
@@ -144,15 +151,22 @@ def sanitize(name: str) -> str:
 
 def build_replacements(customer: dict) -> dict:
     """${FIELD}$ -> printed text. Formatting (DD-MM-YYYY dates, 1,50,000
-    amounts, plain kW numbers) lives in services/formatting.py."""
-    out = {
-        f"${{{key}}}$": document_value(key, value)
-        for key, value in customer.items()
+    amounts, kW / W) lives in services/formatting.py.
+
+    Full markers (table cells: "Capacity of solar PV system (KW) | ${SOLAR_CAPACITY}$")
+    print the value WITH its unit ("5.4 kW", "540 W", "5.4 kWp"). Short markers sit
+    inside sentences whose template already has the unit after them
+    ("${KW}$ kWp capacity"), so they print the bare number — except
+    SHORT_MARKERS_WITH_UNIT."""
+    fields = {
+        key: value for key, value in customer.items()
         if not key.startswith("_") and value is not None and not isinstance(value, (dict, list))
     }
+    out = {f"${{{key}}}$": document_value_with_unit(key, value) for key, value in fields.items()}
     for short, key in SHORT_MARKERS.items():
-        if f"${{{key}}}$" in out:
-            out[f"${{{short}}}$"] = out[f"${{{key}}}$"]
+        if key in fields:
+            fmt = document_value_with_unit if short in SHORT_MARKERS_WITH_UNIT else document_value
+            out[f"${{{short}}}$"] = fmt(key, fields[key])
     return out
 
 
@@ -589,10 +603,24 @@ def convert_docx_batch(docx_paths: list[Path], outdir: Path) -> set[Path]:
     return produced
 
 
-async def generate_for_customer(customer: dict) -> str:
+# Customer images: generation key -> R2 file name under the customer's prefix.
+CUSTOMER_IMAGE_FILES = {
+    "signature":    SIGNATURE_KEY,
+    "photo":        PHOTO_KEY,
+    "aadhar_front": AADHAR_FRONT_KEY,
+    "aadhar_back":  AADHAR_BACK_KEY,
+}
+
+
+async def generate_for_customer(customer: dict, image_bytes: dict | None = None) -> str:
     """
     Generate all documents for a customer in a temp dir, then upload the
     resulting PDFs to R2 under customers/{id}/. Returns the R2 prefix.
+
+    `image_bytes` ({"signature": b"...", "aadhar_front": ...}) are images the
+    caller already holds — the signing submit passes the ones it just saved, so
+    the signed documents never depend on reading them back from R2. Any image
+    not given is fetched from R2.
     """
     customer_id = str(customer.get("_id", "unknown"))
     safe_name = sanitize(customer.get("CONSUMER_NAME", "customer"))
@@ -612,21 +640,31 @@ async def generate_for_customer(customer: dict) -> str:
             # loop thread stalls every other request while it runs.
             local.write_bytes(storage.download_bytes(prefix + fname))
 
+        given = {k: v for k, v in (image_bytes or {}).items() if v and k in CUSTOMER_IMAGE_FILES}
+
         async def _fetch_image(img_key: str, fname: str):
             local = work_dir / fname
             try:
-                await loop.run_in_executor(None, _download_to, fname, local)
-            except Exception:
+                if img_key in given:
+                    await loop.run_in_executor(None, local.write_bytes, given[img_key])
+                else:
+                    await loop.run_in_executor(None, _download_to, fname, local)
+            except Exception as e:
+                # Not signed yet = no such object: normal. Anything else is
+                # logged, so a signature missing from a document is traceable.
+                if not _is_missing_object(e):
+                    print(f"Image {fname} for {customer_id} could not be loaded: {e!r}")
                 return img_key, None
             return img_key, local
 
         fetched = await asyncio.gather(*(
-            _fetch_image(k, f) for k, f in (
-                ("signature", SIGNATURE_KEY), ("photo", PHOTO_KEY),
-                ("aadhar_front", AADHAR_FRONT_KEY), ("aadhar_back", AADHAR_BACK_KEY),
-            )
+            _fetch_image(k, f) for k, f in CUSTOMER_IMAGE_FILES.items()
         ))
         images = {k: v for k, v in fetched}
+        if customer.get("signing_status") == "signed":
+            absent = [k for k in ("signature", "aadhar_front", "aadhar_back") if not images.get(k)]
+            if absent:
+                print(f"Signed customer {customer_id}: generating without {', '.join(absent)}")
 
         # Remove any stale PDFs from a previous generation before uploading fresh
         # ones — but never touch admin uploads under the uploads/ sub-prefix.
@@ -698,6 +736,12 @@ async def generate_for_customer(customer: dict) -> str:
         await loop.run_in_executor(None, lambda: shutil.rmtree(work_dir, ignore_errors=True))
 
     return prefix
+
+
+def _is_missing_object(exc: Exception) -> bool:
+    """True when an R2 read failed only because the object doesn't exist."""
+    code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+    return code in ("NoSuchKey", "404", "NotFound")
 
 
 # ── Upload presence (authoritative — reads R2, not the Mongo flags) ──────────
