@@ -215,6 +215,12 @@ class SigningLinksTests(unittest.TestCase):
                 run(signing.signed_docs_links("tok"))
             self.assertEqual(busy.exception.status_code, 425)
 
+            # A failed rebuild must not hand out the unsigned files.
+            run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"doc_status": "failed"}}))
+            with self.assertRaises(HTTPException) as failed:
+                run(signing.signed_docs_links("tok"))
+            self.assertEqual(failed.exception.status_code, 503)
+
             run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"doc_status": "complete"}}))
             files = run(signing.signed_docs_links("tok"))["data"]["files"]
         self.assertEqual(len(files), 5)

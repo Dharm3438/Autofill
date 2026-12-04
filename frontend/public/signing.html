@@ -580,6 +580,20 @@
     mix-blend-mode: multiply;
   }
   .sig-preview-small.show { opacity: 1; }
+  .ready-status {
+    display: flex; align-items: center; gap: 10px; justify-content: center;
+    margin: 16px 0 12px; padding: 12px 14px; border-radius: 10px; font-size: 0.85rem;
+    background: var(--surface); border: 1px solid var(--border); color: var(--ink-muted);
+  }
+  .ready-status.done { background: #f0f8f4; border-color: #c3e0cf; color: var(--accent); }
+  .ready-status.error { background: #fdf3f2; border-color: #f2c7c2; color: #a8352a; }
+  .ready-status.done .ready-spinner, .ready-status.error .ready-spinner { display: none; }
+  .ready-spinner {
+    width: 16px; height: 16px; flex: none; border-radius: 50%;
+    border: 2px solid var(--border); border-top-color: var(--accent);
+    animation: ready-spin 0.8s linear infinite;
+  }
+  @keyframes ready-spin { to { transform: rotate(360deg); } }
   .resume-note {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; font-size: 0.82rem;
@@ -1592,7 +1606,11 @@
         Documents sealed &amp; tamper-evident: <span>✓ Yes</span>
       </div>
 
-      <button class="btn btn-primary btn-full" onclick="downloadAll()">
+      <div class="ready-status" id="ready-status">
+        <span class="ready-spinner"></span>
+        <span id="ready-text">Adding your signature to the documents… this usually takes under a minute.</span>
+      </div>
+      <button class="btn btn-primary btn-full" id="btn-download" style="display:none" onclick="downloadAll()">
         ⬇️ Download All Documents
       </button>
       <p style="font-size:0.75rem;color:var(--ink-faint);margin-top:12px;">Documents will be available for 30 days</p>
@@ -1777,6 +1795,13 @@
       if (!im) continue;
       const [x0, y0, x1, y1] = b.box;
       const bw = (x1 - x0) * k, bh = (y1 - y0) * k;
+      // The box is blank space on an unsigned document, but a document signed
+      // before (link sent again) already has the OLD image there: paint it out
+      // so the new one doesn't sit on top of it. 2 pt margin for the Word engine,
+      // which places floating pictures a touch differently.
+      const pad = 2 * k;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x0 * k - pad, y0 * k - pad, bw + 2 * pad, bh + 2 * pad);
       const f = Math.min(bw / im.naturalWidth, bh / im.naturalHeight);   // fit, keep shape
       const w = im.naturalWidth * f, h = im.naturalHeight * f;
       ctx.save();
@@ -3000,10 +3025,50 @@
     document.getElementById('done-session').textContent = 'SES-' + state.sessionId;
     document.getElementById('done-signed-by').textContent = state.customerName || 'Customer';
     document.getElementById('done-subtitle').textContent =
-      `Your signature has been successfully applied to all ${state.documents.length} documents. A confirmation has been sent to your registered contact.`;
+      `Your signature has been successfully applied to all ${state.documents.length} documents.`;
+    waitUntilReady();
+  }
+
+  // After "Sign All Documents" the server rebuilds every document with the
+  // signature and Aadhaar (a few seconds; up to a minute or two when the
+  // server is busy). The download button appears only once they are ready:
+  // /download/{token}/links answers 425 while they are being built.
+  const READY_POLL_MS = 3000;
+  const READY_GIVE_UP_MS = 6 * 60 * 1000;
+  let readyPolling = false;
+  async function waitUntilReady() {
+    if (readyPolling) return;
+    readyPolling = true;
+    const started = Date.now();
+    const text = document.getElementById('ready-text');
+    const status = document.getElementById('ready-status');
+    const btn = document.getElementById('btn-download');
+    while (Date.now() - started < READY_GIVE_UP_MS) {
+      try {
+        const res = await fetch(`${API_BASE}/signing/download/${TOKEN}/links`);
+        if (res.ok) {
+          status.classList.add('done');
+          text.textContent = '✓ Your signed documents are ready.';
+          btn.style.display = '';
+          return;
+        }
+        if (res.status !== 425) {
+          const d = await res.json().catch(() => ({}));
+          status.classList.add('error');
+          text.textContent = d.detail || 'We could not prepare your documents. Please contact us.';
+          return;
+        }
+      } catch (e) { /* offline for a moment: keep waiting */ }
+      if (Date.now() - started > 60000) {
+        text.textContent = 'Still working on your documents — almost there. Please keep this page open.';
+      }
+      await new Promise(r => setTimeout(r, READY_POLL_MS));
+    }
+    status.classList.add('error');
+    text.textContent = 'This is taking longer than usual. Please reopen your link in a few minutes to download.';
   }
   async function downloadAll() {
-    const btn = document.querySelector('#panel-6 .btn-primary');
+    const btn = document.getElementById('btn-download');
     const original = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Preparing...'; }
     try {

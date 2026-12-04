@@ -583,6 +583,10 @@ submitted_at, ip_address
   crop; the zoom/pinch cropper is for gallery uploads and for Re-fit / Adjust (from the full frame).
 - `GET  /api/signing/status/{customer_id}`      — check signing status
 - `GET  /api/signing/download/{token}/links`   — signed bundle as R2 links (signing page zips them;
+  425 while the post-submit regeneration runs, 503 if it failed — never the unsigned files). The done
+  page polls it every 3 s (up to 6 min, `waitUntilReady`) and shows the Download button only on a 200.
+  The preview overlay paints each image box white before drawing, so a document signed before (link
+  sent again) shows only the new signature / Aadhaar;
   `/signing/download/{token}` is the fallback). With `R2_PRESIGNED_REVIEW` on, `verify` gives each
   document a `url`, and the stamped NP Agreement `parts` (stamp + agreement links) to join in the page.
 
