@@ -135,9 +135,22 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   in-app timer). Preview: `python scripts/super_admin.py digest [--date D]` writes
   `backups/digest_<D>.html`; `--send [--force]` emails it. Tests: `backend/tests/test_daily_digest.py`.
 
+- **Activity page** (`/activity`, admin only — `activity:view`; `pages/ActivityPage.jsx`,
+  `GET /api/activity?date=YYYY-MM-DD` in `routers/activity.py`, default India's today). Reads the same
+  `activity_log` (nothing new is logged for it): `services/activity_feed.py` (`build_feed`, pure) turns a
+  day's records into entries — who, verb, customer/subject, a kind (`CATEGORIES`: New registrations,
+  Customer edits, Installation steps, Payments, Documents & signing, Quotations, Users & settings,
+  Sign-ins) and every change as old → new, formatted (₹, kW, DD-MM-YYYY; Aadhaar shown as "xxxx xxxx 1234";
+  derived fields such as REGISTERED_DATE left out) — plus tiles and a card per person (every active user
+  with a role, "No entries today" for idle ones). The whole day comes back at once (capped at 2,000
+  records); the page filters by person, kind and search in the browser, has Timeline / By customer views,
+  hides sign-ins unless ticked, and opens a customer in Installations → Manage. A new action needs an
+  `ACTION_CATEGORY` + `VERBS` entry and, if its `detail` has changes, a branch in `describe`.
+  Tests: `backend/tests/test_activity_feed.py`.
+
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Dashboard Payment Receipt window, ₹ circle, payment line/filter and "money ahead" sort on Installations, payment fields in customer answers, and **removing** a saved payment; the server refuses the payment filter / money sort for everyone else, and a payment save that drops a saved entry with a 403) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials, and the Payment card in Installations → Manage (`payments:record`: see / add / edit payments, send / print receipts; never remove a saved payment — the bin shows only on unsaved rows; no ₹ on the list, no Request payments, no inventory, no Print). `payments:record` gates `GET /api/installations/{id}`'s payment fields + `receipt_customer` and the payment / receipt endpoints; admin has it too. **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Dashboard Payment Receipt window, ₹ circle, payment line/filter and "money ahead" sort on Installations, payment fields in customer answers, and **removing** a saved payment; the server refuses the payment filter / money sort for everyone else, and a payment save that drops a saved entry with a 403) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`) + the Activity page (`activity:view`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials, and the Payment card in Installations → Manage (`payments:record`: see / add / edit payments, send / print receipts; never remove a saved payment — the bin shows only on unsaved rows; no ₹ on the list, no Request payments, no inventory, no Print). `payments:record` gates `GET /api/installations/{id}`'s payment fields + `receipt_customer` and the payment / receipt endpoints; admin has it too. **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Dashboard quick actions: Add Customer (`/customers?add=1` opens the add form), Installations, Payment
@@ -484,6 +497,9 @@ submitted_at, ip_address
 - `PUT  /api/auth/me/username`
 - `POST /api/auth/me/email`          — `{email, password}`: emails a code (new or current address)
 - `POST /api/auth/me/email/confirm`  — `{code}`: sets the email + marks it verified
+
+### Activity (admin only, `activity:view`)
+- `GET /api/activity?date=YYYY-MM-DD` — one day of everyone's activity: entries, tiles, people
 
 ### Sales (admin only, `sales:view`)
 - `GET /api/sales/summary?period=month|quarter|fy|last_fy|all|custom[&from&to][&dealer][&district]` — `routers/sales.py`.
