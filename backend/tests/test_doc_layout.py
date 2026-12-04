@@ -108,6 +108,28 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(printed["IKW"], ["3", "3"])      # "${IKW}$ KW model"
 
 
+class PreviewOverlayTest(unittest.TestCase):
+    """The signing page draws the signature / Aadhaar onto the (unsigned)
+    preview at the boxes the PDF engine fills."""
+
+    def test_doc_type_from_file_name(self):
+        self.assertEqual(dg.doc_type_of("Ramesh Patil_WCR_Aadhar.pdf"), "WCR_Aadhar")
+        self.assertEqual(dg.doc_type_of("Ramesh Patil_Aadhar.pdf"), "Aadhar")
+        self.assertEqual(dg.doc_type_of("Ramesh Patil_NP_Agreement.pdf"), "NP_Agreement")
+        self.assertIsNone(dg.doc_type_of("dcr.pdf"))
+
+    def test_every_signed_document_has_its_boxes(self):
+        wcr_aadhar = dg.preview_image_layout("WCR_Aadhar")
+        fields = [(b["field"], b["page"]) for b in wcr_aadhar["boxes"]]
+        wcr_pages = dg.preview_image_layout("WCR")["pages"]
+        self.assertIn(("CUSTOMER_SIGN", 0), fields)                  # WCR page
+        self.assertIn(("AADHAR_FRONT", wcr_pages), fields)           # Aadhaar declaration after it
+        self.assertIn(("AADHAR_BACK", wcr_pages), fields)
+        for t in ("Annexure_1", "Annexure_3", "NP_Agreement"):
+            self.assertIn("CUSTOMER_SIGN", {b["field"] for b in dg.preview_image_layout(t)["boxes"]}, t)
+        self.assertIsNone(dg.preview_image_layout(None))
+
+
 class InPlaceReplacementTest(unittest.TestCase):
     def _para(self):
         d = Document()

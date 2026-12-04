@@ -192,8 +192,12 @@ async def verify_token(token: str):
         stamp_key = prefix + NP_STAMP_UPLOAD_KEY
         if await asyncio.to_thread(storage.object_exists, stamp_key):
             stamp_url = storage.presigned_url(stamp_key, REVIEW_LINK_SECONDS)
+    from ..services.doc_generation import doc_type_of, preview_image_layout
     for d in manifest:
-        doc = {"key": d["key"], "name": d["label"], "url": None}
+        doc = {"key": d["key"], "name": d["label"], "url": None,
+               # Boxes where the page draws the customer's signature / Aadhaar
+               # onto the preview (the reviewed PDFs predate the signature).
+               "overlay": preview_image_layout(doc_type_of(d["r2_key"].rsplit("/", 1)[-1]))}
         if settings.R2_PRESIGNED_REVIEW:
             url = storage.presigned_url(d["r2_key"], REVIEW_LINK_SECONDS)
             if d.get("merge_stamp") and stamp_url:
@@ -208,6 +212,10 @@ async def verify_token(token: str):
         # customer knows which inbox to check (the full address isn't sent).
         "email_masked": mask_email(customer.get("CONSUMER_EMAIL")),
         "app_no": customer.get("CONSUMER_APP_NO"),
+        # The code was already entered on this link: a page reopened on the same
+        # device (which also kept the step locally) resumes after the OTP step
+        # instead of asking for a new code (asking would reset this flag).
+        "otp_verified": bool(submission.get("otp_verified")),
         "documents": documents,
     }}
 

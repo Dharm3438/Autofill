@@ -561,13 +561,25 @@ submitted_at, ip_address
   (a signed customer stays signed), `signing_link_sent_at/_by/_via`, activity `signing_link_sent`.
   Tests: `backend/tests/test_signing_link.py`.
 - `GET  /api/signing/verify/{token}`            — load signing page data (`email_masked`: the OTP's
-  address as `ra•••••l@gmail.com`, shown on step 1; the full address is never sent)
+  address as `ra•••••l@gmail.com`, shown on step 1; the full address is never sent). Each document
+  carries `overlay` = `preview_image_layout(doc_type)` (`{pages, boxes:[{field, page, box}]}` from the
+  PDF field maps): the reviewed PDFs were generated before signing, so the page draws the customer's
+  signature / Aadhaar onto each preview page at those boxes (shifted by the stamped page in front of
+  the NP Agreement). The real documents get them only from the regeneration after submit.
+  `otp_verified` says the code was already entered on this link. The page keeps its progress in
+  `localStorage` (`signing.progress.<token>`, 72 h: step, signature, Aadhaar photos, documents read) and,
+  reopened, restores it; it skips the OTP step (and sends no new code, which would reset the flag) only
+  when both this device saved it as verified and `otp_verified` is true. Cleared on submit, or on a
+  409/410 from verify; "Start over" clears it. Each step is a history entry, so Back goes to the
+  previous step (and closes an open document first).
 - `POST /api/signing/send-otp/{token}`          — send OTP to customer phone
 - `POST /api/signing/verify-otp/{token}`        — verify OTP
 - `POST /api/signing/submit/{token}`            — submit signature + Aadhaar (front/back); the
   regeneration that embeds them gets the images directly (`generate_for_customer(customer, image_bytes)`),
   not by reading them back from R2. The page's Aadhaar step has "Take photo" (live rear camera; the
-  phone's camera app via `capture` where there's no live camera) and "Upload".
+  phone's camera app via `capture` where there's no live camera) and "Upload". A camera photo (Aadhaar
+  or signature) is cut to the on-screen guide frame (`cropVideoToGuide`) and used directly — no manual
+  crop; the zoom/pinch cropper is for gallery uploads and for Re-fit / Adjust (from the full frame).
 - `GET  /api/signing/status/{customer_id}`      — check signing status
 - `GET  /api/signing/download/{token}/links`   — signed bundle as R2 links (signing page zips them;
   `/signing/download/{token}` is the fallback). With `R2_PRESIGNED_REVIEW` on, `verify` gives each

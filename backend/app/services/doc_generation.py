@@ -817,6 +817,53 @@ SIGNING_DOC_LABELS = {
 }
 
 
+# ── Live preview on the signing page ──────────────────────────────────────────
+# The documents the customer reviews were generated BEFORE they signed, so they
+# have no signature or Aadhaar yet (those are embedded by the regeneration after
+# "Sign All Documents"). The signing page draws the customer's own signature and
+# Aadhaar photos onto the preview at the same boxes the PDF engine fills, read
+# from the PDF field maps, so what they review looks like what they get.
+PREVIEW_IMAGE_FIELDS = ("CUSTOMER_SIGN", "AADHAR_FRONT", "AADHAR_BACK")
+# Generated doc types, longest first so "WCR_Aadhar" wins over "Aadhar".
+_DOC_TYPES_BY_LENGTH = sorted(
+    set(TEMPLATES) | {COMBINED_WCR_AADHAR_TYPE}, key=len, reverse=True)
+
+
+def doc_type_of(name: str) -> str | None:
+    """'Ramesh_WCR_Aadhar.pdf' -> 'WCR_Aadhar' (None for uploads / unknown files)."""
+    stem = name[:-4] if name.lower().endswith(".pdf") else name
+    return next((t for t in _DOC_TYPES_BY_LENGTH if stem == t or stem.endswith("_" + t)), None)
+
+
+@lru_cache(maxsize=None)
+def _template_page_count(doc_type: str) -> int:
+    with pdf_fill.FITZ_LOCK:
+        with fitz.open(pdf_fill.template_pdf_path(doc_type)) as d:
+            return d.page_count
+
+
+@lru_cache(maxsize=None)
+def preview_image_layout(doc_type: str | None) -> dict | None:
+    """
+    Where the customer's signature / Aadhaar photos go on `doc_type`:
+    {"pages": template page count, "boxes": [{"field", "page", "box"}]} with
+    PDF-point boxes (top-left origin). WCR_Aadhar is WCR's pages then the
+    Aadhaar declaration's. The page compares `pages` with the PDF it shows, so
+    a stamped first page in front of the NP Agreement shifts the boxes by one.
+    None when the document has no such images or no PDF template.
+    """
+    parts = [WCR_DOC_TYPE, AADHAR_DOC_TYPE] if doc_type == COMBINED_WCR_AADHAR_TYPE else [doc_type]
+    boxes, offset = [], 0
+    for t in parts:
+        if not t or not pdf_fill.has_pdf_template(t):
+            return None
+        for f in pdf_fill.load_field_map(t)["fields"]:
+            if f["type"] == "image" and f["key"] in PREVIEW_IMAGE_FIELDS:
+                boxes.append({"field": f["key"], "page": f["page"] + offset, "box": f["box"]})
+        offset += _template_page_count(t)
+    return {"pages": offset, "boxes": boxes} if boxes else None
+
+
 def signing_document_list(prefix: str, objects: list[dict], customer: dict) -> list[dict]:
     """
     Ordered list of documents shown to the customer on the signing page for
