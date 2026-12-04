@@ -1,0 +1,394 @@
+"""
+The admin's Activity page (GET /api/activity, routers/activity.py): one day of
+the activity log (services/activity.py) turned into readable entries — who did
+what, to which customer, with every change as old → new — plus the day's tiles
+and a card per person.
+
+`build_feed` is pure (records in, page data out) so it is tested on its own.
+Nothing new is logged for this page: it only reads what every write endpoint
+already records for the daily digest.
+"""
+from collections import Counter
+from datetime import datetime, timezone
+
+from ..core.localtime import BUSINESS_TZ
+from ..core.permissions import ROLE_LABELS
+from ..models.customer import field_label
+from ..models.installation import GROUP_LABELS, STEP_LABELS
+from .activity import ACTIONS
+from .formatting import fmt_date, fmt_inr, fmt_number
+
+# Page filters. Every action is in exactly one; "login" is hidden unless asked.
+CATEGORIES = {
+    "reg": "New registrations",
+    "cust": "Customer edits",
+    "step": "Installation steps",
+    "pay": "Payments",
+    "doc": "Documents & signing",
+    "quo": "Quotations",
+    "acc": "Users & settings",
+    "login": "Sign-ins",
+}
+
+ACTION_CATEGORY = {
+    "customer_created": "reg",
+    "customer_updated": "cust",
+    "customer_deleted": "cust",
+    "hold_changed": "cust",
+    "steps_changed": "step",
+    "serials_saved": "step",
+    "worker_assigned": "step",
+    "payment_saved": "pay",
+    "receipt_sent": "pay",
+    "receipt_printed": "pay",
+    "documents_generated": "doc",
+    "file_uploaded": "doc",
+    "file_deleted": "doc",
+    "signing_link_sent": "doc",
+    "customer_signed": "doc",
+    "quotation_created": "quo",
+    "quotation_updated": "quo",
+    "quotation_deleted": "quo",
+    "login": "login",
+}  # everything else (accounts, users, dropdown lists, old plan actions) → "acc"
+
+# Sentence after the person's name ("Priya <verb> <customer>").
+VERBS = {
+    "customer_created": "added a new customer",
+    "customer_updated": "edited customer",
+    "customer_deleted": "deleted customer",
+    "hold_changed": "changed hold for",
+    "steps_changed": "updated installation steps for",
+    "serials_saved": "saved inverter serials for",
+    "worker_assigned": "assigned a worker for",
+    "payment_saved": "saved payments for",
+    "receipt_sent": "sent a payment receipt to",
+    "receipt_printed": "printed a payment receipt for",
+    "documents_generated": "generated documents for",
+    "file_uploaded": "uploaded a file for",
+    "file_deleted": "removed an uploaded file for",
+    "signing_link_sent": "sent a signing link to",
+    "customer_signed": "signed their documents",
+    "quotation_created": "made a quotation for",
+    "quotation_updated": "edited a quotation for",
+    "quotation_deleted": "deleted a quotation for",
+    "user_access_changed": "changed access for",
+    "catalog_added": "added a dropdown option",
+    "catalog_changed": "changed a dropdown option",
+}
+
+# Recomputed by the server on every save: shown nowhere as an edit.
+DERIVED_FIELDS = frozenset({
+    "TOTAL_PANEL_CAPACITY", "INVERTER_GUARANTEE", "PANEL_GUARANTEE", "INSTALLATION_DATE",
+    "REGISTERED_DATE", "customer_category",
+})
+MONEY_FIELDS = frozenset({"SYSTEM_COST", "AGREEMENT_SYSTEM_COST", "total", "total_pay", "subsidy"})
+KW_FIELDS = frozenset({"SOLAR_CAPACITY", "SANCTIONED_CAPACITY", "INVERTER_CAPACITY", "kw", "system_kw"})
+UPLOAD_KINDS = {"installation": "Installation photo", "np_stamp": "Stamped NP page", "dcr": "DCR",
+                "aadhar": "Aadhaar photo"}
+PAYMENT_MODES = {"cash": "Cash", "online": "Online", "cheque": "Cheque"}
+JOB_LABELS = {"structure": "Solar Structure", "grouting": "Cement Grouting", "colour": "Painting / Coating",
+              "wiring": "Wiring & Electrical", "inverter": "Inverter", "panels": "Solar Panels",
+              "office": "Documents Ready"}
+OTHER_LABELS = {"roles": "Roles", "is_active": "Active", "email": "Email", "username": "Username",
+                "name": "Name", "kw": "System kW", "total": "Total pay", "warranty": "Warranty",
+                "active": "Shown in lists", "parent": "District", "phone": "Mobile",
+                "customer_name": "Customer name", "customer_phone": "Customer mobile",
+                "system_kw": "System kW", "total_pay": "Total pay", "subsidy": "Subsidy"}
+
+DASH = "—"
+
+
+def local_time(at) -> str | None:
+    """'4:10 PM' in India's time (Mongo hands back naive UTC datetimes)."""
+    if not isinstance(at, datetime):
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return at.astimezone(BUSINESS_TZ).strftime("%I:%M %p").lstrip("0")
+
+
+def _iso(at) -> str | None:
+    if not isinstance(at, datetime):
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return at.isoformat()
+
+
+def show_value(field: str, v) -> str:
+    """One logged value as the page prints it."""
+    if v is None or v == "" or v == []:
+        return DASH
+    if field == "CONSUMER_AADHAR":  # never the whole number on a monitoring page
+        digits = "".join(ch for ch in str(v) if ch.isdigit())
+        return "xxxx xxxx " + digits[-4:] if len(digits) >= 4 else "xxxx"
+    if isinstance(v, bool):
+        return "Yes" if v else "No"
+    if isinstance(v, list):
+        return ", ".join(ROLE_LABELS.get(x, str(x)) if field == "roles" else str(x) for x in v) or DASH
+    if isinstance(v, dict):
+        return ", ".join(f"{k}: {x}" for k, x in v.items())
+    try:
+        if field in MONEY_FIELDS:
+            return "₹" + fmt_inr(v)
+        if field in KW_FIELDS:
+            return fmt_number(v) + " kW"
+        if field == "PANEL_WATT":
+            return fmt_number(v) + " W"
+        if field.endswith("_DATE") or field == "date":
+            return fmt_date(v)
+    except (TypeError, ValueError):
+        pass
+    return str(v)
+
+
+def _label(field: str) -> str:
+    return OTHER_LABELS.get(field) or field_label(field)
+
+
+def _field_rows(changes: dict | None, skip=frozenset()) -> list[dict]:
+    rows = []
+    for k, ch in (changes or {}).items():
+        if k in skip or not isinstance(ch, dict):
+            continue
+        rows.append({"label": _label(k), "from": show_value(k, ch.get("from")), "to": show_value(k, ch.get("to"))})
+    return rows
+
+
+def _step_state(s: dict | None) -> str:
+    s = s or {}
+    if s.get("status") != "done":
+        return "Pending"
+    parts = ["Done"]
+    if s.get("completed_date"):
+        parts.append(show_value("date", s["completed_date"]))
+    if s.get("performed_by"):
+        parts.append(s["performed_by"])
+    return " · ".join(parts)
+
+
+def _payment_text(p: dict) -> str:
+    parts = ["₹" + fmt_inr(p.get("amount") or 0)]
+    if p.get("mode"):
+        parts.append(PAYMENT_MODES.get(p["mode"], p["mode"]))
+    if p.get("cheque_no"):
+        parts.append(f"cheque {p['cheque_no']}")
+    if p.get("date"):
+        parts.append(show_value("date", p["date"]))
+    return " · ".join(parts)
+
+
+def describe(a: dict, created: dict | None = None) -> dict:
+    """One activity record → {verb, subject, changes[], note}."""
+    action = a.get("action")
+    d = a.get("detail") or {}
+    subject = a.get("customer_name") or ""
+    changes: list[dict] = []
+    note = ""
+
+    if action == "customer_created":
+        c = created or {}
+        bits = []
+        if c.get("SOLAR_CAPACITY") is not None:
+            bits.append(show_value("SOLAR_CAPACITY", c["SOLAR_CAPACITY"]))
+        if c.get("DEALER_NAME"):
+            bits.append("Dealer: " + c["DEALER_NAME"])
+        if c.get("INSTALLATION_DISTRICT"):
+            bits.append(c["INSTALLATION_DISTRICT"])
+        note = " · ".join(bits)
+    elif action == "customer_updated":
+        changes = _field_rows(d.get("changes"), skip=DERIVED_FIELDS)
+        if not changes and d.get("fields"):  # early records kept only the names
+            note = "Changed: " + ", ".join(_label(f) for f in d["fields"] if f not in DERIVED_FIELDS)
+    elif action == "customer_deleted":
+        note = "The full record is kept in the history."
+    elif action == "hold_changed":
+        on = bool(d.get("on_hold"))
+        changes = [{"label": "On hold", "from": "No" if on else "Yes", "to": "Yes" if on else "No"}]
+        if on and d.get("reason"):
+            note = "Reason: " + d["reason"]
+    elif action == "steps_changed":
+        for key, ch in (d.get("steps") or {}).items():
+            changes.append({"label": STEP_LABELS.get(key, key), "from": _step_state(ch.get("from")),
+                            "to": _step_state(ch.get("to"))})
+        if not changes:
+            done = [STEP_LABELS.get(k, k) for k in d.get("done") or []]
+            undone = [STEP_LABELS.get(k, k) for k in d.get("undone") or []]
+            note = "; ".join(x for x in ("Done: " + ", ".join(done) if done else "",
+                                         "Un-ticked: " + ", ".join(undone) if undone else "") if x)
+    elif action == "serials_saved":
+        changes = _field_rows(d.get("changes"))
+    elif action == "worker_assigned":
+        job = JOB_LABELS.get(d.get("job"), GROUP_LABELS.get(d.get("job"), d.get("job") or "job"))
+        w = (d.get("field_changes") or {}).get("worker") or {}
+        changes = [{"label": f"Worker · {job}", "from": w.get("from") or DASH, "to": w.get("to") or DASH}]
+    elif action == "payment_saved":
+        for p in d.get("added") or []:
+            changes.append({"label": "Payment added", "from": DASH, "to": _payment_text(p)})
+        for p in d.get("removed") or []:
+            changes.append({"label": "Payment removed", "from": _payment_text(p), "to": DASH})
+        if not changes:
+            if d.get("added_count"):
+                note = f"{d['added_count']} payment(s) added · ₹{fmt_inr(d.get('added_amount') or 0)}"
+            elif d.get("removed_count"):
+                note = f"{d['removed_count']} payment(s) removed · ₹{fmt_inr(d.get('removed_amount') or 0)}"
+            else:
+                note = "Payment details edited"
+    elif action in ("receipt_sent", "receipt_printed"):
+        note = f"Receipt {d['receipt_no']}" if d.get("receipt_no") else ""
+        if action == "receipt_sent":
+            note = (note + " · " if note else "") + "on WhatsApp"
+    elif action in ("file_uploaded", "file_deleted"):
+        note = UPLOAD_KINDS.get(d.get("kind"), d.get("kind") or "File")
+    elif action == "signing_link_sent":
+        note = "Sent on WhatsApp" if d.get("via") == "whatsapp" else ("Link copied" if d.get("via") == "copy" else "")
+    elif action in ("quotation_created", "quotation_updated", "quotation_deleted"):
+        subject = d.get("name") or "a prospect"
+        bits = [show_value("kw", d["kw"])] if d.get("kw") is not None else []
+        if d.get("total") is not None:
+            bits.append(show_value("total", d["total"]))
+        note = " · ".join(bits)
+        if action == "quotation_updated":
+            changes = _field_rows(d.get("changes"), skip=frozenset({"header", "created_by_name"}))
+    elif action == "user_access_changed":
+        subject = d.get("target") or "a user"
+        changes = _field_rows(d.get("changes"))
+    elif action in ("catalog_added", "catalog_changed"):
+        kind = (d.get("type") or "").replace("_", " ")
+        note = f"{kind.capitalize()}: {d.get('value')}" if d.get("value") else kind.capitalize()
+        changes = _field_rows(d.get("changes"))
+    elif action in ("username_changed", "email_changed"):
+        f = "username" if action == "username_changed" else "email"
+        changes = [{"label": _label(f), "from": show_value(f, d.get("from")), "to": show_value(f, d.get("to"))}]
+
+    verb = VERBS.get(action) or (ACTIONS.get(action) or action or "").lower()
+    if action == "customer_signed":
+        subject = ""
+    return {"verb": verb, "subject": subject, "changes": changes, "note": note}
+
+
+def build_feed(acts: list[dict], users: list[dict], created: dict | None = None) -> dict:
+    """The page's data for one day.
+
+    acts     the day's activity_log records (any order)
+    users    users (for the person cards: every active user with a role, and
+             anyone in the log)
+    created  customer_id → that customer's {SOLAR_CAPACITY, DEALER_NAME,
+             INSTALLATION_DISTRICT} for the day's customer_created records
+    """
+    created = created or {}
+    acts = sorted(acts, key=lambda a: a.get("at") or datetime.min, reverse=True)
+    entries = []
+    for a in acts:
+        action = a.get("action")
+        cat = ACTION_CATEGORY.get(action, "acc")
+        who = a.get("user_name") or ("The customer" if action == "customer_signed" else "Someone")
+        entries.append({
+            "id": str(a.get("_id") or ""),
+            "at": _iso(a.get("at")),
+            "time": local_time(a.get("at")),
+            "action": action,
+            "category": cat,
+            "user_id": a.get("user_id"),
+            "who": who,
+            "customer_id": a.get("customer_id"),
+            **describe(a, created.get(a.get("customer_id") or "")),
+        })
+
+    work = [e for e in entries if e["category"] != "login"]
+    counts = Counter(e["category"] for e in entries)
+    steps_done = steps_undone = 0
+    pay_added = pay_count = pay_removed = 0
+    for a in acts:
+        d = a.get("detail") or {}
+        if a.get("action") == "steps_changed":
+            steps_done += len(d.get("done") or [])
+            steps_undone += len(d.get("undone") or [])
+        elif a.get("action") == "payment_saved":
+            pay_added += int(d.get("added_amount") or 0)
+            pay_count += int(d.get("added_count") or 0)
+            pay_removed += int(d.get("removed_count") or 0)
+
+    # ── One card per person ──
+    per: dict[str, dict] = {}
+    for e in entries:
+        if not e["user_id"]:
+            continue
+        p = per.setdefault(e["user_id"], {"count": 0, "signed_in": 0, "cats": Counter(),
+                                          "first": None, "last": None, "name": e["who"]})
+        if e["category"] == "login":
+            p["signed_in"] += 1
+            continue
+        p["count"] += 1
+        p["cats"][e["action"]] += 1
+        p["last"] = p["last"] or e["time"]   # entries are newest first
+        p["first"] = e["time"]
+
+    people = []
+    seen = set()
+    for u in users:
+        uid = str(u.get("_id"))
+        roles = [r for r in (u.get("roles") or []) if r in ROLE_LABELS]
+        if uid not in per and (u.get("is_active") is False or not roles):
+            continue
+        seen.add(uid)
+        people.append(_person(uid, u.get("name") or u.get("username") or u.get("email") or "?",
+                              ", ".join(ROLE_LABELS[r] for r in roles) or "No access yet", per.get(uid)))
+    for uid, p in per.items():  # someone in the log who is no longer a user
+        if uid not in seen:
+            people.append(_person(uid, p["name"], "", p))
+    people.sort(key=lambda p: (-p["count"], p["name"].lower()))
+
+    return {
+        "entries": entries,
+        "categories": [{"id": k, "label": v, "count": counts.get(k, 0)} for k, v in CATEGORIES.items()],
+        "people": people,
+        "summary": {
+            "changes": len(work),
+            "people_working": len({e["user_id"] for e in work if e["user_id"]}),
+            "customers_touched": len({e["customer_id"] for e in work if e["customer_id"]}),
+            "new_customers": sum(1 for e in entries if e["action"] == "customer_created"),
+            "steps_done": steps_done,
+            "steps_undone": steps_undone,
+            "payments_amount": pay_added,
+            "payments_count": pay_count,
+            "payments_removed": pay_removed,
+            "new_accounts": sum(1 for e in entries if e["action"] == "account_created"),
+        },
+    }
+
+
+# Short words for a person's summary line, in this order.
+_SUMMARY = [
+    ("customer_created", "new customer", "new customers"),
+    ("customer_updated", "edit", "edits"),
+    ("steps_changed", "step update", "step updates"),
+    ("serials_saved", "serial", "serials"),
+    ("worker_assigned", "assignment", "assignments"),
+    ("payment_saved", "payment save", "payment saves"),
+    ("receipt_sent", "receipt sent", "receipts sent"),
+    ("receipt_printed", "receipt printed", "receipts printed"),
+    ("documents_generated", "document set", "document sets"),
+    ("file_uploaded", "upload", "uploads"),
+    ("signing_link_sent", "signing link", "signing links"),
+    ("quotation_created", "quotation", "quotations"),
+]
+
+
+def _person(uid: str, name: str, role: str, p: dict | None) -> dict:
+    if not p or not p["count"]:
+        summary = "Signed in, no changes" if p and p["signed_in"] else "No entries today"
+        return {"user_id": uid, "name": name, "role": role, "count": 0, "summary": summary,
+                "first": None, "last": None}
+    bits = []
+    shown = 0
+    for action, one, many in _SUMMARY:
+        n = p["cats"].get(action, 0)
+        if n:
+            bits.append(f"{n} {one if n == 1 else many}")
+            shown += n
+    if p["count"] - shown:
+        bits.append(f"{p['count'] - shown} other")
+    return {"user_id": uid, "name": name, "role": role, "count": p["count"], "summary": " · ".join(bits),
+            "first": p["first"], "last": p["last"]}
