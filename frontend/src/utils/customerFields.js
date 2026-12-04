@@ -31,7 +31,7 @@ export const SECTIONS = [
       { key: 'PIN_CODE', label: 'Pin Code', required: true, hint: '6 digits' },
       { key: 'SANCTIONED_CAPACITY', label: 'Sanctioned Capacity (kW)', kind: 'kw' },
       { key: 'CONSUMER_PHONE',   label: 'Phone',            required: true, type: 'tel', hint: '10-digit mobile number' },
-      { key: 'CONSUMER_AADHAR',  label: 'Aadhaar Number',   required: true, hint: 'xxxx xxxx xxxx' },
+      { key: 'CONSUMER_AADHAR',  label: 'Aadhaar Number',   required: true, hint: 'xxxx  xxxx  xxxx' },
       { key: 'CONSUMER_EMAIL',   label: 'Email',            type: 'email', hint: 'name@example.com' },
       { key: 'DEALER_NAME',      label: 'Dealer Name',      required: true, type: 'combo', catalog: 'dealer' },
       { key: 'CONSUMER_APP_NO',     label: 'Application No', hint: '8 digits' },
@@ -110,7 +110,7 @@ export const NUMERIC = { money: true, kw: true, count: true }
 // Format rules for the id fields. The server enforces the same ones
 // (backend/app/models/customer.py) plus uniqueness (customers router).
 //   digits — exactly this many digits, nothing else (typing anything else is ignored)
-//   groups — shown as "xxxx xxxx xxxx" while typing (Aadhaar); saved without spaces
+//   groups — shown as "xxxx  xxxx  xxxx" (two spaces) while typing (Aadhaar); saved without spaces
 //   upper  — saved in capitals
 //   unique — the /customers/check-unique field name: no two customers may share it
 export const FIELD_RULES = {
@@ -125,7 +125,13 @@ export const FIELD_RULES = {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/
 
-const groupAadhaar = (digits) => digits.replace(/(\d{4})(?=\d)/g, '$1 ')
+// Aadhaar in groups of 4 with two spaces between them ("1234  5678  9012"),
+// as the Customer Details sheet prints it (backend/app/services/customer_sheet.py).
+export const AADHAAR_GAP = '  '
+const groupAadhaar = (digits) => digits.replace(/(\d{4})(?=\d)/g, `$1${AADHAAR_GAP}`)
+
+// A saved Aadhaar ("123456789012") for display: "1234  5678  9012".
+export const formatAadhaar = (value) => (value ? groupAadhaar(String(value).replace(/\s+/g, '')) : value)
 
 // What the box shows after a keystroke or paste: digits only (capped),
 // Aadhaar grouped, capitals where needed. Other fields are untouched.
@@ -173,7 +179,7 @@ export function fieldError(key, value) {
 export function inputAttrs(key) {
   const rule = FIELD_RULES[key]
   if (!rule?.digits) return {}
-  return { inputMode: 'numeric', autoComplete: 'off', maxLength: rule.groups ? rule.digits + Math.floor((rule.digits - 1) / 4) : rule.digits }
+  return { inputMode: 'numeric', autoComplete: 'off', maxLength: rule.groups ? rule.digits + AADHAAR_GAP.length * Math.floor((rule.digits - 1) / 4) : rule.digits }
 }
 
 // A saved customer → form values (strings, or booleans for tick boxes).

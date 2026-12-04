@@ -13,6 +13,7 @@ import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtKw, fmtDate, fmtLocalDay } from '../utils/format'
+import { formatAadhaar } from '../utils/customerFields'
 
 // The stamped NP first page is the only upload required before the signing
 // link can be sent; the installation photo and DCR are optional.
@@ -365,7 +366,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         {[
           ['Pin Code', c.PIN_CODE],
           ['Email', c.CONSUMER_EMAIL],
-          ['Aadhar', c.CONSUMER_AADHAR],
+          ['Aadhar', formatAadhaar(c.CONSUMER_AADHAR)],
           ['Consumer No', c.CONSUMER_NO],
           ['Application Date', fmtDate(c.CONSUMER_APP_DATE)],
           ['Subsidy Portal App No', c.SUBSIDY_APP_NO],
@@ -385,7 +386,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         ].filter(([, val]) => val).map(([label, val]) => (
           <div key={label} className="bg-white dark:bg-white/5 rounded-lg px-3 py-2 border border-[#1a3a2a]/10 dark:border-white/10">
             <p className="text-xs text-gray-400 dark:text-gray-500 mb-0.5">{label}</p>
-            <p className="text-sm font-medium text-gray-800 dark:text-gray-200 break-words">{val}</p>
+            <p className="text-sm font-medium text-gray-800 dark:text-gray-200 break-words whitespace-pre-wrap">{val}</p>
           </div>
         ))}
       </div>

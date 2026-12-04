@@ -72,6 +72,13 @@ def _s(customer: dict, key: str) -> str:
     return document_value(key, customer.get(key))
 
 
+def _aadhaar(customer: dict) -> str:
+    """Aadhaar in groups of 4 with two spaces between them: '1234  5678  9012'
+    (as the customer form shows it, AADHAAR_GAP in utils/customerFields.js)."""
+    digits = "".join(ch for ch in _s(customer, "CONSUMER_AADHAR") if not ch.isspace())
+    return "  ".join(digits[i:i + 4] for i in range(0, len(digits), 4))
+
+
 def _required_load(customer: dict) -> str:
     """Solar Capacity with its unit: '3.3 kW'."""
     v = _s(customer, "SOLAR_CAPACITY")
@@ -161,7 +168,7 @@ def build_customer_details_pdf(customer: dict) -> bytes:
         _write(page, _PINCODE_LABEL_END_X - PAD + 3, _RIGHT[1], R["mobile"],
                _s(customer, "PIN_CODE"))
         _write(page, *_FULL, R["email"], _s(customer, "CONSUMER_EMAIL"))
-        _write(page, *_FULL, R["aadhar"], _s(customer, "CONSUMER_AADHAR"))
+        _write(page, *_FULL, R["aadhar"], _aadhaar(customer))
         _write(page, *_FULL, R["consumer_no"], _s(customer, "CONSUMER_NO"))
         _write(page, *_FULL, R["load"], _required_load(customer))
         _write(page, *_LEFT, R["inverter"], _s(customer, "INVERTER_MAKE"))
