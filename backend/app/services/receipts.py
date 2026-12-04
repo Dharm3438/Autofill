@@ -64,6 +64,26 @@ def removed_payments(stored: list, entries: list) -> list:
     return removed
 
 
+def missing_dates(stored: list, entries: list) -> bool:
+    """Whether a save leaves a payment without a date that must have one: every
+    new payment needs its date, and a saved one can't lose the date it had.
+    Only payments saved long ago without a date may stay dateless (those without
+    a receipt number are matched by count, as in removed_payments)."""
+    stored = stored or []
+    known = {e.get("receipt_no"): e for e in stored if e.get("receipt_no")}
+    fresh_dateless = 0
+    for e in entries or []:
+        if e.get("date"):
+            continue
+        old = known.get(e.get("receipt_no"))
+        if old is None:
+            fresh_dateless += 1
+        elif old.get("date"):
+            return True
+    legacy_dateless = sum(1 for e in stored if not e.get("receipt_no") and not e.get("date"))
+    return fresh_dateless > legacy_dateless
+
+
 async def number_receipts(db, stored: list, entries: list) -> list:
     """`entries` (as about to be stored) with receipt numbers kept / given.
 
