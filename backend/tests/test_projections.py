@@ -102,6 +102,7 @@ class ProjectionTest(unittest.TestCase):
         database.db = self.db
         self.cid = self.raw.customers.insert_one({
             "CONSUMER_NAME": "Ramesh", "CONSUMER_PHONE": "9876543210", "SYSTEM_COST": 100000,
+            "DEALER_NAME": "Sai Solar",
             "customer_category": "new", "created_at": "2026-11-01T00:00:00+00:00",
             "installation_steps": [{"key": "structure", "status": "done", "completed_date": "2026-11-02"}],
             "received_payments": [{"amount": 30000, "date": "2026-11-02", "mode": "cash"}],
@@ -133,6 +134,7 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(res["received_payment"], 30000)
         self.assertEqual(res["done_count"], 1)
         self.assertEqual(res["receipt_customer"]["CONSUMER_PHONE"], "9876543210")
+        self.assertEqual(res["DEALER_NAME"], "Sai Solar")  # the Payment card shows it
         projection = self.db.customers.projections[-1]
         self.assertNotIn("portal", projection)
         self.assertIn("installation_steps", projection)
