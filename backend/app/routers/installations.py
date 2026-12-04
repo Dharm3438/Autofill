@@ -235,7 +235,7 @@ _STEPS_READ = {"CONSUMER_NAME": 1, "installation_steps": 1}
 _PAYMENT_READ = {"CONSUMER_NAME": 1, "SYSTEM_COST": 1, "received_payments": 1}
 _DETAIL_READ = {
     **{f: 1 for f in _RECEIPT_FIELDS}, **_STEPS_READ, **_PAYMENT_READ,
-    "INVERTER_SR_NO": 1, "INSTALLATION_DATE": 1, "on_hold": 1,
+    "INVERTER_SR_NO": 1, "INSTALLATION_DATE": 1, "on_hold": 1, "DEALER_NAME": 1,
 }
 
 
@@ -441,6 +441,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
         "data": {
             "customer_id": customer_id,
             "CONSUMER_NAME": c.get("CONSUMER_NAME"),
+            "DEALER_NAME": c.get("DEALER_NAME"),  # shown on the Payment card
             "INVERTER_SR_NO": c.get("INVERTER_SR_NO") or "",
             "INSTALLATION_DATE": c.get("INSTALLATION_DATE") or "",
             **_summarize(steps),

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check } from 'lucide-react'
+import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check, Phone } from 'lucide-react'
 import { updateInstallationPayment, numberPaymentReceipts } from '../api/installations'
 import { updateCustomer } from '../api/customers'
 import toast from 'react-hot-toast'
@@ -7,6 +7,7 @@ import toast from 'react-hot-toast'
 import { fmtLocalDay, fmtDate, fmtINR as fmtINRBlank } from '../utils/format'
 import { useCatalog } from '../context/CatalogContext'
 import ReceiptModal from './ReceiptModal'
+import ComboBox from './ComboBox'
 import { Change } from './ConfirmDialog'
 import { useConfirm } from '../utils/useConfirm'
 import { useAuth } from '../context/AuthContext'
@@ -18,11 +19,15 @@ import { PERM } from '../utils/access'
 // refuses it for anyone else), so the bin shows only on new rows for others.
 // The Total (the customer's SYSTEM_COST) can be changed here by admins only
 // (payments:manage); it saves through PUT /customers/{id}.
+// Above it, the customer's Dealer (DEALER_NAME) with a call link from the
+// dealer list's mobile, so staff know whom to contact; admins (payments:manage)
+// can pick or change it from the dealer dropdown (same PUT /customers/{id}).
 // Used by Installations → Manage and the Dashboard's Payment Receipt window.
 //
 // `customer`: { id, CONSUMER_NAME, CONSUMER_PHONE }. `initial`: the
 // installation answer (GET /installations/{id}): total_payment,
-// received_payment, remaining_payment, received_payments, receipt_customer.
+// received_payment, remaining_payment, received_payments, receipt_customer,
+// DEALER_NAME.
 // Mount it with key={customer.id}: it keeps its own state from `initial`.
 // `onChange(data)` runs after anything is saved (payments or a receipt mark),
 // with the server's answer. `onDirtyChange(bool)`: whether there are unsaved
@@ -127,7 +132,7 @@ const today = () => {
 }
 
 export default function PaymentCard({ customer, initial, onChange, onDirtyChange }) {
-  const { values: catalogValues } = useCatalog()
+  const { values: catalogValues, items: catalogItems } = useCatalog()
   const [pay, setPay] = useState({
     total_payment: initial?.total_payment || 0,
     received_payment: initial?.received_payment || 0,
@@ -149,6 +154,44 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
   const [editingTotal, setEditingTotal] = useState(false)
   const [totalInput, setTotalInput] = useState('')
   const [savingTotal, setSavingTotal] = useState(false)
+  const canEditDealer = can(PERM.PAYMENTS_MANAGE)  // admins only
+  const [dealer, setDealer] = useState(initial?.DEALER_NAME || '')
+  const [editingDealer, setEditingDealer] = useState(false)
+  const [dealerInput, setDealerInput] = useState('')
+  const [savingDealer, setSavingDealer] = useState(false)
+  const dealerOptions = catalogValues('dealer', { keep: dealer || undefined })
+  const dealerPhone = (catalogItems.dealer || []).find((i) => i.value === dealer)?.phone || ''
+
+  function startEditDealer() {
+    setDealerInput(dealer)
+    setEditingDealer(true)
+  }
+
+  // Set / change the customer's dealer (a pick from the dealer list only),
+  // after a confirmation showing old → new.
+  async function saveDealer() {
+    const value = dealerOptions.find((o) => o === dealerInput)
+    if (!value) { toast.error('Pick a dealer from the list'); return }
+    if (value === dealer) { setEditingDealer(false); return }
+    const ok = await confirm({
+      title: `${dealer ? 'Change' : 'Set'} the dealer for ${customer.CONSUMER_NAME}?`,
+      confirmLabel: 'Save dealer',
+      body: <Change label="Dealer" from={dealer || 'Not set'} to={value} />,
+    })
+    if (!ok) return
+    setSavingDealer(true)
+    try {
+      await updateCustomer(customer.id, { DEALER_NAME: value })
+      setDealer(value)
+      setEditingDealer(false)
+      onChange?.({ DEALER_NAME: value })
+      toast.success('Dealer updated')
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Couldn't update the dealer")
+    } finally {
+      setSavingDealer(false)
+    }
+  }
 
   function startEditTotal() {
     setTotalInput(pay.total_payment ? String(pay.total_payment) : '')
@@ -353,6 +396,67 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
         <IndianRupee className="w-4 h-4 text-[#1a3a2a] dark:text-emerald-400" />
         <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">Payment</p>
       </div>
+      {/* Dealer — whom to contact about this customer; only admins can set / change it here */}
+      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] mb-2">
+        <span className="text-xs text-gray-400 flex-shrink-0">Dealer</span>
+        {editingDealer ? (
+          <span className="flex items-center gap-1.5 min-w-0">
+            <div className="w-48 sm:w-56">
+              <ComboBox
+                value={dealerInput}
+                onChange={setDealerInput}
+                options={dealerOptions}
+                placeholder="Search or pick dealer…"
+                autoFocus
+                className="w-full px-2 py-1 text-sm rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-[#0f1713] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/30"
+              />
+            </div>
+            <button
+              onClick={saveDealer}
+              disabled={savingDealer}
+              title="Save dealer"
+              className="p-1 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50"
+            >
+              {savingDealer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={() => setEditingDealer(false)}
+              disabled={savingDealer}
+              title="Cancel"
+              className="p-1 rounded-md text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-50"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5 min-w-0">
+            <span className={`text-sm font-semibold truncate ${dealer ? 'text-gray-800 dark:text-gray-100' : 'text-amber-600 dark:text-amber-400'}`}>
+              {dealer || 'Not set'}
+            </span>
+            {dealer && dealerPhone && (
+              <a
+                href={`tel:+91${dealerPhone}`}
+                title={`Call ${dealer} (${dealerPhone})`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-semibold rounded-md text-[#1a3a2a] dark:text-emerald-400 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 flex-shrink-0"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                {dealerPhone}
+              </a>
+            )}
+            {canEditDealer && (
+              <button
+                onClick={startEditDealer}
+                title={dealer ? 'Change dealer' : 'Set dealer'}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-semibold rounded-md text-[#1a3a2a] dark:text-emerald-400 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 flex-shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                {dealer ? 'Edit' : 'Set'}
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+
       {/* Total — the customer's System Cost; only admins can change it here */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] mb-3">
         <span className="text-xs text-gray-400 flex-shrink-0">Total (System Cost)</span>

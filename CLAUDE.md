@@ -162,6 +162,10 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   (`components/PaymentCard.jsx`: payments, receipts, send/print) is the same component Installations →
   Manage uses — change it in one place. Its Total (SYSTEM_COST) has an Edit button for admins only
   (`payments:manage`): old → new confirmation, saved with `PUT /api/customers/{id}` `{SYSTEM_COST}`.
+  Above the Total it shows the customer's **Dealer** (`DEALER_NAME`, sent by `GET /api/installations/{id}`)
+  with a call link from the dealer list's mobile ("Not set" in amber when blank); admins (`payments:manage`)
+  get Edit / Set: a dealer pick-box (`ComboBox`, active dealers only), old → new confirmation, saved with
+  `PUT /api/customers/{id}` `{DEALER_NAME}`.
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
 - **The browser calls the backend on Render directly** (`VITE_API_URL`, required for production
   builds — `vite.config.js` fails the build without it; in dev it's unset and Vite proxies `/api`).
