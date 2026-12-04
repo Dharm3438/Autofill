@@ -335,7 +335,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   come back apart as `no_cost` (with `work`: structure/panels/subsidy, `received`, `registered`): a 4th card,
   "System cost not set", lists them with a dealer pick-box (`ComboBox`, active dealers only) + a ₹ box + Save
   (`PUT /api/customers/{id}` with whichever of `DEALER_NAME` / `SYSTEM_COST` was filled in; either alone is fine).
-  Once the cost is saved they move into their stage. The page shows stage totals, a dealer-wise list (per-stage amounts,
+  Once the cost is saved they move into their stage. A **search box** (header) filters in the browser with the
+  Today page's rules (`utils/search.js`) over name, phone, consumer no, `subsidy_app_no`, `app_no` (rows carry
+  them) and dealer; while searching the month filter is off (search looks at every month), stage cards, dealer
+  totals and the dealer message follow the matches, every matching dealer opens, and an empty stage offers
+  "Found in: <other stages>". The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
   one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in

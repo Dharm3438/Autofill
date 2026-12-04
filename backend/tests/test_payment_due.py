@@ -120,6 +120,19 @@ class PaymentsDueTest(unittest.TestCase):
         no_cost = {r["name"]: (r["work"], r["received"]) for r in data["no_cost"]}
         self.assertEqual(no_cost, {"Old import": ("subsidy", 5_000), "Zero cost": ("structure", 0)})
 
+    def test_rows_carry_numbers_for_the_search_box(self):
+        # The page searches in the browser: every row (both lists) carries the
+        # consumer no, portal no and app no, null when blank.
+        self.add("With numbers", done=["structure"], CONSUMER_NO="123456789012",
+                 SUBSIDY_APP_NO="NP-MHSED26-1", CONSUMER_APP_NO="12345678")
+        self.add("Blank numbers", done=["structure"], cost=None)
+        data = self.due()
+        r = data["customers"][0]
+        self.assertEqual((r["consumer_no"], r["subsidy_app_no"], r["app_no"]),
+                         ("123456789012", "NP-MHSED26-1", "12345678"))
+        n = data["no_cost"][0]
+        self.assertEqual((n["consumer_no"], n["subsidy_app_no"], n["app_no"]), (None, None, None))
+
     def test_on_hold_and_imported_old_left_out(self):
         self.add("Normal", done=["wiring"])
         self.add("Held", done=["wiring"], on_hold={"since": "2026-11-01", "by": "x", "reason": None})

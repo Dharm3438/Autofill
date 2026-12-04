@@ -24,6 +24,15 @@ from ..models.installation import (
 router = APIRouter(prefix="/payments", tags=["payments"])
 
 
+def _search_fields(c: dict) -> dict:
+    """The numbers the page's search box looks in (searched in the browser)."""
+    return {
+        "consumer_no": c.get("CONSUMER_NO") or None,
+        "subsidy_app_no": c.get("SUBSIDY_APP_NO") or None,
+        "app_no": c.get("CONSUMER_APP_NO") or None,
+    }
+
+
 @router.get("/due")
 async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     db = get_db()
@@ -41,6 +50,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
         "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
         "portal.subsidy_amount": 1, "REGISTERED_DATE": 1,
+        "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "CONSUMER_APP_NO": 1,
     }
     customers, no_cost = [], []
     async for c in db.customers.find(query, fields):
@@ -54,6 +64,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
                 "dealer": c.get("DEALER_NAME") or None,
                 "kw": c.get("SOLAR_CAPACITY"),
                 "registered": c.get("REGISTERED_DATE"),
+                **_search_fields(c),
                 # How far the work is: the stage they'd be asked for money in.
                 "work": "subsidy" if SUBSIDY_STEP in done else "panels" if PANELS_STEP in done else "structure",
                 "received": sum(e.get("amount") or 0 for e in c.get("received_payments") or []),
@@ -70,6 +81,7 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
             "kw": c.get("SOLAR_CAPACITY"),
             # The registered date (portal date): the page filters by month / range on it.
             "registered": c.get("REGISTERED_DATE"),
+            **_search_fields(c),
             **due,
         })
     customers.sort(key=lambda r: (-r["due"], r["name"].lower()))
