@@ -71,6 +71,13 @@ class CustomerSheetTest(unittest.TestCase):
         unticked = build_customer_details_pdf({**customer, "NAME_CHANGE": False})
         self.assertEqual(drawings(pdf), drawings(unticked) + 1)   # the tick
 
+    def test_aadhaar_prints_in_groups_with_two_spaces(self):
+        from app.services.customer_sheet import _aadhaar
+        self.assertEqual(_aadhaar({"CONSUMER_AADHAR": "123456789012"}), "1234  5678  9012")
+        self.assertEqual(_aadhaar({}), "")
+        pdf = build_customer_details_pdf({"CONSUMER_NAME": "Test", "CONSUMER_AADHAR": "123456789012"})
+        self.assertIn("1234 5678 9012", _row_text(pdf, "Aadhar"))
+
     def test_documents_never_use_subsidy_fields(self):
         for doc_type, fields in required_fields_by_document().items():
             self.assertFalse({"SUBSIDY_APP_NO", "SUBSIDY_APP_DATE"} & set(fields), doc_type)
