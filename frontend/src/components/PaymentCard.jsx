@@ -51,6 +51,8 @@ const toRows = (entries) =>
     orig: i,  // which saved entry this row started as (for the confirmation's diff)
     amount: p.amount != null ? String(p.amount) : '',
     date: p.date || '',
+    // A date is required except on old entries saved without one.
+    needsDate: !!p.date,
     mode: p.mode || '',
     cheque_no: p.cheque_no || '',
     cheque_bank: p.cheque_bank || '',
@@ -80,10 +82,12 @@ const toEntries = (rows) =>
 // Stable serialization for dirty-checking (ignores empty rows).
 const serializeRows = (rows) => JSON.stringify(toEntries(rows))
 
-// What's missing before a row can be saved: a mode for newly added rows (old
-// entries from before modes existed may have none), and cheque details.
+// What's missing before a row can be saved: the payment date (new rows start
+// blank; old entries saved without one may stay so), a mode for newly added
+// rows (old entries from before modes existed may have none), and cheque details.
 function rowProblem(r) {
   if (r.removed || !hasAmount(r)) return ''
+  if ((r.isNew || r.needsDate) && !r.date) return 'enter the payment date'
   if (r.isNew && !r.mode) return 'choose how it was paid'
   if (r.mode === 'cheque' && !r.cheque_no.trim()) return 'enter the cheque number'
   if (r.mode === 'cheque' && !r.cheque_bank.trim()) return 'enter the bank name'
@@ -123,13 +127,6 @@ function paymentChanges(savedRows, rows) {
 }
 
 const receiptOut = (r) => r.receipt_sent_at || r.receipt_printed_at
-
-// The user's local calendar day. (toISOString() is UTC: in India it gave
-// yesterday's date between midnight and 05:30.)
-const today = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 
 export default function PaymentCard({ customer, initial, onChange, onDirtyChange }) {
   const { values: catalogValues, items: catalogItems } = useCatalog()
@@ -237,7 +234,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
   }
 
   function addPayRow() {
-    setPayRows((rows) => [...rows, { amount: '', date: today(), mode: '', cheque_no: '', cheque_bank: '', isNew: true }])
+    setPayRows((rows) => [...rows, { amount: '', date: '', mode: '', cheque_no: '', cheque_bank: '', isNew: true }])
   }
 
   function updatePayRow(i, field, value) {
@@ -558,10 +555,15 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
                   className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none"
                 />
               </label>
-              <label className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] flex-1 min-w-0">
+              <label
+                title="Payment date (required)"
+                className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border bg-white dark:bg-[#16201b] flex-1 min-w-0 ${(row.isNew || row.needsDate) && !row.date ? 'border-amber-400 dark:border-amber-500/60' : 'border-gray-200 dark:border-white/10'}`}
+              >
                 <Calendar className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
                 <input
                   type="date"
+                  required
+                  aria-label="Payment date"
                   value={row.date}
                   onChange={(ev) => updatePayRow(i, 'date', ev.target.value)}
                   className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none"
@@ -590,6 +592,9 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
                   </button>
                 )
               })}
+              {(row.isNew || row.needsDate) && !row.date && (
+                <span className="text-xs text-amber-600 dark:text-amber-400">Enter the payment date</span>
+              )}
               {!row.mode && (
                 <span className={`text-xs ${row.isNew ? 'text-amber-600 dark:text-amber-400' : 'text-gray-400 dark:text-gray-500 italic'}`}>
                   {row.isNew ? 'Choose how it was paid' : 'Mode not recorded'}

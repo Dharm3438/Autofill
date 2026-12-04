@@ -95,6 +95,24 @@ class ReceiptsTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.save({"amount": 1000, "date": "2026-05-01"}, confirm=False)
 
+    def test_new_payments_need_a_date(self):
+        with self.assertRaises(HTTPException) as ctx:
+            self.save({"amount": 5000, "mode": "cash"})
+        self.assertEqual(ctx.exception.status_code, 422)
+        rows = self.save({"amount": 5000, "date": "2026-11-05", "mode": "cash"})
+        # A saved payment can't lose its date.
+        with self.assertRaises(HTTPException):
+            self.save({**rows[0], "date": None})
+
+    def test_old_dateless_payments_may_stay_dateless(self):
+        self.raw.customers.update_one({}, {"$set": {"received_payments": [{"amount": 1000}]}})
+        rows = self.save({"amount": 1000}, {"amount": 2000, "date": "2026-11-05", "mode": "cash"})
+        self.assertEqual(len(rows), 2)
+        # Once numbered, re-saving it without a date is still fine; adding another dateless one isn't.
+        self.save(*rows)
+        with self.assertRaises(HTTPException):
+            self.save(*rows, {"amount": 300, "mode": "cash"})
+
     def stored(self):
         return self.raw.customers.find_one()["received_payments"]
 

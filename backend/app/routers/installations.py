@@ -27,7 +27,7 @@ from ..models.installation import (
     SerialsUpdate,
 )
 from ..services.formatting import fmt_inr
-from ..services.receipts import mark_sent, number_receipts, removed_payments
+from ..services.receipts import mark_sent, missing_dates, number_receipts, removed_payments
 from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
@@ -544,6 +544,9 @@ async def update_installation_payment(
         raise HTTPException(status_code=404, detail="Customer not found")
 
     submitted = [p.model_dump() for p in body.received_payments]
+    # Every new payment needs the day it was paid (the form starts it blank).
+    if missing_dates(c.get("received_payments"), submitted):
+        raise HTTPException(status_code=422, detail="Enter the date of every payment.")
     # Removing saved payments needs the form's confirmation (confirm_removals).
     removed = removed_payments(c.get("received_payments"), submitted)
     # Installation staff (payments:record) may add and edit payments; only an

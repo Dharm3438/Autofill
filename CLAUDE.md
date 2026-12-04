@@ -245,7 +245,9 @@ Derived by the server on every save (never sent by the client):
   REGISTERED_DATE (see "Registered date" below)
 installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY-MM-DD",
   mode: cash|online|cheque|null (null = saved before modes; the form demands a mode for new
-  entries), cheque_no, cheque_bank (required for cheque, cleared otherwise), receipt_no,
+  entries), date (a new row starts blank and must be filled; the server answers 422 for a new
+  payment without one or a saved one losing its date — `missing_dates` in `services/receipts.py`;
+  only old entries saved without a date may stay so), cheque_no, cheque_bank (required for cheque, cleared otherwise), receipt_no,
   receipt_sent_at (both server-owned, see Payment receipts)}; admin only),
 doc_status (none/generating/complete), signing_status (none/sent/signed),
 signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_at
