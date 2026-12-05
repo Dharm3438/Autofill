@@ -33,6 +33,7 @@ ACTIONS = {
     "customer_deleted": "Deleted a customer",
     "steps_changed": "Updated installation steps",
     "serials_saved": "Saved inverter serials",
+    "panel_serials_saved": "Saved panel serial numbers",
     "hold_changed": "Put on / took off hold",
     "payment_saved": "Entered payments",
     "documents_generated": "Generated documents",

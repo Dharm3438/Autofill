@@ -476,6 +476,18 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   are listed (search name/mobile), reopened, edited or deleted. Standard PDF fonts: characters they
   can't draw (Devanagari, ₹) are dropped. Print (saves first, like Download) draws the preview canvas at ~250 dpi
   (`printQuotation`). Tests: `backend/tests/test_quotations.py`.
+- **Bank letter** (Bajaj Finance work completion letter; `uploads:manage`): a Landmark button on the Customers
+  row when BANK_LOAN contains "bajaj" opens `components/BankLetterModal.jsx`. The letter is drawn **in the
+  browser** (`utils/bankLetterPdf.js` on `utils/pdfOps.js`: layout ops replayed into pdf-lib and the
+  preview/print canvas) from `GET /api/bank-letter/{id}` (`routers/bank_letter.py`). Panel serial numbers:
+  uploading the DCR reads them (`services/dcr_extract.py`, PyMuPDF text, every page, each serial once) into
+  the customer's server-owned `dcr` {serials, certificate_no, app_no, quantity, kw, panel_wp,
+  cell_technology, module_maker, …}; the upload answer and the window show warnings (count vs DCR quantity /
+  NO_OF_PANEL, odd lengths, DCR application no ≠ SUBSIDY_APP_NO, watt mismatch). `PUT
+  /api/bank-letter/{id}/serials` types/corrects them (`edited_at`; kept if the DCR is removed, replaced by
+  a new DCR upload); without either, `portal.panel_serials` (MIS import) is used. `dcr` is document-only
+  (`_DOCUMENT_FIELDS`). Letterhead (Pachora address) is `LETTERHEAD` in `bankLetterPdf.js`; the signed stamp is `frontend/src/assets/vendor_stamp.png` (a copy of `backend/DOCS/vendor_stamp.png`: change both); the customer's
+  own PIN_CODE prints in the site address. Laid out for up to `MAX_SERIALS` = 20 serials (the grid tightens); the stamp is always `STAMP_PT` = 80 pt. Tests: `backend/tests/test_dcr_extract.py`.
 - **Printing** (`utils/print.js`, `printCanvases`): canvases → PNGs in a print-only block, `@media print` hides the
   rest, `window.print()`. Works on phones too (printing an iframe or a PDF blob doesn't). `@page` margin 0 keeps the
   browser's URL/date off the paper; sheets stay 296 mm tall so nothing spills onto a second page.
@@ -555,6 +567,10 @@ submitted_at, ip_address
   is only the fallback. Upload previews (`/uploads/{id}/{kind}/link`) and the NP first page
   (`.../np-first-page/link`) open R2 links too. Why: Render bills every byte the API sends out;
   R2 downloads are free. Keep new file downloads on links, never streamed through the API.
+
+### Bank letter
+- `GET /api/bank-letter/{customer_id}`          — the letter's values + panel serials (+ source, warnings)
+- `PUT /api/bank-letter/{customer_id}/serials`  — `{serials}` (list or text): type / correct them by hand
 
 ### Signing
 - `POST /api/signing/send-link/{customer_id}`   — makes a 72 h link and returns it (`{url, token, expires_at,

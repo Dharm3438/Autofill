@@ -25,7 +25,7 @@ const SLOTS = [
   {
     kind: 'dcr',
     title: 'DCR Document',
-    hint: 'Upload the official DCR PDF downloaded from the government portal. Compressed to under 300 KB.',
+    hint: 'Upload the official DCR PDF downloaded from the government portal. Its panel serial numbers are read for the bank letter. Compressed to under 300 KB.',
     accept: 'application/pdf',
     icon: FileText,
     required: false,
@@ -90,6 +90,9 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
       // The installation photo is shrunk on this device first (1280 px JPEG).
       const res = await uploadDocument(customer.id, kind, kind === 'installation' ? await shrinkPhoto(file) : file)
       toast.success(res?.data?.message || 'Uploaded')
+      // The DCR's panel serial numbers are read on upload (for the bank letter):
+      // say what to check.
+      for (const w of res?.data?.data?.warnings || []) toast(w, { icon: '⚠️', duration: 8000 })
       await refresh()
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Upload failed')

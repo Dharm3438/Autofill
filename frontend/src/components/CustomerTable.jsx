@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, Fragment } from 'react'
-import { Pencil, Trash2, FileText, Send, Download, Printer, ClipboardList, ChevronDown, ChevronUp, Loader2, UploadCloud } from 'lucide-react'
+import { Pencil, Trash2, FileText, Send, Download, Printer, ClipboardList, ChevronDown, ChevronUp, Loader2, UploadCloud, Landmark } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
   generateDocs, getDocStatus, downloadZip, downloadNpFirstPage,
@@ -7,6 +7,7 @@ import {
 } from '../api/documents'
 import { saveBlob, zipFromLinks } from '../utils/directDownload'
 import UploadsModal from './UploadsModal'
+import BankLetterModal from './BankLetterModal'
 import MissingFieldsModal from './MissingFieldsModal'
 import SigningLinkModal from './SigningLinkModal'
 import toast from 'react-hot-toast'
@@ -61,10 +62,14 @@ function HoldBadge({ c }) {
   )
 }
 
+// The bank letter is for Bajaj Finance loans (BANK_LOAN text).
+const isBajajLoan = (c) => /bajaj/i.test(c.BANK_LOAN || '')
+
 export default function CustomerTable({ customers, onEdit, onRefresh, onRowReplace, onRowPatch }) {
   const [expanded, setExpanded]   = useState(null)
   const [loadingId, setLoadingId] = useState(null)
   const [uploadsFor, setUploadsFor] = useState(null)
+  const [bankLetterFor, setBankLetterFor] = useState(null)
   // When generation is blocked by missing fields, hold { customer, report }.
   const [missingFor, setMissingFor] = useState(null)
   // Customer whose signing link is being sent on WhatsApp.
@@ -311,6 +316,16 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         </button>
         )}
 
+        {canUpload && isBajajLoan(c) && (
+        <button
+          title="Bank Letter (Bajaj Finance) — work completion with panel serial numbers"
+          onClick={() => setBankLetterFor(c)}
+          className="p-2 rounded-lg hover:bg-sky-50 dark:hover:bg-sky-500/10 text-sky-700 dark:text-sky-400 transition-colors"
+        >
+          <Landmark className="w-4 h-4" />
+        </button>
+        )}
+
         {canSign && (
         <button
           title={canSendLink(c) ? 'Send Signing Link on WhatsApp' : 'Upload the Stamped NP first page before sending'}
@@ -498,6 +513,14 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           customer={uploadsFor}
           onClose={() => setUploadsFor(null)}
           onChanged={(uploads) => onRowPatch(uploadsFor.id, { uploads })}
+        />
+      )}
+
+      {bankLetterFor && (
+        <BankLetterModal
+          customer={bankLetterFor}
+          onClose={() => setBankLetterFor(null)}
+          onEditCustomer={canEdit ? (c) => { setBankLetterFor(null); onEdit(c) } : undefined}
         />
       )}
 
