@@ -11,7 +11,7 @@ import ComboBox from '../components/ComboBox'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
-import { searchWords, matchesWords } from '../utils/search'
+import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import InstallationModal from '../components/InstallationModal'
 
 // Admin Request payments page. The server (GET /api/payments/due) decides who
@@ -172,12 +172,15 @@ export default function PaymentsPage() {
     const t = setTimeout(() => setQuery(search), 150)
     return () => clearTimeout(t)
   }, [search])
-  const words = useMemo(() => searchWords(query), [query])
-  const searching = words.length > 0
-  const clearSearch = () => { setSearch(''); setQuery('') }
-
   const allCustomers = useMemo(() => data?.customers || [], [data])
   const allNoCost = useMemo(() => data?.no_cost || [], [data])
+  // Words found nowhere on the page are matched loosely (misspelt names).
+  const words = useMemo(
+    () => searchPlan(searchWords(query), [...allCustomers, ...allNoCost].map(searchable)),
+    [query, allCustomers, allNoCost],
+  )
+  const searching = words.length > 0
+  const clearSearch = () => { setSearch(''); setQuery('') }
   // April 2026 → this month, newest first, with how many customers each.
   const monthOptions = useMemo(() => {
     const m = new Map(monthsSinceStart().map((ym) => [ym, 0]))

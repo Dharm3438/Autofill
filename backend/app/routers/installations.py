@@ -33,8 +33,9 @@ from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
 from ..services import activity
+from ..services.fuzzy_search import search_filter
 from ..models.customer import (
-    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, search_query,
+    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query,
 )
 
 INVERTER_STEP = "inverter"
@@ -345,7 +346,7 @@ async def installations_overview(
             **(category_query(category) if category != "on_hold" else {}),
             **hold_query(category),
             **portal_date_query(date_from, date_to),
-            **search_query(search),
+            **(await search_filter(db.customers, search)),
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

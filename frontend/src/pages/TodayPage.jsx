@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
 import { openWhatsApp } from '../utils/share'
-import { searchWords, matchesWords } from '../utils/search'
+import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import InstallationModal from '../components/InstallationModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
@@ -149,6 +149,8 @@ function applySlice(prev, part) {
   return next
 }
 
+const todaySearchable = (p) => [p.name, p.phone, p.consumer_no, p.subsidy_app_no, p.app_no]
+
 export default function TodayPage() {
   const { can } = useAuth()
   const canWrite = can(PERM.INSTALLATIONS_WRITE)
@@ -208,14 +210,17 @@ export default function TodayPage() {
     const t = setTimeout(() => setQuery(search), 150)
     return () => clearTimeout(t)
   }, [search])
-  const words = useMemo(() => searchWords(query), [query])
-  const searching = words.length > 0
-
   const people = useMemo(() => data?.customers || {}, [data])
+  // Words found nowhere on the board are matched loosely (misspelt names).
+  const words = useMemo(
+    () => searchPlan(searchWords(query), Object.values(people).map(todaySearchable)),
+    [query, people],
+  )
+  const searching = words.length > 0
   const shown = useCallback((id) => {
     const p = people[id]
     return p && (!district || p.district === district) && (!dealer || p.dealer === dealer)
-      && matchesWords(words, [p.name, p.phone, p.consumer_no, p.subsidy_app_no, p.app_no])
+      && matchesWords(words, todaySearchable(p))
   }, [people, district, dealer, words])
   const rowsFor = useCallback((job) => (data?.jobs?.[job] || []).filter((r) => shown(r.id)), [data, shown])
 

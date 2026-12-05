@@ -7,7 +7,6 @@ Everyone sees, edits and deletes only the quotations they made. An admin
 (`quotations:all`) also sees everyone's, with who made each and a filter by
 maker, but can't edit or delete someone else's.
 """
-import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -16,6 +15,7 @@ from ..core.database import get_db
 from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.quotation import QuotationIn, quotation_doc, quotation_out
 from ..services import activity
+from ..services.fuzzy_search import search_filter
 
 router = APIRouter(prefix="/quotations", tags=["quotations"])
 
@@ -28,7 +28,7 @@ async def list_quotations(
     created_by: str = Query("", max_length=40),
     user=Depends(require(P.QUOTATIONS_MANAGE)),
 ):
-    """The latest quotations, newest first; `search` matches name or mobile.
+    """The latest quotations, newest first; `search` matches name (fuzzy) or mobile.
     Your own only, unless you may see all (`created_by` then narrows to one maker)."""
     me = str(user["_id"])
     query: dict = {}
@@ -36,10 +36,10 @@ async def list_quotations(
         query["created_by"] = me
     elif created_by:
         query["created_by"] = created_by
-    text = search.strip()
-    if text:
-        pattern = {"$regex": re.escape(text), "$options": "i"}
-        query["$or"] = [{"customer_name": pattern}, {"mobile": pattern}]
+    query.update(await search_filter(
+        db_quotations(), search, scope=dict(query),
+        fields=("customer_name", "mobile"), name_field="customer_name",
+    ))
     rows = []
     async for doc in db_quotations().find(query).sort("created_at", -1).limit(LIST_LIMIT):
         rows.append(quotation_out(doc, me))

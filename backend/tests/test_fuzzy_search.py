@@ -1,0 +1,123 @@
+"""
+Fuzzy search: a misspelt name still finds the customer. Run from backend/:
+
+    pip install mongomock
+    venv\\Scripts\\python -m unittest discover -s tests -p "test_fuzzy_search.py" -v
+
+The browser copy (frontend/src/utils/search.js) is checked against the same
+cases by `node frontend/scripts/check-search.mjs`.
+"""
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("MONGODB_URI", "mongodb://test")
+os.environ.setdefault("JWT_SECRET", "test")
+
+try:
+    import mongomock
+except ImportError:  # pragma: no cover
+    mongomock = None
+
+from app.core import database  # noqa: E402
+from app.services.fuzzy_search import (  # noqa: E402
+    allowed_edits, can_be_fuzzy, edit_distance, fuzzy_matches, normalize, search_filter,
+)
+from test_new_customer_focus import _Coll, steps  # noqa: E402
+from test_permissions import make_user, run  # noqa: E402
+
+CASES = json.load(open(os.path.join(os.path.dirname(__file__), "fuzzy_search_cases.json"), encoding="utf-8"))
+
+
+class MatcherTest(unittest.TestCase):
+    def test_shared_normalize_cases(self):
+        for text, want in CASES["normalize"]:
+            self.assertEqual(normalize(text), want, text)
+
+    def test_shared_match_cases(self):
+        for word, name, want in CASES["matches"]:
+            self.assertEqual(fuzzy_matches(word, name), want, f"{word!r} vs {name!r}")
+
+    def test_allowed_edits(self):
+        self.assertEqual([allowed_edits(n) for n in (1, 3, 4, 6, 7, 12)], [0, 0, 1, 1, 2, 2])
+
+    def test_edit_distance(self):
+        self.assertEqual(edit_distance("chavan", "chavhan", 2), 1)
+        self.assertEqual(edit_distance("ravidnra", "ravindra", 2), 1)   # a swap is one
+        self.assertEqual(edit_distance("abc", "xyzabc", 1), 2)          # stops early: limit + 1
+
+    def test_numbers_are_never_fuzzy(self):
+        for word in ("9876543210", "NP-MHSED26-1", "A1", "ram"):
+            self.assertFalse(can_be_fuzzy(word), word)
+        self.assertTrue(can_be_fuzzy("Chavhan"))
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class SearchFilterTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = mongomock.MongoClient().db
+        self.coll = _Coll(self.raw.customers)
+        database.db = type("DB", (), {"customers": self.coll,
+                                      "catalog_items": _Coll(self.raw.catalog_items)})()
+        for name, phone, by in [
+            ("Ravindra Govind Chavan", "9000000001", "u1"),
+            ("Sunil Patil", "9000000002", "u1"),
+            ("Ramesh Patel", "9000000003", "u2"),
+            ("Ganesh Shinde", "9000000004", "u2"),
+        ]:
+            self.raw.customers.insert_one({
+                "CONSUMER_NAME": name, "CONSUMER_PHONE": phone, "created_by": by,
+                "customer_category": "new", "installation_steps": steps([]),
+                "INVERTER_MAKE": "Growatt", "INVERTER_CAPACITY": 3.0,
+            })
+
+    def names(self, text, scope=None):
+        q = run(search_filter(self.coll, text, scope=scope))
+        return sorted(d["CONSUMER_NAME"] for d in self.raw.customers.find(q))
+
+    def test_misspelt_name_finds_customer(self):
+        self.assertEqual(self.names("Chavhan"), ["Ravindra Govind Chavan"])
+        self.assertEqual(self.names("Ravindr Chauhan"), ["Ravindra Govind Chavan"])
+        self.assertEqual(self.names("sinde"), ["Ganesh Shinde"])
+
+    def test_exact_word_wins(self):
+        # "Patil" exists, so the Patels are not added.
+        self.assertEqual(self.names("Patil"), ["Sunil Patil"])
+        # Only the word that finds nothing goes fuzzy.
+        self.assertEqual(self.names("Sunil Paatil"), ["Sunil Patil"])
+
+    def test_numbers_stay_exact(self):
+        self.assertEqual(self.names("9000000002"), ["Sunil Patil"])
+        self.assertEqual(self.names("9000000009"), [])
+
+    def test_blank_and_nothing_close(self):
+        self.assertEqual(run(search_filter(self.coll, "  ")), {})
+        self.assertEqual(self.names("Kulkarni"), [])
+
+    def test_scope_limits_what_is_read(self):
+        # Someone who sees only u2's customers: "Patil" isn't there, so it goes
+        # fuzzy and finds Patel — never u1's Sunil Patil.
+        scope = {"created_by": "u2"}
+        q = run(search_filter(self.coll, "Patil", scope=scope))
+        found = sorted(d["CONSUMER_NAME"] for d in self.raw.customers.find({"$and": [q, scope]}))
+        self.assertEqual(found, ["Ramesh Patel"])
+
+    def test_customer_list_uses_it(self):
+        from app.routers import customers
+        res = run(customers.list_customers(search="chavhan", page=1, limit=10, sort="name", category="",
+                                           date_from="", date_to="", user=make_user("admin")))
+        self.assertEqual([c["CONSUMER_NAME"] for c in res["data"]], ["Ravindra Govind Chavan"])
+
+    def test_installations_overview_uses_it(self):
+        from app.routers import installations
+        params = dict(search="Ganesh Sindhe", status="", pending_step="", done_step="", payment="", dealer="",
+                      category="", date_from="", date_to="", missing="", sort="progress", page=1, limit=20,
+                      fetch_all=False)
+        rows = run(installations.installations_overview(**params, user=make_user("admin")))["data"]
+        self.assertEqual([r["CONSUMER_NAME"] for r in rows], ["Ganesh Shinde"])
+
+
+if __name__ == "__main__":
+    unittest.main()
