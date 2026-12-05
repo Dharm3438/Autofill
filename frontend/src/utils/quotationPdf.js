@@ -9,7 +9,8 @@
 // `q` change per quotation (the header's mobile too: a dealer prints their own);
 // every other line of the template is the same for everyone and is written here.
 
-import { A4, getMeasureFonts, newPdfDoc, replayToCanvas, replayToPdf, textTools } from './pdfOps'
+import { A4, getMeasureFonts, loadImage, newPdfDoc, replayToCanvas, replayToPdf, textTools } from './pdfOps'
+import stampUrl from '../assets/vendor_stamp.png'
 import { printCanvases } from './print'
 
 // Our company as printed on payment receipts (utils/receiptImage.js).
@@ -110,6 +111,7 @@ const LINE = [0.8, 0.84, 0.82]
 const BAND = [0.945, 0.969, 0.957]
 const WHITE = [1, 1, 1]
 const INK = [0.12, 0.12, 0.12]
+const STAMP_PT = 80 // same as the bank letters (utils/bankLetterPdf.js)
 
 // Lays the page out once as a list of drawing operations (utils/pdfOps.js);
 // text is measured with pdf-lib's Helvetica metrics, so it wraps exactly as in
@@ -240,6 +242,7 @@ function layoutQuotation(q, reg, bold) {
     rect(L + 4, yy + 2.5, 2.6, 2.6, DARK)
     t.text(s, L + 13, yy, { size: 9.5 })
   }
+  const termsTop = y
   t.text('Payment Terms', L, y, { font: 'bold', size: 10, color: DARK })
   t.text('  (Cheque / DD / RTGS / online transfer)', L + t.widthOf('Payment Terms', 'bold', 10), y, { size: 9, color: MUTED })
   for (const s of [
@@ -263,13 +266,15 @@ function layoutQuotation(q, reg, bold) {
     bullet(s, y)
   }
 
-  // ── Sign-off ──
+  // ── Sign-off, beside the terms: our signed stamp (the same image and size
+  // as on the bank letters, STAMP_PT) between the name and the signatory line.
   const signX = R - 170
-  const sy = Math.max(48, y - 6)
-  t.text('For,', signX, sy + 34, { size: 10 })
-  t.text(q.company_name || DEFAULT_HEADER.company_name, signX, sy + 20, { font: 'bold', size: 10.5 })
-  line(signX, sy - 6, R, sy - 6, 0.6, MUTED)
-  t.text('Authorised Signatory', signX, sy - 17, { size: 8.5, color: MUTED })
+  t.text('For,', signX, termsTop, { size: 10 })
+  t.text(q.company_name || DEFAULT_HEADER.company_name, signX, termsTop - 14, { font: 'bold', size: 10.5 })
+  ops.push({ op: 'image', key: 'stamp', x: signX + 8, y: termsTop - 22 - STAMP_PT, w: STAMP_PT, h: STAMP_PT })
+  const sigY = termsTop - 22 - STAMP_PT - 6
+  line(signX, sigY, R, sigY, 0.6, MUTED)
+  t.text('Authorised Signatory', signX, sigY - 12, { size: 8.5, color: MUTED })
 
   rect(0, 0, W, 6, GREEN)
   return ops
@@ -280,7 +285,8 @@ export async function buildQuotationPdf(q) {
   pdf.setTitle(`Quotation - ${q.customer_name}`)
   pdf.setAuthor(q.company_name || DEFAULT_HEADER.company_name)
   const page = pdf.addPage([A4.w, A4.h])
-  replayToPdf(lib, page, layoutQuotation(q, reg, bold), { reg, bold })
+  const stamp = await pdf.embedPng((await loadImage(stampUrl)).bytes)
+  replayToPdf(lib, page, layoutQuotation(q, reg, bold), { reg, bold }, { stamp })
   return pdf.save()
 }
 
@@ -288,8 +294,8 @@ export async function buildQuotationPdf(q) {
 // screen, phones included, which can't show a PDF inside the page. No PDF is
 // built, so a preview costs a few milliseconds and no PDF viewer reload.
 export async function drawQuotationPreview(canvas, q, scale = 2) {
-  const { reg, bold } = await getMeasureFonts()
-  replayToCanvas(canvas, layoutQuotation(q, reg, bold), scale)
+  const [{ reg, bold }, stamp] = await Promise.all([getMeasureFonts(), loadImage(stampUrl)])
+  replayToCanvas(canvas, layoutQuotation(q, reg, bold), scale, A4, { stamp: stamp.el })
 }
 
 export async function quotationPdfFile(q) {
