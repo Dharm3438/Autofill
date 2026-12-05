@@ -18,82 +18,101 @@ async def connect_db():
     global client, db
     client = AsyncIOMotorClient(settings.MONGODB_URI)
     db = client["solar_docs"]
-    # Ping to verify connection
-    await client.admin.command("ping")
+    # One read (the startup marker) on a normal wake-up; it also proves the
+    # database answers, so no separate ping. A failure here stops the boot.
+    await run_startup_jobs(db)
     print("Connected to MongoDB Atlas")
-    await _ensure_indexes()
 
 
-async def _ensure_indexes():
-    """
-    Create the indexes the app relies on at scale. Idempotent — Mongo no-ops if
-    an index already exists, so this is safe to run on every startup.
+# ── Indexes ───────────────────────────────────────────────────────────────────
+# Every index the app relies on: (collection, keys, options). An index lives in
+# Atlas until it is dropped, so these are created only when this list (or
+# anything else in the startup fingerprint) changes — not on every wake-up.
+_PARTIAL_STR = lambda f: {"partialFilterExpression": {f: {"$type": "string"}}}  # noqa: E731
+INDEXES = [
+    # Signing page: every request looks the link up by token.
+    ("signing_submissions", "token", {"unique": True}),
+    ("customers", "created_at", {}),
+    ("customers", "created_by", {}),                       # data_entry scope
+    ("customers", "SUBSIDY_APP_DATE", {}),                 # portal date filter + sort
+    ("customers", [("REGISTERED_DATE", -1), ("created_at", -1)], {}),  # default list sort
+    # No two customers share these (only when filled in, except CONSUMER_NO),
+    # even when saved at the same moment.
+    ("customers", "CONSUMER_NO", {"unique": True}),
+    ("customers", "CONSUMER_PHONE", {"unique": True, **_PARTIAL_STR("CONSUMER_PHONE")}),
+    ("customers", "CONSUMER_AADHAR", {"unique": True, **_PARTIAL_STR("CONSUMER_AADHAR")}),
+    ("customers", "CONSUMER_APP_NO", {"unique": True, **_PARTIAL_STR("CONSUMER_APP_NO")}),
+    ("customers", "SUBSIDY_APP_NO", {"unique": True, **_PARTIAL_STR("SUBSIDY_APP_NO")}),
+    # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
+    ("catalog_items", [("type", 1), ("key", 1)], {"unique": True}),
+    ("quotations", "created_at", {}),                      # admin: everyone's, newest first
+    ("quotations", [("created_by", 1), ("created_at", -1)], {}),  # your own, newest first
+    # Activity log, kept for good (no expiry): the Activity page and the digest
+    # read one day, newest first.
+    ("activity_log", [("day", 1), ("at", -1)], {}),
+    # Auth (emails are lower-cased by the data jobs first).
+    ("users", "email", {"unique": True}),
+    ("users", "username", {"unique": True, **_PARTIAL_STR("username")}),  # older accounts may have none
+    ("auth_codes", [("purpose", 1), ("subject", 1)], {"unique": True}),
+    ("auth_codes", "expires_at", {"expireAfterSeconds": 0}),
+    ("auth_attempts", [("key", 1), ("created_at", 1)], {}),
+    ("auth_attempts", "expires_at", {"expireAfterSeconds": 0}),
+]
+# Indexes nothing reads any more (they only slow writes): dropped if present.
+DROPPED_INDEXES = [
+    ("signing_submissions", "customer_id_1"),
+    ("activity_log", "day_1"),                 # replaced by (day, at)
+    ("activity_log", "customer_id_1_at_-1"),
+    ("activity_log", "user_id_1_at_-1"),
+]
+# Collections of removed features: dropped only while empty.
+DROPPED_COLLECTIONS = ["inventory", "plan_items", "idempotency"]
 
-      • signing_submissions.token       — looked up on every signing request
-                                           (verify / send-otp / verify-otp /
-                                           submit / download); unique because
-                                           tokens are unique by construction.
-      • signing_submissions.customer_id — used to find a customer's submission.
-      • customers.created_at            — default sort for the admin list.
-      • customers.CONSUMER_NO           — unique: no two customers share a
-                                           consumer number, even when saved at
-                                           the same moment.
 
-    Index creation is best-effort: a failure here (e.g. a pre-existing duplicate
-    blocking the unique index) must not stop the API from booting.
-    """
-    try:
-        await db.signing_submissions.create_index("token", unique=True)
-        await db.signing_submissions.create_index("customer_id")
-        await db.customers.create_index("created_at")
-        await db.customers.create_index("created_by")
-        await db.customers.create_index("SUBSIDY_APP_DATE")  # portal date filter + sort
-        await db.customers.create_index([("REGISTERED_DATE", -1), ("created_at", -1)])  # default list sort
-        # One base-stock document per equipment combination.
-        await db.inventory.create_index(
-            [("category", 1), ("company", 1), ("spec", 1)], unique=True
-        )
-        # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
-        await db.catalog_items.create_index([("type", 1), ("key", 1)], unique=True)
-        await db.quotations.create_index("created_at")  # Quotations page: newest first (admin, all)
-        await db.quotations.create_index([("created_by", 1), ("created_at", -1)])  # your own, newest first
-        # Activity log (services/activity.py): kept for good (no expiry). The
-        # digest reads one day at a time; a person's / customer's history is
-        # read newest first.
-        await db.activity_log.create_index("day")
-        await db.activity_log.create_index([("customer_id", 1), ("at", -1)])
-        await db.activity_log.create_index([("user_id", 1), ("at", -1)])
-        await _drop_activity_expiry()
-        print("MongoDB indexes ensured")
-    except Exception as e:
-        print(f"Index creation warning: {e}")
-    # Separate so existing duplicates (old data) only skip that one index.
-    # The others are unique only when filled in (imported customers may not
-    # have them yet).
-    for field, kwargs in (
-        ("CONSUMER_NO", {}),
-        ("CONSUMER_PHONE", {"partialFilterExpression": {"CONSUMER_PHONE": {"$type": "string"}}}),
-        ("CONSUMER_AADHAR", {"partialFilterExpression": {"CONSUMER_AADHAR": {"$type": "string"}}}),
-        ("CONSUMER_APP_NO", {"partialFilterExpression": {"CONSUMER_APP_NO": {"$type": "string"}}}),
-        ("SUBSIDY_APP_NO", {"partialFilterExpression": {"SUBSIDY_APP_NO": {"$type": "string"}}}),
-    ):
+async def ensure_indexes(database) -> list[str]:
+    """Create every index in INDEXES; drop the retired ones. Returns the
+    indexes that could not be created (e.g. duplicates block a unique one)."""
+    failed = []
+    for coll, keys, opts in INDEXES:
         try:
-            await db.customers.create_index(field, unique=True, **kwargs)
+            await database[coll].create_index(keys, **opts)
         except Exception as e:
-            print(f"Unique {field} index not created (duplicate values exist?): {e}")
-    await run_startup_jobs(db)  # first: lower-cases emails before the unique index
-    await _setup_auth_indexes()
+            failed.append(f"{coll}.{keys}")
+            print(f"Index {coll}.{keys} not created (duplicate values exist?): {e}")
+    await _drop_retired(database)
+    return failed
 
 
-# ── One-off data jobs ─────────────────────────────────────────────────────────
+async def _drop_retired(database):
+    try:
+        for coll, name in DROPPED_INDEXES:
+            async for ix in database[coll].list_indexes():
+                if ix["name"] == name:
+                    await database[coll].drop_index(name)
+                    print(f"{coll}: dropped unused index {name}")
+        # An early version expired activity records (TTL on `at`); the log is
+        # now kept for good.
+        async for ix in database.activity_log.list_indexes():
+            if "expireAfterSeconds" in ix:
+                await database.activity_log.drop_index(ix["name"])
+                print(f"activity_log: dropped expiry index {ix['name']} (log is kept for good)")
+        for coll in DROPPED_COLLECTIONS:
+            if await database[coll].count_documents({}, limit=1) == 0:
+                await database.drop_collection(coll)
+    except Exception as e:
+        print(f"Retired index / collection cleanup warning: {e}")
+
+
+# ── One-off data jobs + indexes, behind one marker ────────────────────────────
 # Render's free plan sleeps when idle, so startup runs on many first requests of
-# the day. Index creation (above) is a cheap no-op once done and stays on every
-# boot; the data jobs below read whole collections, so they run only when the
-# fingerprint changes. It changes by itself when the code's renames / default
-# lists / workers change; bump STARTUP_JOBS_VERSION for any other change to a
-# job. Scripts that write outside the API (db_backup.py restore, customer_data.py
-# import) call forget_startup_jobs so the next boot repairs their data.
-STARTUP_JOBS_VERSION = 1
+# the day. The data jobs read whole collections and index creation is ~20
+# round trips, so both run only when the fingerprint changes; a normal wake-up
+# is one read of `app_meta`. The fingerprint changes by itself when the index
+# list, the code's renames / default lists / workers change; bump
+# STARTUP_JOBS_VERSION for any other change to a job. Scripts that write outside
+# the API (db_backup.py restore, customer_data.py import) call
+# forget_startup_jobs so the next boot repairs their data and indexes.
+STARTUP_JOBS_VERSION = 2
 STARTUP_JOBS_ID = "startup_jobs"
 
 
@@ -102,13 +121,13 @@ def startup_jobs_fingerprint() -> str:
     from ..models.installation import DEFAULT_SITE_WORKERS, OFFICE_WORKERS
     data = repr((STARTUP_JOBS_VERSION, NEW_FROM, sorted(RENAMED_VALUES.items()),
                  sorted(CATALOG_DEFAULTS.items()), sorted(DEFAULT_SITE_WORKERS),
-                 sorted(OFFICE_WORKERS.items())))
+                 sorted(OFFICE_WORKERS.items()), INDEXES, DROPPED_INDEXES, DROPPED_COLLECTIONS))
     return hashlib.sha256(data.encode()).hexdigest()[:16]
 
 
 def forget_startup_jobs(sync_db) -> None:
     """For scripts (pymongo, not motor): make the next server start run the
-    data jobs again, after writing customers / lists outside the API."""
+    data jobs and index creation again, after writing outside the API."""
     try:
         sync_db.app_meta.delete_one({"_id": STARTUP_JOBS_ID})
     except Exception as e:
@@ -116,20 +135,18 @@ def forget_startup_jobs(sync_db) -> None:
 
 
 async def run_startup_jobs(database, force: bool = False) -> bool:
-    """Run the data jobs if their fingerprint isn't the one stored in
-    `app_meta`. Returns True when they ran."""
+    """Run the data jobs and create the indexes if their fingerprint isn't the
+    one stored in `app_meta`. Returns True when they ran. The marker is saved
+    only if every index was created, so a blocked unique index is retried on
+    the next start (and keeps showing in the log) instead of being forgotten."""
     fingerprint = startup_jobs_fingerprint()
-    try:
-        done = await database.app_meta.find_one({"_id": STARTUP_JOBS_ID})
-    except Exception as e:
-        print(f"Startup jobs check warning: {e}")
-        done = None
+    done = await database.app_meta.find_one({"_id": STARTUP_JOBS_ID})
     if not force and done and done.get("fingerprint") == fingerprint:
-        print("Startup data jobs already done for this version (skipped)")
+        print("Startup jobs and indexes already done for this version (skipped)")
         return False
     await _migrate_user_roles(database)
     try:
-        await _migrate_user_emails(database)
+        await _migrate_user_emails(database)  # before the unique users.email index
     except Exception as e:
         print(f"User email migration warning: {e}")
     await rename_catalog_values(database)
@@ -137,6 +154,10 @@ async def run_startup_jobs(database, force: bool = False) -> bool:
     await seed_workers(database)
     await sync_registered_dates(database)
     await sync_new_from_date(database)
+    failed = await ensure_indexes(database)
+    if failed:
+        print(f"Startup jobs done, but {len(failed)} index(es) missing; will retry on the next start")
+        return True
     try:
         await database.app_meta.update_one(
             {"_id": STARTUP_JOBS_ID},
@@ -145,7 +166,7 @@ async def run_startup_jobs(database, force: bool = False) -> bool:
         )
     except Exception as e:
         print(f"Startup jobs mark warning: {e}")
-    print("Startup data jobs done")
+    print("Startup jobs and indexes done")
     return True
 
 
@@ -334,38 +355,6 @@ async def _migrate_user_emails(database) -> list[str]:
         print(f"WARNING: {email!r} differs only in letter case from another account; "
               "this user can't sign in by email until one of the two is changed (Users page).")
     return conflicts
-
-
-async def _drop_activity_expiry():
-    """An early version expired activity records after 180 days (a TTL index
-    on `at`). The log is now kept for good: drop that index if it exists."""
-    async for ix in db.activity_log.list_indexes():
-        if "expireAfterSeconds" in ix:
-            await db.activity_log.drop_index(ix["name"])
-            print(f"activity_log: dropped expiry index {ix['name']} (log is kept for good)")
-
-
-async def _setup_auth_indexes():
-    """The unique / expiry indexes the auth flows rely on (emails are
-    lower-cased first, in run_startup_jobs)."""
-    for args, kwargs, label in [
-        (("email",), {"unique": True}, "unique users.email"),
-        # Only real usernames are unique; older accounts may not have one yet.
-        (("username",), {"unique": True, "partialFilterExpression": {"username": {"$type": "string"}}},
-         "unique users.username"),
-        (([("purpose", 1), ("subject", 1)],), {"unique": True}, "auth_codes key"),
-        (("expires_at",), {"expireAfterSeconds": 0}, "auth_codes expiry"),
-    ]:
-        coll = db.users if label.startswith("unique users") else db.auth_codes
-        try:
-            await coll.create_index(*args, **kwargs)
-        except Exception as e:
-            print(f"Index {label} not created: {e}")
-    try:
-        await db.auth_attempts.create_index([("key", 1), ("created_at", 1)])
-        await db.auth_attempts.create_index("expires_at", expireAfterSeconds=0)
-    except Exception as e:
-        print(f"auth_attempts index warning: {e}")
 
 
 async def close_db():

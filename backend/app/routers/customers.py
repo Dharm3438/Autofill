@@ -10,9 +10,11 @@ from ..services.pdf_work import run_pdf
 from ..services.fuzzy_search import search_filter
 from ..models.customer import (
     NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
-    EDIT_MAY_STAY_BLANK,
+    EDIT_MAY_STAY_BLANK, DERIVED_INPUTS, field_label, same_value,
     portal_date_query,
 )
+from ..core.errors import Conflict, who_when
+from ..services.doc_status import effective_doc_status
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
 from ..services.catalog_rules import Catalog, check_choices
 from ..models.installation import default_installation_steps, hold_query
@@ -34,7 +36,7 @@ _LIST_EXCLUDED = {f: 0 for f in (*_INTERNAL_FIELDS, "installation_steps", "recei
 # Only for users who work on installations / payments.
 _INSTALLATION_FIELDS = ("installation_steps",)
 # Only for users who may see payments (admin).
-_PAYMENT_FIELDS = ("received_payments",)
+_PAYMENT_FIELDS = ("received_payments", "payments_saved")
 # Only for users who work on documents.
 _DOCUMENT_FIELDS = ("doc_status", "signing_status", "signing_link_sent_at", "signing_link_sent_via",
                     "uploads", "AGREEMENT_SYSTEM_COST", "dcr")
@@ -66,6 +68,9 @@ def customer_to_out(c: dict, user: dict) -> dict:
     if P.DOCUMENTS_MANAGE not in perms:
         for f in _DOCUMENT_FIELDS:
             out.pop(f, None)
+    elif "doc_status" in out:
+        out["doc_status"] = effective_doc_status(c)  # a generation cut off by a restart = failed
+    out.pop("doc_started_at", None)
     # Everyone sees whether a customer is on hold; who / when / why only admins
     # (same as the installations answers).
     hold = out.pop("on_hold", None)
@@ -308,44 +313,84 @@ async def customer_details_sheet(
     )
 
 
+# How often a customer save re-reads and re-checks itself when the record
+# changed between its read and its write.
+SAVE_TRIES = 5
+
+
+def _edit_conflicts(current: dict, sent: dict, base: dict) -> list[dict]:
+    """Fields this save changes that someone else changed since the form
+    opened (stored value ≠ `base`), unless they already hold the same new value."""
+    out = []
+    for field, mine in sent.items():
+        if field not in base:
+            continue
+        theirs = current.get(field)
+        if not same_value(theirs, base[field]) and not same_value(theirs, mine):
+            out.append({"field": field, "label": field_label(field),
+                        "was": base[field], "theirs": theirs, "yours": mine})
+    return out
+
+
 @router.put("/{customer_id}")
 async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(require(P.CUSTOMERS_UPDATE))):
     # Only the fields the request sent; one sent blank (null) clears it.
-    update_data = _strip_document_fields(body.to_store(only_sent=True), user)
+    sent = _strip_document_fields(body.to_store(only_sent=True), user)
+    base = body.base_values() if body.base is not None else None
     db = get_db()
     oid = parse_object_id(customer_id)
-    # Scope check first: a customer outside this user's scope is a 404, and the
-    # duplicate check below must not run (or leak) for records they can't see.
-    current = await db.customers.find_one(scoped(user, {"_id": oid}))
-    if not current:
-        raise HTTPException(status_code=404, detail="Customer not found")
-    # An Aadhaar not known yet may stay blank; every other required field must
-    # be filled (imported customers: any may stay blank). See missing_required_fields.
-    _require_fields(update_data, partial=True, current=current)
+    for _ in range(SAVE_TRIES):
+        # Scope check first: a customer outside this user's scope is a 404, and the
+        # duplicate check below must not run (or leak) for records they can't see.
+        current = await db.customers.find_one(scoped(user, {"_id": oid}))
+        if not current:
+            raise HTTPException(status_code=404, detail="Customer not found")
+        if base is not None and not body.force:
+            conflicts = _edit_conflicts(current, sent, base)
+            if conflicts:
+                who = who_when(current.get("customer_saved"))
+                names = ", ".join(c["label"] for c in conflicts)
+                raise Conflict(
+                    f"Someone else changed {names}{' (' + who + ')' if who else ''} while you were editing.",
+                    conflict="customer", changes=conflicts, customer=customer_to_out(current, user),
+                )
+        update_data = dict(sent)
+        # An Aadhaar not known yet may stay blank; every other required field must
+        # be filled (imported customers: any may stay blank). See missing_required_fields.
+        _require_fields(update_data, partial=True, current=current)
 
-    catalog = await Catalog.load(db)
-    check_choices(catalog, update_data, current)
+        catalog = await Catalog.load(db)
+        check_choices(catalog, update_data, current)
 
-    await _check_unique(db, update_data, exclude_id=oid)
-    # CustomerUpdate only contains the customer data fields, so status/ownership
-    # fields (doc_status, created_by, payments, …) can't be written through here.
-    # Derived fields are recomputed from the merged record.
-    update_data.update(derived_fields({**current, **update_data}, catalog.warranty_years))
-    # Registered on or after 1 April 2026 → New (models/customer.NEW_FROM).
-    if current.get("customer_category") == "old" and (update_data.get("REGISTERED_DATE") or "") >= NEW_FROM:
-        update_data["customer_category"] = "new"
-    update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
-    update_data["updated_by"] = str(user["_id"])
+        await _check_unique(db, update_data, exclude_id=oid)
+        # CustomerUpdate only contains the customer data fields, so status/ownership
+        # fields (doc_status, created_by, payments, …) can't be written through here.
+        # Derived fields are recomputed from the merged record.
+        update_data.update(derived_fields({**current, **update_data}, catalog.warranty_years))
+        # Registered on or after 1 April 2026 → New (models/customer.NEW_FROM).
+        if current.get("customer_category") == "old" and (update_data.get("REGISTERED_DATE") or "") >= NEW_FROM:
+            update_data["customer_category"] = "new"
+        update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+        update_data["updated_by"] = str(user["_id"])
+        # Who saved the customer's details last (named in a conflict message).
+        update_data["customer_saved"] = {"at": update_data["updated_at"], "by": str(user["_id"]),
+                                         "by_name": activity.user_label(user)}
 
-    try:
-        result = await db.customers.update_one(scoped(user, {"_id": oid}), {"$set": update_data})
-    except DuplicateKeyError as e:
-        raise _duplicate_key_error(e)
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Customer not found")
+        # Written only if the fields it sets and the ones its derived values come
+        # from are still as read; otherwise read again (and re-check conflicts),
+        # so a save landing in between is never overwritten.
+        guard = {f: current.get(f) for f in {*sent, *DERIVED_INPUTS, "customer_category"}}
+        try:
+            result = await db.customers.update_one(scoped(user, {"_id": oid, **guard}), {"$set": update_data})
+        except DuplicateKeyError as e:
+            raise _duplicate_key_error(e)
+        if result.matched_count:
+            break
+    else:
+        raise HTTPException(status_code=409, detail="Others are saving this customer right now. Please try again.")
 
     c = await db.customers.find_one({"_id": oid})
-    changes = activity.field_changes(current, update_data, skip=("updated_at", "updated_by"))
+    changes = activity.field_changes(current, update_data, skip=("updated_at", "updated_by", "customer_saved"))
     if changes:
         await activity.record("customer_updated", user, customer=c,
                               detail={"fields": sorted(changes), "changes": changes})

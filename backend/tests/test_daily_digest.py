@@ -263,8 +263,10 @@ class HooksTest(unittest.TestCase):
 class KeptForGoodTest(unittest.TestCase):
     def test_activity_log_has_no_expiry(self):
         import inspect
-        src = inspect.getsource(database._ensure_indexes)
-        self.assertIn("_drop_activity_expiry", src)
+        src = inspect.getsource(database._drop_retired)
+        self.assertIn("expireAfterSeconds", src)
+        self.assertFalse(any(c == "activity_log" and "expireAfterSeconds" in o
+                             for c, _k, o in database.INDEXES))
         self.assertNotIn("activity_log.create_index(\"at\", expireAfterSeconds", src)
 
 

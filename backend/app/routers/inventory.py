@@ -61,9 +61,19 @@ def _demand_lines(customer: dict, step_done: dict) -> list:
     return lines
 
 
-# Customers that can reserve stock (on-hold ones may never go ahead) and the
-# fields the inventory needs from them.
-DEMAND_QUERY = {"on_hold": None}
+def _done(step: str) -> dict:
+    return {"$elemMatch": {"key": step, "status": "done"}}
+
+
+# Customers whose units are required now (build_orders makes the final call):
+# not on hold (they may never go ahead), structure done, and panels or inverter
+# still to fit. Filtered in MongoDB so only those few leave the database, not
+# every customer.
+DEMAND_QUERY = {
+    "on_hold": None,
+    "installation_steps": _done("structure"),
+    "$nor": [{"installation_steps": {"$all": [_done(step) for step in CATEGORY_STEP.values()]}}],
+}
 DEMAND_FIELDS = {
     "NO_OF_PANEL": 1, "PANEL_COMPANY": 1, "PANEL_WATT": 1,
     "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,

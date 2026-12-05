@@ -28,7 +28,10 @@ from ..models.installation import (
 )
 from ..services.formatting import fmt_inr
 from ..services.workers import site_worker_names
-from ..services.receipts import mark_sent, missing_dates, number_receipts, removed_payments
+from ..services.receipts import missing_dates, number_receipts, payments_changed, removed_payments
+from ..services.activity import user_label
+from ..core.errors import Conflict, who_when
+from pymongo import ReturnDocument
 from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
@@ -534,6 +537,21 @@ async def update_installation_hold(
     }
 
 
+# How often a payment save re-reads when only receipt marks changed in between.
+PAYMENT_SAVE_TRIES = 3
+
+
+def _payments_conflict(c: dict) -> Conflict:
+    """409 with the stored payments, so the card can show them again."""
+    who = who_when(c.get("payments_saved"))
+    return Conflict(
+        f"Someone else saved payments for this customer{' (' + who + ')' if who else ''} "
+        "while you had them open. The saved list is shown again; check it and save your changes again.",
+        conflict="payments",
+        **payment_info(c),
+    )
+
+
 @router.put("/{customer_id}/payment")
 async def update_installation_payment(
     customer_id: str,
@@ -541,43 +559,62 @@ async def update_installation_payment(
     user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD)),
 ):
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _PAYMENT_READ)
-    if not c:
-        raise HTTPException(status_code=404, detail="Customer not found")
-
     submitted = [p.model_dump() for p in body.received_payments]
-    # Every new payment needs the day it was paid (the form starts it blank).
-    if missing_dates(c.get("received_payments"), submitted):
-        raise HTTPException(status_code=422, detail="Enter the date of every payment.")
-    # Removing saved payments needs the form's confirmation (confirm_removals).
-    removed = removed_payments(c.get("received_payments"), submitted)
-    # Installation staff (payments:record) may add and edit payments; only an
-    # admin (payments:manage) may remove a saved one.
-    if removed and not has_perm(user, P.PAYMENTS_MANAGE):
-        raise HTTPException(status_code=403, detail="Only an admin can remove a saved payment")
-    if removed and not body.confirm_removals:
-        n = len(removed)
-        amount = sum(int(p.get("amount") or 0) for p in removed)
-        raise HTTPException(
-            status_code=409,
-            detail=f"This would remove {n} saved payment{'s' if n != 1 else ''} (₹{fmt_inr(amount)}). "
-                   "Reopen the customer and confirm the removal.",
-        )
+    first_read = None
+    for _ in range(PAYMENT_SAVE_TRIES):
+        c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _PAYMENT_READ)
+        if not c:
+            raise HTTPException(status_code=404, detail="Customer not found")
+        # Someone else saved payments since this form loaded them (or since our
+        # first read, on a retry): don't overwrite. Only a receipt sent / printed
+        # mark changing in between just retries.
+        expected = body.base_payments if body.base_payments is not None else first_read
+        if payments_changed(c.get("received_payments"), expected):
+            raise _payments_conflict(c)
+        if first_read is None:
+            first_read = c.get("received_payments") or []
 
-    # Persist the full list of dated received-payment entries. The total is
-    # SYSTEM_COST and is never written here; status / paid % are calculated.
-    # Each entry keeps (or gets) its permanent receipt number.
-    entries = await number_receipts(db, c.get("received_payments"), submitted)
-    merged = {**c, "received_payments": entries}
-    await db.customers.update_one(
-        {"_id": parse_object_id(customer_id)},
-        {
-            "$set": {
-                "received_payments": entries,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+        # Every new payment needs the day it was paid (the form starts it blank).
+        if missing_dates(c.get("received_payments"), submitted):
+            raise HTTPException(status_code=422, detail="Enter the date of every payment.")
+        # Removing saved payments needs the form's confirmation (confirm_removals).
+        removed = removed_payments(c.get("received_payments"), submitted)
+        # Installation staff (payments:record) may add and edit payments; only an
+        # admin (payments:manage) may remove a saved one.
+        if removed and not has_perm(user, P.PAYMENTS_MANAGE):
+            raise HTTPException(status_code=403, detail="Only an admin can remove a saved payment")
+        if removed and not body.confirm_removals:
+            n = len(removed)
+            amount = sum(int(p.get("amount") or 0) for p in removed)
+            raise HTTPException(
+                status_code=409,
+                detail=f"This would remove {n} saved payment{'s' if n != 1 else ''} (₹{fmt_inr(amount)}). "
+                       "Reopen the customer and confirm the removal.",
+            )
+
+        # Persist the full list of dated received-payment entries. The total is
+        # SYSTEM_COST and is never written here; status / paid % are calculated.
+        # Each entry keeps (or gets) its permanent receipt number.
+        entries = await number_receipts(db, c.get("received_payments"), submitted)
+        merged = {**c, "received_payments": entries}
+        now = datetime.now(timezone.utc).isoformat()
+        # Saved only if the list is still the one read above, so a save landing in
+        # between is never overwritten. (A refused save may skip receipt numbers;
+        # numbers are never reused anyway.)
+        res = await db.customers.update_one(
+            {"_id": parse_object_id(customer_id), "received_payments": c.get("received_payments")},
+            {
+                "$set": {
+                    "received_payments": entries,
+                    "payments_saved": {"at": now, "by": str(user["_id"]), "by_name": user_label(user)},
+                    "updated_at": now,
+                },
             },
-        },
-    )
+        )
+        if res.matched_count:
+            break
+    else:
+        raise HTTPException(status_code=409, detail="Others are saving this customer's payments right now. Please try again.")
     diff = activity.payment_changes(c.get("received_payments") or [], entries)
     if diff["added_count"] or diff["removed_count"]:
         await activity.record("payment_saved", user, customer=c, detail=diff)
@@ -615,6 +652,22 @@ async def number_payment_receipts(
     return {"success": True, "data": {"customer_id": customer_id, **payment_info(c)}}
 
 
+async def _mark_receipt(db, oid, receipt_no: str, field: str) -> list:
+    """Set one payment's sent / printed time in place (no read-modify-write of
+    the whole list, so a payment saved at the same moment isn't lost). Returns
+    the stored list after the change."""
+    now = datetime.now(timezone.utc).isoformat()
+    doc = await db.customers.find_one_and_update(
+        {"_id": oid, "received_payments.receipt_no": receipt_no},
+        {"$set": {f"received_payments.$.{field}": now}},
+        projection={"received_payments": 1},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="No payment has that receipt number")
+    return doc.get("received_payments") or []
+
+
 @router.put("/{customer_id}/receipts/sent")
 async def mark_receipt_sent(
     customer_id: str,
@@ -627,10 +680,8 @@ async def mark_receipt_sent(
     c = await db.customers.find_one({"_id": oid}, _PAYMENT_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
-    entries = mark_sent(c.get("received_payments"), body.receipt_no)
-    if entries is None:
-        raise HTTPException(status_code=404, detail="No payment has that receipt number")
-    await db.customers.update_one({"_id": oid}, {"$set": {"received_payments": entries}})
+    entries = await _mark_receipt(db, oid, body.receipt_no, "receipt_sent_at")
+    c = {**c, "received_payments": entries}
     await activity.record("receipt_sent", user, customer=c, detail={"receipt_no": body.receipt_no})
     return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
 
@@ -650,10 +701,8 @@ async def mark_receipt_printed(
     c = await db.customers.find_one({"_id": oid}, _PAYMENT_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
-    entries = mark_sent(c.get("received_payments"), body.receipt_no, "receipt_printed_at")
-    if entries is None:
-        raise HTTPException(status_code=404, detail="No payment has that receipt number")
-    await db.customers.update_one({"_id": oid}, {"$set": {"received_payments": entries}})
+    entries = await _mark_receipt(db, oid, body.receipt_no, "receipt_printed_at")
+    c = {**c, "received_payments": entries}
     await activity.record("receipt_printed", user, customer=c, detail={"receipt_no": body.receipt_no})
     return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
 
@@ -680,45 +729,41 @@ async def update_installation_step(
         raise HTTPException(status_code=400, detail="Unknown installation step")
 
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {**_STEPS_READ, "INVERTER_SR_NO": 1})
-    if not c:
-        raise HTTPException(status_code=404, detail="Customer not found")
 
-    steps = merge_steps(c.get("installation_steps"))
-    target = next(s for s in steps if s["key"] == step_key)
+    async def change(c: dict, steps: list) -> None:
+        target = next(s for s in steps if s["key"] == step_key)
+        new_status = body.status if body.status is not None else target["status"]
+        # The inverter is only marked installed once its serial number is saved
+        # (PUT …/serials first), from Installations → Manage or the Today page.
+        if (step_key == INVERTER_STEP and new_status == "done" and target["status"] != "done"
+                and not (c.get("INVERTER_SR_NO") or "").strip()):
+            raise HTTPException(status_code=422, detail="Enter the inverter serial number first")
+        if new_status == "done":
+            target["status"] = "done"
+            # Default to today when marked done without an explicit date.
+            target["completed_date"] = (
+                body.completed_date
+                if body.completed_date is not None
+                else (target["completed_date"] or local_today().isoformat())
+            )
+            # Sent blank (the "Done by (select)" option) clears it; not sent keeps it.
+            if "performed_by" in body.model_fields_set:
+                await _check_done_by(db, step_key, body.performed_by, target["performed_by"])
+                target["performed_by"] = body.performed_by
+            # Grouped steps share one date and person: keep the group's other done
+            # members in sync with this one.
+            if target.get("group"):
+                for s in steps:
+                    if s is not target and s.get("group") == target["group"] and s["status"] == "done":
+                        s["completed_date"] = target["completed_date"]
+                        s["performed_by"] = target["performed_by"]
+        else:
+            # Toggling back to pending clears the recorded details.
+            target["status"] = "pending"
+            target["completed_date"] = None
+            target["performed_by"] = None
 
-    new_status = body.status if body.status is not None else target["status"]
-    # The inverter is only marked installed once its serial number is saved
-    # (PUT …/serials first), from Installations → Manage or the Today page.
-    if (step_key == INVERTER_STEP and new_status == "done" and target["status"] != "done"
-            and not (c.get("INVERTER_SR_NO") or "").strip()):
-        raise HTTPException(status_code=422, detail="Enter the inverter serial number first")
-    if new_status == "done":
-        target["status"] = "done"
-        # Default to today when marked done without an explicit date.
-        target["completed_date"] = (
-            body.completed_date
-            if body.completed_date is not None
-            else (target["completed_date"] or local_today().isoformat())
-        )
-        # Sent blank (the "Done by (select)" option) clears it; not sent keeps it.
-        if "performed_by" in body.model_fields_set:
-            await _check_done_by(db, step_key, body.performed_by, target["performed_by"])
-            target["performed_by"] = body.performed_by
-        # Grouped steps share one date and person: keep the group's other done
-        # members in sync with this one.
-        if target.get("group"):
-            for s in steps:
-                if s is not target and s.get("group") == target["group"] and s["status"] == "done":
-                    s["completed_date"] = target["completed_date"]
-                    s["performed_by"] = target["performed_by"]
-    else:
-        # Toggling back to pending clears the recorded details.
-        target["status"] = "pending"
-        target["completed_date"] = None
-        target["performed_by"] = None
-
-    return await _save_steps(db, customer_id, steps, user=user, customer=c)
+    return await _change_steps(db, customer_id, change, user, extra_read={"INVERTER_SR_NO": 1})
 
 
 @router.put("/{customer_id}/groups/{group_key}")
@@ -734,36 +779,64 @@ async def update_installation_group(
         raise HTTPException(status_code=400, detail="Unknown installation step group")
 
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _STEPS_READ)
-    if not c:
-        raise HTTPException(status_code=404, detail="Customer not found")
 
-    steps = merge_steps(c.get("installation_steps"))
-    current = next((s["performed_by"] for s in steps
-                    if s.get("group") == group_key and s["status"] == "done" and s["performed_by"]), None)
-    await _check_done_by(db, group_step_keys(group_key)[0], body.performed_by, current)
-    apply_group_update(steps, group_key, body)
-    return await _save_steps(db, customer_id, steps, user=user, customer=c)
+    async def change(_c: dict, steps: list) -> None:
+        current = next((s["performed_by"] for s in steps
+                        if s.get("group") == group_key and s["status"] == "done" and s["performed_by"]), None)
+        await _check_done_by(db, group_step_keys(group_key)[0], body.performed_by, current)
+        apply_group_update(steps, group_key, body)
+
+    return await _change_steps(db, customer_id, change, user)
 
 
-async def _save_steps(db, customer_id: str, steps: list,
-                      user: Optional[dict] = None, customer: Optional[dict] = None) -> dict:
-    """Persist merged steps (and the derived INSTALLATION_DATE); return the response.
-    With `customer` (the record before this save) the ticked / un-ticked steps
-    go to the activity log."""
+# How often a step save re-reads and re-applies itself when someone else saved
+# the same customer's checklist in between.
+STEP_SAVE_TRIES = 5
+
+
+async def _change_steps(db, customer_id: str, change, user: Optional[dict] = None,
+                        extra_read: Optional[dict] = None) -> dict:
+    """Read the checklist, apply `change(customer, steps)` (which may raise),
+    and save it only if nobody saved this customer's checklist in between —
+    otherwise read again and re-apply, so two people ticking different steps
+    at the same moment both keep their tick. Two changes to the SAME step: the
+    later one wins."""
+    oid = parse_object_id(customer_id)
+    for _ in range(STEP_SAVE_TRIES):
+        c = await db.customers.find_one({"_id": oid}, {**_STEPS_READ, **(extra_read or {})})
+        if not c:
+            raise HTTPException(status_code=404, detail="Customer not found")
+        steps = merge_steps(c.get("installation_steps"))
+        await change(c, steps)
+        if await _save_steps(db, customer_id, steps, expected=c.get("installation_steps")):
+            return await _steps_answer(db, customer_id, steps, user=user, customer=c)
+    raise HTTPException(status_code=409, detail="Others are saving this customer's steps right now. Please try again.")
+
+
+async def _save_steps(db, customer_id: str, steps: list, expected=None) -> bool:
+    """Persist merged steps (and the derived INSTALLATION_DATE) if the stored
+    checklist is still `expected` (as read). False = changed meanwhile."""
     # INSTALLATION_DATE tracks the Inverter / Solar Panel Installation steps:
     # the later of their two completion dates (or whichever is present).
-    installation_date = compute_installation_date(steps)
-    await db.customers.update_one(
-        {"_id": parse_object_id(customer_id)},
+    res = await db.customers.update_one(
+        # Missing and null both match None: a customer whose checklist was never saved.
+        {"_id": parse_object_id(customer_id), "installation_steps": expected},
         {
             "$set": {
                 "installation_steps": _storable(steps),
-                "INSTALLATION_DATE": installation_date,
+                "INSTALLATION_DATE": compute_installation_date(steps),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
         },
     )
+    return res.matched_count == 1
+
+
+async def _steps_answer(db, customer_id: str, steps: list,
+                        user: Optional[dict] = None, customer: Optional[dict] = None) -> dict:
+    """The response after a step save. With `customer` (the record before this
+    save) the ticked / un-ticked steps go to the activity log."""
+    installation_date = compute_installation_date(steps)
     # The answer shows the checklist again, with its "Done by" names.
     steps = merge_steps(steps, await site_worker_names(db))
     if customer is not None:

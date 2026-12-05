@@ -103,6 +103,21 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual([c["name"] for c in d["customers"]], ["Up"])
         self.assertEqual(line(d, PANEL)["need"], 6)
 
+    def test_reads_only_customers_still_waiting(self):
+        """The query itself leaves out customers with nothing required, so
+        they never leave the database (777 read for 29 used, before)."""
+        raw = mongomock.MongoClient().db
+        raw.customers.insert_many([
+            customer("Not started"),
+            customer("Waiting", {"structure": "2026-11-20"}),
+            customer("Inverter only", {"structure": "2026-11-20", "panels": "2026-11-25"}),
+            customer("Panels only", {"structure": "2026-11-20", "inverter": "2026-11-25"}),
+            customer("All in", {"structure": "2026-11-20", "panels": "2026-11-25", "inverter": "2026-11-26"}),
+            customer("Held", {"structure": "2026-11-20"}, on_hold={"reason": "x"}),
+        ])
+        read = {c["CONSUMER_NAME"] for c in raw.customers.find(inventory.DEMAND_QUERY)}
+        self.assertEqual(read, {"Waiting", "Inverter only", "Panels only"})
+
 
 if __name__ == "__main__":
     unittest.main()

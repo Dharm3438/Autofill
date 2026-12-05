@@ -113,8 +113,8 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Super admin, activity log & daily digest
 - **Activity log** (`services/activity.py`, collection `activity_log`) = the app's history, **kept
-  for good** (no TTL; startup drops the TTL index an early version had). Indexed by `day` (India's
-  day), `(customer_id, at)`, `(user_id, at)`. Each record: `at`, `day`, `action`, `user_id/name`,
+  for good** (no TTL; startup drops the TTL index an early version had). Indexed by `(day, at)` (India's
+  day, newest first — all the Activity page and digest read). Each record: `at`, `day`, `action`, `user_id/name`,
   `customer_id/name`, `detail`. `activity.record(...)` runs after every write except logout,
   sign-up/forgot-password requests, OTP steps and the digest itself. Edits keep
   **old → new values** (`field_changes`: customer edits, serials, quotation edits, dropdown option
@@ -354,7 +354,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   and whose panels / inverter step isn't — payments play no part. Marking the step done (Today or
   Installations) takes the customer and their units off. Shows tiles (panels required, inverters
   required, customers waiting), Required now per make/size, and Who needs what (longest waiting first,
-  filter by line, a name opens Manage). Tests: `backend/tests/test_inventory_orders.py`.
+  filter by line, a name opens Manage). `DEMAND_QUERY` does that filtering in MongoDB (not on hold,
+  structure done, panels or inverter not done), so only the waiting customers are read (~35, not ~780);
+  `build_orders` still makes the final call. Tests: `backend/tests/test_inventory_orders.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
   customer in one stage: **before_panels** (Solar Structure done, or Solar Wiring if structure was never ticked; panels not) and **installed** (panels done) owe
@@ -433,6 +435,30 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `search_query`: change both together) over name, phone, consumer no, `subsidy_app_no`, `app_no`
   (sent per customer for this). The counts on every list follow it, as they do District/Dealer; while
   searching both folded tables open, and an empty list offers "Found in: <other lists>".
+- **Saving at the same time** (two people, two tabs): no save may silently undo someone else's. Rule for any new
+  write: change one field directly (`$set` / positional `$`), or read → change → write back **only if what was read
+  is unchanged** (the read value in the update's filter), else re-read / refuse. Tests:
+  `backend/tests/test_concurrent_saves.py`.
+  - **Customer form** (`PUT /api/customers/{id}`): the edit form sends only the fields it changed plus `base` = what
+    they were when it opened (`CustomerModal.jsx`, `editPayload`). A field someone else changed meanwhile (stored ≠
+    base, and ≠ the new value) → 409 `{conflict: "customer", changes: [{field, label, was, theirs, yours}],
+    customer}`; the popup offers **Use mine** (resend with `force: true`) / **Keep theirs** (their values go into the
+    form, other edits kept). Edits to different fields never clash. The write's filter holds the read values of the
+    sent fields and `DERIVED_INPUTS`, so derived values (total panel capacity, registered date, guarantees) always
+    use both edits; a miss re-reads (`SAVE_TRIES`). `customer_saved {at, by, by_name}` names who saved last. Without
+    `base` (other callers) nothing is compared. The Payment card's Total / Dealer edits send `base` too.
+  - **Installation steps**: `_change_steps` re-reads and re-applies the tick when the stored checklist changed
+    between read and write (`STEP_SAVE_TRIES`), so ticks on different steps both stay; the same step: last wins.
+  - **Payments**: the card sends `base_payments` (the entries it shows); if the stored ones differ (form fields only —
+    `payments_changed`; receipt sent / printed marks don't count) → 409 `{conflict: "payments", ...payment_info}`,
+    the card shows the saved list again and keeps the rows typed there. The write is also guarded on the list as
+    read (only a receipt mark changing in between retries, `PAYMENT_SAVE_TRIES`). `payments_saved {at, by, by_name}`. Receipt sent / printed marks update one entry in place (`_mark_receipt`).
+  - **Document generation**: `services/doc_status.py`: `claim_generation` sets `doc_status: generating` +
+    `doc_started_at` only if none is running (one step), so double clicks / the send-link retry start one. A
+    generation older than `GENERATION_STALE_MINUTES` (10; the server stopped midway) counts as failed
+    (`effective_doc_status`: answers, the signing download) and can be started again.
+  - **Signing submit**: `_claim_submit` takes the link (`submitting_at`) in one step; a double tap gets 409; the claim
+    is released on error and expires after 5 minutes.
 - **Confirmation popups** (`components/ConfirmDialog.jsx` + `utils/useConfirm.jsx`: `const [confirm, dialog] =
   useConfirm()`, `await confirm({title, body, tone, confirmLabel, requireText?})`). Use it, never `window.confirm`,
   for anything important that can't be done by mistake; show what changes as old → new (`<Change>`). `tone="danger"`
@@ -622,8 +648,11 @@ submitted_at, ip_address
   when both this device saved it as verified and `otp_verified` is true. Cleared on submit, or on a
   409/410 from verify; "Start over" clears it. Each step is a history entry, so Back goes to the
   previous step (and closes an open document first).
-- `POST /api/signing/send-otp/{token}`          — send OTP to customer phone
-- `POST /api/signing/verify-otp/{token}`        — verify OTP
+- `POST /api/signing/send-otp/{token}`          — email the OTP (`?force=true` = Resend). Like the account codes: a
+  6-digit `secrets` code, only its HMAC stored (`otp_hash`), 10 minutes, a new code on each send (the old one stops
+  working), 60 s between sends (429), at most 5 sends per link per hour; a page reload doesn't email again
+- `POST /api/signing/verify-otp/{token}`        — verify OTP: each guess counted atomically (`otp_attempts`); after 5
+  wrong ones the code is thrown away (Resend). Tests: `backend/tests/test_signing_otp.py`
 - `POST /api/signing/submit/{token}`            — submit signature + Aadhaar (front/back) and an optional
   `installation_photo` (the Aadhaar step's "Solar installation photo" card: full-screen camera — what the
   screen shows is kept, Retake / Use photo — or Upload; shrunk in the page to ≤1600 px / ≤280 KB, kept in
@@ -717,7 +746,7 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   converts old free-text values to the typed format.
 - Before any bulk change (import, migration) take an exact snapshot with `backend/scripts/db_backup.py`
   (`backup`, `verify --backup DIR [--db NAME]`, `restore --backup DIR [--target-db NAME_test]`,
-  `drop-test-db`). Restore replaces customers, signing_submissions, inventory and catalog_items
+  `drop-test-db`). Restore replaces customers, signing_submissions, catalog_items and quotations
   (users only with `--include-users`), snapshots the live state first, and asks for RESTORE.
   No R2 files. Tests: `backend/tests/test_db_backup.py`.
 - **LibreOffice is not in the Docker image.** The old DOCX pipeline (`libreoffice --headless --convert-to pdf`) is still in
@@ -728,13 +757,18 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   wait (never refused) — Render's ~0.1 CPU doesn't finish more at once any sooner. All PyMuPDF work (filling, merging,
   compressing, DCR reading, the Customer Details sheet) goes through `run_pdf(fn, ...)`: a worker thread holding one
   app-wide lock, because PyMuPDF isn't thread-safe. New PyMuPDF code called from a request uses `run_pdf`, never `asyncio.to_thread`.
-- **Startup** (`core/database.py`): index creation runs on every boot (cheap no-op once done). The one-off data jobs
-  (user role/email migrations, catalog renames + seed, workers seed, `sync_registered_dates`, `sync_new_from_date`)
-  run only when `startup_jobs_fingerprint()` differs from `app_meta._id="startup_jobs"` — it changes with
-  `RENAMED_VALUES`, the default lists, workers, `NEW_FROM`, or a bump of `STARTUP_JOBS_VERSION` (bump it when you
-  change or add a job). Render's sleep makes startup run on many first requests, so keep heavy work out of it.
-  `db_backup.py restore` and `customer_data.py import` call `forget_startup_jobs` so the next boot repairs their data.
-  Tests: `backend/tests/test_render_runtime.py`.
+- **Startup** (`core/database.py`): a normal wake-up is **one database read** (the `app_meta._id="startup_jobs"`
+  marker; no ping). The one-off data jobs (user role/email migrations, catalog renames + seed, workers seed,
+  `sync_registered_dates`, `sync_new_from_date`) and index work run only when `startup_jobs_fingerprint()` differs
+  from the marker — it changes with `INDEXES`, `DROPPED_INDEXES`, `DROPPED_COLLECTIONS`, `RENAMED_VALUES`, the
+  default lists, workers, `NEW_FROM`, or a bump of `STARTUP_JOBS_VERSION` (bump it when you change or add a job).
+  **Every index lives in the `INDEXES` list** (collection, keys, options) — add a new one there, never as a
+  `create_index` call elsewhere; retired ones go in `DROPPED_INDEXES`, removed features' collections in
+  `DROPPED_COLLECTIONS` (dropped only while empty). An index lives in Atlas until dropped, so creating it once per
+  change is enough; the marker is saved only when every index was created (a unique index blocked by duplicates is
+  retried on the next start and logged). Render's sleep makes startup run on many first requests, so keep heavy
+  work out of it. `db_backup.py restore` and `customer_data.py import` call `forget_startup_jobs` so the next boot
+  repairs their data and indexes. Tests: `backend/tests/test_render_runtime.py`.
   **Template rules** (`backend/DOCS/FIELD_SPACING.md`): a marker's width in Word is the value's room, so
   inside a sentence use a short marker (`SHORT_MARKERS` in `doc_generation.py`: `${KW}$`, `${APPDT}$`,
   `${COST}$`, `${CONNO}$`…; both engines accept short and full names); name and address get their own

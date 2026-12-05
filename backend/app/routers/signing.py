@@ -2,13 +2,15 @@ import base64
 import io
 import asyncio
 from PIL import Image, ImageOps
-import random
-import string
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from ..core.config import settings
+from ..core import rate_limit
+from ..core.security import code_matches, hash_code, new_code
+from pymongo import ReturnDocument
+from ..services.doc_status import claim_generation, effective_doc_status, generating_set, generation_running
 from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
 from ..services import activity, storage
@@ -95,14 +97,17 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
     # remade first, so the customer reviews what they will get. The remake runs
     # in the background; the admin's window retries until it's done.
     from ..services.doc_generation import DOCS_VERSION, validate_customer_for_generation
-    if customer.get("doc_status") == "generating":
-        raise HTTPException(status_code=409, detail={
-            "message": "The documents are being made. The link will be ready in a moment…",
-            "refreshing": True,
-        })
+    refreshing = HTTPException(status_code=409, detail={
+        "message": "The documents are being made. The link will be ready in a moment…",
+        "refreshing": True,
+    })
+    if generation_running(customer):
+        raise refreshing
     if (customer.get("r2_prefix") and customer.get("docs_version") != DOCS_VERSION
             and not validate_customer_for_generation(customer)):
-        await db.customers.update_one({"_id": oid}, {"$set": {"doc_status": "generating"}})
+        # Claimed in one step: the window retries every 3 s, so only one remake starts.
+        if not await claim_generation(db, oid):
+            raise refreshing
         from .documents import _generate_task
         _start_background(_generate_task(customer_id, customer))
         raise HTTPException(status_code=409, detail={
@@ -294,6 +299,18 @@ async def get_signing_document(token: str, key: str):
 
 
 # ── Public: send OTP to customer email ───────────────────────────────────────
+# Same rules as the account codes (routers/auth.py): only an HMAC of the code
+# is stored, 5 wrong guesses throw it away, 60 s between sends, and at most
+# OTP_SENDS_PER_LINK emails per link per hour.
+OTP_TTL = timedelta(minutes=10)
+OTP_RESEND_COOLDOWN = timedelta(seconds=60)
+MAX_OTP_ATTEMPTS = 5
+OTP_SENDS_PER_LINK = (5, 60 * 60)
+
+
+def _otp_hash(token: str, otp: str) -> str:
+    return hash_code("signing", token, otp)
+
 
 @router.post("/send-otp/{token}")
 async def send_otp(token: str, force: bool = False):
@@ -302,35 +319,36 @@ async def send_otp(token: str, force: bool = False):
     if not submission:
         raise HTTPException(status_code=404, detail="Invalid link")
 
-    customer = await db.customers.find_one({"_id": ObjectId(submission["customer_id"])})
+    customer = await db.customers.find_one({"_id": ObjectId(submission["customer_id"])},
+                                           {"CONSUMER_NAME": 1, "CONSUMER_EMAIL": 1})
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
 
-    now = datetime.now(timezone.utc).isoformat()
-    existing_otp = submission.get("otp")
-    existing_expiry = submission.get("otp_expiry")
+    now = datetime.now(timezone.utc)
     has_valid_otp = (
-        existing_otp
+        submission.get("otp_hash")
         and not submission.get("otp_verified")
-        and existing_expiry
-        and existing_expiry > now
+        and (submission.get("otp_expiry") or "") > now.isoformat()
     )
+    # A live code exists: page reloads / re-opened links don't email again.
+    if has_valid_otp and not force:
+        return {"success": True, "message": "OTP already sent"}
+    sent_at = submission.get("otp_sent_at")
+    if sent_at and sent_at > (now - OTP_RESEND_COOLDOWN).isoformat():
+        raise HTTPException(status_code=429, detail="A code was just sent. Please wait a minute before asking for another.")
+    # Keyed by a hash: the token itself is the customer's link and stays out of auth_attempts.
+    await rate_limit.enforce(db, f"signing-otp:{_otp_hash(token, 'sends')[:24]}", *OTP_SENDS_PER_LINK,
+                             message="Too many codes were sent for this link. Please try again in {wait}.")
 
-    if has_valid_otp:
-        # A live code already exists. Don't email again on auto-sends (page
-        # reloads / re-clicking the email link) — only when the user explicitly
-        # asks to resend. Either way we keep the same code so the OTP already in
-        # their inbox stays valid.
-        otp = existing_otp
-        if not force:
-            return {"success": True, "message": "OTP already sent"}
-    else:
-        otp = "".join(random.choices(string.digits, k=6))
-        otp_expiry = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
-        await db.signing_submissions.update_one(
-            {"token": token},
-            {"$set": {"otp": otp, "otp_expiry": otp_expiry, "otp_verified": False}}
-        )
+    # A new code each time (the old one stops working): only its hash is kept,
+    # so the same code can't be sent again.
+    otp = new_code()
+    await db.signing_submissions.update_one(
+        {"token": token},
+        {"$set": {"otp_hash": _otp_hash(token, otp), "otp_expiry": (now + OTP_TTL).isoformat(),
+                  "otp_attempts": 0, "otp_sent_at": now.isoformat(), "otp_verified": False},
+         "$unset": {"otp": ""}},   # plain codes stored by older versions
+    )
 
     from ..services.signing import send_otp_email
     # Blocking requests.post — keep it off the event loop (see send-link).
@@ -347,19 +365,32 @@ class OTPBody(BaseModel):
 @router.post("/verify-otp/{token}")
 async def verify_otp(token: str, body: OTPBody):
     db = get_db()
-    submission = await db.signing_submissions.find_one({"token": token})
+    # Every guess is counted first, in one step, so parallel requests can't
+    # get more than MAX_OTP_ATTEMPTS tries.
+    submission = await db.signing_submissions.find_one_and_update(
+        {"token": token}, {"$inc": {"otp_attempts": 1}}, return_document=ReturnDocument.AFTER,
+    )
     if not submission:
         raise HTTPException(status_code=404, detail="Invalid link")
     if submission.get("otp_verified"):
         return {"success": True, "message": "Already verified"}
-    if submission.get("otp") != body.otp:
-        raise HTTPException(status_code=400, detail="Invalid OTP")
-    if submission.get("otp_expiry") and submission["otp_expiry"] < datetime.now(timezone.utc).isoformat():
+    if not submission.get("otp_hash"):
+        raise HTTPException(status_code=400, detail="Please request a new code (tap Resend OTP).")
+    attempts = submission.get("otp_attempts") or 0
+    if attempts > MAX_OTP_ATTEMPTS:
+        raise HTTPException(status_code=400, detail="Too many wrong codes. Please request a new code (tap Resend OTP).")
+    if (submission.get("otp_expiry") or "") < datetime.now(timezone.utc).isoformat():
         raise HTTPException(status_code=400, detail="OTP has expired. Please request a new one.")
+    if not code_matches(submission["otp_hash"], "signing", token, body.otp):
+        left = MAX_OTP_ATTEMPTS - attempts
+        if left <= 0:
+            await db.signing_submissions.update_one({"token": token}, {"$set": {"otp_hash": None}})
+            raise HTTPException(status_code=400, detail="Too many wrong codes. Please request a new code (tap Resend OTP).")
+        raise HTTPException(status_code=400, detail=f"Invalid OTP. {left} attempt{'s' if left != 1 else ''} left.")
 
     await db.signing_submissions.update_one(
         {"token": token},
-        {"$set": {"otp_verified": True}}
+        {"$set": {"otp_verified": True, "otp_hash": None}}
     )
     return {"success": True, "message": "OTP verified"}
 
@@ -382,7 +413,35 @@ async def submit_signing(token: str, body: SubmitBody, background_tasks: Backgro
         raise HTTPException(status_code=403, detail="OTP not verified")
     if submission.get("submitted"):
         raise HTTPException(status_code=409, detail="Already submitted")
+    # Claimed in one step, so a double tap (or two tabs) saves and regenerates
+    # once. A claim older than SUBMIT_CLAIM_MINUTES (server stopped midway) can
+    # be taken again.
+    if not await _claim_submit(db, token):
+        raise HTTPException(status_code=409, detail="Your signature is already being saved. Please wait a moment.")
+    try:
+        return await _submit(db, token, submission, body, background_tasks)
+    except BaseException:
+        await db.signing_submissions.update_one({"token": token, "submitted": {"$ne": True}},
+                                                {"$unset": {"submitting_at": ""}})
+        raise
 
+
+SUBMIT_CLAIM_MINUTES = 5
+
+
+async def _claim_submit(db, token: str) -> bool:
+    now = datetime.now(timezone.utc)
+    stale = (now - timedelta(minutes=SUBMIT_CLAIM_MINUTES)).isoformat()
+    res = await db.signing_submissions.update_one(
+        {"token": token, "submitted": {"$ne": True}, "$or": [
+            {"submitting_at": {"$exists": False}}, {"submitting_at": None}, {"submitting_at": {"$lt": stale}},
+        ]},
+        {"$set": {"submitting_at": now.isoformat()}},
+    )
+    return res.matched_count == 1
+
+
+async def _submit(db, token: str, submission: dict, body: "SubmitBody", background_tasks: BackgroundTasks):
     customer_id = submission["customer_id"]
     customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
     if not customer:
@@ -425,7 +484,7 @@ async def submit_signing(token: str, body: SubmitBody, background_tasks: Backgro
     )
     await db.customers.update_one(
         {"_id": parse_object_id(customer_id)},
-        {"$set": {"signing_status": "signed", "doc_status": "generating"}}
+        {"$set": {"signing_status": "signed", **generating_set()}}
     )
 
     # Regenerate docs so they embed the freshly-saved signature & Aadhaar. The
@@ -459,10 +518,10 @@ async def _signed_customer(token: str) -> dict:
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
 
-    if customer.get("doc_status") == "generating":
+    if generation_running(customer):
         raise HTTPException(status_code=425, detail="Your documents are still being finalized. Please try again in a few seconds.")
-    if customer.get("doc_status") == "failed":
-        # The rebuild with the signature failed: don't hand out the old files.
+    if effective_doc_status(customer) == "failed":
+        # The rebuild with the signature failed (or was cut off): don't hand out the old files.
         raise HTTPException(status_code=503, detail="We couldn't finish your signed documents. Please contact us and we'll send them to you.")
     return customer
 

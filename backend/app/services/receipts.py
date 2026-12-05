@@ -110,6 +110,22 @@ async def number_receipts(db, stored: list, entries: list) -> list:
     return out
 
 
+# What the payment form edits (the marks are server-owned and never compared).
+FORM_FIELDS = ("amount", "date", "mode", "cheque_no", "cheque_bank", "receipt_no")
+
+
+def _form_view(entries) -> list:
+    return [tuple(str(e.get(f) if e.get(f) is not None else "") for f in FORM_FIELDS)
+            for e in entries or [] if isinstance(e, dict)]
+
+
+def payments_changed(stored: list, base: list | None) -> bool:
+    """Whether the stored payments differ from the ones the form was showing
+    (`base`) — someone else saved meanwhile. No base (an old cached page) =
+    no check. Receipt sent / printed marks don't count."""
+    return base is not None and _form_view(stored) != _form_view(base)
+
+
 def mark_sent(entries: list, receipt_no: str, field: str = "receipt_sent_at") -> list | None:
     """The list with that receipt's mark (`field`, one of MARKS) set to now;
     None if no entry has that number."""

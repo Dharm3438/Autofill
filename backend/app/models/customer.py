@@ -348,7 +348,43 @@ class CustomerCreate(BaseModel):
 
 
 class CustomerUpdate(CustomerCreate):
-    pass
+    # The edit form sends only the fields it changed, plus `base`: what each of
+    # them was when the form opened. A field someone else changed meanwhile is
+    # a conflict (409) unless `force` ("Use mine"). Without `base` (other
+    # callers, old cached pages) nothing is compared.
+    base: Optional[dict] = None
+    force: bool = False
+
+    def to_store(self, only_sent: bool = False) -> dict:
+        return self.model_dump(mode="json", exclude_unset=only_sent, exclude={"base", "force"})
+
+    def base_values(self) -> dict:
+        """`base` as it would be stored (same checks / formats as a save), so
+        it compares with the stored record. A value that no longer passes the
+        checks (old data) is compared as sent."""
+        out = {}
+        for field, value in (self.base or {}).items():
+            if field not in CustomerCreate.model_fields:
+                continue
+            try:
+                out[field] = CustomerCreate.model_validate({field: value}).to_store(only_sent=True)[field]
+            except Exception:
+                out[field] = value
+        return out
+
+
+def same_value(a, b) -> bool:
+    """Equal as customer values: blank ("" / None) is one value, 5 == 5.0."""
+    a = None if a == "" else a
+    b = None if b == "" else b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
+        return float(a) == float(b)
+    return a == b
+
+
+# Stored fields the derived ones (derived_fields) are calculated from.
+DERIVED_INPUTS = ("PANEL_WATT", "NO_OF_PANEL", "INVERTER_MAKE", "PANEL_COMPANY",
+                  "SUBSIDY_APP_DATE", "CONSUMER_APP_DATE", "created_at")
 
 
 def created_day(value) -> Optional[str]:

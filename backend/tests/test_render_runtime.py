@@ -26,7 +26,7 @@ from app.services import pdf_work  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parent.parent
 JOBS = ["_migrate_user_roles", "_migrate_user_emails", "rename_catalog_values", "seed_catalog",
-        "seed_workers", "sync_registered_dates", "sync_new_from_date"]
+        "seed_workers", "sync_registered_dates", "sync_new_from_date", "ensure_indexes"]
 
 
 class _Meta:
@@ -83,6 +83,36 @@ class StartupJobsTest(unittest.TestCase):
         renames = {**database.RENAMED_VALUES, "bank": {"Old Bank": "New Bank"}}
         with mock.patch.object(database, "RENAMED_VALUES", renames):
             self.assertNotEqual(database.startup_jobs_fingerprint(), before)
+
+    def test_index_list_is_in_the_fingerprint(self):
+        before = database.startup_jobs_fingerprint()
+        with mock.patch.object(database, "INDEXES", database.INDEXES + [("customers", "X", {})]):
+            self.assertNotEqual(database.startup_jobs_fingerprint(), before)
+
+    def test_missing_index_is_retried_next_start(self):
+        async def failing(*_a, **_k):
+            self.calls.append("ensure_indexes")
+            return ["customers.CONSUMER_NO"]
+        with mock.patch.object(database, "ensure_indexes", failing):
+            self.assertTrue(self.run_jobs())
+        self.assertNotIn(database.STARTUP_JOBS_ID, self.db.app_meta.docs)
+        self.calls.clear()
+        self.assertTrue(self.run_jobs())   # tried again, then marked
+        self.assertFalse(self.run_jobs())
+
+    def test_wake_up_is_one_read(self):
+        """With the marker in place, connect_db reads app_meta and nothing else."""
+        self.run_jobs()
+        self.calls.clear()
+        reads = []
+        orig = self.db.app_meta.find_one
+
+        async def counting(flt):
+            reads.append(flt)
+            return await orig(flt) if asyncio.iscoroutinefunction(orig) else orig(flt)
+        self.db.app_meta.find_one = counting
+        self.assertFalse(self.run_jobs())
+        self.assertEqual((len(reads), self.calls), (1, []))
 
     def test_scripts_reset_the_marker(self):
         self.run_jobs()
