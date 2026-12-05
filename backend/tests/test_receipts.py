@@ -39,8 +39,9 @@ class _Coll:
     async def update_one(self, q, u):
         return self.c.update_one(q, u)
 
-    async def find_one_and_update(self, q, u, upsert=False, return_document=None):
-        return self.c.find_one_and_update(q, u, upsert=upsert, return_document=return_document)
+    async def find_one_and_update(self, q, u, upsert=False, return_document=None, projection=None):
+        return self.c.find_one_and_update(q, u, upsert=upsert, return_document=return_document,
+                                          projection=projection)
 
 
 class FyTest(unittest.TestCase):

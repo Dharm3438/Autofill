@@ -6,6 +6,8 @@ import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import toast from 'react-hot-toast'
 import ComboBox from './ComboBox'
+import { Change } from './ConfirmDialog'
+import { useConfirm } from '../utils/useConfirm'
 import {
   SECTIONS, EMPTY, NUMERIC, NUMBER_INPUT, toForm, toPayload, selectOptions as catalogOptions,
   comboOptions, cityDistrict,
@@ -33,9 +35,19 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   const showDocuments = isEdit && can(PERM.DOCUMENTS_MANAGE)
   const sections = SECTIONS.filter(s => !s.documentsOnly || showDocuments)
 
+  // Editing: the values as the form opened them (as the API stores them). A
+  // save sends only the fields that differ, with these as `base`, so the
+  // server can tell if someone else changed one of them meanwhile.
+  const baseRef = useRef(null)
+  const [confirm, confirmDialog] = useConfirm()
+
   useEffect(() => {
-    if (customer) setForm(toForm(customer))
-  }, [customer])
+    if (customer) {
+      const f = toForm(customer)
+      setForm(f)
+      baseRef.current = toPayload(f, showDocuments)
+    }
+  }, [customer, showDocuments])
 
   function set(key, val) {
     if (errors[key]) setErrors(e => ({ ...e, [key]: '' }))
@@ -132,6 +144,45 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
       showProblems(found)
       return
     }
+    await save(false)
+  }
+
+  // Only the fields changed since the form opened, plus what they were then.
+  function editPayload(payload, force) {
+    const base = baseRef.current || {}
+    const changed = Object.keys(payload).filter(k => JSON.stringify(payload[k]) !== JSON.stringify(base[k] ?? null))
+    return {
+      ...Object.fromEntries(changed.map(k => [k, payload[k]])),
+      base: Object.fromEntries(changed.map(k => [k, base[k] ?? null])),
+      force,
+    }
+  }
+
+  // Someone else changed a field this save also changes: show theirs → mine.
+  // "Use mine" saves over theirs; "Keep theirs" (or closing) puts their values
+  // in the form, keeping every other change made here.
+  async function resolveConflict(d) {
+    const fmt = v => (v === null || v === undefined || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v))
+    const useMine = await confirm({
+      title: 'Someone else changed this customer',
+      body: (
+        <div className="space-y-2">
+          <p className="text-sm text-gray-600 dark:text-gray-300">{d.detail}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Their value → yours:</p>
+          {d.changes.map(c => <Change key={c.field} label={c.label} from={fmt(c.theirs)} to={fmt(c.yours)} />)}
+        </div>
+      ),
+      confirmLabel: 'Use mine',
+      cancelLabel: 'Keep theirs',
+    })
+    if (useMine) return save(true)
+    const latest = toForm(d.customer)
+    baseRef.current = toPayload(latest, showDocuments)
+    setForm(f => ({ ...f, ...Object.fromEntries(d.changes.map(c => [c.field, latest[c.field]])) }))
+    toast('Their values are in the form. Save again to keep your other changes.', { duration: 7000 })
+  }
+
+  async function save(force) {
     setLoading(true)
     // Only send document fields when they're on screen, so other roles never
     // submit them (a blank value would otherwise mean "clear it").
@@ -139,7 +190,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     try {
       let res
       if (isEdit) {
-        res = await updateCustomer(customer.id, payload)
+        res = await updateCustomer(customer.id, editPayload(payload, force))
         toast.success('Customer updated')
       } else {
         res = await createCustomer(payload)
@@ -149,6 +200,11 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
       onSaved(res.data?.data)
     } catch (err) {
       const clashing = err.response?.status === 409 ? err.response.data?.fields : null
+      if (err.response?.status === 409 && err.response.data?.conflict === 'customer') {
+        setLoading(false)
+        await resolveConflict(err.response.data)
+        return
+      }
       if (clashing?.length) {
         const found = Object.fromEntries(clashing.filter(k => FIELD_RULES[k]).map(k => [k, duplicateMessage(k)]))
         clashing.forEach(k => { uniqueAnswers.current[k] = { value: storedValue(k, form[k]), problem: found[k] } })
@@ -307,6 +363,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
             </button>
           </div>
         </form>
+        {confirmDialog}
       </div>
     </div>
   )

@@ -3396,12 +3396,19 @@
   }
 
   // ── API: send OTP ──────────────────────
+  // Returns null when sent, else the reason (e.g. "wait a minute" after a resend).
   async function sendOtp(force = false) {
     try {
-      await apiFetch(`${API_BASE}/signing/send-otp/${TOKEN}?force=${force}`, { method: 'POST' });
+      const res = await apiFetch(`${API_BASE}/signing/send-otp/${TOKEN}?force=${force}`, { method: 'POST' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        return data.detail || 'Could not send the code. Please try again.';
+      }
       showOtpDestination();
+      return null;
     } catch (e) {
       console.error('Failed to send OTP', e);
+      return 'Could not send the code. Please check your connection and try again.';
     }
   }
 
@@ -3451,8 +3458,13 @@
   // ── API: resend OTP ────────────────────
   document.querySelector('.resend-link').onclick = async function () {
     this.textContent = 'Sending...';
-    await sendOtp(true);
-    this.textContent = 'OTP resent!';
+    const problem = await sendOtp(true);
+    if (problem) {
+      this.textContent = 'Resend OTP';
+      alert(problem);
+      return;
+    }
+    this.textContent = 'New code sent!';
     setTimeout(() => { this.textContent = 'Resend OTP'; }, 3000);
   };
 

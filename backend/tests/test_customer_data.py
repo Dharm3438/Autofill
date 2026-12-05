@@ -129,7 +129,6 @@ class RoundTripTest(unittest.TestCase):
             dict(LEGACY, _id=self.ids[1], CONSUMER_NAME="Suresh", CONSUMER_NO="999"),
         ])
         self.db.signing_submissions.insert_one({"token": "t", "customer_id": str(self.ids[0])})
-        self.db.inventory.insert_one({"category": "panel", "company": "UTL", "spec": "540", "stock": 10})
         self.db.users.insert_one({"email": "admin@x"})
         self.storage = FakeStorage()
         self.storage.objects[f"customers/{self.ids[0]}/WCR.pdf"] = b"%PDF-1"
@@ -153,8 +152,8 @@ class RoundTripTest(unittest.TestCase):
         self.assertEqual(dry["imported"], 2)
         self.assertEqual(self.db.customers.count_documents({}), 0)
 
-        rep = cd.import_(self.db, backup, with_files=True, with_inventory=True, storage=self.storage)
-        self.assertEqual((rep["imported"], rep["signing_submissions"], rep["inventory"]), (2, 1, 1))
+        rep = cd.import_(self.db, backup, with_files=True, storage=self.storage)
+        self.assertEqual((rep["imported"], rep["signing_submissions"]), (2, 1))
         c = self.db.customers.find_one({"_id": self.ids[0]})            # same id → R2 docs still match
         self.assertEqual((c["SYSTEM_COST"], c["INVERTER_CAPACITY"]), (150000, 3.3))
         self.assertIn(f"customers/{self.ids[0]}/WCR.pdf", self.storage.objects)

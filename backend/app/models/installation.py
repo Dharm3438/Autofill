@@ -395,6 +395,11 @@ class PaymentUpdate(BaseModel):
     # confirmation popup). Without it the server answers 409, so a stale tab or
     # an old cached page can't wipe payments by accident.
     confirm_removals: bool = False
+    # The saved entries the form was showing (its last answer from the server).
+    # If the stored list no longer matches, someone else saved payments
+    # meanwhile and the save is refused (409) instead of overwriting theirs.
+    # Left out by pages cached from before this check.
+    base_payments: Optional[List[dict]] = Field(default=None, max_length=500)
 
 
 class ReceiptSent(BaseModel):

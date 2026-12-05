@@ -7,7 +7,7 @@ the R2 settings, for --with-files) from backend/.env.
     # 1. Export everything to backups/customers-<date>/ (data.json + files/)
     python scripts/customer_data.py export --with-files
 
-    # 2. Delete customers, signing records and inventory stock from MongoDB.
+    # 2. Delete customers and signing records from MongoDB.
     #    Refuses unless the backup holds every customer currently in the DB.
     python scripts/customer_data.py delete --backup backups/customers-<date>
 
@@ -16,7 +16,7 @@ the R2 settings, for --with-files) from backend/.env.
     python scripts/customer_data.py import --backup backups/customers-<date>
 
 What is exported (data.json, MongoDB Extended JSON so ids and types survive):
-  customers, signing_submissions, inventory. Users and the dealer/equipment
+  customers, signing_submissions. Users and the dealer/equipment
   catalog are not touched by any command here.
 
 Files: generated documents, signatures and uploads live in Cloudflare R2 under
@@ -49,7 +49,7 @@ from app.core.database import forget_startup_jobs  # noqa: E402
 from app.models.installation import compute_installation_date, merge_steps  # noqa: E402
 from app.services.catalog_rules import CHOICE_FIELDS, Catalog  # noqa: E402
 
-COLLECTIONS = ("customers", "signing_submissions", "inventory")
+COLLECTIONS = ("customers", "signing_submissions")
 FORMAT_VERSION = 1
 
 
@@ -278,7 +278,7 @@ def delete(db, backup: Path, confirm: bool = True) -> dict:
 
 
 def import_(db, backup: Path, dry_run: bool = False, with_files: bool = False,
-            with_inventory: bool = False, storage=None) -> dict:
+            storage=None) -> dict:
     data = load_backup(backup)["collections"]
     catalog = Catalog(list(db.catalog_items.find({})))
     report = {"imported": 0, "skipped": [], "issues": {}}
@@ -304,7 +304,6 @@ def import_(db, backup: Path, dry_run: bool = False, with_files: bool = False,
     subs = [s for s in data.get("signing_submissions", [])
             if _oid(s.get("customer_id")) in imported_ids
             and not db.signing_submissions.find_one({"_id": s["_id"]}, {"_id": 1})]
-    inv = data.get("inventory", []) if with_inventory else []
 
     if not dry_run:
         if to_insert:
@@ -312,9 +311,6 @@ def import_(db, backup: Path, dry_run: bool = False, with_files: bool = False,
             forget_startup_jobs(db)
         if subs:
             db.signing_submissions.insert_many(subs)
-        for item in inv:
-            db.inventory.replace_one({"category": item["category"], "company": item["company"],
-                                      "spec": item["spec"]}, item, upsert=True)
         if with_files:
             root = Path(backup) / "files"
             for d in to_insert:
@@ -327,7 +323,6 @@ def import_(db, backup: Path, dry_run: bool = False, with_files: bool = False,
 
     report["imported"] = len(to_insert)
     report["signing_submissions"] = len(subs)
-    report["inventory"] = len(inv)
     _print_report(report, dry_run)
     return report
 
@@ -342,8 +337,7 @@ def _oid(v):
 
 def _print_report(report, dry_run):
     verb = "Would import" if dry_run else "Imported"
-    print(f"{verb} {report['imported']} customers, {report['signing_submissions']} signing records, "
-          f"{report['inventory']} inventory lines.")
+    print(f"{verb} {report['imported']} customers, {report['signing_submissions']} signing records.")
     for s in report["skipped"]:
         print(f"  skipped  {s}")
     for name, issues in report["issues"].items():
@@ -371,7 +365,6 @@ def main():
     i.add_argument("--backup", type=Path, required=True)
     i.add_argument("--dry-run", action="store_true", help="report only, write nothing")
     i.add_argument("--with-files", action="store_true", help="upload the backup's files/ back to R2")
-    i.add_argument("--with-inventory", action="store_true", help="also restore inventory stock lines")
     args = ap.parse_args()
 
     db = _db()
@@ -383,7 +376,7 @@ def main():
     elif args.cmd == "delete":
         delete(db, args.backup)
     else:
-        import_(db, args.backup, args.dry_run, args.with_files, args.with_inventory, storage)
+        import_(db, args.backup, args.dry_run, args.with_files, storage)
 
 
 if __name__ == "__main__":

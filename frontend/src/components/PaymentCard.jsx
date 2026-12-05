@@ -79,6 +79,12 @@ const toEntries = (rows) =>
     }
   })
 
+// The saved entries as the server compares them (base_payments).
+const toBase = (entries) => (entries || []).map((e) => ({
+  amount: e.amount ?? null, date: e.date || null, mode: e.mode || null,
+  cheque_no: e.cheque_no || null, cheque_bank: e.cheque_bank || null, receipt_no: e.receipt_no || null,
+}))
+
 // Stable serialization for dirty-checking (ignores empty rows).
 const serializeRows = (rows) => JSON.stringify(toEntries(rows))
 
@@ -178,13 +184,21 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
     if (!ok) return
     setSavingDealer(true)
     try {
-      await updateCustomer(customer.id, { DEALER_NAME: value })
+      // base: the dealer shown here; if someone else changed it meanwhile the
+      // server answers 409 with theirs instead of overwriting it.
+      await updateCustomer(customer.id, { DEALER_NAME: value, base: { DEALER_NAME: dealer || null } })
       setDealer(value)
       setEditingDealer(false)
       onChange?.({ DEALER_NAME: value })
       toast.success('Dealer updated')
     } catch (err) {
-      toast.error(err.response?.data?.detail || "Couldn't update the dealer")
+      const d = err.response?.data
+      if (d?.conflict === 'customer') {
+        setDealer(d.customer?.DEALER_NAME || '')
+        setEditingDealer(false)
+        onChange?.({ DEALER_NAME: d.customer?.DEALER_NAME || null })
+      }
+      toast.error(d?.detail || "Couldn't update the dealer", { duration: d?.conflict ? 8000 : 4000 })
     } finally {
       setSavingDealer(false)
     }
@@ -216,7 +230,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
     if (!ok) return
     setSavingTotal(true)
     try {
-      await updateCustomer(customer.id, { SYSTEM_COST: value })
+      await updateCustomer(customer.id, { SYSTEM_COST: value, base: { SYSTEM_COST: old || null } })
       const next = {
         total_payment: value,
         received_payment: savedReceived,
@@ -227,7 +241,19 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       onChange?.(next)
       toast.success('System cost updated')
     } catch (err) {
-      toast.error(err.response?.data?.detail || "Couldn't update the system cost")
+      const d = err.response?.data
+      if (d?.conflict === 'customer') {
+        const theirs = d.customer?.SYSTEM_COST || 0
+        const next = {
+          total_payment: theirs,
+          received_payment: savedReceived,
+          remaining_payment: Math.max(theirs - savedReceived, 0),
+        }
+        setPay(next)
+        setEditingTotal(false)
+        onChange?.(next)
+      }
+      toast.error(d?.detail || "Couldn't update the system cost", { duration: d?.conflict ? 8000 : 4000 })
     } finally {
       setSavingTotal(false)
     }
@@ -294,6 +320,9 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       const res = await updateInstallationPayment(customer.id, {
         received_payments: entries,
         confirm_removals: diff.removed.length > 0,
+        // What this card was showing: if someone else saved payments since,
+        // the server refuses (409) instead of overwriting theirs.
+        base_payments: toBase(payEntries),
       })
       const d = res.data.data
       setPay({
@@ -308,7 +337,23 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       onChange?.(d)
       toast.success('Payment updated')
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to update payment')
+      const d = err.response?.data
+      if (err.response?.status === 409 && d?.conflict === 'payments') {
+        // Someone else saved meanwhile: show their saved list, keep the
+        // payments typed here (new rows) so they can be checked and saved again.
+        const typed = payRows.filter((r) => r.isNew && hasAmount(r))
+        setPay({
+          total_payment: d.total_payment,
+          received_payment: d.received_payment,
+          remaining_payment: d.remaining_payment,
+        })
+        applyPayEntries(d.received_payments)
+        if (typed.length) setPayRows((rows) => [...rows, ...typed])
+        onChange?.(d)
+        toast.error(d.detail, { duration: 9000 })
+      } else {
+        toast.error(d?.detail || 'Failed to update payment')
+      }
     } finally {
       setSavingPay(false)
     }

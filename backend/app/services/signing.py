@@ -16,7 +16,7 @@ async def create_signing_token(db, customer_id: str) -> tuple[str, str]:
         "token": token,
         "customer_id": customer_id,
         "expires_at": expires_at,
-        "otp": None,
+        "otp_hash": None,
         "otp_verified": False,
         "submitted": False,
         "created_at": datetime.now(timezone.utc).isoformat(),

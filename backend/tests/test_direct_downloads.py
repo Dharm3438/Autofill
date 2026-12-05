@@ -210,10 +210,17 @@ class SigningLinksTests(unittest.TestCase):
             self.assertEqual(unsigned.exception.status_code, 403)
 
             run(self.db.signing_submissions.update_one({"token": "tok"}, {"$set": {"submitted": True}}))
-            run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"doc_status": "generating"}}))
+            from app.services.doc_status import generating_set
+            run(self.db.customers.update_one({"_id": self.cid}, {"$set": generating_set()}))
             with self.assertRaises(HTTPException) as busy:
                 run(signing.signed_docs_links("tok"))
             self.assertEqual(busy.exception.status_code, 425)
+
+            # A rebuild cut off by a restart (no start time / long ago) counts as failed.
+            run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"doc_started_at": "2026-01-01T00:00:00+00:00"}}))
+            with self.assertRaises(HTTPException) as stuck:
+                run(signing.signed_docs_links("tok"))
+            self.assertEqual(stuck.exception.status_code, 503)
 
             # A failed rebuild must not hand out the unsigned files.
             run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"doc_status": "failed"}}))

@@ -6,6 +6,7 @@ from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
 from ..services import activity, storage
 from bson import ObjectId
+from ..services.doc_status import claim_generation, effective_doc_status, generation_running
 
 from ..services.doc_generation import (
     DOWNLOAD_LINK_SECONDS,
@@ -31,7 +32,7 @@ async def generate_documents(
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
 
-    if customer.get("doc_status") == "generating":
+    if generation_running(customer):
         raise HTTPException(status_code=400, detail="Document generation already in progress")
 
     # Safety gate: never generate documents while required template fields are
@@ -47,10 +48,10 @@ async def generate_documents(
             },
         )
 
-    await db.customers.update_one(
-        {"_id": parse_object_id(customer_id)},
-        {"$set": {"doc_status": "generating"}}
-    )
+    # Checked and set in one step: a second click (or a second person) at the
+    # same moment gets "already in progress" instead of a second generation.
+    if not await claim_generation(db, parse_object_id(customer_id)):
+        raise HTTPException(status_code=400, detail="Document generation already in progress")
 
     background_tasks.add_task(_generate_task, customer_id, customer)
     await activity.record("documents_generated", user, customer=customer)
@@ -83,12 +84,12 @@ async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     db = get_db()
     customer = await db.customers.find_one(
         {"_id": parse_object_id(customer_id)},
-        {"doc_status": 1, "r2_prefix": 1}
+        {"doc_status": 1, "doc_started_at": 1, "r2_prefix": 1}
     )
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
     return {"success": True, "data": {
-        "doc_status": customer.get("doc_status", "none"),
+        "doc_status": effective_doc_status(customer),
         "r2_prefix": customer.get("r2_prefix"),
     }}
 
