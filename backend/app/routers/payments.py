@@ -1,11 +1,17 @@
 """Request payments page (admin only — `payments:manage`).
 
-Lists every customer to ask for money now, in three stages (see
-models/installation.payment_due): structure done → pay their own share so panels
-can be ordered; panels installed → own share still due; subsidy received →
-the whole balance. The page groups them by dealer and builds one WhatsApp
-message per dealer, so the answer carries each dealer's mobile number from the
-dealer list. Only what the page shows is returned — no customer documents."""
+Lists every new customer not on hold, each in one of five cards (payment_row):
+not started (no work ticked) → the three stages to ask for money now (see
+models/installation.payment_due: structure done → pay their own share so panels
+can be ordered; panels installed → own share still due; subsidy received → the
+whole balance) → paid up (work started, nothing owed now). Customers without a
+system cost sit in the card of their work and are flagged (`cost_set: false`)
+for the page's "System cost not set" card. The page groups them by dealer and
+builds one WhatsApp message per dealer (stages 1–3 only), so the answer carries
+each dealer's mobile number from the dealer list. Only what the page shows is
+returned — no customer documents."""
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..core.database import get_db
@@ -18,11 +24,19 @@ from ..models.installation import (
     SUBSIDY_STEP,
     STRUCTURE_STEP,
     WIRING_STEP,
+    customer_subsidy,
     merge_steps,
     payment_due,
+    payment_info,
 )
 
 router = APIRouter(prefix="/payments", tags=["payments"])
+
+# The page's cards, in order: every customer is in exactly one.
+PAYMENT_CARDS = ("not_started", *PAYMENT_STAGES, "paid_up")
+# Without a system cost nothing can be worked out: such customers sit in the
+# money stage their work has reached, with nothing due.
+_STAGE_FOR_WORK = {"structure": "before_panels", "panels": "installed", "subsidy": "balance"}
 
 
 def _search_fields(c: dict) -> dict:
@@ -34,71 +48,89 @@ def _search_fields(c: dict) -> dict:
     }
 
 
+def payment_row(c: dict) -> dict:
+    """One customer on the Request payments page: their card (`stage`), what is
+    due now (0 outside stages 1–3), and the month-tracking numbers."""
+    steps = merge_steps(c.get("installation_steps"))
+    done = {s["key"]: s for s in steps if s.get("status") == "done"}
+    if SUBSIDY_STEP in done:
+        work, work_step = "subsidy", SUBSIDY_STEP
+    elif PANELS_STEP in done:
+        work, work_step = "panels", PANELS_STEP
+    elif STRUCTURE_STEP in done or WIRING_STEP in done:
+        work, work_step = "structure", STRUCTURE_STEP if STRUCTURE_STEP in done else WIRING_STEP
+    else:
+        work, work_step = "not_started", None
+    total = c.get("SYSTEM_COST") or 0
+    cost_set = total > 0
+    received = payment_info(c)["received_payment"]
+    since: Optional[str] = done[work_step].get("completed_date") if work_step else None
+    row = {
+        "id": str(c["_id"]),
+        "name": c.get("CONSUMER_NAME") or "",
+        "phone": c.get("CONSUMER_PHONE") or None,
+        "dealer": c.get("DEALER_NAME") or None,
+        "kw": c.get("SOLAR_CAPACITY"),
+        # The registered date (portal date): the page filters by month / range on it.
+        "registered": c.get("REGISTERED_DATE"),
+        **_search_fields(c),
+        "work": work,
+        "cost_set": cost_set,
+        "total": total if cost_set else None,
+        "received": received,
+        # What is left of the whole price (subsidy part included); None without a cost.
+        "balance": max(total - received, 0) if cost_set else None,
+        "subsidy": customer_subsidy(c),
+        "stage": "not_started",
+        "due": 0,
+        "target": total if cost_set else None,
+        "since": since,
+        "subsidy_pending": False,
+    }
+    if work == "not_started":
+        return row
+    if not cost_set:
+        row["stage"] = _STAGE_FOR_WORK[work]
+        return row
+    due = payment_due(c, steps)
+    if due:
+        row.update(due)
+    else:
+        row["stage"] = "paid_up"
+    return row
+
+
 @router.get("/due")
 async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     db = get_db()
-    # Only customers with at least the structure done can owe anything yet.
-    # Only "new" customers that are not on hold (same rule as Sales): every
-    # "old" one is left out. Those without a system cost can't be worked out:
-    # they are listed apart (no_cost) so the office can set the cost.
-    query = {
-        **NEW_NOT_ON_HOLD,
-        "installation_steps": {"$elemMatch": {
-            "key": {"$in": [STRUCTURE_STEP, WIRING_STEP, PANELS_STEP, SUBSIDY_STEP]}, "status": "done",
-        }},
-    }
+    # Every "new" customer not on hold (same rule as Sales): every "old" one is
+    # left out. Each lands in exactly one card (payment_row), so the cards of a
+    # month add up to that month's registrations.
     fields = {
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
         "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
         "portal.subsidy_amount": 1, "REGISTERED_DATE": 1,
         "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "CONSUMER_APP_NO": 1,
     }
-    customers, no_cost = [], []
-    async for c in db.customers.find(query, fields):
-        steps = merge_steps(c.get("installation_steps"))
-        if not (c.get("SYSTEM_COST") or 0) > 0:
-            done = {s["key"] for s in steps if s.get("status") == "done"}
-            no_cost.append({
-                "id": str(c["_id"]),
-                "name": c.get("CONSUMER_NAME") or "",
-                "phone": c.get("CONSUMER_PHONE") or None,
-                "dealer": c.get("DEALER_NAME") or None,
-                "kw": c.get("SOLAR_CAPACITY"),
-                "registered": c.get("REGISTERED_DATE"),
-                **_search_fields(c),
-                # How far the work is: the stage they'd be asked for money in.
-                "work": "subsidy" if SUBSIDY_STEP in done else "panels" if PANELS_STEP in done else "structure",
-                "received": sum(e.get("amount") or 0 for e in c.get("received_payments") or []),
-            })
-            continue
-        due = payment_due(c, steps)
-        if not due:
-            continue
-        customers.append({
-            "id": str(c["_id"]),
-            "name": c.get("CONSUMER_NAME") or "",
-            "phone": c.get("CONSUMER_PHONE") or None,
-            "dealer": c.get("DEALER_NAME") or None,
-            "kw": c.get("SOLAR_CAPACITY"),
-            # The registered date (portal date): the page filters by month / range on it.
-            "registered": c.get("REGISTERED_DATE"),
-            **_search_fields(c),
-            **due,
-        })
-    customers.sort(key=lambda r: (-r["due"], r["name"].lower()))
-    no_cost.sort(key=lambda r: ((r["registered"] or ""), r["name"].lower()), reverse=True)
+    rows = [payment_row(c) async for c in db.customers.find(dict(NEW_NOT_ON_HOLD), fields)]
+    rows.sort(key=lambda r: (-r["due"], r["name"].lower()))
+    owing = [r for r in rows if r["due"] > 0]
 
-    # Per dealer: amount + count per stage, and the dealer's mobile number.
+    # Per dealer: amount + count per stage (customers who owe now), and the
+    # dealer's mobile number. Dealers with nobody owing are listed too (zeros),
+    # so the page can show their other customers.
     phones = {}
     async for d in db.catalog_items.find({"type": "dealer"}, {"value": 1, "phone": 1}):
         phones[d["value"]] = d.get("phone")
     dealers: dict = {}
-    for r in customers:
-        d = dealers.setdefault(r["dealer"], {
+    for r in rows:
+        dealers.setdefault(r["dealer"], {
             "dealer": r["dealer"], "phone": phones.get(r["dealer"]) if r["dealer"] else None,
             "total": 0, "count": 0,
             "stages": {s: {"due": 0, "count": 0} for s in PAYMENT_STAGES},
         })
+    for r in owing:
+        d = dealers[r["dealer"]]
         d["total"] += r["due"]
         d["count"] += 1
         d["stages"][r["stage"]]["due"] += r["due"]
@@ -108,17 +140,18 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
         key=lambda d: (d["dealer"] is None, -d["total"], (d["dealer"] or "").lower()),
     )
 
-    stages = {s: {"due": 0, "count": 0} for s in PAYMENT_STAGES}
-    for r in customers:
+    # Every card: how many customers and how much is due now in it.
+    stages = {s: {"due": 0, "count": 0} for s in PAYMENT_CARDS}
+    for r in rows:
         stages[r["stage"]]["due"] += r["due"]
         stages[r["stage"]]["count"] += 1
 
     return {"success": True, "data": {
-        "customers": customers,
-        "no_cost": no_cost,
+        "customers": rows,
         "dealers": dealer_rows,
         "stages": stages,
-        "total_due": sum(r["due"] for r in customers),
+        "no_cost": sum(1 for r in rows if not r["cost_set"]),
+        "total_due": sum(r["due"] for r in owing),
     }}
 
 

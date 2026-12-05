@@ -363,13 +363,21 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Subsidy Received) owes `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
   when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
   + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
-  customers on hold and every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales). Each row carries `registered`; the page filters by
-  registered month (April 2026 → the current month, with counts; a remembered month before April 2026 is dropped) or a custom date range in the browser (remembered in `localStorage`
-  `payments.period`), and the stage totals / dealers follow it. Customers with work started (structure done or later) but no SYSTEM_COST
-  come back apart as `no_cost` (with `work`: structure/panels/subsidy, `received`, `registered`): a 4th card,
-  "System cost not set", lists them with a dealer pick-box (`ComboBox`, active dealers only) + a ₹ box + Save
+  customers on hold and every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales). **Every** other customer is
+  returned (`payment_row` in `routers/payments.py`), started or not, each in exactly one of five cards
+  (`PAYMENT_CARDS`, the row's `stage`), so a month's cards add up to its registrations: **not_started** (no
+  structure / wiring / panels / subsidy ticked; advance payments show), the three money stages above, and
+  **paid_up** (work started, `payment_due` is None: fully paid, or own share paid before the panels). Rows carry
+  `work` (not_started/structure/panels/subsidy), `cost_set`, `total`, `received`, `balance` (total − received,
+  null without a cost), `due` (0 outside stages 1–3). A customer without SYSTEM_COST sits in the card of their
+  work (not_started, or the stage that work reaches) with nothing due. **All** = all five cards, with a summary
+  line (customers, sale value, received, balance, due now) over what is shown. Each row carries `registered`; the page filters by
+  registered month (April 2026 → the current month, with counts = registrations; a remembered month before April 2026 is dropped) or a custom date range in the browser (remembered in `localStorage`
+  `payments.period`), and the cards / dealers follow it. **Cost not set** (a red card, not one of the five) lists every
+  customer of the period with `cost_set: false`, started or not, with a dealer pick-box (`ComboBox`, active dealers only) + a ₹ box + Save
   (`PUT /api/customers/{id}` with whichever of `DEALER_NAME` / `SYSTEM_COST` was filled in; either alone is fine).
-  Once the cost is saved they move into their stage. A **search box** (header) filters in the browser with the
+  Once the cost is saved they leave that list. The dealer message and the dealer's stage / due columns count only
+  customers who owe now (stages 1–3); `dealers` lists every dealer with a customer (zeros when nobody owes). A **search box** (header) filters in the browser with the
   Today page's rules (`utils/search.js`) over name, phone, consumer no, `subsidy_app_no`, `app_no` (rows carry
   them) and dealer; while searching the month filter is off (search looks at every month), stage cards, dealer
   totals and the dealer message follow the matches, every matching dealer opens, and an empty stage offers

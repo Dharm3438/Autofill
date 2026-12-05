@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   HandCoins, RefreshCw, ChevronDown, ChevronRight, Phone, ExternalLink, MessageCircle,
   Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save, Check, Search,
+  Clock3, CheckCircle2,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getPaymentsDue } from '../api/payments'
@@ -40,11 +41,47 @@ const STAGES = [
     tag: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
   },
 ]
-// The 4th card: customers who'd be asked for money but have no system cost.
+// The five cards: every customer is in exactly one (the server's `stage`), so a
+// month's cards add up to that month's registrations. Only stages 1–3 owe money
+// now and go into the dealer message.
+const NOT_STARTED = {
+  key: 'not_started', n: 0, label: 'Not started', short: 'Not started',
+  Icon: Clock3, mark: '–',
+  tag: 'bg-gray-50 dark:bg-white/5 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-white/15',
+}
+const PAID_UP = {
+  key: 'paid_up', n: 4, label: 'Paid up for now', short: 'Paid up',
+  Icon: CheckCircle2, mark: '✓',
+  tag: 'bg-teal-50 dark:bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30',
+}
+const CARDS = [NOT_STARTED, ...STAGES, PAID_UP]
+// Not a card of its own: customers (in any card) without a system cost.
 const NO_COST = 'no_cost'
 const NO_COST_TAG = 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
-const WORK_LABEL = { structure: 'Structure done', panels: 'Panels installed', subsidy: 'Subsidy received' }
-const STAGE = Object.fromEntries(STAGES.map((s) => [s.key, s]))
+const WORK_LABEL = { not_started: 'Not started', structure: 'Structure done', panels: 'Panels installed', subsidy: 'Subsidy received' }
+const STAGE = Object.fromEntries(CARDS.map((s) => [s.key, s]))
+const CARD_HELP = {
+  not_started: 'No work ticked yet (no structure, wiring, panels or subsidy). Nothing is asked for yet; advance payments show here.',
+  before_panels: 'Structure done: their own share (cost − subsidy) is needed to start the panels.',
+  installed: 'Panels installed and their own share is not fully paid yet.',
+  balance: 'Subsidy received, or own share paid and the subsidy part still owed.',
+  paid_up: 'Work started and nothing is owed right now (fully paid, or own share paid before the panels).',
+}
+const SINCE_FOR_WORK = { structure: 'structure', panels: 'installed', subsidy: 'subsidy' }
+const isMoneyStage = (key) => STAGES.some((s) => s.key === key)
+const cardMark = (s) => s.mark || s.n
+
+// Totals of a set of rows, for tracking a month: sale value, received, balance
+// (of customers with a cost) and what is due now.
+function monthSummary(rows) {
+  const s = { count: rows.length, value: 0, received: 0, balance: 0, due: 0, noCost: 0 }
+  for (const c of rows) {
+    s.received += c.received
+    s.due += c.due
+    if (c.cost_set) { s.value += c.total; s.balance += c.balance } else s.noCost += 1
+  }
+  return s
+}
 const NO_DEALER = '__none__'
 const dealerKey = (name) => name ?? NO_DEALER
 
@@ -172,24 +209,24 @@ export default function PaymentsPage() {
     const t = setTimeout(() => setQuery(search), 150)
     return () => clearTimeout(t)
   }, [search])
+  // Every new customer not on hold, each in one card (c.stage).
   const allCustomers = useMemo(() => data?.customers || [], [data])
-  const allNoCost = useMemo(() => data?.no_cost || [], [data])
   // Words found nowhere on the page are matched loosely (misspelt names).
   const words = useMemo(
-    () => searchPlan(searchWords(query), [...allCustomers, ...allNoCost].map(searchable)),
-    [query, allCustomers, allNoCost],
+    () => searchPlan(searchWords(query), allCustomers.map(searchable)),
+    [query, allCustomers],
   )
   const searching = words.length > 0
   const clearSearch = () => { setSearch(''); setQuery('') }
-  // April 2026 → this month, newest first, with how many customers each.
+  // April 2026 → this month, newest first, with how many customers registered in each.
   const monthOptions = useMemo(() => {
     const m = new Map(monthsSinceStart().map((ym) => [ym, 0]))
-    for (const c of [...allCustomers, ...allNoCost]) {
+    for (const c of allCustomers) {
       const ym = (c.registered || '').slice(0, 7)
       if (m.has(ym)) m.set(ym, m.get(ym) + 1)
     }
     return [...m.entries()]
-  }, [allCustomers, allNoCost])
+  }, [allCustomers])
   // A search looks at every month (like the Customers page's search ignores
   // the category); otherwise the month / date range applies.
   const keep = useCallback(
@@ -197,31 +234,27 @@ export default function PaymentsPage() {
     [searching, words, period],
   )
   const customers = useMemo(() => allCustomers.filter(keep), [allCustomers, keep])
-  const noCost = useMemo(() => allNoCost.filter(keep), [allNoCost, keep])
+  // "System cost not set" cuts across the cards: started or not.
+  const noCost = useMemo(() => customers.filter((c) => !c.cost_set), [customers])
   const shownNoCost = noCost.filter((c) => !dealer || dealerKey(c.dealer) === dealer)
-  // Stage totals and dealers follow the month filter (or the search).
+  // Card totals and dealers follow the month filter (or the search).
   const stageTotals = useMemo(() => {
-    const t = Object.fromEntries(STAGES.map((s) => [s.key, { due: 0, count: 0 }]))
-    for (const c of customers) { t[c.stage].due += c.due; t[c.stage].count += 1 }
+    const t = Object.fromEntries(CARDS.map((s) => [s.key, { due: 0, count: 0, received: 0, balance: 0 }]))
+    for (const c of customers) {
+      const x = t[c.stage]
+      if (!x) continue
+      x.due += c.due; x.count += 1; x.received += c.received; x.balance += c.balance || 0
+    }
     return t
   }, [customers])
   const totalDue = customers.reduce((a, c) => a + c.due, 0)
+  const owingCount = customers.filter((c) => c.due > 0).length
   const dealers = useMemo(() => {
     const keys = new Set(customers.map((c) => dealerKey(c.dealer)))
     return (data?.dealers || []).filter((d) => keys.has(dealerKey(d.dealer)))
   }, [data, customers])
-  // Dealer dropdown: the dealers above plus those with a cost-not-set customer.
-  const dealerOptions = useMemo(() => {
-    const seen = new Set(dealers.map((d) => dealerKey(d.dealer)))
-    const extra = []
-    for (const c of noCost) {
-      const k = dealerKey(c.dealer)
-      if (!seen.has(k)) { seen.add(k); extra.push({ dealer: c.dealer }) }
-    }
-    return [...dealers, ...extra]
-  }, [dealers, noCost])
 
-  // Customers grouped by dealer, after the stage filter.
+  // Customers grouped by dealer, after the card filter.
   const byDealer = useMemo(() => {
     const m = new Map()
     for (const c of customers) {
@@ -237,9 +270,9 @@ export default function PaymentsPage() {
     const k = dealerKey(d.dealer)
     return byDealer.has(k) && (!dealer || dealer === k)
   })
-  const shownTotal = shownDealers.reduce(
-    (sum, d) => sum + byDealer.get(dealerKey(d.dealer)).reduce((a, c) => a + c.due, 0), 0,
-  )
+  // Month tracking for what is shown (card + dealer filters).
+  const shownRows = shownDealers.flatMap((d) => byDealer.get(dealerKey(d.dealer)))
+  const summary = monthSummary(shownRows)
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#0e1512]">
@@ -252,7 +285,7 @@ export default function PaymentsPage() {
             </h1>
             <p className={`text-xs mt-0.5 ${muted}`}>
               {data
-                ? `${customers.length} customers · ${dealers.length} dealers · ${fmtINR(totalDue)} to collect${searching || period.period ? ` (of ${fmtINR(data.total_due)} in all)` : ''}`
+                ? `${customers.length} customers · ${owingCount} owe now · ${dealers.length} dealers · ${fmtINR(totalDue)} to collect${searching || period.period ? ` (of ${fmtINR(data.total_due)} in all)` : ''}`
                 : 'Loading…'}
             </p>
           </div>
@@ -284,39 +317,53 @@ export default function PaymentsPage() {
           </div>
         </div>
 
-        {/* Stage totals — click to filter */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
-          {STAGES.map((s) => {
+        {/* The five cards (every customer is in one) + Cost not set — click to filter */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
+          {CARDS.map((s) => {
             const t = stageTotals[s.key]
             const active = stage === s.key
+            const money = isMoneyStage(s.key)
             return (
               <button
                 key={s.key}
                 onClick={() => setStage(active ? '' : s.key)}
                 className={`${card} p-3 sm:p-4 text-left min-w-0 transition-colors ${active ? 'ring-2 ring-[#1a3a2a] dark:ring-emerald-500' : 'hover:border-gray-300 dark:hover:border-white/20'}`}
+                title={CARD_HELP[s.key]}
               >
                 <div className={`flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs ${muted}`}>
-                  <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-[11px] font-bold flex-shrink-0 ${s.tag}`}>{s.n}</span>
-                  <span className="truncate sm:hidden">{s.short}</span>
-                  <span className="hidden sm:inline">{s.label}</span>
+                  <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-[11px] font-bold flex-shrink-0 ${s.tag}`}>{cardMark(s)}</span>
+                  <span className="truncate">{s.short}</span>
                 </div>
-                <p className="mt-1.5 sm:mt-2 text-sm sm:text-2xl font-bold text-gray-900 dark:text-gray-100 tabular-nums break-all">{fmtINR(t.due)}</p>
-                <p className={`text-[11px] sm:text-xs ${muted}`}>{t.count} customer{t.count === 1 ? '' : 's'}</p>
+                {money ? (
+                  <>
+                    <p className="mt-1.5 sm:mt-2 text-sm sm:text-xl font-bold text-gray-900 dark:text-gray-100 tabular-nums break-all">{fmtINR(t.due)}</p>
+                    <p className={`text-[11px] sm:text-xs ${muted}`}>{t.count} customer{t.count === 1 ? '' : 's'}</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-1.5 sm:mt-2 text-sm sm:text-xl font-bold text-gray-900 dark:text-gray-100 tabular-nums">
+                      {t.count} <span className={`text-xs font-normal ${muted}`}>customer{t.count === 1 ? '' : 's'}</span>
+                    </p>
+                    <p className={`text-[11px] sm:text-xs ${muted} truncate`}>
+                      {s.key === 'not_started' ? `${fmtINR(t.received)} advance` : `${fmtINR(t.balance)} later`}
+                    </p>
+                  </>
+                )}
               </button>
             )
           })}
           <button
             onClick={() => setStage(stage === NO_COST ? '' : NO_COST)}
-            className={`${card} p-3 sm:p-4 text-left min-w-0 transition-colors ${stage === NO_COST ? 'ring-2 ring-rose-500' : 'hover:border-gray-300 dark:hover:border-white/20'}`}
-            title="Work started but no system cost saved, so nothing can be asked for. Set the cost to track them."
+            className={`${card} p-3 sm:p-4 text-left min-w-0 transition-colors border-rose-200 dark:border-rose-500/30 ${stage === NO_COST ? 'ring-2 ring-rose-500' : 'hover:border-rose-300 dark:hover:border-rose-500/50'}`}
+            title="Customers (started or not) with no system cost saved: nothing can be worked out for them. Set the cost to track them."
           >
             <div className={`flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs ${muted}`}>
               <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border flex-shrink-0 ${NO_COST_TAG}`}>
                 <IndianRupee className="w-3 h-3" />
               </span>
-              <span>System cost not set</span>
+              <span className="truncate">Cost not set</span>
             </div>
-            <p className="mt-1.5 sm:mt-2 text-sm sm:text-2xl font-bold text-rose-600 dark:text-rose-400 tabular-nums">{noCost.length}</p>
+            <p className="mt-1.5 sm:mt-2 text-sm sm:text-xl font-bold text-rose-600 dark:text-rose-400 tabular-nums">{noCost.length}</p>
             <p className={`text-[11px] sm:text-xs ${muted}`}>customer{noCost.length === 1 ? '' : 's'} to set</p>
           </button>
         </div>
@@ -325,7 +372,7 @@ export default function PaymentsPage() {
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           <div className="flex items-center gap-2 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 sm:pb-0">
           <span className={`text-xs flex-shrink-0 ${muted}`}>Stage</span>
-          {[{ key: '', short: 'All' }, ...STAGES, { key: NO_COST, short: `Cost not set (${noCost.length})` }].map((s) => (
+          {[{ key: '', short: `All (${customers.length})` }, ...CARDS, { key: NO_COST, short: `Cost not set (${noCost.length})` }].map((s) => (
             <button
               key={s.key || 'all'}
               onClick={() => setStage(s.key)}
@@ -335,7 +382,7 @@ export default function PaymentsPage() {
                   : 'border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/5'
               }`}
             >
-              {s.n ? `${s.n} · ${s.short}` : s.short}
+              {STAGE[s.key] ? `${cardMark(s)} · ${s.short}` : s.short}
             </button>
           ))}
           </div>
@@ -366,7 +413,7 @@ export default function PaymentsPage() {
           )}
           <select className={`${select} w-full sm:w-auto`} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
             <option value="">All dealers</option>
-            {dealerOptions.map((d) => (
+            {dealers.map((d) => (
               <option key={dealerKey(d.dealer)} value={dealerKey(d.dealer)}>{d.dealer || 'No dealer'}</option>
             ))}
           </select>
@@ -386,25 +433,27 @@ export default function PaymentsPage() {
                 <p>Nobody here matches “{query.trim()}”{stage ? ' in this stage' : ''}{dealer ? ' for this dealer' : ''}.</p>
                 <FoundIn stageTotals={stageTotals} noCost={noCost.length} stage={stage} onPick={(k) => { setStage(k); setDealer('') }} />
                 <p className="mt-2 text-xs">
-                  Only customers who owe money (structure done or later, new, not on hold) are on this page.
+                  Only new customers (registered from 1 April 2026) who are not on hold are on this page.
                 </p>
               </>
             ) : (
-              <>Nobody to ask for money{stage ? ' in this stage' : ''}{period.period ? ' registered in this period' : ''} right now.</>
+              <>Nobody{stage ? ` in “${STAGE[stage]?.short}”` : ''}{period.period ? ' registered in this period' : ''}{dealer ? ' for this dealer' : ''}.</>
             )}
           </div>
         ) : (
           <div className="space-y-3">
+            <MonthSummary s={summary} />
             <div className={`hidden md:flex items-center gap-3 px-4 text-[11px] ${muted}`}>
               <span className="flex-1">Dealer</span>
               {STAGES.map((s) => <span key={s.key} className="w-28 text-right">Stage {s.n}</span>)}
-              <span className="w-28 text-right">Total</span>
+              <span className="w-28 text-right">Due now</span>
               <span className="w-36" />
             </div>
             {shownDealers.map((d) => {
               const k = dealerKey(d.dealer)
               const rows = byDealer.get(k)
-              const total = rows.reduce((a, c) => a + c.due, 0)
+              const owing = rows.filter((c) => c.due > 0)
+              const total = owing.reduce((a, c) => a + c.due, 0)
               // While searching every dealer with a match opens, so the customer shows.
               const isOpen = open[k] ?? (searching || shownDealers.length === 1)
               return (
@@ -421,11 +470,12 @@ export default function PaymentsPage() {
                       <p className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">{d.dealer || 'No dealer'}</p>
                       <p className={`text-[11px] ${muted}`}>
                         {rows.length} customer{rows.length === 1 ? '' : 's'}
+                        {owing.length !== rows.length && ` · ${owing.length} owe now`}
                         {d.dealer && (d.phone ? ` · ${d.phone}` : ' · no mobile saved')}
                       </p>
                       <div className="md:hidden flex flex-wrap gap-1 mt-1">
                         {STAGES.map((s) => {
-                          const sub = rows.filter((c) => c.stage === s.key)
+                          const sub = owing.filter((c) => c.stage === s.key)
                           if (!sub.length) return null
                           return (
                             <span key={s.key} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${s.tag}`}>
@@ -436,7 +486,7 @@ export default function PaymentsPage() {
                       </div>
                     </div>
                     {STAGES.map((s) => {
-                      const sub = rows.filter((c) => c.stage === s.key)
+                      const sub = owing.filter((c) => c.stage === s.key)
                       const amt = sub.reduce((a, c) => a + c.due, 0)
                       return (
                         <div key={s.key} className="hidden md:block w-28 text-right">
@@ -450,23 +500,23 @@ export default function PaymentsPage() {
                       )
                     })}
                     <div className="flex-shrink-0 md:w-28 text-right">
-                      <p className="text-sm font-bold tabular-nums text-red-600 dark:text-red-400">{fmtINR(total)}</p>
+                      <p className={`text-sm font-bold tabular-nums ${total ? 'text-red-600 dark:text-red-400' : 'text-gray-300 dark:text-gray-600'}`}>{total ? fmtINR(total) : '—'}</p>
                     </div>
                     <div className="w-full md:w-36 md:flex-shrink-0 text-right">
-                      <button
+                      {owing.length > 0 && <button
                         onClick={(e) => { e.stopPropagation(); setMessageFor(messageFor === k ? null : k) }}
                         className="w-full md:w-auto justify-center inline-flex items-center gap-1.5 px-3 py-2 md:py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
                       >
                         <MessageCircle className="w-3.5 h-3.5" /> Message dealer
-                      </button>
+                      </button>}
                     </div>
                   </div>
 
-                  {messageFor === k && (
+                  {messageFor === k && owing.length > 0 && (
                     <MessagePanel
                       dealer={d}
-                      customers={rows}
-                      stageFilter={stage}
+                      customers={owing}
+                      stageFilter={isMoneyStage(stage) ? stage : ''}
                       onClose={() => setMessageFor(null)}
                     />
                   )}
@@ -475,7 +525,7 @@ export default function PaymentsPage() {
                     <ul className="border-t border-gray-100 dark:border-white/10 divide-y divide-gray-100 dark:divide-white/10">
                       {rows
                         .slice()
-                        .sort((a, b) => STAGE[a.stage].n - STAGE[b.stage].n || b.due - a.due)
+                        .sort((a, b) => STAGE[a.stage].n - STAGE[b.stage].n || b.due - a.due || a.name.localeCompare(b.name))
                         .map((c) => (
                           <CustomerRow key={c.id} c={c} onOpen={() => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
                         ))}
@@ -484,9 +534,6 @@ export default function PaymentsPage() {
                 </div>
               )
             })}
-            {(stage || dealer || period.period || searching) && (
-              <p className={`text-xs text-right ${muted}`}>Shown: {fmtINR(shownTotal)}</p>
-            )}
           </div>
         )}
       </div>
@@ -504,10 +551,38 @@ export default function PaymentsPage() {
   )
 }
 
+// One line of month tracking over what is shown: sale value, received, balance, due now.
+function MonthSummary({ s }) {
+  const items = [
+    ['Customers', s.count],
+    ['Sale value', fmtINR(s.value)],
+    ['Received', fmtINR(s.received)],
+    ['Balance', fmtINR(s.balance)],
+    ['Due now', fmtINR(s.due)],
+  ]
+  return (
+    <div className={`${card} px-4 py-3`}>
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-2">
+        {items.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <p className={`text-[11px] ${muted}`}>{label}</p>
+            <p className={`text-sm font-bold tabular-nums truncate ${label === 'Due now' && s.due ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>{value}</p>
+          </div>
+        ))}
+      </div>
+      {s.noCost > 0 && (
+        <p className="mt-2 text-[11px] text-rose-600 dark:text-rose-400">
+          {s.noCost} customer{s.noCost === 1 ? '' : 's'} without a system cost {s.noCost === 1 ? 'is' : 'are'} not in Sale value / Balance.
+        </p>
+      )}
+    </div>
+  )
+}
+
 // After a search finds nobody in the picked stage: where the matches are.
 function FoundIn({ stageTotals, noCost, stage, onPick }) {
   const places = [
-    ...STAGES.filter((s) => s.key !== stage && stageTotals[s.key].count).map((s) => ({ key: s.key, label: `${s.n} · ${s.short}`, n: stageTotals[s.key].count })),
+    ...CARDS.filter((s) => s.key !== stage && stageTotals[s.key].count).map((s) => ({ key: s.key, label: `${cardMark(s)} · ${s.short}`, n: stageTotals[s.key].count })),
     ...(stage !== NO_COST && noCost ? [{ key: NO_COST, label: 'Cost not set', n: noCost }] : []),
   ]
   if (!places.length) return null
@@ -527,7 +602,7 @@ function NoCostList({ rows, onSaved, onOpen, searching }) {
   if (!rows.length) {
     return (
       <div className={`${card} p-10 text-center text-sm ${muted}`}>
-        {searching ? 'Nobody without a system cost matches the search.' : 'Every customer here has a system cost.'}
+        {searching ? 'Nobody without a system cost matches the search.' : 'Every customer in this period has a system cost.'}
       </div>
     )
   }
@@ -535,9 +610,9 @@ function NoCostList({ rows, onSaved, onOpen, searching }) {
     // No overflow-hidden here: it would clip each row's dealer pick-list.
     <div className={card}>
       <p className={`px-4 py-3 text-xs border-b border-gray-100 dark:border-white/10 ${muted}`}>
-        Work has started for these customers but no system cost is saved, so the page can&apos;t work out what they owe.
+        No system cost is saved for these customers (started or not), so the page can&apos;t work out what they owe.
         Pick the dealer and type the cost, then Save (either one can be saved on its own). Once the cost is saved
-        they move to their stage above; then add their payments in Manage to see what is still owed.
+        they leave this list (they stay in their card); then add their payments in Manage to see what is still owed.
       </p>
       <ul className="divide-y divide-gray-100 dark:divide-white/10">
         {rows.map((c) => <NoCostRow key={c.id} c={c} onSaved={onSaved} onOpen={() => onOpen(c)} />)}
@@ -633,16 +708,23 @@ function NoCostRow({ c, onSaved, onOpen }) {
 function CustomerRow({ c, onOpen }) {
   const s = STAGE[c.stage]
   const paidPct = c.target ? Math.min(c.received / c.target, 1) * 100 : 0
+  const sinceLabel = c.subsidy_pending ? 'installed' : (s.since || SINCE_FOR_WORK[c.work])
+  // Right-hand column: what is due now, else where they stand.
+  const status = c.due > 0 ? null
+    : !c.cost_set ? ['Cost not set', 'text-rose-600 dark:text-rose-400']
+      : c.stage === 'not_started' ? ['Not started', muted]
+        : c.balance > 0 ? ['Share paid', 'text-teal-700 dark:text-teal-300']
+          : ['Fully paid', 'text-teal-700 dark:text-teal-300']
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] sm:grid-cols-[auto_minmax(0,1fr)_11rem_6rem_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:py-2.5 sm:pl-11">
       <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-[11px] font-bold flex-shrink-0 ${s.tag}`} title={s.label}>
-        {s.n}
+        {cardMark(s)}
       </span>
       <div className="min-w-0">
         <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.stage === 'balance' && !c.subsidy_pending && <SubsidyTick />}{c.name}</p>
         <p className={`text-[11px] ${muted} truncate`}>
           {c.kw ? `${c.kw} kW` : ''}
-          {c.since ? `${c.kw ? ' · ' : ''}${c.subsidy_pending ? 'installed' : s.since} ${fmtDate(c.since)}` : ''}
+          {c.since ? `${c.kw ? ' · ' : ''}${sinceLabel} ${fmtDate(c.since)}` : ''}
           {c.subsidy_pending ? ' · subsidy pending' : ''}
           {c.registered ? `${c.kw || c.since ? ' · ' : ''}registered ${fmtDate(c.registered)}` : ''}
         </p>
@@ -651,12 +733,23 @@ function CustomerRow({ c, onOpen }) {
         <div className="h-1 rounded-full bg-gray-100 dark:bg-white/10 overflow-hidden">
           <div className="h-full bg-emerald-500" style={{ width: `${paidPct}%` }} />
         </div>
-        <p className={`text-[10px] mt-0.5 ${muted}`}>
-          Paid {fmtINR(c.received)} of {fmtINR(c.target)}
-          {c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)} later` : ''}
-        </p>
+        {c.cost_set ? (
+          <p className={`text-[10px] mt-0.5 ${muted}`}>
+            Paid {fmtINR(c.received)} of {fmtINR(c.target)}
+            {isMoneyStage(c.stage) && c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)} later` : ''}
+            {c.stage === 'paid_up' && c.balance > 0 ? ` · ${fmtINR(c.balance)} later` : ''}
+          </p>
+        ) : (
+          <p className="text-[10px] mt-0.5 text-rose-600 dark:text-rose-400">
+            No system cost{c.received ? ` · ${fmtINR(c.received)} received` : ''}
+          </p>
+        )}
       </div>
-      <span className="text-right text-sm font-bold tabular-nums text-red-600 dark:text-red-400 order-3 sm:order-none">{fmtINR(c.due)}</span>
+      {status ? (
+        <span className={`text-right text-[11px] font-semibold order-3 sm:order-none ${status[1]}`}>{status[0]}</span>
+      ) : (
+        <span className="text-right text-sm font-bold tabular-nums text-red-600 dark:text-red-400 order-3 sm:order-none">{fmtINR(c.due)}</span>
+      )}
       <div className="flex items-center justify-end gap-1 order-5 sm:order-none">
         {c.phone && (
           <a href={`tel:+${waNumber(c.phone)}`} title={`Call ${c.phone}`} className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
