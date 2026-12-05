@@ -510,7 +510,7 @@ IMAGE_FOR_KEY = {SIGNATURE_KEY: "signature", AADHAR_FRONT_KEY: "aadhar_front", A
 
 
 async def _regen_after_signing(customer_id: str, image_bytes: dict | None = None):
-    from ..services.doc_generation import DOCS_VERSION, generate_for_customer
+    from ..services.doc_generation import DOCS_VERSION, generate_for_customer, manifest_refresh
     db = get_db()
     try:
         customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
@@ -519,7 +519,8 @@ async def _regen_after_signing(customer_id: str, image_bytes: dict | None = None
         prefix = await generate_for_customer(customer, image_bytes)
         await db.customers.update_one(
             {"_id": parse_object_id(customer_id)},
-            {"$set": {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION}}
+            {"$set": {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION,
+                      **await manifest_refresh(prefix, customer)}}
         )
         print(f"Re-generated signed docs for {customer_id}")
     except Exception as e:

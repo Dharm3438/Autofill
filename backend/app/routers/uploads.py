@@ -216,7 +216,7 @@ async def delete_upload(customer_id: str, kind: str, user=Depends(require(P.UPLO
     customer = await _get_customer(db, customer_id)
     key_suffix, flag = UPLOAD_KINDS[kind]
     key = storage.customer_prefix(customer_id) + key_suffix
-    await asyncio.to_thread(storage.delete_prefix, key)
+    await asyncio.to_thread(storage.delete_keys, [key])
     await _set_upload_flag(db, customer_id, flag, False)
     if kind == "dcr":  # the serials read from it go with it (ones typed by hand stay)
         await db.customers.update_one({"_id": customer["_id"], "dcr.edited_at": {"$exists": False}},

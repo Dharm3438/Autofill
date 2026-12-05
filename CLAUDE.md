@@ -759,6 +759,16 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   the customer never reviews an out-of-date layout (e.g. without units). A customer missing required
   fields keeps the old documents.
 - Generated files stored in Cloudflare R2 (S3-compatible). Never commit customer data.
+- **R2 housekeeping** (`services/storage.py`; tests `backend/tests/test_r2_storage.py`): everything of a
+  customer is under `customers/<id>/` (generated PDFs, `uploads/`, signature, Aadhaar photos). Deleting a
+  customer deletes that folder (best effort, after the DB delete; a failure is logged). `delete_prefix`
+  refuses anything but one customer folder. Regeneration uploads the new PDFs first and only then removes
+  old ones it didn't overwrite (`stale_pdf_keys`; nothing when nothing was produced), and refreshes a
+  stored `signing_manifest` (`manifest_refresh`: file names carry the customer's name). `object_exists`
+  returns False only for a real 404 and raises on other R2 errors, and `uploaded_docs_present` is one LIST
+  of `uploads/`, so an R2 hiccup is never written into the upload flags. Folders whose customer is gone
+  (from before this, or `customer_data.py delete`, which leaves R2 alone): `python scripts/r2_orphans.py
+  list` / `delete` (asks for DELETE; keeps folders a local backup names unless `--include-backed-up`).
 - Render's free plan includes 5 GB/month of outbound bandwidth for the whole workspace (answers
   to browsers + data the server pushes to R2/MongoDB/Brevo; incoming data is free). Keep bytes off
   Render: `core/compression.py` gzips JSON/text answers only (PDFs and zips pass through), the CORS

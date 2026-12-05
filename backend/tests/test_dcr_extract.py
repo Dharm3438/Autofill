@@ -111,7 +111,7 @@ class BankLetterRoutesTest(unittest.TestCase):
         }).inserted_id)
         self.patches = [
             mock.patch.object(storage, "upload_bytes", lambda *a, **k: None),
-            mock.patch.object(storage, "delete_prefix", lambda *a, **k: None),
+            mock.patch.object(storage, "delete_keys", lambda *a, **k: None),
             mock.patch.object(compress, "fit_pdf_under", lambda raw, limit: raw),
             mock.patch.object(activity, "record", mock.AsyncMock()),
         ]
