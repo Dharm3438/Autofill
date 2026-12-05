@@ -177,8 +177,24 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     })
     if (useMine) return save(true)
     const latest = toForm(d.customer)
+    const oldBase = baseRef.current || {}
     baseRef.current = toPayload(latest, showDocuments)
-    setForm(f => ({ ...f, ...Object.fromEntries(d.changes.map(c => [c.field, latest[c.field]])) }))
+    // The form now starts from the latest saved record, so every field not
+    // edited here takes its latest value too — else a field someone else
+    // changed (but that didn't clash) would be sent back with its old value
+    // and quietly undo their edit. Fields edited here stay as typed, except
+    // the clashing ones, which take theirs.
+    const clashing = new Set(d.changes.map(c => c.field))
+    setForm(f => {
+      const mine = toPayload(f, showDocuments)
+      const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+      const next = { ...f }
+      for (const key of Object.keys(latest)) {
+        const untouched = !(key in mine) || same(mine[key], oldBase[key])
+        if (untouched || clashing.has(key)) next[key] = latest[key]
+      }
+      return next
+    })
     toast('Their values are in the form. Save again to keep your other changes.', { duration: 7000 })
   }
 
