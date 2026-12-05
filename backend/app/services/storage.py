@@ -50,12 +50,23 @@ def download_bytes(key: str) -> bytes:
     return obj["Body"].read()
 
 
+def is_missing(exc: Exception) -> bool:
+    """True when an R2 call failed only because the object doesn't exist."""
+    code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+    return code in ("NoSuchKey", "404", "NotFound")
+
+
 def object_exists(key: str) -> bool:
+    """True / False only when R2 answers; any other failure (network, auth,
+    R2 down) raises, so a hiccup is never mistaken for "not uploaded" and
+    written back into the customer's upload flags."""
     try:
         _client().head_object(Bucket=settings.R2_BUCKET_NAME, Key=key)
         return True
-    except ClientError:
-        return False
+    except ClientError as e:
+        if is_missing(e):
+            return False
+        raise
 
 
 def list_objects(prefix: str) -> list[dict]:
@@ -69,8 +80,23 @@ def list_objects(prefix: str) -> list[dict]:
     return out
 
 
+def list_customer_folders() -> dict[str, int]:
+    """{customer_id: total bytes} for every folder under customers/."""
+    out: dict[str, int] = {}
+    for obj in list_objects("customers/"):
+        parts = obj["key"].split("/")
+        if len(parts) >= 3 and parts[1]:
+            out[parts[1]] = out.get(parts[1], 0) + obj["size"]
+    return out
+
+
 def delete_prefix(prefix: str):
-    """Delete every object under prefix."""
+    """Delete every object under one customer's folder ("customers/<id>/").
+    Anything wider ("", "customers/") or not ending in "/" ("customers/abc"
+    would also match "customers/abcd/…") is refused."""
+    parts = prefix.split("/")
+    if not prefix.endswith("/") or len(parts) < 3 or parts[0] != "customers" or not parts[1]:
+        raise ValueError(f"delete_prefix only deletes one customer folder: {prefix!r}")
     client = _client()
     paginator = client.get_paginator("list_objects_v2")
     to_delete: list[dict] = []

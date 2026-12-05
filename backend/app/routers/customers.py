@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query, Response, status
 from pymongo.errors import DuplicateKeyError
 from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
-from ..services import activity
+from ..services import activity, storage
 from ..services.fuzzy_search import search_filter
 from ..models.customer import (
     NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
@@ -362,4 +362,20 @@ async def delete_customer(customer_id: str, user=Depends(require(P.CUSTOMERS_DEL
     # The full record goes into the log, so a deleted customer can be looked up.
     await activity.record("customer_deleted", user, customer=c,
                           detail={"record": activity._plain({k: v for k, v in c.items() if k != "_id"})})
+    await _delete_customer_files(customer_id, c)
     return {"success": True, "message": "Customer deleted"}
+
+
+async def _delete_customer_files(customer_id: str, customer: dict) -> None:
+    """Remove the customer's R2 folder (documents, uploads, signature, Aadhaar
+    photos) so nothing is left behind in storage. Best effort: the customer is
+    already deleted, so an R2 failure is logged, not reported — the leftover
+    folder then shows up in `scripts/r2_orphans.py list`."""
+    prefixes = {storage.customer_prefix(customer_id)}
+    if customer.get("r2_prefix"):
+        prefixes.add(customer["r2_prefix"])
+    for prefix in prefixes:
+        try:
+            await asyncio.to_thread(storage.delete_prefix, prefix)
+        except Exception as e:
+            print(f"Customer {customer_id} deleted, but its R2 folder {prefix} was not: {e!r}")

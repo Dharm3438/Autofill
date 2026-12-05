@@ -612,9 +612,10 @@ def convert_docx_batch(docx_paths: list[Path], outdir: Path) -> set[Path]:
 
 
 # Customer images: generation key -> R2 file name under the customer's prefix.
+# (photo.jpg is no longer saved or printed; old folders may still hold one,
+# which HIDDEN_DOC_NAMES keeps out of the bundle.)
 CUSTOMER_IMAGE_FILES = {
     "signature":    SIGNATURE_KEY,
-    "photo":        PHOTO_KEY,
     "aadhar_front": AADHAR_FRONT_KEY,
     "aadhar_back":  AADHAR_BACK_KEY,
 }
@@ -674,14 +675,11 @@ async def generate_for_customer(customer: dict, image_bytes: dict | None = None)
             if absent:
                 print(f"Signed customer {customer_id}: generating without {', '.join(absent)}")
 
-        # Remove any stale PDFs from a previous generation before uploading fresh
-        # ones — but never touch admin uploads under the uploads/ sub-prefix.
-        # Delete them in one batched call rather than a LIST+DELETE per key.
-        upload_prefix = prefix + UPLOAD_PREFIX
-        stale = [o["key"] for o in await loop.run_in_executor(None, storage.list_objects, prefix)
-                 if o["key"].lower().endswith(".pdf") and not o["key"].startswith(upload_prefix)]
-        if stale:
-            await loop.run_in_executor(None, storage.delete_keys, stale)
+        # The previous generation's PDFs (never the admin uploads under
+        # uploads/). They stay in place until the new set is uploaded, so a
+        # failed or interrupted run leaves the old documents, not none.
+        previous = await loop.run_in_executor(None, storage.list_objects, prefix)
+        old_pdfs = generated_pdf_keys(prefix, previous)
 
         # Phase 1 — fill every template: straight into its prebuilt PDF when the
         # PDF engine is on and the template has one, else its DOCX.
@@ -749,6 +747,13 @@ async def generate_for_customer(customer: dict, image_bytes: dict | None = None)
             print(f"Uploaded to R2: {prefix + pdf_path.name}")
 
         await asyncio.gather(*(_upload(p) for p in sorted(produced)))
+
+        # Only now remove old PDFs the new set didn't overwrite (a retired
+        # document, or every file after the customer's name changed), in one
+        # batched call.
+        stale = stale_pdf_keys(old_pdfs, {prefix + p.name for p in produced})
+        if stale:
+            await loop.run_in_executor(None, storage.delete_keys, stale)
     finally:
         # Off the event loop for the same reason as the image writes above.
         await loop.run_in_executor(None, lambda: shutil.rmtree(work_dir, ignore_errors=True))
@@ -756,20 +761,36 @@ async def generate_for_customer(customer: dict, image_bytes: dict | None = None)
     return prefix
 
 
-def _is_missing_object(exc: Exception) -> bool:
-    """True when an R2 read failed only because the object doesn't exist."""
-    code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
-    return code in ("NoSuchKey", "404", "NotFound")
+_is_missing_object = storage.is_missing
+
+
+def generated_pdf_keys(prefix: str, objects: list[dict]) -> list[str]:
+    """Keys of the generated PDFs in a customer's folder (admin uploads excluded)."""
+    upload_prefix = prefix + UPLOAD_PREFIX
+    return [o["key"] for o in objects
+            if o["key"].lower().endswith(".pdf") and not o["key"].startswith(upload_prefix)]
+
+
+def stale_pdf_keys(old_keys: list[str], new_keys: set[str]) -> list[str]:
+    """Old generated PDFs a new generation didn't overwrite. Nothing when the
+    new generation produced no files, so a run that failed outright never
+    leaves a customer without documents."""
+    if not new_keys:
+        return []
+    return [k for k in old_keys if k not in new_keys]
 
 
 # ── Upload presence (authoritative — reads R2, not the Mongo flags) ──────────
 
 def uploaded_docs_present(prefix: str) -> dict:
-    """Return which admin uploads actually exist in R2 under `prefix`."""
+    """Return which admin uploads actually exist in R2 under `prefix` (one
+    LIST of the uploads/ folder; an R2 failure raises rather than reading as
+    "nothing uploaded")."""
+    keys = {o["key"] for o in storage.list_objects(prefix + UPLOAD_PREFIX)}
     return {
-        "installation": storage.object_exists(prefix + INSTALLATION_UPLOAD_KEY),
-        "np_stamp":     storage.object_exists(prefix + NP_STAMP_UPLOAD_KEY),
-        "dcr":          storage.object_exists(prefix + DCR_UPLOAD_KEY),
+        "installation": prefix + INSTALLATION_UPLOAD_KEY in keys,
+        "np_stamp":     prefix + NP_STAMP_UPLOAD_KEY in keys,
+        "dcr":          prefix + DCR_UPLOAD_KEY in keys,
     }
 
 
@@ -927,6 +948,16 @@ async def build_signing_manifest(prefix: str, customer: dict) -> list[dict]:
     loop = asyncio.get_event_loop()
     objects = await loop.run_in_executor(None, storage.list_objects, prefix)
     return signing_document_list(prefix, objects, customer)
+
+
+async def manifest_refresh(prefix: str, customer: dict) -> dict:
+    """After a regeneration: a fresh signing manifest for a customer who has
+    one (a link was made), as extra `$set` fields — file names carry the
+    customer's name, so the stored list would point at deleted files after a
+    rename. {} when there is no link."""
+    if customer.get("signing_manifest") is None:
+        return {}
+    return {"signing_manifest": await build_signing_manifest(prefix, customer)}
 
 
 async def resolve_signing_item(prefix: str, customer: dict, key: str,
