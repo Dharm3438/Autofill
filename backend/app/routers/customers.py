@@ -6,6 +6,7 @@ from pymongo.errors import DuplicateKeyError
 from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..services import activity, storage
+from ..services.pdf_work import run_pdf
 from ..services.fuzzy_search import search_filter
 from ..models.customer import (
     NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
@@ -299,7 +300,7 @@ async def customer_details_sheet(
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 
-    pdf = await asyncio.to_thread(build_customer_details_pdf, c)
+    pdf = await run_pdf(build_customer_details_pdf, c)
     return Response(
         content=pdf,
         media_type="application/pdf",

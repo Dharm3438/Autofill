@@ -26,7 +26,7 @@ A full-stack web application to manage solar installation customers, auto-genera
 | Backend | FastAPI (Python 3.11+) |
 | Database | MongoDB Atlas (cloud, free tier) |
 | Auth | JWT (python-jose + bcrypt) |
-| Doc Generation | python-docx + LibreOffice headless (cross-platform PDF) |
+| Doc Generation | Prebuilt PDF templates filled with PyMuPDF (`DOCGEN_ENGINE=pdf`); the DOCX + LibreOffice pipeline is kept in the code but off |
 | Email (codes, signing links) | Brevo transactional API (`services/mailer.py`) |
 | File Storage | Cloudflare R2 (10 GB free, S3-compatible) |
 | Signing Page | Existing HTML page (UI/signing-page.html) integrated into frontend routing |
@@ -720,8 +720,21 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   `drop-test-db`). Restore replaces customers, signing_submissions, inventory and catalog_items
   (users only with `--include-users`), snapshots the live state first, and asks for RESTORE.
   No R2 files. Tests: `backend/tests/test_db_backup.py`.
-- PDF conversion uses LibreOffice headless (`libreoffice --headless --convert-to pdf`) — works on Windows and Linux.
-- **PDF-template engine (being rolled out):** with `DOCGEN_ENGINE=pdf`, documents that have a prebuilt template in `backend/DOCS/pdf/` are filled directly by `app/services/pdf_fill.py` (ms, no LibreOffice); others still use DOCX. The DOCX stays the editable source: after editing one, run `venv\Scripts\python scripts\build_pdf_templates.py [KEY ...]` (uses Word if installed) and commit `DOCS/pdf/`. Leave blank space after each `${FIELD}$` in Word — that space is the value's box. Reserve it with non-breaking spaces (Ctrl+Shift+Space) right after the marker, or put a long value on its own line with Shift+Enter; plain spaces get squeezed by justification. Hand tweaks go in `DOCS/pdf/overrides.json` (survives rebuilds). Preview: `python docgen_test.py --engine pdf --boxes`. A PDF template older than its DOCX is ignored (DOCX fallback) and fails `tests/test_pdf_templates.py`.
+- **LibreOffice is not in the Docker image.** The old DOCX pipeline (`libreoffice --headless --convert-to pdf`) is still in
+  `doc_generation.py` but only runs with `DOCGEN_ENGINE=docx`, which needs the apt lines put back (commented in the
+  Dockerfile). Locally `scripts/build_pdf_templates.py` still uses Word or LibreOffice.
+- **PDF-template engine (the only one in production):** `DOCGEN_ENGINE=pdf` (the default, also in `render.yaml`): every document is filled from its prebuilt template in `backend/DOCS/pdf/` by `app/services/pdf_fill.py` (ms, no LibreOffice). The DOCX stays the editable source: after editing one, run `venv\Scripts\python scripts\build_pdf_templates.py [KEY ...]` (uses Word if installed) and commit `DOCS/pdf/`. Leave blank space after each `${FIELD}$` in Word — that space is the value's box. Reserve it with non-breaking spaces (Ctrl+Shift+Space) right after the marker, or put a long value on its own line with Shift+Enter; plain spaces get squeezed by justification. Hand tweaks go in `DOCS/pdf/overrides.json` (survives rebuilds). Preview: `python docgen_test.py --engine pdf --boxes`. A PDF template missing or older than its DOCX makes generation fail with `TemplateNotReady` before anything in R2 is touched (no DOCX fallback; `templates_not_ready()`), and fails `tests/test_pdf_templates.py`.
+- **Server limits** (`services/pdf_work.py`): at most `DOCGEN_MAX_PARALLEL` (default 2) generations run at once, the rest
+  wait (never refused) — Render's ~0.1 CPU doesn't finish more at once any sooner. All PyMuPDF work (filling, merging,
+  compressing, DCR reading, the Customer Details sheet) goes through `run_pdf(fn, ...)`: a worker thread holding one
+  app-wide lock, because PyMuPDF isn't thread-safe. New PyMuPDF code called from a request uses `run_pdf`, never `asyncio.to_thread`.
+- **Startup** (`core/database.py`): index creation runs on every boot (cheap no-op once done). The one-off data jobs
+  (user role/email migrations, catalog renames + seed, workers seed, `sync_registered_dates`, `sync_new_from_date`)
+  run only when `startup_jobs_fingerprint()` differs from `app_meta._id="startup_jobs"` — it changes with
+  `RENAMED_VALUES`, the default lists, workers, `NEW_FROM`, or a bump of `STARTUP_JOBS_VERSION` (bump it when you
+  change or add a job). Render's sleep makes startup run on many first requests, so keep heavy work out of it.
+  `db_backup.py restore` and `customer_data.py import` call `forget_startup_jobs` so the next boot repairs their data.
+  Tests: `backend/tests/test_render_runtime.py`.
   **Template rules** (`backend/DOCS/FIELD_SPACING.md`): a marker's width in Word is the value's room, so
   inside a sentence use a short marker (`SHORT_MARKERS` in `doc_generation.py`: `${KW}$`, `${APPDT}$`,
   `${COST}$`, `${CONNO}$`…; both engines accept short and full names); name and address get their own

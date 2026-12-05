@@ -5,7 +5,7 @@ PDF-template engine tests. Run from backend/:
 
 The prebuilt templates in DOCS/pdf/ are made by scripts/build_pdf_templates.py
 from the DOCX templates. If a DOCX is edited without rebuilding, the
-"up to date" test fails (and production falls back to the DOCX pipeline).
+"up to date" test fails (and production refuses to generate until rebuilt).
 """
 import io
 import os
@@ -168,9 +168,11 @@ class EngineSelectionTest(unittest.TestCase):
             self.assertFalse(dg.use_pdf_engine("WCR"))
             dg.settings.DOCGEN_ENGINE = "pdf"
             self.assertTrue(dg.use_pdf_engine("WCR"))
-            # A template without a built PDF keeps using DOCX.
+            # A template without a built PDF can't use it (and generation
+            # refuses: templates_not_ready, tests/test_render_runtime.py).
             with mock.patch.object(dg.pdf_fill, "has_pdf_template", return_value=False):
                 self.assertFalse(dg.use_pdf_engine("WCR"))
+                self.assertIn("WCR", dg.templates_not_ready())
         finally:
             dg.settings.DOCGEN_ENGINE = old
 

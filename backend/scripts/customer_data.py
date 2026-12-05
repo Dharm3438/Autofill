@@ -45,6 +45,7 @@ from bson.json_util import RELAXED_JSON_OPTIONS  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 from app.models.customer import CustomerCreate, derived_fields  # noqa: E402
+from app.core.database import forget_startup_jobs  # noqa: E402
 from app.models.installation import compute_installation_date, merge_steps  # noqa: E402
 from app.services.catalog_rules import CHOICE_FIELDS, Catalog  # noqa: E402
 
@@ -308,6 +309,7 @@ def import_(db, backup: Path, dry_run: bool = False, with_files: bool = False,
     if not dry_run:
         if to_insert:
             db.customers.insert_many(to_insert)
+            forget_startup_jobs(db)
         if subs:
             db.signing_submissions.insert_many(subs)
         for item in inv:
