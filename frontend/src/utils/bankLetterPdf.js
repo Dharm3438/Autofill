@@ -5,7 +5,8 @@
 // read from the DCR. The page is laid out once (layoutBankLetter) and replayed
 // into the PDF and onto the preview / print canvas (utils/pdfOps.js).
 
-import { A4, getMeasureFonts, newPdfDoc, replayToCanvas, replayToPdf, textTools } from './pdfOps'
+import { A4, getMeasureFonts, loadImage, newPdfDoc, replayToCanvas, replayToPdf, textTools } from './pdfOps'
+import stampUrl from '../assets/vendor_stamp.png'
 import { printCanvases } from './print'
 
 // Our letterhead, as on the bank letter the office has used.
@@ -123,7 +124,6 @@ function layoutBankLetter(d, opts, reg, bold) {
   let y = H - bandH - 40
 
   // ── Ref / date ──
-  if (d.dcr?.certificate_no) t.text(`DCR Cert. No.: ${d.dcr.certificate_no}`, L, y, { size: 9.5, color: MUTED })
   t.right(`Date: ${fmtDay(opts.letterDate)}`, R, y, { font: 'bold', size: 10.5 })
   y -= 30
 
@@ -215,17 +215,20 @@ function layoutBankLetter(d, opts, reg, bold) {
     t.text(s, x + 22, by, { font: 'bold', size: fs })
   })
   if (!serials.length) t.text('-', L + 10, y - 18, { size: 10, color: MUTED })
-  y -= boxH + 40
+  y -= boxH + 30
 
-  // ── Sign-off ──
+  // ── Sign-off: our signed stamp (backend/DOCS/vendor_stamp.png, the same
+  // image the other documents carry) between "For, Rajlaxmi Agency" and the
+  // signatory line. It shrinks a little when many serials leave less room.
   const signX = R - 170
   t.text('For,', signX, y, { size: 10.5 })
   y -= 15
   t.text(LETTERHEAD.shortName, signX, y, { font: 'bold', size: 11 })
-  const sigY = Math.max(70, y - 58)
+  const stamp = Math.max(56, Math.min(84, y - 8 - 62))
+  ops.push({ op: 'image', key: 'stamp', x: signX + 8, y: y - 8 - stamp, w: stamp, h: stamp })
+  const sigY = y - 8 - stamp - 6
   line(signX, sigY, R, sigY, 0.6, MUTED)
-  t.text('Authorised Signatory (Seal & Sign)', signX, sigY - 12, { size: 8.5, color: MUTED })
-  t.text(`Place: ${LETTERHEAD.town}`, L, sigY - 12, { size: 9.5, color: MUTED })
+  t.text('Authorised Signatory', signX, sigY - 12, { size: 8.5, color: MUTED })
 
   // ── Footer ──
   rect(0, 0, W, 6, GREEN)
@@ -237,13 +240,14 @@ export async function buildBankLetterPdf(d, opts) {
   pdf.setTitle(`Work Completion Letter - ${d.CONSUMER_NAME || ''}`)
   pdf.setAuthor(LETTERHEAD.shortName)
   const page = pdf.addPage([A4.w, A4.h])
-  replayToPdf(lib, page, layoutBankLetter(d, opts, reg, bold), { reg, bold })
+  const stamp = await pdf.embedPng((await loadImage(stampUrl)).bytes)
+  replayToPdf(lib, page, layoutBankLetter(d, opts, reg, bold), { reg, bold }, { stamp })
   return pdf.save()
 }
 
 export async function drawBankLetterPreview(canvas, d, opts, scale = 2) {
-  const { reg, bold } = await getMeasureFonts()
-  replayToCanvas(canvas, layoutBankLetter(d, opts, reg, bold), scale)
+  const [{ reg, bold }, stamp] = await Promise.all([getMeasureFonts(), loadImage(stampUrl)])
+  replayToCanvas(canvas, layoutBankLetter(d, opts, reg, bold), scale, A4, { stamp: stamp.el })
 }
 
 export async function printBankLetter(d, opts) {

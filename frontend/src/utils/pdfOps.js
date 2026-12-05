@@ -2,7 +2,8 @@
 // into a PDF (pdf-lib) or onto a <canvas> (preview / print), so the two always
 // match. Coordinates are PDF points, origin bottom-left, text y = baseline.
 // Ops: {op:'rect', x, y, w, h, color, stroke?, lineWidth?}, {op:'line', x1, y1,
-// x2, y2, thickness, color}, {op:'text', s, x, y, font:'reg'|'bold', size, color}.
+// x2, y2, thickness, color}, {op:'text', s, x, y, font:'reg'|'bold', size, color},
+// {op:'image', key, x, y, w, h} (key → an image passed to the replay).
 
 export const A4 = { w: 595.28, h: 841.89 }
 
@@ -21,7 +22,8 @@ export function getMeasureFonts() {
   return measureFonts
 }
 
-export function replayToPdf(lib, page, ops, fonts) {
+// images: {key: embedded pdf-lib image}
+export function replayToPdf(lib, page, ops, fonts, images = {}) {
   const color = (c) => lib.rgb(c[0], c[1], c[2])
   for (const o of ops) {
     if (o.op === 'rect') {
@@ -30,6 +32,8 @@ export function replayToPdf(lib, page, ops, fonts) {
         ...(o.color ? { color: color(o.color) } : {}),
         ...(o.stroke ? { borderColor: color(o.stroke), borderWidth: o.lineWidth || 0.75 } : {}),
       })
+    } else if (o.op === 'image') {
+      if (images[o.key]) page.drawImage(images[o.key], { x: o.x, y: o.y, width: o.w, height: o.h })
     } else if (o.op === 'line') {
       page.drawLine({ start: { x: o.x1, y: o.y1 }, end: { x: o.x2, y: o.y2 }, thickness: o.thickness, color: color(o.color) })
     } else {
@@ -38,7 +42,8 @@ export function replayToPdf(lib, page, ops, fonts) {
   }
 }
 
-export function replayToCanvas(canvas, ops, scale = 2, size = A4) {
+// images: {key: loaded HTMLImageElement}
+export function replayToCanvas(canvas, ops, scale = 2, size = A4, images = {}) {
   canvas.width = Math.round(size.w * scale)
   canvas.height = Math.round(size.h * scale)
   const H = size.h
@@ -61,6 +66,8 @@ export function replayToCanvas(canvas, ops, scale = 2, size = A4) {
         ctx.lineWidth = o.lineWidth || 0.75
         ctx.strokeRect(o.x, H - o.y - o.h, o.w, o.h)
       }
+    } else if (o.op === 'image') {
+      if (images[o.key]) ctx.drawImage(images[o.key], o.x, H - o.y - o.h, o.w, o.h)
     } else if (o.op === 'line') {
       ctx.strokeStyle = css(o.color)
       ctx.lineWidth = o.thickness
@@ -135,4 +142,25 @@ export function textTools(ops, reg, bold) {
     return y
   }
   return { clean, widthOf, text, centered, right, fitSize, wrapRuns, paragraph }
+}
+
+// An image file (a bundled asset URL) as bytes for pdf-lib and as an <img>
+// for the canvas, each loaded once.
+const imageCache = new Map()
+export function loadImage(url) {
+  if (!imageCache.has(url)) {
+    const p = (async () => {
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer())
+      const el = await new Promise((resolve, reject) => {
+        const img = new Image()
+        img.onload = () => resolve(img)
+        img.onerror = reject
+        img.src = url
+      })
+      return { bytes, el }
+    })()
+    p.catch(() => imageCache.delete(url))
+    imageCache.set(url, p)
+  }
+  return imageCache.get(url)
 }
