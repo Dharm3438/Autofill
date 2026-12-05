@@ -5,6 +5,9 @@ import { getBankLetter, saveBankLetterSerials } from '../api/bankLetter'
 import {
   bankLetterFileName, buildBankLetterPdf, drawBankLetterPreview, MAX_SERIALS, missingForLetter, printBankLetter,
 } from '../utils/bankLetterPdf'
+import {
+  buildGuaranteePdf, drawGuaranteePreview, guaranteeFileName, missingForGuarantee, printGuarantee,
+} from '../utils/guaranteeCertificatePdf'
 import { downloadFile } from '../utils/share'
 
 function localToday() {
@@ -18,9 +21,29 @@ const SOURCE_LABEL = {
   portal: 'From the portal import',
 }
 
-// Work completion letter for the customer's loan bank (Bajaj Finance): check
+// The two bank documents, same window: Bajaj Finance gets the work completion
+// letter, every other bank loan the guarantee certificate.
+const KINDS = {
+  bajaj: {
+    title: 'Bank Letter — Work Completion',
+    build: buildBankLetterPdf, preview: drawBankLetterPreview, print: printBankLetter,
+    fileName: bankLetterFileName, missing: missingForLetter,
+    wrongBank: (d) => !d.is_bajaj && `This letter is for Bajaj Finance loans. This customer's bank loan is ${d.BANK_LOAN || 'not set'}.`,
+  },
+  guarantee: {
+    title: 'Guarantee Certificate',
+    build: buildGuaranteePdf, preview: drawGuaranteePreview, print: printGuarantee,
+    fileName: guaranteeFileName, missing: missingForGuarantee,
+    wrongBank: (d) => (d.is_bajaj
+      ? 'Bajaj Finance loans get the work completion letter instead.'
+      : !d.BANK_LOAN && 'This customer has no bank loan set.'),
+  },
+}
+
+// A bank document for the customer's loan bank: check
 // the panel serial numbers read from the DCR, then download or print.
-export default function BankLetterModal({ customer, onClose, onEditCustomer }) {
+export default function BankLetterModal({ customer, kind = 'bajaj', onClose, onEditCustomer }) {
+  const doc = KINDS[kind]
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [letterDate, setLetterDate] = useState(localToday())
@@ -46,10 +69,10 @@ export default function BankLetterModal({ customer, onClose, onEditCustomer }) {
   useEffect(() => {
     if (!data || !canvasRef.current) return
     const timer = setTimeout(() => {
-      drawBankLetterPreview(canvasRef.current, data, { letterDate }, 1.6).catch((err) => console.error(err))
+      doc.preview(canvasRef.current, data, { letterDate }, 1.6).catch((err) => console.error(err))
     }, 150)
     return () => clearTimeout(timer)
-  }, [data, letterDate])
+  }, [data, letterDate, doc])
 
   const typed = serialText.split(/[\s,;]+/).map((s) => s.trim().toUpperCase()).filter(Boolean)
   const dirty = data && typed.join(',') !== (data.serials || []).join(',')
@@ -71,8 +94,8 @@ export default function BankLetterModal({ customer, onClose, onEditCustomer }) {
   async function handleDownload() {
     setBusy('download')
     try {
-      const bytes = await buildBankLetterPdf(data, opts)
-      downloadFile(new File([bytes], bankLetterFileName(data), { type: 'application/pdf' }))
+      const bytes = await doc.build(data, opts)
+      downloadFile(new File([bytes], doc.fileName(data), { type: 'application/pdf' }))
     } catch (err) {
       console.error(err)
       toast.error('Could not make the PDF')
@@ -84,7 +107,7 @@ export default function BankLetterModal({ customer, onClose, onEditCustomer }) {
   async function handlePrint() {
     setBusy('print')
     try {
-      await printBankLetter(data, opts)
+      await doc.print(data, opts)
     } catch (err) {
       console.error(err)
       toast.error('Could not print')
@@ -93,7 +116,8 @@ export default function BankLetterModal({ customer, onClose, onEditCustomer }) {
     }
   }
 
-  const missing = data ? missingForLetter(data) : []
+  const missing = data ? doc.missing(data) : []
+  const wrongBank = data ? doc.wrongBank(data) : ''
   const lengths = new Set(typed.map((s) => s.length))
 
   return (
@@ -105,7 +129,7 @@ export default function BankLetterModal({ customer, onClose, onEditCustomer }) {
         <div className="flex items-start justify-between px-5 py-4 border-b border-gray-100 dark:border-white/10">
           <div>
             <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-              <FileText className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400" /> Bank Letter — Work Completion
+              <FileText className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400" /> {doc.title}
             </h2>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
               {customer.CONSUMER_NAME}{data?.BANK_LOAN ? ` · ${data.BANK_LOAN}` : ''}
@@ -124,9 +148,9 @@ export default function BankLetterModal({ customer, onClose, onEditCustomer }) {
         {data && (
           <div className="flex-1 overflow-y-auto grid lg:grid-cols-[minmax(0,360px)_1fr] gap-5 p-5">
             <div className="space-y-4">
-              {!data.is_bajaj && (
+              {wrongBank && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-500/10 dark:border-amber-500/20 p-3 text-xs text-amber-800 dark:text-amber-300">
-                  This letter is for Bajaj Finance loans. This customer&apos;s bank loan is {data.BANK_LOAN || 'not set'}.
+                  {wrongBank}
                 </div>
               )}
 

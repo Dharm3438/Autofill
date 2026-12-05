@@ -18,22 +18,22 @@ export const LETTERHEAD = {
   town: 'Pachora',
 }
 
-const GREEN = [0.118, 0.725, 0.494]   // letterhead band
-const DARK = [0.102, 0.227, 0.165]    // #1a3a2a, the app's accent
+export const GREEN = [0.118, 0.725, 0.494]   // letterhead band
+export const DARK = [0.102, 0.227, 0.165]    // #1a3a2a, the app's accent
 const INK = [0.12, 0.12, 0.12]
-const MUTED = [0.4, 0.4, 0.4]
-const LINE = [0.8, 0.84, 0.82]
-const BAND = [0.945, 0.969, 0.957]
-const WHITE = [1, 1, 1]
+export const MUTED = [0.4, 0.4, 0.4]
+export const LINE = [0.8, 0.84, 0.82]
+export const BAND = [0.945, 0.969, 0.957]
+export const WHITE = [1, 1, 1]
 
 // The signed stamp's size (points), the same on every letter.
-const STAMP_PT = 80
+export const STAMP_PT = 80
 // "For," down to "Authorised Signatory": 15 + 8 + stamp + 6 + 12.
 const SIGN_OFF_H = 41 + STAMP_PT
 // The letter is laid out for up to this many panel serial numbers.
 export const MAX_SERIALS = 20
 
-const num = (v) => {
+export const num = (v) => {
   const n = Number(v)
   return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : ''
 }
@@ -116,14 +116,7 @@ function layoutBankLetter(d, opts, reg, bold) {
   const rect = (x, y, w, h, color, extra = {}) => ops.push({ op: 'rect', x, y, w, h, color, ...extra })
   const line = (x1, y1, x2, y2, thickness = 0.75, color = LINE) => ops.push({ op: 'line', x1, y1, x2, y2, thickness, color })
 
-  // ── Letterhead ──
-  const bandH = 96
-  rect(0, H - bandH, W, bandH, GREEN)
-  rect(0, H - bandH - 4, W, 4, DARK)
-  t.centered(LETTERHEAD.name, W / 2, H - 42, { font: 'bold', size: 27, color: WHITE })
-  t.centered(LETTERHEAD.address, W / 2, H - 63, { font: 'bold', size: 10, color: WHITE })
-  const contact = LETTERHEAD.contact.join('    |    ')
-  t.centered(contact, W / 2, H - 79, { font: 'bold', size: t.fitSize(contact, 'bold', 9.5, 7, W - 60), color: WHITE })
+  const bandH = drawLetterhead(ops, t)
 
   const L = 56
   const R = W - 56
@@ -238,28 +231,57 @@ function layoutBankLetter(d, opts, reg, bold) {
   line(signX, sigY, R, sigY, 0.6, MUTED)
   t.text('Authorised Signatory', signX, sigY - 12, { size: 8.5, color: MUTED })
 
-  // ── Footer ──
-  rect(0, 0, W, 6, GREEN)
+  drawFooter(ops)
   return ops
 }
 
-export async function buildBankLetterPdf(d, opts) {
+// The green letterhead band across the top of the page; returns its height.
+// Shared by every letter on our letterhead (bank letter, guarantee certificate).
+export function drawLetterhead(ops, t) {
+  const W = A4.w
+  const H = A4.h
+  const bandH = 96
+  ops.push({ op: 'rect', x: 0, y: H - bandH, w: W, h: bandH, color: GREEN })
+  ops.push({ op: 'rect', x: 0, y: H - bandH - 4, w: W, h: 4, color: DARK })
+  t.centered(LETTERHEAD.name, W / 2, H - 42, { font: 'bold', size: 27, color: WHITE })
+  t.centered(LETTERHEAD.address, W / 2, H - 63, { font: 'bold', size: 10, color: WHITE })
+  const contact = LETTERHEAD.contact.join('    |    ')
+  t.centered(contact, W / 2, H - 79, { font: 'bold', size: t.fitSize(contact, 'bold', 9.5, 7, W - 60), color: WHITE })
+  return bandH
+}
+
+export function drawFooter(ops) {
+  ops.push({ op: 'rect', x: 0, y: 0, w: A4.w, h: 6, color: GREEN })
+}
+
+// Builds / previews / prints a one-page letter from a layout function
+// (d, opts, reg, bold) → ops that may use the 'stamp' image.
+export async function buildLetterPdf(layout, d, opts, title) {
   const { lib, pdf, reg, bold } = await newPdfDoc()
-  pdf.setTitle(`Work Completion Letter - ${d.CONSUMER_NAME || ''}`)
+  pdf.setTitle(title)
   pdf.setAuthor(LETTERHEAD.shortName)
   const page = pdf.addPage([A4.w, A4.h])
   const stamp = await pdf.embedPng((await loadImage(stampUrl)).bytes)
-  replayToPdf(lib, page, layoutBankLetter(d, opts, reg, bold), { reg, bold }, { stamp })
+  replayToPdf(lib, page, layout(d, opts, reg, bold), { reg, bold }, { stamp })
   return pdf.save()
 }
 
-export async function drawBankLetterPreview(canvas, d, opts, scale = 2) {
+export async function drawLetterPreview(layout, canvas, d, opts, scale = 2) {
   const [{ reg, bold }, stamp] = await Promise.all([getMeasureFonts(), loadImage(stampUrl)])
-  replayToCanvas(canvas, layoutBankLetter(d, opts, reg, bold), scale, A4, { stamp: stamp.el })
+  replayToCanvas(canvas, layout(d, opts, reg, bold), scale, A4, { stamp: stamp.el })
 }
 
-export async function printBankLetter(d, opts) {
+export async function printLetter(layout, d, opts, title) {
   const canvas = document.createElement('canvas')
-  await drawBankLetterPreview(canvas, d, opts, 3.5)
-  await printCanvases([canvas], { layout: 'full', title: bankLetterFileName(d).replace(/\.pdf$/, '') })
+  await drawLetterPreview(layout, canvas, d, opts, 3.5)
+  await printCanvases([canvas], { layout: 'full', title })
 }
+
+export const buildBankLetterPdf = (d, opts) =>
+  buildLetterPdf(layoutBankLetter, d, opts, `Work Completion Letter - ${d.CONSUMER_NAME || ''}`)
+
+export const drawBankLetterPreview = (canvas, d, opts, scale = 2) =>
+  drawLetterPreview(layoutBankLetter, canvas, d, opts, scale)
+
+export const printBankLetter = (d, opts) =>
+  printLetter(layoutBankLetter, d, opts, bankLetterFileName(d).replace(/\.pdf$/, ''))

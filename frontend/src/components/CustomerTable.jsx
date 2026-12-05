@@ -62,7 +62,8 @@ function HoldBadge({ c }) {
   )
 }
 
-// The bank letter is for Bajaj Finance loans (BANK_LOAN text).
+// Bank document for a customer's loan (BANK_LOAN text): Bajaj Finance gets the
+// work completion letter, every other bank the guarantee certificate.
 const isBajajLoan = (c) => /bajaj/i.test(c.BANK_LOAN || '')
 
 export default function CustomerTable({ customers, onEdit, onRefresh, onRowReplace, onRowPatch }) {
@@ -316,9 +317,11 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         </button>
         )}
 
-        {canUpload && isBajajLoan(c) && (
+        {canUpload && c.BANK_LOAN && (
         <button
-          title="Bank Letter (Bajaj Finance) — work completion with panel serial numbers"
+          title={isBajajLoan(c)
+            ? 'Bank Letter (Bajaj Finance) — work completion with panel serial numbers'
+            : `Guarantee Certificate (${c.BANK_LOAN}) — with panel serial numbers`}
           onClick={() => setBankLetterFor(c)}
           className="p-2 rounded-lg hover:bg-sky-50 dark:hover:bg-sky-500/10 text-sky-700 dark:text-sky-400 transition-colors"
         >
@@ -519,6 +522,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
       {bankLetterFor && (
         <BankLetterModal
           customer={bankLetterFor}
+          kind={isBajajLoan(bankLetterFor) ? 'bajaj' : 'guarantee'}
           onClose={() => setBankLetterFor(null)}
           onEditCustomer={canEdit ? (c) => { setBankLetterFor(null); onEdit(c) } : undefined}
         />
