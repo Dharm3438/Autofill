@@ -5,6 +5,13 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     envVars:
+      # Documents are filled into the prebuilt PDF templates (DOCS/pdf/). The
+      # image has no LibreOffice, so "docx" only works with it added back.
+      - key: DOCGEN_ENGINE
+        value: pdf
+      # How many document generations run at once; more wait their turn.
+      - key: DOCGEN_MAX_PARALLEL
+        value: "2"
       - key: MONGODB_URI
         sync: false
       - key: JWT_SECRET

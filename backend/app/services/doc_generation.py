@@ -28,6 +28,7 @@ from docx.shared import Inches
 
 from . import storage, pdf_fill
 from .compress import fit_pdf_under
+from .pdf_work import generation_slot, run_pdf
 from .formatting import document_value, document_value_with_unit
 from ..models.customer import field_label
 from ..core.config import settings
@@ -462,21 +463,37 @@ def pdf_template_ready(doc_type: str) -> bool:
     """
     True when `doc_type` has a prebuilt PDF template built from the CURRENT
     DOCX. If someone edits the DOCX but forgets to rerun
-    scripts/build_pdf_templates.py, the stale PDF is not used (the document
-    falls back to the DOCX pipeline) so an old layout never ships.
+    scripts/build_pdf_templates.py, the stale PDF is never used, so an old
+    layout never ships (with the PDF engine on, generation fails instead).
     """
     if not pdf_fill.has_pdf_template(doc_type):
         return False
     fmap = pdf_fill.load_field_map(doc_type)
     if fmap.get("source_sha256") != _sha256(TEMPLATE_DIR / TEMPLATES[doc_type]):
         print(f"PDF template for {doc_type} is out of date with its DOCX; "
-              "run scripts/build_pdf_templates.py. Using the DOCX pipeline.")
+              "run scripts/build_pdf_templates.py.")
         return False
     return True
 
 
+def pdf_engine_on() -> bool:
+    return settings.DOCGEN_ENGINE.lower() != "docx"
+
+
 def use_pdf_engine(doc_type: str) -> bool:
-    return settings.DOCGEN_ENGINE.lower() == "pdf" and pdf_template_ready(doc_type)
+    return pdf_engine_on() and pdf_template_ready(doc_type)
+
+
+def templates_not_ready() -> list[str]:
+    """Documents (whose DOCX exists) without an up-to-date PDF template. With
+    the PDF engine on these can't be made: there is no LibreOffice to fall
+    back to, so generation refuses rather than ship a bundle missing them."""
+    return [t for t, f in TEMPLATES.items()
+            if _template_exists(TEMPLATE_DIR / f) and not pdf_template_ready(t)]
+
+
+class TemplateNotReady(RuntimeError):
+    pass
 
 
 def fill_pdf_document(doc_type: str, customer: dict, images: dict,
@@ -621,6 +638,13 @@ CUSTOMER_IMAGE_FILES = {
 
 
 async def generate_for_customer(customer: dict, image_bytes: dict | None = None) -> str:
+    """At most DOCGEN_MAX_PARALLEL generations run at once; others wait here
+    (services/pdf_work.py). See _generate_for_customer."""
+    async with generation_slot():
+        return await _generate_for_customer(customer, image_bytes)
+
+
+async def _generate_for_customer(customer: dict, image_bytes: dict | None = None) -> str:
     """
     Generate all documents for a customer in a temp dir, then upload the
     resulting PDFs to R2 under customers/{id}/. Returns the R2 prefix.
@@ -636,6 +660,15 @@ async def generate_for_customer(customer: dict, image_bytes: dict | None = None)
 
     replacements = build_replacements(customer)
     loop = asyncio.get_event_loop()
+
+    # Before touching anything (the old PDFs in R2 are deleted below): with the
+    # PDF engine on, every document needs its template.
+    if pdf_engine_on():
+        missing = templates_not_ready()
+        if missing:
+            raise TemplateNotReady(
+                f"PDF template missing or out of date for {', '.join(missing)}: "
+                "run scripts/build_pdf_templates.py and commit DOCS/pdf/")
 
     work_dir = Path(tempfile.mkdtemp(prefix=f"docgen_{customer_id}_"))
     try:
@@ -719,7 +752,7 @@ async def generate_for_customer(customer: dict, image_bytes: dict | None = None)
         # Phase 2 — PDF-template documents are filled directly; any DOCX ones
         # are converted in a single LibreOffice startup (convert_docx_batch
         # returns immediately when there are none).
-        produced = await loop.run_in_executor(None, _fill_pdfs)
+        produced = await run_pdf(_fill_pdfs)
         produced |= await loop.run_in_executor(None, convert_docx_batch, docx_paths, work_dir)
 
         # Phase 2.5 — merge WCR + Aadhaar declaration into one combined PDF so the
@@ -728,7 +761,7 @@ async def generate_for_customer(customer: dict, image_bytes: dict | None = None)
         aadhar_pdf = work_dir / f"{safe_name}_{AADHAR_DOC_TYPE}.pdf"
         if wcr_pdf in produced and aadhar_pdf in produced:
             combined_pdf = work_dir / f"{safe_name}_{COMBINED_WCR_AADHAR_TYPE}.pdf"
-            await loop.run_in_executor(None, _merge_pdf_files, [wcr_pdf, aadhar_pdf], combined_pdf)
+            await run_pdf(_merge_pdf_files, [wcr_pdf, aadhar_pdf], combined_pdf)
             produced = (produced - {wcr_pdf, aadhar_pdf}) | {combined_pdf}
 
         # Phase 2.75 — every document under 300 KB: photos recompressed where a
@@ -739,7 +772,7 @@ async def generate_for_customer(customer: dict, image_bytes: dict | None = None)
             if fitted is not data:
                 path.write_bytes(fitted)
         for pdf_path in sorted(produced):
-            await loop.run_in_executor(None, _fit, pdf_path)
+            await run_pdf(_fit, pdf_path)
 
         # Phase 3 — upload the produced PDFs to R2 in parallel (independent I/O).
         async def _upload(pdf_path: Path):
