@@ -51,6 +51,7 @@ from ..models.installation import (
 from ..models.customer import registered_date
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
+from ..services.workers import site_worker_names
 from .inventory import _demand_lines
 
 router = APIRouter(prefix="/today", tags=["today"])
@@ -84,7 +85,7 @@ LEFT_LABEL = {
 }
 
 
-# Jobs with "Done by" workers (STEP_WORKERS): each row can be assigned to a
+# Jobs with "Done by" workers: each row can be assigned to a
 # worker (site jobs are also split into Payment received / No payment on the page).
 # job → the checklist step whose worker list applies.
 JOB_WORKER_STEP = {
@@ -95,9 +96,10 @@ JOB_WORKER_STEP = {
 }
 
 
-def job_workers() -> dict:
-    """job → the workers it can be assigned to (sorted)."""
-    return {job: workers_for(step) or [] for job, step in JOB_WORKER_STEP.items()}
+def job_workers(site_workers=()) -> dict:
+    """job → the workers it can be assigned to (sorted): every site job offers
+    `site_workers` (the Workers list, services/workers); office = Documents Ready's list."""
+    return {job: workers_for(step, site_workers) or [] for job, step in JOB_WORKER_STEP.items()}
 
 
 def work_left(done) -> list:
@@ -160,7 +162,7 @@ def _equipment(c: dict) -> dict:
     return {"panel": lines.get("panel"), "inverter": lines.get("inverter")}
 
 
-def build_today(customers: list, today: date, show_money: bool) -> dict:
+def build_today(customers: list, today: date, show_money: bool, site_workers=()) -> dict:
     """The whole Today answer from customer documents. Pure, so tests call it directly."""
     people = {}
     rows = {job: [] for job in JOBS}
@@ -325,7 +327,7 @@ def build_today(customers: list, today: date, show_money: bool) -> dict:
         "target_days": TARGET_DAYS,
         "late_days": LATE_DAYS,
         "wiring_keys": list(WIRING_KEYS),
-        "workers": job_workers(),
+        "workers": job_workers(site_workers),
         "customers": people,
         "jobs": rows,
     }
@@ -338,6 +340,7 @@ async def _board(db, user) -> dict:
     data = build_today(
         customers, local_today(),
         show_money=has_perm(user, P.PAYMENTS_MANAGE),
+        site_workers=await site_worker_names(db),
     )
     data["worker_phones"] = {
         doc["value"]: doc.get("phone")
@@ -389,15 +392,15 @@ class AssignBody(BaseModel):
 
 @router.put("/assign")
 async def assign_worker(body: AssignBody, user=Depends(require(P.TODAY_VIEW, P.INSTALLATIONS_WRITE))):
-    """Assign a customer's job to one of that task's workers (STEP_WORKERS), or
+    """Assign a customer's job to one of its workers (job_workers), or
     clear it. Kept on the customer as `today_assign.<job>`; the row shows it
     and the page WhatsApps the worker their customers."""
     if body.job not in JOB_WORKER_STEP:
         raise HTTPException(status_code=400, detail="This job has no workers to assign")
     worker = (body.worker or "").strip() or None
-    if worker and worker not in job_workers()[body.job]:
-        raise HTTPException(status_code=422, detail=f"{worker} isn't on the list for this job")
     db = get_db()
+    if worker and worker not in job_workers(await site_worker_names(db))[body.job]:
+        raise HTTPException(status_code=422, detail=f"{worker} isn't on the Workers list for this job")
     oid = parse_object_id(body.customer_id)
     c = await db.customers.find_one({"_id": oid}, {"_id": 1, "CONSUMER_NAME": 1, "today_assign": 1})
     if not c:

@@ -189,8 +189,10 @@ key (lower-cased value; unique per type), warranty (makes only, e.g. "10 YEAR"),
 phone (dealers and workers: 10-digit mobile; Request payments WhatsApps the dealer, Today WhatsApps the worker),
 parent (cities only: the district's text), active, added_from_customer_form?, created_by, created_at, updated_at
 ```
-- `worker` = the phone book for the task workers (`STEP_WORKERS`); `seed_workers` adds every
-  STEP_WORKERS name on startup so the admin only types the mobiles. Names must match STEP_WORKERS.
+- `worker` = the task workers: every active one is offered for every site task ("Done by" and Today's
+  Assign; see "Done by" below), and their mobile is used to WhatsApp them. Adding one makes them pickable
+  at once; hiding one takes them off the lists. `seed_workers` adds `DEFAULT_SITE_WORKERS` + the office
+  names on startup (never touching existing items) so the admin only types the mobiles.
 - Seeded on startup when a list is empty (`seed_catalog` in `core/database.py`; defaults in `models/catalog.py`:
   the 5 districts and their talukas as cities, ~67 banks).
 - To change a seeded spelling, add old → new to `RENAMED_VALUES` (`models/catalog.py`): on startup
@@ -305,12 +307,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   same rule as Installations (`GET /api/customers?category=new|old|on_hold`: New / Old leave them out,
   On hold is admin-only, All/search show them with an "On hold" badge; list rows carry `on_hold` (bool) and,
   for admins, `hold`). Sales and Request payments leave on-hold customers out. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
-- **"Done by" per task** (Installations → Manage): `STEP_WORKERS` in `models/installation.py` lists the
-  workers the business allows for each task (Wiring & Electrical is one list for the whole group). Steps
-  carry `workers` (from `merge_steps`); the dropdown shows only those. Documents Ready (`document_upload`,
-  now before DCR and RTS in the checklist) is done by Ayush. Steps not in it (DCR, RTS — the admin's —
-  Net Meter, Subsidy) have no "Done by" — the form hides it and sends none. The server answers 422 for a
-  name not on the list (`check_performed_by`), except the name already saved (kept from before the lists).
+- **"Done by" per task** (Installations → Manage): no worker categories — anyone may do any site job.
+  Site work (`SITE_WORK_STEPS` in `models/installation.py`: structure, colour, grouting, the Wiring &
+  Electrical group, inverter, panels) offers every active worker in the Workers dropdown list, A–Z
+  (`services/workers.site_worker_names` → `site_workers_from`). Office work has a fixed list
+  (`OFFICE_WORKERS`: Documents Ready (`document_upload`, before DCR and RTS in the checklist) = Ayush), and
+  those names stay off the site lists. Steps carry `workers` (`merge_steps(stored, site_workers)`; only the
+  answers that show the checklist pass the list). Steps in neither (DCR, RTS — the admin's — Net Meter,
+  Subsidy) have no "Done by" — the form hides it and sends none. The server answers 422 for a name not on
+  the list (`check_performed_by`), except the name already saved (kept from before).
   Tests: `backend/tests/test_installation_groups.py`.
 - Portal import (`backend/scripts/import_portal.py run --file ... --as <admin> [--dry-run]`, `undo --batch`):
   reads either portal file, told apart by its columns: the application list (`My_Applications_List.xlsx`,
@@ -396,7 +401,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   off), **Payment received** (any
   payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
   registered first; registered = the registered date, see above); the last two start folded (`splitByPayment` in `TodayPage.jsx`).
-  Not-ready rows stay in their table. Each row: Assign (that task's workers; `PUT /api/today/assign` `{customer_id, job, worker}`
+  Not-ready rows stay in their table. Each row: Assign (every active worker for site jobs, Ayush for Documents ready — `job_workers`; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
   assigned worker; mobile from the Workers dropdown list), Mark done (off until a worker is assigned),
   Hold (customers with no payment only, so the No payment table and those rows in Assigned; one tap, no reason asked; the row leaves every list at once

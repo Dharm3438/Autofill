@@ -167,13 +167,14 @@ async def seed_catalog(database):
 
 
 async def seed_workers(database):
-    """Make sure every task worker (STEP_WORKERS) is in the Workers list, so the
-    admin can add their mobile on the Dropdown Lists screen. Existing items
-    (and their phones) are never touched."""
-    from ..models.installation import STEP_WORKERS
+    """Make sure the starting workers (DEFAULT_SITE_WORKERS + the office list)
+    are in the Workers list, so the admin only adds their mobiles on the
+    Dropdown Lists screen. Existing items (phones, hidden ones) are never
+    touched, so a worker the admin hid stays hidden."""
+    from ..models.installation import DEFAULT_SITE_WORKERS, OFFICE_WORKERS
     try:
         now = datetime.now(timezone.utc).isoformat()
-        names = {n for names in STEP_WORKERS.values() for n in names}
+        names = {*DEFAULT_SITE_WORKERS, *(n for names in OFFICE_WORKERS.values() for n in names)}
         n = 0
         for name in sorted(names):
             value = normalize_catalog_value("worker", name)

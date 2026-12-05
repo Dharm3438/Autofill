@@ -19,7 +19,7 @@ const PLACEHOLDERS = {
   inverter_capacity: 'Capacity, e.g. 7 or 3.3',
   panel_company: 'Panel company, e.g. Vikram',
   panel_watt: 'Watt, e.g. 550',
-  worker: 'Worker name (as on the task lists)',
+  worker: 'Worker name (offered for every site task)',
 }
 
 // What a list's mobile number is for.

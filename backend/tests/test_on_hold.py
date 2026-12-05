@@ -23,7 +23,7 @@ from pydantic import ValidationError  # noqa: E402
 
 from app.core import database  # noqa: E402
 from app.core.permissions import P, has_perm  # noqa: E402
-from app.models.installation import HoldUpdate, InstallationStepUpdate, WORK_STEP_KEYS, workers_for  # noqa: E402
+from app.models.installation import HoldUpdate, InstallationStepUpdate, WORK_STEP_KEYS  # noqa: E402
 from app.routers import customers, installations, inventory  # noqa: E402
 from test_new_customer_focus import _Coll, steps  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
@@ -36,7 +36,9 @@ class OnHoldTest(unittest.TestCase):
         database.db = type("DB", (), {
             "customers": _Coll(self.raw.customers),
             "inventory": _Coll(self.raw.inventory),
+            "catalog_items": _Coll(self.raw.catalog_items),
         })()
+        self.raw.catalog_items.insert_one({"type": "worker", "value": "Pranav", "active": True})
         self.admin = make_user("admin")
         self.installer = make_user("installation")
         for name, cat in [("Amit", "new"), ("Bharat", "old"), ("Chetan", "new")]:
@@ -138,10 +140,10 @@ class OnHoldTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 422)
         self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"}, {"$set": {"INVERTER_SR_NO": "INV1"}})
         run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(
-            status="done", performed_by=workers_for("inverter")[0]), user=None))
+            status="done", performed_by="Pranav"), user=None))
         step = next(s for s in self.raw.customers.find_one({"CONSUMER_NAME": "Chetan"})["installation_steps"]
                     if s["key"] == "inverter")
-        self.assertEqual((step["status"], step["performed_by"]), ("done", workers_for("inverter")[0]))
+        self.assertEqual((step["status"], step["performed_by"]), ("done", "Pranav"))
         self.assertTrue(step["completed_date"])
 
     def test_can_hold_after_work_has_started(self):
