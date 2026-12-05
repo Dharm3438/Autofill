@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>Document Signing Portal</title>
+<title>Rajlaxmi Agency – Sign your documents</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/signature_pad/4.1.7/signature_pad.umd.min.js"></script>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.css" rel="stylesheet"/>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.js"></script>
@@ -1180,7 +1180,7 @@
 
 <!-- Header -->
 <div class="header">
-  <div class="header-brand">LegalSign</div>
+  <div class="header-brand">Rajlaxmi Agency</div>
   <div class="header-badge">🔒 Secure Signing</div>
 </div>
 
@@ -1220,7 +1220,7 @@
        PANEL 1 — OTP VERIFICATION
   ══════════════════════════════════════ -->
   <div class="panel active" id="panel-1">
-    <div class="section-eyebrow">Step 1 of 4</div>
+    <div class="section-eyebrow">Step 1 of 5</div>
     <div class="section-title">Verify your identity</div>
     <div class="section-subtitle" id="otp-subtitle">We're sending a 6-digit code to your registered <strong>email address</strong>…</div>
 
@@ -1228,19 +1228,19 @@
       <div class="info-grid mb-16">
         <div class="info-field">
           <div class="info-field-label">Full Name</div>
-          <div class="info-field-value">Rahul Sharma</div>
+          <div class="info-field-value">Loading…</div>
         </div>
         <div class="info-field">
           <div class="info-field-label">Reference No.</div>
-          <div class="info-field-value">REF-2024-00842</div>
+          <div class="info-field-value">—</div>
         </div>
         <div class="info-field">
           <div class="info-field-label">Documents</div>
-          <div class="info-field-value">3 documents</div>
+          <div class="info-field-value">—</div>
         </div>
         <div class="info-field">
           <div class="info-field-label">Issued by</div>
-          <div class="info-field-value">Your Company</div>
+          <div class="info-field-value">Rajlaxmi Agency</div>
         </div>
       </div>
 
@@ -3353,7 +3353,7 @@
       document.querySelectorAll('.info-field-value')[0].textContent = state.customerName;
       document.querySelectorAll('.info-field-value')[1].textContent = state.appNo;
       document.querySelectorAll('.info-field-value')[2].textContent = `${state.documents.length} documents`;
-      document.querySelectorAll('.info-field-value')[3].textContent = 'Solar Docs Platform';
+      document.querySelectorAll('.info-field-value')[3].textContent = 'Rajlaxmi Agency';
 
       // Update remaining hardcoded names with the real customer name
       document.querySelectorAll('.consent-check-text').forEach(el => {

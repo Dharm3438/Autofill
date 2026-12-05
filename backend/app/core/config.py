@@ -14,7 +14,7 @@ class Settings(BaseSettings):
 
     BREVO_API_KEY: str = ""
     FROM_EMAIL: str = ""
-    FROM_NAME: str = "Solar Docs Platform"
+    FROM_NAME: str = "Rajlaxmi Agency"
 
     FRONTEND_URL: str = "http://localhost:5173"
 

@@ -35,7 +35,7 @@ def send_otp_email(customer: dict, otp: str):
     html = f"""
     <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 32px;">
       <div style="background: #1a3a2a; padding: 20px 32px; border-radius: 12px 12px 0 0;">
-        <h1 style="color: white; margin: 0; font-size: 20px;">Solar Docs Platform</h1>
+        <h1 style="color: white; margin: 0; font-size: 20px;">Rajlaxmi Agency</h1>
       </div>
       <div style="background: #f7f7f5; padding: 32px; border: 1px solid #dddbd8; border-top: none; border-radius: 0 0 12px 12px;">
         <p style="color: #0f1117; font-size: 15px;">Dear <strong>{customer_name}</strong>,</p>

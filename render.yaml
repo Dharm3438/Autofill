@@ -16,7 +16,7 @@ services:
       - key: FROM_EMAIL
         sync: false
       - key: FROM_NAME
-        value: Solar Docs Platform
+        value: Rajlaxmi Agency
       - key: FRONTEND_URL
         sync: false
       - key: DIGEST_KEY

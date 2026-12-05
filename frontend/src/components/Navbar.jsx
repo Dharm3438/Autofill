@@ -66,7 +66,7 @@ export default function Navbar() {
             <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center">
               <Sun className="w-4 h-4 text-white" />
             </div>
-            <span className="font-bold text-white tracking-tight">Solar Docs</span>
+            <span className="font-bold text-white tracking-tight whitespace-nowrap">Rajlaxmi Agency</span>
           </div>
           <div className="hidden sm:flex items-center gap-1">
             {links.map(navBtn)}
