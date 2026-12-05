@@ -40,6 +40,7 @@ class P:
     TODAY_VIEW = "today:view"                  # Today page: each team's jobs (admin only for now)
     QUOTATIONS_MANAGE = "quotations:manage"    # Quotations page: make / share / edit / delete your own quotations (every role)
     QUOTATIONS_ALL = "quotations:all"          # Quotations page: see everyone's quotations, view only (admin only)
+    INVOICES_MANAGE = "invoices:manage"        # tax invoices: make / edit / print / send (admin only)
     ACTIVITY_VIEW = "activity:view"            # Activity page: what everyone did on a day, old → new values (admin only)
 
 
