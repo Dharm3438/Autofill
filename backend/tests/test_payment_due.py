@@ -1,5 +1,6 @@
 """
-Request payments page: customers to ask for money now, by stage and dealer.
+Request payments page: every new customer in one card (not started, the three
+stages to ask for money now, paid up), by dealer.
 Run from backend/:
 
     pip install mongomock
@@ -68,17 +69,33 @@ class PaymentsDueTest(unittest.TestCase):
     def stage_of(self, name):
         return next((r["stage"], r["due"]) for r in self.due()["customers"] if r["name"] == name)
 
+    def by_name(self):
+        return {r["name"]: r for r in self.due()["customers"]}
+
     def test_structure_done_owes_own_share_before_panels(self):
         # 3 kW, ₹1,85,000: own share = 1,85,000 − 78,000 = 1,07,000.
         self.add("Structure up", done=["structure"], payments=pay(20_000))
         self.add("Not started", done=[])
         self.add("Structure up, share paid", done=["structure"], payments=pay(107_000))
         rows = self.due()["customers"]
-        self.assertEqual([(r["name"], r["stage"], r["due"]) for r in rows],
-                         [("Structure up", "before_panels", 87_000)])
+        # Everyone is listed; the one who owes comes first.
+        self.assertEqual([(r["name"], r["stage"], r["due"]) for r in rows], [
+            ("Structure up", "before_panels", 87_000),
+            ("Not started", "not_started", 0),
+            ("Structure up, share paid", "paid_up", 0),
+        ])
         r = rows[0]
         self.assertEqual((r["target"], r["subsidy"], r["received"], r["phone"], r["kw"]),
                          (107_000, 78_000, 20_000, "9876543210", 3))
+        self.assertEqual((r["total"], r["balance"], r["work"], r["cost_set"]), (185_000, 165_000, "structure", True))
+        paid = rows[2]
+        self.assertEqual((paid["balance"], paid["work"]), (78_000, "structure"))
+
+    def test_not_started_tracks_advance(self):
+        self.add("Advance", done=[], payments=pay(25_000))
+        r = self.by_name()["Advance"]
+        self.assertEqual((r["stage"], r["due"], r["work"], r["total"], r["received"], r["balance"], r["since"]),
+                         ("not_started", 0, "not_started", 185_000, 25_000, 160_000, None))
 
     def test_wiring_ticked_without_structure_still_counts(self):
         self.add("Wired only", done=["wiring"])
@@ -95,8 +112,8 @@ class PaymentsDueTest(unittest.TestCase):
         self.add("Exactly share", done=["panels"], payments=pay(107_000))
         self.add("All paid", done=["panels"], payments=pay(185_000))
         self.add("Share due", done=["panels"], payments=pay(60_000))
-        rows = {r["name"]: r for r in self.due()["customers"]}
-        self.assertEqual(set(rows), {"Share paid", "Exactly share", "Share due"})
+        rows = self.by_name()
+        self.assertEqual(rows["All paid"]["stage"], "paid_up")
         r = rows["Share paid"]
         self.assertEqual((r["stage"], r["due"], r["target"], r["subsidy_pending"]), ("balance", 75_000, 185_000, True))
         self.assertEqual((rows["Exactly share"]["stage"], rows["Exactly share"]["due"]), ("balance", 78_000))
@@ -107,18 +124,26 @@ class PaymentsDueTest(unittest.TestCase):
         self.add("Settled", done=["panels", "subsidy_received"], payments=pay(185_000))
         rows = self.due()["customers"]
         self.assertEqual([(r["name"], r["stage"], r["due"], r["subsidy_pending"]) for r in rows],
-                         [("Subsidy in", "balance", 35_000, False)])
+                         [("Subsidy in", "balance", 35_000, False), ("Settled", "paid_up", 0, False)])
+        self.assertEqual((rows[1]["balance"], rows[1]["work"]), (0, "subsidy"))
 
     def test_small_system_and_no_cost(self):
         self.add("Small", done=["panels"], payments=pay(10_000), cost=120_000, kw=2)   # share 60,000
         self.add("Old import", done=["panels", "subsidy_received"], cost=None, payments=pay(5_000))
         self.add("Zero cost", done=["structure"], cost=0)
-        self.add("Not started", done=[], cost=None)   # nothing to ask yet: not listed at all
+        self.add("Not started", done=[], cost=None)
         data = self.due()
-        self.assertEqual([(r["name"], r["due"]) for r in data["customers"]], [("Small", 50_000)])
-        # Without a system cost: listed apart so the office can set it.
-        no_cost = {r["name"]: (r["work"], r["received"]) for r in data["no_cost"]}
-        self.assertEqual(no_cost, {"Old import": ("subsidy", 5_000), "Zero cost": ("structure", 0)})
+        self.assertEqual([(r["name"], r["due"]) for r in data["customers"] if r["due"]], [("Small", 50_000)])
+        # Without a system cost: in the card their work has reached, nothing due,
+        # flagged for the "System cost not set" card — started or not.
+        no_cost = {r["name"]: (r["stage"], r["work"], r["received"], r["total"], r["balance"])
+                   for r in data["customers"] if not r["cost_set"]}
+        self.assertEqual(no_cost, {
+            "Old import": ("balance", "subsidy", 5_000, None, None),
+            "Zero cost": ("before_panels", "structure", 0, None, None),
+            "Not started": ("not_started", "not_started", 0, None, None),
+        })
+        self.assertEqual(data["no_cost"], 3)
 
     def test_rows_carry_numbers_for_the_search_box(self):
         # The page searches in the browser: every row (both lists) carries the
@@ -127,10 +152,11 @@ class PaymentsDueTest(unittest.TestCase):
                  SUBSIDY_APP_NO="NP-MHSED26-1", CONSUMER_APP_NO="12345678")
         self.add("Blank numbers", done=["structure"], cost=None)
         data = self.due()
-        r = data["customers"][0]
+        rows = {r["name"]: r for r in data["customers"]}
+        r = rows["With numbers"]
         self.assertEqual((r["consumer_no"], r["subsidy_app_no"], r["app_no"]),
                          ("123456789012", "NP-MHSED26-1", "12345678"))
-        n = data["no_cost"][0]
+        n = rows["Blank numbers"]
         self.assertEqual((n["consumer_no"], n["subsidy_app_no"], n["app_no"]), (None, None, None))
 
     def test_on_hold_and_imported_old_left_out(self):
@@ -150,16 +176,22 @@ class PaymentsDueTest(unittest.TestCase):
         self.add("B", done=["panels"], payments=pay(100_000))            # 7,000 stage 2
         self.add("C", done=["subsidy_received"], dealer="Om Traders")    # 1,85,000 stage 3
         self.add("D", done=["wiring"], dealer=None, cost=100_000, kw=1)  # 70,000 stage 1, no dealer
+        self.add("E", done=[], dealer="Om Traders")                      # not started: nothing due
+        self.add("F", done=["structure"], payments=pay(107_000), dealer="New Dealer")  # paid up
         data = self.due()
         self.assertEqual(data["total_due"], 369_000)
         self.assertEqual(data["stages"], {
+            "not_started": {"due": 0, "count": 1},
             "before_panels": {"due": 177_000, "count": 2},
             "installed": {"due": 7_000, "count": 1},
             "balance": {"due": 185_000, "count": 1},
+            "paid_up": {"due": 0, "count": 1},
         })
         dealers = data["dealers"]
-        # Biggest total first; "no dealer" always last.
-        self.assertEqual([d["dealer"] for d in dealers], ["Om Traders", "Sai Solar", None])
+        # Biggest total first; "no dealer" always last; a dealer with nobody owing is listed with zeros.
+        self.assertEqual([d["dealer"] for d in dealers], ["Om Traders", "Sai Solar", "New Dealer", None])
+        self.assertEqual((dealers[0]["total"], dealers[0]["count"]), (185_000, 1))
+        self.assertEqual((dealers[2]["total"], dealers[2]["count"]), (0, 0))
         sai = dealers[1]
         self.assertEqual((sai["phone"], sai["total"], sai["count"]), ("9000000001", 114_000, 2))
         self.assertEqual(sai["stages"]["before_panels"], {"due": 107_000, "count": 1})
