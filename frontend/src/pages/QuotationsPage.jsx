@@ -11,6 +11,7 @@ import { apiError } from '../utils/authForm'
 import { fmtINR, fmtDate } from '../utils/format'
 import {
   drawQuotationPreview, printQuotation, quotationPdfFile, subsidyForKw, DEFAULT_HEADER,
+  CABLE_SIZES, defaultCable, INSTALLATION_TYPES, PHASES,
 } from '../utils/quotationPdf'
 import { canShareFile, downloadFile, openWhatsApp } from '../utils/share'
 
@@ -61,7 +62,9 @@ function today() {
 const EMPTY = {
   company_mobile: '',
   customer_name: '', address: '', mobile: '', date: '',
-  system_kw: '', inverter_make: '', inverter_kw: '', inverter_warranty: '10 YEAR',
+  system_kw: '', installation_type: 'Residential', phase: 'Single Phase',
+  cable_size: '', // '' = follow the system size (defaultCable)
+  inverter_make: '', inverter_kw: '', inverter_warranty: '10 YEAR',
   panel_company: '', panel_watt: '', no_of_panels: '', panel_type: DEFAULT_PANEL_TYPE, panel_warranty: '30 YEAR',
   monthly_units: '', total_pay: '', subsidy: '',
 }
@@ -98,6 +101,9 @@ function toPayload(f) {
     mobile: f.mobile.replace(/\D/g, ''),
     date: f.date,
     system_kw: toNum(f.system_kw),
+    installation_type: f.installation_type || 'Residential',
+    phase: f.phase || 'Single Phase',
+    cable_size: f.cable_size || (toNum(f.system_kw) > 0 ? defaultCable(toNum(f.system_kw)) : null),
     inverter_make: f.inverter_make,
     inverter_kw: toNum(f.inverter_kw),
     inverter_warranty: f.inverter_warranty.trim() || null,
@@ -185,6 +191,26 @@ function Field({ label, hint, children, className = '' }) {
   )
 }
 
+// Two or three choices side by side (Residential / Commercial, phase).
+function Choice({ options, value, onChange }) {
+  return (
+    <div className="flex rounded-xl border border-gray-200 dark:border-white/10 p-0.5 bg-gray-50 dark:bg-white/5">
+      {options.map((o) => (
+        <button
+          key={o}
+          type="button"
+          onClick={() => onChange(o)}
+          className={`flex-1 px-2 py-1.5 text-sm rounded-lg transition-colors ${value === o
+            ? 'bg-[#1a3a2a] text-white font-medium shadow-sm'
+            : 'text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/10'}`}
+        >
+          {o}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export default function QuotationsPage() {
   const { values, warrantyFor } = useCatalog()
   const { can } = useAuth()
@@ -255,11 +281,13 @@ export default function QuotationsPage() {
     setForm((f) => ({ ...f, inverter_kw: kw, system_kw: f.system_kw || String(toNum(kw) || '') }))
   }
   // The subsidy follows the system size until the admin types their own.
+  // Commercial systems get no PM Surya Ghar subsidy: 0 unless typed.
   useEffect(() => {
     if (subsidyTouched) return
     const kw = toNum(form.system_kw)
-    setForm((f) => ({ ...f, subsidy: kw > 0 ? String(subsidyForKw(kw)) : '' }))
-  }, [form.system_kw, subsidyTouched])
+    const commercial = form.installation_type === 'Commercial'
+    setForm((f) => ({ ...f, subsidy: kw > 0 ? String(commercial ? 0 : subsidyForKw(kw)) : '' }))
+  }, [form.system_kw, form.installation_type, subsidyTouched])
 
   // ── Actions ──
   // A save already on its way (e.g. WhatsApp step 1 while the server wakes
@@ -463,6 +491,14 @@ export default function QuotationsPage() {
           <section className={`${card} p-4 sm:p-5`}>
             <h2 className="text-sm font-semibold text-gray-900 dark:text-white mb-3">Solar system</h2>
             <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Type">
+                <Choice options={INSTALLATION_TYPES} value={form.installation_type}
+                  onChange={(v) => setForm((f) => ({ ...f, installation_type: v }))} />
+              </Field>
+              <Field label="Phase">
+                <Choice options={PHASES} value={form.phase}
+                  onChange={(v) => setForm((f) => ({ ...f, phase: v }))} />
+              </Field>
               <Field label="System size (kW) *" hint="Up to 100, e.g. 4.7">
                 <input className={input} inputMode="decimal" value={form.system_kw} onChange={set('system_kw')} />
               </Field>
@@ -487,7 +523,19 @@ export default function QuotationsPage() {
               <Field label="Inverter warranty">
                 <input className={input} value={form.inverter_warranty} onChange={set('inverter_warranty')} maxLength={30} />
               </Field>
-              <div className="hidden sm:block" />
+              <Field
+                label="DC / AC wire size"
+                hint={form.cable_size ? 'Picked by you' : toNum(form.system_kw) > 0 ? 'Filled from the system size' : 'Enter the system size first'}
+              >
+                <select
+                  className={input}
+                  value={form.cable_size || (toNum(form.system_kw) > 0 ? defaultCable(toNum(form.system_kw)) : '')}
+                  onChange={(e) => setForm((f) => ({ ...f, cable_size: e.target.value }))}
+                >
+                  {!(toNum(form.system_kw) > 0) && !form.cable_size && <option value="">—</option>}
+                  {CABLE_SIZES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </Field>
               <Field label="Panel company *">
                 <select className={input} value={form.panel_company} onChange={pickPanelCompany}>
                   <option value="">Select…</option>

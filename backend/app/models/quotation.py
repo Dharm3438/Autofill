@@ -10,7 +10,8 @@ Everything printed that changes per quotation is a field here, including the
 header. Only its mobile can be changed (a dealer prints their own number); the
 company name, address and GSTIN are always ours (`FIXED_HEADER`), whatever the
 browser sends.
-The rest of the template (structure, DCDB/ACDB, cables, earthing, payment
+Residential / Commercial, the phase and the wire size are chosen per quotation.
+The rest of the template (structure, DCDB/ACDB, earthing, payment
 terms…) is the same for everyone and lives in the PDF builder.
 The same rules are checked in the form (`problem()` in pages/QuotationsPage.jsx).
 """
@@ -31,6 +32,28 @@ PANEL_TYPES = (
     "Mono Bifacial Topcon Non DCR",
 )
 DEFAULT_PANEL_TYPE = "Mono Bifacial Topcon DCR"
+
+# Residential (default) or commercial, single (default) or three phase: printed
+# in the subject, the inverter and the generation meter rows.
+INSTALLATION_TYPES = ("Residential", "Commercial")
+PHASES = ("Single Phase", "Three Phase")
+
+# Wire size for the DC / AC cable rows. The form fills it from the system size
+# (default_cable) and the user may pick another; same list and rule as
+# CABLE_SIZES / defaultCable in frontend/src/utils/quotationPdf.js.
+CABLE_SIZES = ("2.5 sq mm", "4 sq mm", "6 sq mm", "4 core 10 sq mm aluminium")
+
+
+def default_cable(kw: float) -> str:
+    """Up to 3.99 kW 2.5 sq mm; 4–6.5 kW 4 sq mm; above 6.5 kW 6 sq mm (above
+    10 kW the 4 core 10 sq mm aluminium cable)."""
+    if kw < 4:
+        return "2.5 sq mm"
+    if kw <= 6.5:
+        return "4 sq mm"
+    if kw <= 10:
+        return "6 sq mm"
+    return "4 core 10 sq mm aluminium"
 
 # The header: our company. Only company_mobile can be changed per quotation.
 DEFAULT_HEADER = {
@@ -68,6 +91,9 @@ class QuotationIn(BaseModel):
     mobile: str
     date: str                                   # "YYYY-MM-DD", printed DD-MM-YYYY
     system_kw: float = Field(gt=0, le=100)      # "Quotation for {X} kW …", up to 2 decimals
+    installation_type: str = "Residential"
+    phase: str = "Single Phase"
+    cable_size: Optional[str] = None            # blank → default_cable(system_kw)
 
     inverter_make: str = Field(min_length=1, max_length=60)
     inverter_kw: float = Field(gt=0, le=1000)
@@ -118,6 +144,30 @@ class QuotationIn(BaseModel):
             raise ValueError(f"Panel type must be one of: {', '.join(PANEL_TYPES)}")
         return v
 
+    @field_validator("installation_type", mode="before")
+    @classmethod
+    def _installation_type(cls, v):
+        v = _blank_to_none(v) or "Residential"
+        if v not in INSTALLATION_TYPES:
+            raise ValueError("Type must be Residential or Commercial")
+        return v
+
+    @field_validator("phase", mode="before")
+    @classmethod
+    def _phase(cls, v):
+        v = _blank_to_none(v) or "Single Phase"
+        if v not in PHASES:
+            raise ValueError("Phase must be Single Phase or Three Phase")
+        return v
+
+    @field_validator("cable_size", mode="before")
+    @classmethod
+    def _cable_size(cls, v):
+        v = _blank_to_none(v)
+        if v is not None and v not in CABLE_SIZES:
+            raise ValueError(f"Wire size must be one of: {', '.join(CABLE_SIZES)}")
+        return v
+
     @field_validator("monthly_units", "total_pay", "subsidy", "no_of_panels", "panel_watt", mode="before")
     @classmethod
     def _whole_number(cls, v):
@@ -140,6 +190,8 @@ class QuotationIn(BaseModel):
     def _subsidy_not_above_total(self):
         if self.subsidy > self.total_pay:
             raise ValueError("Subsidy can't be more than the total price")
+        if self.cable_size is None:
+            self.cable_size = default_cable(self.system_kw)
         return self
 
 
@@ -157,6 +209,11 @@ def quotation_out(doc: dict, user_id: Optional[str] = None) -> dict:
     out["id"] = str(doc["_id"])
     for k, v in DEFAULT_HEADER.items():  # saved before the header was editable
         out.setdefault(k, v)
+    # Saved before type / phase / wire size were chosen.
+    out.setdefault("installation_type", "Residential")
+    out.setdefault("phase", "Single Phase")
+    if not out.get("cable_size") and out.get("system_kw"):
+        out["cable_size"] = default_cable(float(out["system_kw"]))
     for k in ("created_at", "updated_at"):
         if doc.get(k):
             out[k] = doc[k].isoformat()

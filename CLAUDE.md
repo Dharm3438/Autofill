@@ -457,7 +457,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   is sent; long names shrink and addresses wrap to 2 lines in the PDF. Rules (form + server):
   customer and header mobiles 10 digits (required), system kW > 0 and ≤ 100 with ≤ 2 decimals, panels 1–99,
   units / total pay / subsidy whole numbers; panel type is one of `PANEL_TYPES` (default Mono Bifacial Topcon
-  DCR). Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
+  DCR). Type `installation_type` Residential (default) / Commercial and `phase` Single Phase (default) /
+  Three Phase are picked on the form (subject line, inverter and generation meter rows; Commercial pre-fills
+  subsidy 0). `cable_size` (DC / AC cable rows) is one of `CABLE_SIZES`; blank = `default_cable(system_kw)`:
+  < 4 kW 2.5 sq mm, 4–6.5 kW 4 sq mm, to 10 kW 6 sq mm, above 4 core 10 sq mm aluminium (JS copy
+  `defaultCable` in `utils/quotationPdf.js`; old quotations get the defaults in `quotation_out`). The PDF uses
+  the same style as the bank letters (green band, dark table header, `utils/pdfOps.js`). Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
   company/watt/count/type/warranty, units per month, total pay and subsidy (pre-filled from
   `subsidyForKw`, the JS copy of `subsidy_for_kw`); price after subsidy is derived. The one-page PDF is
   drawn **in the browser** with pdf-lib (`utils/quotationPdf.js`: company header, the fixed rows —
