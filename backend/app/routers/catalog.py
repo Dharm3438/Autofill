@@ -1,13 +1,14 @@
 """Customer-form option lists. Everyone who fills the customer form or works
-the installations page can read them; only admins can change them here. (The
-open lists — dealer, district, city, bank — also grow when a customer is saved
-with a new value: services/catalog_rules.py.)"""
+the installations page can read them; only admins add, change, rename or
+delete them here. Customers store an option's text, so a rename also renames
+it on every customer, and a delete is refused while anything uses the option
+(services/catalog_usage.py)."""
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
-from ..services import activity
+from ..services import activity, catalog_usage
 from ..services.workers import forget_workers
 from ..core.database import get_db
 from ..core.permissions import P, has_perm, parse_object_id, require
@@ -52,6 +53,26 @@ async def _parent_value(db, type_: str, raw) -> str | None:
     return existing["value"] if existing else value
 
 
+async def _forget_deleted_worker(db, key: str, deleted: bool) -> None:
+    """seed_workers adds the starting workers back on startup unless the admin
+    deleted them: remember deleted worker names (app_meta "deleted_workers")."""
+    try:
+        meta = getattr(db, "app_meta", None)
+        if meta is None:
+            return
+        op = "$addToSet" if deleted else "$pull"
+        await meta.update_one({"_id": "deleted_workers"}, {op: {"keys": key}}, upsert=True)
+    except Exception as e:  # best effort: the worst case is a name coming back
+        print(f"deleted_workers note failed: {e}")
+
+
+async def _item_or_404(db, item_id: str) -> dict:
+    doc = await db.catalog_items.find_one({"_id": parse_object_id(item_id)})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    return doc
+
+
 @router.get("")
 async def list_catalog(user=Depends(require(*_READERS, any_of=True))):
     """All option lists, including inactive items (flagged `active: false`) so
@@ -70,6 +91,7 @@ async def list_catalog(user=Depends(require(*_READERS, any_of=True))):
         {
             "key": k, "label": v["label"], "format": v["format"], "has_warranty": v["warranty"],
             "parent": v.get("parent"), "has_phone": bool(v.get("phone")),
+            "renamable": k in catalog_usage.RENAME_FIELDS,
         }
         for k, v in shown.items()
     ]
@@ -118,10 +140,20 @@ async def add_catalog_item(body: CatalogItemCreate, user=Depends(require(P.CATAL
     except DuplicateKeyError:  # lost a race with an identical add
         raise HTTPException(status_code=409, detail=f"“{value}” is already in {label}")
     doc["_id"] = res.inserted_id
+    if body.type == "worker":
+        await _forget_deleted_worker(db, doc["key"], deleted=False)
     forget_workers()  # a new worker is offered for "Done by" at once
     await activity.record("catalog_added", user, detail={"type": body.type, "value": value,
                                                          "warranty": warranty, "parent": parent, "phone": phone})
     return {"success": True, "data": item_to_out(doc), "message": f"Added {value}"}
+
+
+@router.get("/{item_id}/usage")
+async def catalog_item_usage(item_id: str, user=Depends(require(P.CATALOG_MANAGE))):
+    """What depends on an option, shown in the rename / delete / warranty popups."""
+    db = get_db()
+    doc = await _item_or_404(db, item_id)
+    return {"success": True, "data": await catalog_usage.usage(db, doc)}
 
 
 @router.put("/{item_id}")
@@ -130,17 +162,36 @@ async def update_catalog_item(
     body: CatalogItemUpdate,
     user=Depends(require(P.CATALOG_MANAGE)),
 ):
-    """Change an item's warranty, district or phone, or switch it on/off. Values can't be renamed:
-    customers store the text itself, so a rename would orphan their value."""
+    """Rename an item (and every customer using it), change its warranty (and
+    every customer's guarantee from it), district or phone, or switch it on/off."""
     db = get_db()
-    oid = parse_object_id(item_id)
-    doc = await db.catalog_items.find_one({"_id": oid})
-    if not doc:
-        raise HTTPException(status_code=404, detail="Not found")
+    doc = await _item_or_404(db, item_id)
+    oid = doc["_id"]
+    now = datetime.now(timezone.utc).isoformat()
+    type_ = doc["type"]
 
     update: dict = {}
+    new_value = None
+    if body.value is not None:
+        if type_ not in catalog_usage.RENAME_FIELDS:
+            raise HTTPException(status_code=400, detail=catalog_usage.NO_RENAME.get(type_, "This list can’t be renamed"))
+        try:
+            new_value = normalize_value(type_, body.value)
+        except ValueError as e:
+            raise _bad(e)
+        if new_value == doc["value"]:
+            new_value = None
+        else:
+            clash = await db.catalog_items.find_one(
+                {"type": type_, "key": value_key(new_value), "_id": {"$ne": oid}})
+            if clash:
+                label = CATALOG_TYPES[type_]["label"].lower()
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"“{clash['value']}” is already in {label} — hide “{doc['value']}” instead",
+                )
     if body.warranty is not None:
-        if not CATALOG_TYPES.get(doc["type"], {}).get("warranty"):
+        if not CATALOG_TYPES.get(type_, {}).get("warranty"):
             raise HTTPException(status_code=400, detail="This list has no warranty")
         try:
             update["warranty"] = normalize_warranty(body.warranty)
@@ -149,28 +200,91 @@ async def update_catalog_item(
     if body.active is not None:
         update["active"] = body.active
     if body.parent is not None:
-        if not CATALOG_TYPES.get(doc["type"], {}).get("parent"):
+        if not CATALOG_TYPES.get(type_, {}).get("parent"):
             raise HTTPException(status_code=400, detail="This list has no district")
         try:
-            update["parent"] = await _parent_value(db, doc["type"], body.parent)
+            update["parent"] = await _parent_value(db, type_, body.parent)
         except ValueError as e:
             raise _bad(e)
 
     if body.phone is not None:
-        if not CATALOG_TYPES.get(doc["type"], {}).get("phone"):
+        if not CATALOG_TYPES.get(type_, {}).get("phone"):
             raise HTTPException(status_code=400, detail="This list has no phone number")
         try:
             update["phone"] = normalize_phone(body.phone)
         except ValueError as e:
             raise _bad(e)
 
-    if update:
-        changes = activity.field_changes(doc, update)
-        update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    changes = activity.field_changes(doc, update) if update else {}
+    renamed_ids = None
+    old_value = doc["value"]
+    if new_value is not None:
+        # The filter holds the value as read: a rename that raced another one
+        # (or a delete) changes nothing instead of overwriting it.
+        try:
+            res = await db.catalog_items.update_one(
+                {"_id": oid, "value": old_value},
+                {"$set": {**update, "value": new_value, "key": value_key(new_value), "updated_at": now}},
+            )
+        except DuplicateKeyError:
+            raise HTTPException(status_code=409, detail=f"“{new_value}” is already in the list")
+        if not getattr(res, "matched_count", 1):
+            raise HTTPException(status_code=409,
+                                detail="Someone changed this option just now — reopen the list and try again")
+        renamed_ids = await catalog_usage.rename_customers(db, doc, new_value, now)
+        doc.update(update, value=new_value, key=value_key(new_value))
+    elif update:
+        update["updated_at"] = now
         await db.catalog_items.update_one({"_id": oid}, {"$set": update})
-        forget_workers()  # a hidden / shown worker leaves / joins "Done by" at once
-        if changes:
-            await activity.record("catalog_changed", user, detail={"type": doc["type"], "value": doc["value"],
-                                                                   "changes": changes})
         doc.update(update)
-    return {"success": True, "data": item_to_out(doc)}
+
+    guarantees = 0
+    if "warranty" in changes:
+        guarantees = await catalog_usage.update_guarantees(
+            db, doc, catalog_usage.warranty_years(doc.get("warranty")))
+
+    if renamed_ids is not None:
+        await activity.record("catalog_renamed", user, detail={
+            "type": type_, "from": old_value, "to": new_value,
+            "customers": len(renamed_ids), "customer_ids": [str(i) for i in renamed_ids],
+        })
+    if changes:
+        detail = {"type": type_, "value": doc["value"], "changes": changes}
+        if "warranty" in changes:
+            detail["customers"] = guarantees
+        await activity.record("catalog_changed", user, detail=detail)
+    if update or renamed_ids is not None:
+        forget_workers()  # a hidden / shown worker leaves / joins "Done by" at once
+
+    def _n(k):
+        return f"{k} customer{'s' if k != 1 else ''}"
+    parts = []
+    if renamed_ids is not None:
+        parts.append(f"Renamed to {new_value}" + (f" on {_n(len(renamed_ids))}" if renamed_ids else ""))
+    if guarantees:
+        parts.append(f"guarantee updated on {_n(guarantees)}")
+    out = {"success": True, "data": item_to_out(doc)}
+    if parts:
+        out["message"] = "; ".join(parts)
+    return out
+
+
+@router.delete("/{item_id}")
+async def delete_catalog_item(item_id: str, user=Depends(require(P.CATALOG_MANAGE))):
+    """Delete an option for good — only while nothing uses it. In use: 409
+    with the reason (hide it instead)."""
+    db = get_db()
+    doc = await _item_or_404(db, item_id)
+    used = await catalog_usage.usage(db, doc)
+    if not used["can_delete"]:
+        raise HTTPException(status_code=409, detail=f"Can’t delete “{doc['value']}”: {used['delete_reason']}. Hide it instead.")
+    res = await db.catalog_items.delete_one({"_id": doc["_id"]})
+    if not getattr(res, "deleted_count", 1):
+        raise HTTPException(status_code=404, detail="Not found")
+    if doc["type"] == "worker":
+        await _forget_deleted_worker(db, doc.get("key") or value_key(doc["value"]), deleted=True)
+    forget_workers()
+    record = {k: v for k, v in doc.items() if k != "_id"}
+    await activity.record("catalog_deleted", user, detail={"type": doc["type"], "value": doc["value"],
+                                                           "record": record})
+    return {"success": True, "data": {"id": item_id}, "message": f"Deleted {doc['value']}"}

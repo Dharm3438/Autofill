@@ -8,8 +8,9 @@ option:
 
   • `value` is what gets copied onto a customer (DEALER_NAME, INVERTER_MAKE …)
     and printed on documents. Customers store the text itself, not a reference,
-    so options are never renamed or deleted — only deactivated (`active=False`),
-    which hides them from new selections while old customers keep their value.
+    so a rename also renames every customer carrying the text, and an option
+    is deleted only while nothing uses it (services/catalog_usage.py). Hiding
+    (`active=False`) stops offering it while old customers keep their value.
   • `key` is the lower-cased value; a unique (type, key) index blocks
     "Polycab" / "polycab" duplicates.
   • `warranty` exists only on makes (inverter / panel) and auto-fills the
@@ -272,6 +273,7 @@ class CatalogItemCreate(BaseModel):
 
 
 class CatalogItemUpdate(BaseModel):
+    value: Optional[str] = None   # rename (text lists only; customers follow)
     warranty: Optional[str] = None
     active: Optional[bool] = None
     parent: Optional[str] = None  # cities: the district ("" clears it)

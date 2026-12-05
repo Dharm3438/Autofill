@@ -53,6 +53,11 @@ export function CatalogProvider({ children }) {
     })
   }, [])
 
+  // Drop one item after an admin deletes it.
+  const removeItem = useCallback((item) => {
+    setItems((prev) => ({ ...prev, [item.type]: (prev[item.type] || []).filter((i) => i.id !== item.id) }))
+  }, [])
+
   const value = useMemo(() => {
     // Values for a dropdown. Inactive items are hidden from new selections,
     // but `keep` (the value a record already has) is always included so an
@@ -67,8 +72,8 @@ export function CatalogProvider({ children }) {
     function warrantyFor(type, value) {
       return (items[type] || []).find((i) => i.value === value)?.warranty || ''
     }
-    return { types, items, loading, refresh, upsertItem, values, warrantyFor }
-  }, [types, items, loading, refresh, upsertItem])
+    return { types, items, loading, refresh, upsertItem, removeItem, values, warrantyFor }
+  }, [types, items, loading, refresh, upsertItem, removeItem])
 
   return <CatalogContext.Provider value={value}>{children}</CatalogContext.Provider>
 }

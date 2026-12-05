@@ -203,7 +203,22 @@ parent (cities only: the district's text), active, added_from_customer_form?, cr
   (`components/ComboBox.jsx`: typing filters; text that isn't an option goes back to the last value),
   the rest are selects. The server refuses anything else with a 422 (`check_choices`).
 - The form offers only the chosen district's cities; picking a city with no district fills the district.
-- Customers store a make/dealer's *text* (and capacity/watt as numbers matched through the item's text), so items are never renamed/deleted — only hidden (`active: false`). The form always keeps a customer's current value as an option.
+- Customers store a make/dealer's *text* (and capacity/watt as numbers matched through the item's text), so
+  changing an option touches customers too (`services/catalog_usage.py`; every change asks first in a
+  `useConfirm` popup that shows old → new and how many customers it touches, from
+  `GET /api/catalog/{id}/usage`):
+  - **Rename** (`PUT /api/catalog/{id}` `{value}`; pencil on the row): text lists only (`RENAME_FIELDS`: dealer,
+    district, city, bank, inverter make, panel company). The item and every customer carrying the old text
+    (case ignored) change together; a district also moves its cities' `parent`. Refused (409) onto another
+    option's text (merging duplicates is not built yet), and (400) for capacities, watts and workers (numbers /
+    names saved on steps — add the right one and hide this one). Activity `catalog_renamed` keeps the
+    customer ids. Already-made documents show the old text until made again (the popup says how many).
+  - **Delete** (`DELETE /api/catalog/{id}`; bin on the row): only while nothing uses it — no customer (workers:
+    no step "Done by" and no Today assignment), no city under a district, not the last option of a list;
+    otherwise 409 and the popup offers Hide instead. Activity `catalog_deleted` keeps the record. A deleted
+    starting worker is remembered in `app_meta` `deleted_workers` so `seed_workers` doesn't add it back.
+  - **Warranty**: a new warranty is copied onto every customer with that make as INVERTER_/PANEL_GUARANTEE.
+  - **Hide / Show, district, mobile** also confirm first. The form always keeps a customer's current value as an option.
 - The server checks every choice field against active items (`services/catalog_rules.py`); a customer may keep its current value unchanged — one later hidden, or one that was never in the list (old data) — since the edit form sends every field back.
 - Values are normalised (`"7 kW"`, `"550"`) because Inventory & Orders groups panels / inverters by exact text.
 - Frontend reads them via `useCatalog()` (`context/CatalogContext.jsx`); there are no hard-coded option lists.
@@ -634,7 +649,9 @@ submitted_at, ip_address
 ### Catalog (dealer & equipment dropdowns)
 - `GET  /api/catalog`                — all lists (incl. hidden items, flagged); any customer-form/installations user
 - `POST /api/catalog`                — add `{type, value, warranty?, parent?}` (admin; `parent` = a city's district)
-- `PUT  /api/catalog/{id}`           — change `warranty` / `active` / `parent` / `phone` (admin)
+- `PUT  /api/catalog/{id}`           — rename (`value`) / change `warranty` / `active` / `parent` / `phone` (admin)
+- `GET  /api/catalog/{id}/usage`     — customers using it (+ with documents, sample names), cities, can rename / delete (admin)
+- `DELETE /api/catalog/{id}`         — only while nothing uses it, else 409 (admin). Tests: `backend/tests/test_catalog_edit.py`
 
 ### Customers
 - `GET    /api/customers`         — list with search + pagination + `sort`

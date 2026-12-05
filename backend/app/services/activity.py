@@ -53,6 +53,8 @@ ACTIONS = {
     "stock_set": "Set inventory stock",
     "catalog_added": "Added a dropdown option",
     "catalog_changed": "Changed a dropdown option",
+    "catalog_renamed": "Renamed a dropdown option",
+    "catalog_deleted": "Deleted a dropdown option",
     "plan_added": "Planned a job",
     "plan_removed": "Removed a planned job",
     "plan_missed": "Marked a job not done",

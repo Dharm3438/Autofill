@@ -1,15 +1,22 @@
 import { useState } from 'react'
-import { X, ListPlus, Plus, Eye, EyeOff, RefreshCw } from 'lucide-react'
+import { X, ListPlus, Plus, Eye, EyeOff, RefreshCw, Pencil, Trash2, Check } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { addCatalogItem, updateCatalogItem } from '../api/catalog'
+import { addCatalogItem, updateCatalogItem, getCatalogUsage, deleteCatalogItem } from '../api/catalog'
 import { useCatalog } from '../context/CatalogContext'
 import { filterBySearch } from '../utils/search'
+import { useConfirm } from '../utils/useConfirm'
+import { Change } from './ConfirmDialog'
 
-// Admin screen for the customer-form option lists. Items can be added, have
-// their warranty (makes) or district (cities) changed, or be hidden — never
-// renamed or deleted, because customers store the text itself and an old
-// record must keep its value. Open lists (dealer, district, city, bank) also
-// grow when someone types a new value into the customer form.
+// Admin screen for the customer-form option lists. Items can be added,
+// renamed, deleted, hidden, and have their warranty (makes), district
+// (cities) or mobile (dealers, workers) changed — every change after a
+// confirmation popup that says what it touches.
+//
+// Customers store an option's text, so (server: services/catalog_usage.py):
+//   • Rename also renames it on every customer using it (text lists only:
+//     capacities, watts and workers can't be renamed).
+//   • Delete works only while nothing uses the option; otherwise Hide.
+//   • A make's new warranty is copied onto its customers' guarantee.
 
 const PLACEHOLDERS = {
   dealer: 'Dealer name',
@@ -29,13 +36,44 @@ const PHONE_USE = {
   worker: 'to WhatsApp the worker their customers from the Today page',
 }
 
+// One option of each list, for popups ("Rename dealer?").
+const SINGULAR = {
+  dealer: 'dealer', district: 'district', city: 'city', bank: 'bank',
+  inverter_make: 'inverter make', inverter_capacity: 'inverter capacity',
+  panel_company: 'panel company', panel_watt: 'panel watt', worker: 'worker',
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+// "Used by 3 customers (Amit, Ravi, Sunita…)" etc., for the popups.
+function UsageNote({ usage, docsNote }) {
+  if (!usage) return null
+  const { customers, with_documents: docs, sample = [] } = usage
+  if (!customers) {
+    return <p className="mt-3 text-gray-500 dark:text-gray-400">No customer uses it yet.</p>
+  }
+  const names = sample.join(', ') + (customers > sample.length ? '…' : '')
+  return (
+    <div className="mt-3 space-y-1.5">
+      <p>{docsNote.lead(customers)}{names && <span className="text-gray-500 dark:text-gray-400"> ({names})</span>}</p>
+      {docs > 0 && (
+        <p className="text-amber-700 dark:text-amber-400">
+          {plural(docs, 'customer')} already {docs === 1 ? 'has' : 'have'} documents made — {docsNote.docs}
+        </p>
+      )}
+    </div>
+  )
+}
+
 const HELP = {
   kw: 'Saved as “7 kW”. ',
   watt: 'Numbers only — shown as “550 W”. ',
 }
 
 export default function CatalogModal({ onClose }) {
-  const { types, items, loading, upsertItem } = useCatalog()
+  const { types, items, loading, upsertItem, removeItem, refresh } = useCatalog()
+  const [confirm, confirmDialog] = useConfirm()
+  const [editing, setEditing] = useState(null)  // { id, value } while renaming a row
   const [tab, setTab] = useState('dealer')
   const [value, setValue] = useState('')
   const [warranty, setWarranty] = useState('')
@@ -60,6 +98,7 @@ export default function CatalogModal({ onClose }) {
 
   function switchTab(key) {
     setTab(key)
+    setEditing(null)
     setValue('')
     setWarranty('')
     setParent('')
@@ -99,8 +138,9 @@ export default function CatalogModal({ onClose }) {
     try {
       const res = await updateCatalogItem(item.id, body)
       upsertItem(res.data.data)
-      if (okMsg) toast.success(okMsg)
-      return true
+      const msg = res.data.message || okMsg
+      if (msg) toast.success(msg)
+      return res.data.data
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Could not save')
       return false
@@ -109,27 +149,193 @@ export default function CatalogModal({ onClose }) {
     }
   }
 
+  // What depends on an option (customers, documents, cities). null = couldn't ask.
+  async function loadUsage(item) {
+    setBusyId(item.id)
+    try {
+      return (await getCatalogUsage(item.id)).data.data
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Could not check where it is used')
+      return null
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const name = (item) => `${item.value}${unit}`
+  const what = SINGULAR[type.key] || 'option'
+
+  async function saveRename(item) {
+    const draft = (editing?.value || '').replace(/\s+/g, ' ').trim()
+    if (!draft || draft === item.value) { setEditing(null); return }
+    const usage = await loadUsage(item)
+    if (!usage) return
+    const ok = await confirm({
+      title: `Rename ${what}?`,
+      confirmLabel: 'Rename',
+      body: (
+        <>
+          <Change label="Name" from={item.value} to={draft} />
+          <UsageNote
+            usage={usage}
+            docsNote={{
+              lead: (n) => `It changes on ${plural(n, 'customer')} too.`,
+              docs: 'they show the old name until they are made again.',
+            }}
+          />
+          {usage.cities > 0 && <p className="mt-1.5">Its {plural(usage.cities, 'city')} move with it.</p>}
+        </>
+      ),
+    })
+    if (!ok) return
+    const saved = await update(item, { value: draft }, `Renamed to ${draft}`)
+    if (saved) {
+      setEditing(null)
+      if (item.type === 'district') refresh()  // its cities' district changed too
+    }
+  }
+
+  async function removeOption(item) {
+    const usage = await loadUsage(item)
+    if (!usage) return
+    if (!usage.can_delete) {
+      const hide = await confirm({
+        title: `Can’t delete ${name(item)}`,
+        confirmLabel: item.active ? 'Hide instead' : 'OK',
+        cancelLabel: item.active ? 'Cancel' : 'Close',
+        body: (
+          <>
+            <p>{usage.delete_reason}.</p>
+            <p className="mt-2 text-gray-500 dark:text-gray-400">
+              {item.active
+                ? 'Hiding stops offering it for new customers; the ones that have it keep it.'
+                : 'It is already hidden, so it isn’t offered for new customers.'}
+            </p>
+          </>
+        ),
+      })
+      if (hide && item.active) await update(item, { active: false }, `${name(item)} hidden from new customers`)
+      return
+    }
+    const ok = await confirm({
+      title: `Delete ${name(item)}?`,
+      tone: 'danger',
+      confirmLabel: 'Delete',
+      body: (
+        <>
+          <p>No customer uses this {what}. It is removed from the list for good.</p>
+          <p className="mt-2 text-gray-500 dark:text-gray-400">This can’t be undone — you would have to add it again.</p>
+        </>
+      ),
+    })
+    if (!ok) return
+    setBusyId(item.id)
+    try {
+      const res = await deleteCatalogItem(item.id)
+      removeItem(item)
+      toast.success(res.data.message || `Deleted ${name(item)}`)
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Could not delete')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function toggleActive(item) {
+    if (item.active) {
+      const usage = await loadUsage(item)
+      if (!usage) return
+      const ok = await confirm({
+        title: `Hide ${name(item)}?`,
+        confirmLabel: 'Hide',
+        body: (
+          <>
+            <p>It won’t be offered for new customers. You can show it again any time.</p>
+            {usage.customers > 0 && (
+              <p className="mt-2 text-gray-500 dark:text-gray-400">
+                The {plural(usage.customers, 'customer')} that {usage.customers === 1 ? 'has' : 'have'} it keep it.
+              </p>
+            )}
+          </>
+        ),
+      })
+      if (ok) await update(item, { active: false }, `${name(item)} hidden from new customers`)
+      return
+    }
+    const ok = await confirm({
+      title: `Show ${name(item)} again?`,
+      confirmLabel: 'Show',
+      body: <p>It will be offered for new customers again.</p>,
+    })
+    if (ok) await update(item, { active: true }, `${name(item)} is back in the list`)
+  }
+
+  async function changeParent(item, next) {
+    if ((item.parent || '') === next) return
+    const ok = await confirm({
+      title: `Move ${item.value}?`,
+      confirmLabel: 'Save',
+      body: (
+        <>
+          <Change label="District" from={item.parent || 'No district'} to={next || 'No district'} />
+          <p className="mt-3 text-gray-500 dark:text-gray-400">Only the list changes: customers keep the district they have.</p>
+        </>
+      ),
+    })
+    if (ok) await update(item, { parent: next }, `${item.value} moved to ${next || 'no district'}`)
+  }
+
+  const clearDraft = (setter, id) => setter((d) => {
+    const next = { ...d }
+    delete next[id]
+    return next
+  })
+
   async function saveWarranty(item) {
     const draft = warrantyDrafts[item.id]
     if (draft === undefined) return
-    const clear = () => setWarrantyDrafts((d) => {
-      const next = { ...d }
-      delete next[item.id]
-      return next
+    const clear = () => clearDraft(setWarrantyDrafts, item.id)
+    if (draft.trim() === '' || draft.trim() === item.warranty) { clear(); return }
+    const shown = /^\d+$/.test(draft.trim()) ? `${Number(draft.trim())} YEAR` : draft.trim()
+    const usage = await loadUsage(item)
+    if (!usage) return
+    const ok = await confirm({
+      title: `Change ${item.value} warranty?`,
+      confirmLabel: 'Save',
+      body: (
+        <>
+          <Change label="Warranty" from={item.warranty} to={shown} />
+          <UsageNote
+            usage={usage}
+            docsNote={{
+              lead: (n) => `The guarantee changes on ${plural(n, 'customer')} with this make.`,
+              docs: 'they print the old guarantee until they are made again.',
+            }}
+          />
+        </>
+      ),
     })
-    if (draft.trim() === '' || draft === item.warranty) { clear(); return }
+    if (!ok) { clear(); return }
     if (await update(item, { warranty: draft }, `${item.value} warranty updated`)) clear()
   }
 
   async function savePhone(item) {
     const draft = phoneDrafts[item.id]
     if (draft === undefined) return
-    const clear = () => setPhoneDrafts((d) => {
-      const next = { ...d }
-      delete next[item.id]
-      return next
-    })
+    const clear = () => clearDraft(setPhoneDrafts, item.id)
     if (draft.trim() === (item.phone || '')) { clear(); return }
+    const ok = await confirm({
+      title: `${draft.trim() ? 'Change' : 'Remove'} ${item.value}’s mobile?`,
+      tone: draft.trim() ? 'default' : 'danger',
+      confirmLabel: draft.trim() ? 'Save' : 'Remove',
+      body: (
+        <>
+          <Change label="Mobile" from={item.phone} to={draft.trim()} />
+          <p className="mt-3 text-gray-500 dark:text-gray-400">Used {PHONE_USE[type.key] || 'for WhatsApp'}.</p>
+        </>
+      ),
+    })
+    if (!ok) { clear(); return }
     const msg = draft.trim() ? `${item.value} phone saved` : `${item.value} phone removed`
     if (await update(item, { phone: draft.trim() }, msg)) clear()
   }
@@ -140,13 +346,40 @@ export default function CatalogModal({ onClose }) {
     const busy = busyId === item.id
     return (
       <li key={item.id} className={`flex items-center gap-3 px-3 py-2.5 rounded-lg ${item.active ? 'bg-gray-50 dark:bg-white/[0.03]' : 'bg-gray-50/50 dark:bg-white/[0.015]'}`}>
-        <span className={`flex-1 min-w-0 truncate text-sm ${item.active ? 'text-gray-800 dark:text-gray-100 font-medium' : 'text-gray-400 dark:text-gray-500 line-through'}`}>
-          {item.value}{unit}
-        </span>
+        {editing?.id === item.id ? (
+          <span className="flex-1 min-w-0 flex items-center gap-1">
+            <input
+              value={editing.value}
+              onChange={(e) => setEditing({ id: item.id, value: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); saveRename(item) }
+                if (e.key === 'Escape') { e.stopPropagation(); setEditing(null) }
+              }}
+              disabled={busy}
+              autoFocus
+              aria-label={`New name for ${item.value}`}
+              className="flex-1 min-w-0 px-2 py-1 text-sm rounded-md border border-[#1a3a2a]/40 dark:border-emerald-500/40 bg-white dark:bg-white/5 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
+            />
+            <button type="button" onClick={() => saveRename(item)} disabled={busy}
+              className="p-1.5 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50"
+              aria-label="Save new name" title="Save">
+              <Check className="w-3.5 h-3.5" />
+            </button>
+            <button type="button" onClick={() => setEditing(null)} disabled={busy}
+              className="p-1.5 rounded-md text-gray-500 hover:bg-gray-100 dark:hover:bg-white/5"
+              aria-label="Cancel rename" title="Cancel">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </span>
+        ) : (
+          <span className={`flex-1 min-w-0 truncate text-sm ${item.active ? 'text-gray-800 dark:text-gray-100 font-medium' : 'text-gray-400 dark:text-gray-500 line-through'}`}>
+            {item.value}{unit}
+          </span>
+        )}
         {type.parent && (
           <select
             value={item.parent || ''}
-            onChange={(e) => update(item, { parent: e.target.value }, `${item.value} moved to ${e.target.value || 'no district'}`)}
+            onChange={(e) => changeParent(item, e.target.value)}
             disabled={busy}
             aria-label={`District for ${item.value}`}
             className="w-36 px-2 py-1 text-xs rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-gray-600 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
@@ -179,18 +412,14 @@ export default function CatalogModal({ onClose }) {
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
             disabled={busy}
             aria-label={`Warranty for ${item.value}`}
-            title="Warranty — auto-fills the guarantee on new customers"
+            title="Warranty — the guarantee of every customer with this make"
             className="w-24 px-2 py-1 text-xs text-center rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
           />
         )}
         <button
           type="button"
           disabled={busy}
-          onClick={() => update(
-            item,
-            { active: !item.active },
-            item.active ? `${item.value} hidden from new customers` : `${item.value} is back in the list`,
-          )}
+          onClick={() => toggleActive(item)}
           className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md border transition-colors disabled:opacity-50 flex-shrink-0 ${
             item.active
               ? 'border-gray-200 dark:border-white/10 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5'
@@ -201,6 +430,28 @@ export default function CatalogModal({ onClose }) {
             ? <RefreshCw className="w-3.5 h-3.5 animate-spin" />
             : item.active ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           {item.active ? 'Hide' : 'Show'}
+        </button>
+        {type.renamable && editing?.id !== item.id && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setEditing({ id: item.id, value: item.value })}
+            className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 disabled:opacity-50 flex-shrink-0"
+            aria-label={`Rename ${item.value}`}
+            title="Rename — changes it on every customer too"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => removeOption(item)}
+          className="p-1.5 rounded-md text-gray-400 dark:text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-500/10 disabled:opacity-50 flex-shrink-0"
+          aria-label={`Delete ${item.value}`}
+          title="Delete — only when no customer uses it"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
         </button>
       </li>
     )
@@ -224,6 +475,7 @@ export default function CatalogModal({ onClose }) {
             <X className="w-4 h-4 text-white" />
           </button>
         </div>
+        {confirmDialog}
 
         {/* Tabs */}
         <div className="flex gap-1 px-4 pt-4 overflow-x-auto border-b border-gray-100 dark:border-white/10">
@@ -294,9 +546,12 @@ export default function CatalogModal({ onClose }) {
             </div>
             <p className="text-[11px] text-gray-400 dark:text-gray-500">
               {HELP[type.format] || ''}
-              {type.has_warranty && 'The warranty auto-fills the guarantee when this make is picked. '}
+              {type.has_warranty && 'The warranty is the guarantee of every customer with this make. '}
               {type.has_phone && `The mobile number is used ${PHONE_USE[type.key] || 'for WhatsApp'}. `}
-              Options can’t be renamed or deleted: customers keep the exact text. Hide an option to stop offering it.
+              {type.renamable
+                ? 'Renaming an option renames it on every customer too. '
+                : 'These can’t be renamed: add the right one and hide this one. '}
+              Delete works only while no customer uses an option; Hide stops offering it.
             </p>
           </form>
 
