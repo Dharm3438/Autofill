@@ -75,6 +75,8 @@ VERBS = {
     "user_access_changed": "changed access for",
     "catalog_added": "added a dropdown option",
     "catalog_changed": "changed a dropdown option",
+    "catalog_renamed": "renamed a dropdown option",
+    "catalog_deleted": "deleted a dropdown option",
 }
 
 # Recomputed by the server on every save: shown nowhere as an edit.
@@ -254,10 +256,17 @@ def describe(a: dict, created: dict | None = None) -> dict:
     elif action == "user_access_changed":
         subject = d.get("target") or "a user"
         changes = _field_rows(d.get("changes"))
-    elif action in ("catalog_added", "catalog_changed"):
+    elif action in ("catalog_added", "catalog_changed", "catalog_deleted"):
         kind = (d.get("type") or "").replace("_", " ")
         note = f"{kind.capitalize()}: {d.get('value')}" if d.get("value") else kind.capitalize()
         changes = _field_rows(d.get("changes"))
+        if d.get("customers"):
+            note += f" · guarantee updated on {d['customers']} customer{'s' if d['customers'] != 1 else ''}"
+    elif action == "catalog_renamed":
+        kind = (d.get("type") or "").replace("_", " ")
+        n = d.get("customers") or 0
+        note = kind.capitalize() + (f" · {n} customer{'s' if n != 1 else ''} updated" if n else "")
+        changes = [{"label": "Name", "from": d.get("from") or DASH, "to": d.get("to") or DASH}]
     elif action in ("username_changed", "email_changed"):
         f = "username" if action == "username_changed" else "email"
         changes = [{"label": _label(f), "from": show_value(f, d.get("from")), "to": show_value(f, d.get("to"))}]

@@ -120,6 +120,14 @@ class FakeCollection:
                 return _Result(matched_count=1)
         return _Result(matched_count=0)
 
+    async def update_many(self, flt, update):
+        n = 0
+        for d in self.docs:
+            if _match(d, flt):
+                d.update(update.get("$set", {}))
+                n += 1
+        return _Result(matched_count=n, modified_count=n)
+
     async def delete_one(self, flt):
         for i, d in enumerate(self.docs):
             if _match(d, flt):
