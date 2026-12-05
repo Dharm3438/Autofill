@@ -326,6 +326,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Subsidy) have no "Done by" — the form hides it and sends none. The server answers 422 for a name not on
   the list (`check_performed_by`), except the name already saved (kept from before).
   Tests: `backend/tests/test_installation_groups.py`.
+  The Workers list is kept in memory for 60 s (`services/workers.py`, `forget_workers()` on every catalog
+  add/change), so step saves and Manage / Today loads don't re-read it.
+- **Work and payment dates** (step / group completed dates, payment dates): not in the future (India's
+  today) and not before `EARLIEST_WORK_DAY` = 2020-01-01 (`check_work_day` in `models/installation.py`,
+  `bad_payment_date` in `services/receipts.py`; 422 otherwise). A date unchanged from the saved one may
+  stay, so old records can be re-saved. The browser uses the same rule (`utils/workDay.js`: min/max on the
+  date boxes, checked before Save). Tests: `backend/tests/test_work_dates.py`.
 - Portal import (`backend/scripts/import_portal.py run --file ... --as <admin> [--dry-run]`, `undo --batch`):
   reads either portal file, told apart by its columns: the application list (`My_Applications_List.xlsx`,
   real mobiles) or the MIS export (`Vendor_My_Applications_List_*.csv`, `scripts/portal_mis.py`; mobile/email

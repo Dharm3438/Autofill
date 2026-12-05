@@ -9,16 +9,13 @@ import { fmtDate } from '../utils/format'
 import HoldSection from './HoldSection'
 import PaymentCard from './PaymentCard'
 import { useConfirm } from '../utils/useConfirm'
+import { EARLIEST_WORK_DAY, localToday, workDayProblem } from '../utils/workDay'
 
 // The checklist step that carries the inverter serial number box.
 const INVERTER_STEP = 'inverter'
 
-// The user's local calendar day. (toISOString() is UTC: in India it gave
-// yesterday's date between midnight and 05:30.)
-const today = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+// The user's local calendar day (not toISOString(), which is UTC).
+const today = localToday
 
 // Shorter chip labels inside a group ("ACDB Installation" → "ACDB").
 const chipLabel = (label) => label.replace(/ Installation$/, '')
@@ -57,6 +54,8 @@ function DoneDetails({ date, person, workers, onDate, onPerson }) {
         <Calendar className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
         <input
           type="date"
+          min={EARLIEST_WORK_DAY}
+          max={localToday()}
           value={date || ''}
           onChange={(ev) => onDate(ev.target.value)}
           className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none"
@@ -111,6 +110,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [payDirty, setPayDirty] = useState(false)  // the Payment card has unsaved edits
   const [confirm, confirmDialog] = useConfirm()
   const changedRef = useRef(false)
+  const backdropDownRef = useRef(false)        // the mouse went down on the backdrop
   const savedSerialsRef = useRef('')           // JSON snapshot of last-saved serials
 
   async function load() {
@@ -213,6 +213,12 @@ export default function InstallationModal({ customer, canPayments = false, canHo
 
   async function saveGroup(item) {
     const g = groupEdits[item.key] || {}
+    const anyDone = item.steps.some((m) => edits[m.key]?.status === 'done')
+    const dateProblem = anyDone ? workDayProblem(g.completed_date, groupShared(item.steps).completed_date) : ''
+    if (dateProblem) {
+      toast.error(`${item.label}: ${dateProblem}`)
+      return
+    }
     setSaving((prev) => ({ ...prev, [item.key]: true }))
     try {
       const res = await updateInstallationGroup(customer.id, item.key, {
@@ -270,6 +276,11 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       e.status !== step?.status ||
       (e.completed_date || '') !== (step?.completed_date || '') ||
       (e.performed_by || '') !== (step?.performed_by || '')
+    const dateProblem = e.status === 'done' ? workDayProblem(e.completed_date, step?.completed_date || '') : ''
+    if (dateProblem) {
+      toast.error(`${step?.label}: ${dateProblem}`)
+      return
+    }
     // A ticked Inverter step can't be saved without its serial number.
     if (key === INVERTER_STEP && e.status === 'done' && !serials.INVERTER_SR_NO.trim()) {
       setSerialMissing(true)
@@ -480,7 +491,17 @@ export default function InstallationModal({ customer, canPayments = false, canHo
 
   return (
     <>
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={handleClose}>
+    {/* Closes only on a click that starts AND ends on the backdrop: dragging to
+        select text in a field and letting go outside the window doesn't close it. */}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onMouseDown={(e) => { backdropDownRef.current = e.target === e.currentTarget }}
+      onClick={(e) => {
+        const fromBackdrop = backdropDownRef.current && e.target === e.currentTarget
+        backdropDownRef.current = false
+        if (fromBackdrop) handleClose()
+      }}
+    >
       <div
         className="bg-white dark:bg-[#16201b] rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}

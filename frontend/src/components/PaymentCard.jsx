@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { EARLIEST_WORK_DAY, localToday, workDayProblem } from '../utils/workDay'
 import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check, Phone } from 'lucide-react'
 import { updateInstallationPayment, numberPaymentReceipts } from '../api/installations'
 import { updateCustomer } from '../api/customers'
@@ -51,6 +52,7 @@ const toRows = (entries) =>
     orig: i,  // which saved entry this row started as (for the confirmation's diff)
     amount: p.amount != null ? String(p.amount) : '',
     date: p.date || '',
+    savedDate: p.date || '',  // a saved date may stay as it is (see workDayProblem)
     // A date is required except on old entries saved without one.
     needsDate: !!p.date,
     mode: p.mode || '',
@@ -94,6 +96,8 @@ const serializeRows = (rows) => JSON.stringify(toEntries(rows))
 function rowProblem(r) {
   if (r.removed || !hasAmount(r)) return ''
   if ((r.isNew || r.needsDate) && !r.date) return 'enter the payment date'
+  const dateProblem = workDayProblem(r.date, r.savedDate)
+  if (dateProblem) return dateProblem
   if (r.isNew && !r.mode) return 'choose how it was paid'
   if (r.mode === 'cheque' && !r.cheque_no.trim()) return 'enter the cheque number'
   if (r.mode === 'cheque' && !r.cheque_bank.trim()) return 'enter the bank name'
@@ -609,6 +613,8 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
                   type="date"
                   required
                   aria-label="Payment date"
+                  min={EARLIEST_WORK_DAY}
+                  max={localToday()}
                   value={row.date}
                   onChange={(ev) => updatePayRow(i, 'date', ev.target.value)}
                   className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none"

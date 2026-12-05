@@ -16,6 +16,7 @@ from datetime import date, datetime, timezone
 from pymongo import ReturnDocument
 
 from ..core.localtime import local_today
+from ..models.installation import check_work_day
 
 RECEIPT_PREFIX = "RA"  # Rajlaxmi Agency
 
@@ -82,6 +83,23 @@ def missing_dates(stored: list, entries: list) -> bool:
             return True
     legacy_dateless = sum(1 for e in stored if not e.get("receipt_no") and not e.get("date"))
     return fresh_dateless > legacy_dateless
+
+
+def bad_payment_date(stored: list, entries: list) -> str | None:
+    """The reason a save's payment date is refused (in the future or before
+    EARLIEST_WORK_DAY), else None. A date a saved entry already had is kept
+    as it is (matched by receipt number; entries saved before receipt numbers
+    by any such entry's date), so old records can still be re-saved."""
+    by_no = {e.get("receipt_no"): e.get("date") for e in stored or [] if e.get("receipt_no")}
+    unnumbered = {e.get("date") for e in stored or [] if not e.get("receipt_no")}
+    for i, e in enumerate(entries or [], start=1):
+        no = e.get("receipt_no")
+        current = by_no.get(no) if no in by_no else (e.get("date") if e.get("date") in unnumbered else None)
+        try:
+            check_work_day(e.get("date"), current, f"Payment {i}: the date")
+        except ValueError as err:
+            return str(err)
+    return None
 
 
 async def number_receipts(db, stored: list, entries: list) -> list:

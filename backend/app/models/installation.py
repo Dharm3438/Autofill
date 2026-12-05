@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field, model_validator
+from datetime import date
 from typing import Optional, List, Literal
 
 from .customer import IsoDay, Serials, Text
@@ -202,6 +203,26 @@ class InstallationGroupUpdate(BaseModel):
     done_keys: List[str] = Field(default_factory=list)
     completed_date: IsoDay = None
     performed_by: Text = None
+
+
+# Work and payment dates must be real days for this business: not in the
+# future (India's today) and not before it started using the app's records.
+# A typo such as 2062 or 1926 would otherwise print as the installation date on
+# documents, or put a receipt number in the wrong financial year.
+EARLIEST_WORK_DAY = date(2020, 1, 1)
+
+
+def check_work_day(value: Optional[str], current: Optional[str] = None, what: str = "The date") -> None:
+    """ValueError unless `value` ("YYYY-MM-DD") is between EARLIEST_WORK_DAY and
+    today. Blank, or unchanged from the saved `current`, is always fine, so a
+    record saved before this rule can still be re-saved as it is."""
+    if not value or value == current:
+        return
+    day = date.fromisoformat(value)
+    if day > local_today():
+        raise ValueError(f"{what} can't be in the future")
+    if day < EARLIEST_WORK_DAY:
+        raise ValueError(f"{what} can't be before {EARLIEST_WORK_DAY.strftime('%d-%m-%Y')}")
 
 
 def apply_group_update(steps: List[dict], group_key: str, body: "InstallationGroupUpdate") -> None:

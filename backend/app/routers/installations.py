@@ -11,6 +11,7 @@ from ..models.installation import (
     apply_group_update,
     group_step_keys,
     check_performed_by,
+    check_work_day,
     merge_steps,
     compute_overall_status,
     compute_installation_date,
@@ -28,7 +29,7 @@ from ..models.installation import (
 )
 from ..services.formatting import fmt_inr
 from ..services.workers import site_worker_names
-from ..services.receipts import missing_dates, number_receipts, payments_changed, removed_payments
+from ..services.receipts import bad_payment_date, missing_dates, number_receipts, payments_changed, removed_payments
 from ..services.activity import user_label
 from ..core.errors import Conflict, who_when
 from pymongo import ReturnDocument
@@ -577,6 +578,9 @@ async def update_installation_payment(
         # Every new payment needs the day it was paid (the form starts it blank).
         if missing_dates(c.get("received_payments"), submitted):
             raise HTTPException(status_code=422, detail="Enter the date of every payment.")
+        date_problem = bad_payment_date(c.get("received_payments"), submitted)
+        if date_problem:
+            raise HTTPException(status_code=422, detail=date_problem)
         # Removing saved payments needs the form's confirmation (confirm_removals).
         removed = removed_payments(c.get("received_payments"), submitted)
         # Installation staff (payments:record) may add and edit payments; only an
@@ -718,6 +722,15 @@ async def _check_done_by(db, step_key: str, name, current) -> None:
         raise HTTPException(status_code=422, detail=str(e))
 
 
+def _check_step_day(value, current) -> None:
+    """422 for a completed date in the future or before EARLIEST_WORK_DAY
+    (an unchanged saved date is kept)."""
+    try:
+        check_work_day(value, current, "The completed date")
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
 @router.put("/{customer_id}/steps/{step_key}")
 async def update_installation_step(
     customer_id: str,
@@ -739,6 +752,7 @@ async def update_installation_step(
                 and not (c.get("INVERTER_SR_NO") or "").strip()):
             raise HTTPException(status_code=422, detail="Enter the inverter serial number first")
         if new_status == "done":
+            _check_step_day(body.completed_date, target["completed_date"])
             target["status"] = "done"
             # Default to today when marked done without an explicit date.
             target["completed_date"] = (
@@ -784,6 +798,10 @@ async def update_installation_group(
         current = next((s["performed_by"] for s in steps
                         if s.get("group") == group_key and s["status"] == "done" and s["performed_by"]), None)
         await _check_done_by(db, group_step_keys(group_key)[0], body.performed_by, current)
+        current_day = next((s["completed_date"] for s in steps
+                            if s.get("group") == group_key and s["status"] == "done" and s["completed_date"]), None)
+        if body.done_keys:
+            _check_step_day(body.completed_date, current_day)
         apply_group_update(steps, group_key, body)
 
     return await _change_steps(db, customer_id, change, user)
