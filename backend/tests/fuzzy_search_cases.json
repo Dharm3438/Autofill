@@ -1,0 +1,33 @@
+{
+  "_about": "Shared cases for the fuzzy name match: backend/app/services/fuzzy_search.py (tests/test_fuzzy_search.py) and frontend/src/utils/search.js (frontend/scripts/check-search.mjs) must both agree. [typed word, name, expected match]",
+  "normalize": [
+    ["Paatil", "patil"],
+    ["Deepak", "dipak"],
+    ["Shinde", "sinde"],
+    ["Bhushan", "busan"],
+    ["Ravindra", "ravindra"],
+    ["Wagh", "vag"],
+    ["Zende", "jende"],
+    ["Kulkarnni", "kulkarni"],
+    ["Sh. Pawar-Patil", "spavarpatil"]
+  ],
+  "matches": [
+    ["Chavhan", "Ravindra Govind Chavan", true],
+    ["Paatil", "Sunil Patil", true],
+    ["Ravindr", "Ravindra Chavan", true],
+    ["Ravidnra", "Ravindra Chavan", true],
+    ["Deepak", "Dipak More", true],
+    ["Dipak", "Deepak More", true],
+    ["Sinde", "Ganesh Shinde", true],
+    ["Kulkrni", "Anil Kulkarni", true],
+    ["Wagmare", "Sachin Waghmare", true],
+    ["Suresh", "Ganesh Shinde", false],
+    ["Pawar", "Sunil Patil", false],
+    ["Amit", "Sumit Patil", false],
+    ["Ram", "Sham Jadhav", false],
+    ["Jadav", "Sham Jadhav", true],
+    ["Chavan", "", false],
+    ["Mohit", "Rohit Jain", true],
+    ["Mahesh", "Ramesh Patil", false]
+  ]
+}

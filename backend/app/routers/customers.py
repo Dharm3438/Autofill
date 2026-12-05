@@ -6,10 +6,11 @@ from pymongo.errors import DuplicateKeyError
 from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..services import activity
+from ..services.fuzzy_search import search_filter
 from ..models.customer import (
     NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
     EDIT_MAY_STAY_BLANK,
-    portal_date_query, search_query,
+    portal_date_query,
 )
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
 from ..services.catalog_rules import Catalog, check_choices
@@ -136,17 +137,17 @@ async def list_customers(
     # the On hold list is admin-only.
     if category == "on_hold" and P.CUSTOMERS_HOLD not in user_permissions(user):
         raise HTTPException(status_code=403, detail="You don't have access to this")
+    db = get_db()
     try:
-        # Different keys (customer_category / on_hold / SUBSIDY_APP_DATE / $or), so they merge.
+        # Different keys (customer_category / on_hold / SUBSIDY_APP_DATE / $and), so they merge.
         query = {
             **(category_query(category) if category != "on_hold" else {}),
             **hold_query(category),
             **portal_date_query(date_from, date_to),
-            **search_query(search),
+            **(await search_filter(db.customers, search, scope=customer_scope(user))),
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    db = get_db()
     query = scoped(user, query)
 
     total = await db.customers.count_documents(query)

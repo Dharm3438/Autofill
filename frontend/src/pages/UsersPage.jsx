@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 import { getUsers, updateUserAccess } from '../api/users'
 import { useAuth } from '../context/AuthContext'
 import { apiError, usernameProblem } from '../utils/authForm'
+import { filterBySearch } from '../utils/search'
 
 const ROLE_HINTS = {
   admin: "Everything, including user management; sees everyone's quotations",
@@ -152,11 +153,7 @@ export default function UsersPage() {
   }
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const list = q
-      ? users.filter((u) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)
-          || (u.username || '').includes(q))
-      : users
+    const list = filterBySearch(users, search, (u) => [u.name, u.email, u.username])
     // Accounts waiting for access first.
     return [...list].sort((a, b) => (a.roles.length === 0 ? 0 : 1) - (b.roles.length === 0 ? 0 : 1))
   }, [users, search])

@@ -10,7 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..core.database import get_db
 from ..core.permissions import P, require
-from ..models.customer import NEW_NOT_ON_HOLD, search_query
+from ..models.customer import NEW_NOT_ON_HOLD
+from ..services.fuzzy_search import search_filter
 from ..models.installation import (
     PANELS_STEP,
     PAYMENT_STAGES,
@@ -194,14 +195,15 @@ async def receipt_customers(
     count is returned for the chips; at most RECEIPT_LIST_LIMIT rows."""
     if filter not in RECEIPT_FILTERS:
         raise HTTPException(status_code=400, detail=f"Unknown filter: {filter}")
-    query = search_query(search) if search.strip() else dict(NEW_NOT_ON_HOLD)
+    db = get_db()
+    query = (await search_filter(db.customers, search)) if search.strip() else dict(NEW_NOT_ON_HOLD)
     fields = {
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "DEALER_NAME": 1,
         "SOLAR_CAPACITY": 1, "SYSTEM_COST": 1, "customer_category": 1, "on_hold": 1,
         "received_payments.amount": 1, "received_payments.date": 1, "received_payments.receipt_no": 1,
         "received_payments.receipt_sent_at": 1, "received_payments.receipt_printed_at": 1,
     }
-    rows = [receipt_row(c) async for c in get_db().customers.find(query, fields)]
+    rows = [receipt_row(c) async for c in db.customers.find(query, fields)]
     counts = {f: sum(1 for r in rows if _matches(r, f)) for f in RECEIPT_FILTERS}
     rows = [r for r in rows if _matches(r, filter)]
     rows.sort(key=lambda r: r["name"].lower())

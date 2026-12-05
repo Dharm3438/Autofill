@@ -3,6 +3,7 @@ import { X, ListPlus, Plus, Eye, EyeOff, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { addCatalogItem, updateCatalogItem } from '../api/catalog'
 import { useCatalog } from '../context/CatalogContext'
+import { filterBySearch } from '../utils/search'
 
 // Admin screen for the customer-form option lists. Items can be added, have
 // their warranty (makes) or district (cities) changed, or be hidden — never
@@ -48,8 +49,8 @@ export default function CatalogModal({ onClose }) {
   const type = types.find((t) => t.key === tab) || { key: tab, label: '', format: 'text', has_warranty: false }
   // What's typed in the add box also filters the list, so existing entries
   // (and near-duplicates) show up before adding.
-  const filter = value.trim().toLowerCase()
-  const list = (items[tab] || []).filter((i) => !filter || i.value.toLowerCase().includes(filter))
+  // Misspelt text still shows the close entries (utils/search.js).
+  const list = filterBySearch(items[tab] || [], value, (i) => [i.value])
   const active = list.filter((i) => i.active)
   const hidden = list.filter((i) => !i.active)
   const unit = type.format === 'watt' ? ' W' : ''
@@ -308,7 +309,7 @@ export default function CatalogModal({ onClose }) {
             <div className="max-h-[50vh] overflow-y-auto space-y-4 pr-1">
               {active.length === 0 ? (
                 <p className="text-sm text-gray-400 dark:text-gray-500 py-4 text-center">
-                  {filter ? `Nothing matches “${value.trim()}” — Add puts it in the list` : 'Nothing in this list yet'}
+                  {value.trim() ? `Nothing matches “${value.trim()}” — Add puts it in the list` : 'Nothing in this list yet'}
                 </p>
               ) : (
                 <ul className="space-y-1.5">

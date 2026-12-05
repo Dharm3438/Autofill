@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
+import { fuzzyMatches, searchWords } from '../utils/search'
 
 // A searchable pick-list for long option lists (dealer, district, city, bank).
 // Typing only filters the list: the value must be one of the options. Only an
@@ -29,15 +30,19 @@ function distance(a, b) {
 function closeMatches(query, options) {
   const q = norm(query)
   const limit = Math.max(1, Math.floor(q.length / 4))
+  const words = searchWords(query)
   return options
     .map((o) => {
       const v = norm(o)
       // Compare with the whole option and with its start (typing "Bhusaval" ≈ "Bhusawal").
-      return { o, d: Math.min(distance(q, v), distance(q, v.slice(0, q.length))) }
+      const d = Math.min(distance(q, v), distance(q, v.slice(0, q.length)))
+      // The app-wide fuzzy rule too (utils/search.js): "Sambhajinagr", "Paatil".
+      const fuzzy = words.length > 0 && words.every((w) => fuzzyMatches(w, o))
+      return { o, d: d <= limit ? d : fuzzy ? limit + 1 : Infinity }
     })
-    .filter((x) => x.d <= limit)
+    .filter((x) => x.d !== Infinity)
     .sort((a, b) => a.d - b.d)
-    .slice(0, 3)
+    .slice(0, 5)
     .map((x) => x.o)
 }
 

@@ -161,11 +161,11 @@ class _Coll:
     def __init__(self, c):
         self.c = c
 
-    def find(self, q):
-        return _Cursor(self.c.find(q))
+    def find(self, q, projection=None):
+        return _Cursor(self.c.find(q, projection))
 
-    async def find_one(self, q):
-        return self.c.find_one(q)
+    async def find_one(self, q, projection=None):
+        return self.c.find_one(q, projection)
 
     async def insert_one(self, d):
         return self.c.insert_one(d)

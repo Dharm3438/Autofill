@@ -264,10 +264,19 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   default to New (not on hold); a search ignores the category and looks at everyone (`search_query`: name, phone,
   consumer no, subsidy portal no, app no; split into words, each word must appear in one of those
   fields in any order — "Ravindra Chavan" finds "Ravindra Govind Chavan"; a number typed with
-  spaces/dashes is joined into one run of digits, `search_words`). Both also take `date_from`/`date_to` on the portal
+  spaces/dashes is joined into one run of digits, `search_words`; **fuzzy names**, see below). Both also take `date_from`/`date_to` on the portal
   application date (SUBSIDY_APP_DATE, indexed) and sort `registered_desc|asc` (and the older
   `portal_date_desc|asc`, no longer offered in the UI). On Installations the Progress, Money-ahead and
   Missing sorts break ties latest-first on the registered date (`_date_sort`), then name.
+- **Fuzzy search** (every search box): a misspelt name still finds the customer. Server: `search_filter` in
+  `services/fuzzy_search.py` (Customers, Installations, Payment Receipt window, Quotations); browser: `searchPlan` /
+  `matchesWords` / `filterBySearch` in `utils/search.js` (Today, Request payments, Activity, Users, Dropdown Lists,
+  pick-box suggestions) — a copy: change both. A word found as typed stays exact ("Patil" never adds the Patels);
+  only a word that finds nothing (within the user's `customer_scope`) is matched against names after `normalize`
+  (aa/a, ee/i, oo/u, sh/s, th/t, dh/d, bh/b, kh/k, gh/g, ph/f, w/v, z/j, doubled letters) with `allowed_edits` wrong
+  letters (0 for 1-3 letters, 1 for 4-6, 2 for 7+; a swap is 1), and becomes an `_id $in` list so filters, sorts,
+  paging and counts are unchanged. Words with digits are never fuzzy. Shared cases: `backend/tests/fuzzy_search_cases.json`
+  (`tests/test_fuzzy_search.py`; `node frontend/scripts/check-search.mjs` for the JS copy).
 - **Registered date** (`REGISTERED_DATE`, `registered_date()` in `models/customer.py`) = the one date every
   page sorts and counts by: SUBSIDY_APP_DATE (portal), else CONSUMER_APP_DATE, else the India day the
   customer was added (`created_day(created_at)`). Both app dates are optional on the form, so a customer

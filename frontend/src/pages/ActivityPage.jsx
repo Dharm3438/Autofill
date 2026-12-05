@@ -4,7 +4,7 @@ import { getActivity } from '../api/activity'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
-import { searchWords, matchesWords } from '../utils/search'
+import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import InstallationModal from '../components/InstallationModal'
 
 // Admin Activity page: what everyone did on one day (GET /api/activity).
@@ -102,8 +102,9 @@ export default function ActivityPage() {
   const shown = data?.date || day
   const go = (d) => { setDay(d && d === today ? null : d); setPerson(null) }
 
-  const words = useMemo(() => searchWords(query), [query])
   const entries = useMemo(() => data?.entries || [], [data])
+  // Words found nowhere in the day are matched loosely (misspelt names).
+  const words = useMemo(() => searchPlan(searchWords(query), entries.map(searchable)), [query, entries])
   const base = useMemo(() => entries.filter((e) => (showLogins || e.category !== 'login')
     && (!person || e.user_id === person) && matchesWords(words, searchable(e))), [entries, showLogins, person, words])
   const visible = cat === 'all' ? base : base.filter((e) => e.category === cat)
