@@ -575,7 +575,11 @@ submitted_at, ip_address
   previous step (and closes an open document first).
 - `POST /api/signing/send-otp/{token}`          — send OTP to customer phone
 - `POST /api/signing/verify-otp/{token}`        — verify OTP
-- `POST /api/signing/submit/{token}`            — submit signature + Aadhaar (front/back); the
+- `POST /api/signing/submit/{token}`            — submit signature + Aadhaar (front/back) and an optional
+  `installation_photo` (the Aadhaar step's "Solar installation photo" card: full-screen camera — what the
+  screen shows is kept, Retake / Use photo — or Upload; shrunk in the page to ≤1600 px / ≤280 KB, kept in
+  the saved progress). It becomes the customer's installation photo document (`store_installation_photo`
+  in `routers/uploads.py`, replacing an office upload); a bad photo never stops the signing. The
   regeneration that embeds them gets the images directly (`generate_for_customer(customer, image_bytes)`),
   not by reading them back from R2. The page's Aadhaar step has "Take photo" (live rear camera; the
   phone's camera app via `capture` where there's no live camera) and "Upload". A camera photo (Aadhaar
@@ -679,12 +683,25 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   (`process_paragraph`), keeping the rest of the paragraph's formatting. PDF sans values print in Carlito
   Bold (= Calibri widths, `DOCS/pdf/fonts/`). Check boxes against the longest values with
   `python scripts/field_space_report.py --fill DIR`. Tests: `tests/test_doc_layout.py`.
+- **Every document stays under 300 KB** (`services/compress.py`, `DOC_MAX_BYTES`): generation runs each
+  produced PDF through `fit_pdf_under` (a clean re-save, then photos recompressed at falling dpi/quality
+  until it fits; text, drawings and images with transparency — signature, vendor stamp — untouched; a PDF
+  already small enough is left as it is). Admin uploads too: the installation photo becomes a one-page A4
+  PDF under 300 KB (`image_to_pdf`; the Upload Documents window also has **Take photo**, a full-screen
+  camera, `components/FullScreenCamera.jsx`), the DCR is fitted under 300 KB and the stamped NP page under
+  `NP_STAMP_MAX_BYTES` = 100 KB (it is delivered in front of the NP Agreement). Upload answers say the size.
+  Tests: `backend/tests/test_compress.py`.
+- **`DOCS_VERSION`** (`doc_generation.py`): bump it whenever what the documents print changes. Every
+  generation stores it as `docs_version`; `send-link` remakes documents with an older (or no) version
+  first — 409 `{message, refreshing: true}` while that runs, and `SigningLinkModal` retries every 3 s — so
+  the customer never reviews an out-of-date layout (e.g. without units). A customer missing required
+  fields keeps the old documents.
 - Generated files stored in Cloudflare R2 (S3-compatible). Never commit customer data.
 - Render's free plan includes 5 GB/month of outbound bandwidth for the whole workspace (answers
   to browsers + data the server pushes to R2/MongoDB/Brevo; incoming data is free). Keep bytes off
   Render: `core/compression.py` gzips JSON/text answers only (PDFs and zips pass through), the CORS
   check is cached 2 h (`max_age=7200`), the installation photo is shrunk in the browser to a 1280 px JPEG before upload
-  (`utils/shrinkImage.js`) and capped at ≤1280 px on the server too, and Aadhaar
+  (`utils/shrinkImage.js`) and stored as a PDF under 300 KB (≤1600 px), and Aadhaar
   photos at ≤1000 px. `R2_PRESIGNED_REVIEW=true` (set in `render.yaml` and on Render; needs
   `python scripts/configure_r2_cors.py` once) makes the signing page load documents straight from R2. Tests: `backend/tests/test_bandwidth.py`.
 - Templates in `DOCS/` are committed to the repo (no customer data in them).

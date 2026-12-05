@@ -110,6 +110,40 @@ class SigningLinkTests(unittest.TestCase):
         self.assertEqual(e.exception.status_code, 404)
 
 
+class StaleDocumentsTests(SigningLinkTests):
+    """Documents made with an older layout (docs_version) are remade before the
+    customer can review them; the admin's window retries while that runs."""
+
+    def _refuse(self):
+        with self.assertRaises(HTTPException) as e:
+            run(signing.create_signing_link(str(self.cid), self.user))
+        self.assertEqual(e.exception.status_code, 409)
+        self.assertTrue(e.exception.detail["refreshing"])
+        return e.exception.detail
+
+    def test_old_documents_are_remade_first(self):
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"r2_prefix": "customers/x/"}}))
+        started = []
+        with mock.patch.object(doc_generation, "validate_customer_for_generation", lambda c: None), \
+                mock.patch.object(signing, "_start_background", lambda coro: (started.append(coro), coro.close())):
+            self.assertIn("latest layout", self._refuse()["message"])
+        self.assertEqual(len(started), 1)
+        self.assertEqual(self._customer()["doc_status"], "generating")
+        self.assertNotIn("signing_token", self._customer())
+        # While they are being made, the link waits.
+        self._refuse()
+
+    def test_current_documents_go_straight_through(self):
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {
+            "r2_prefix": "customers/x/", "docs_version": doc_generation.DOCS_VERSION}}))
+        self.assertTrue(run(signing.create_signing_link(str(self.cid), self.user))["data"]["token"])
+
+    def test_customer_missing_fields_keeps_the_old_documents(self):
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"r2_prefix": "customers/x/"}}))
+        with mock.patch.object(doc_generation, "validate_customer_for_generation", lambda c: {"missing": ["x"]}):
+            self.assertTrue(run(signing.create_signing_link(str(self.cid), self.user))["data"]["token"])
+
+
 class MaskEmailTests(unittest.TestCase):
     def test_masks_the_name_keeps_the_domain(self):
         self.assertEqual(signing.mask_email("ramesh.patel@gmail.com"), "ra•••••••••l@gmail.com")

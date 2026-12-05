@@ -122,6 +122,27 @@ class SubmitTests(unittest.TestCase):
         # photo wasn't given -> fetched from R2 (no_r2 raised, so it's simply absent)
         self.assertEqual(set(seen), {"signature", "aadhar_front", "aadhar_back"})
 
+    def test_installation_photo_is_saved_as_the_installation_document(self):
+        from app.routers import uploads
+        noisy = Image.effect_noise((3000, 2000), 50).convert("RGB")
+        buf = io.BytesIO(); noisy.save(buf, "JPEG", quality=95)
+        photo = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        with mock.patch.object(uploads, "get_db", lambda: self.db):
+            res, _ = self._submit(signing.SubmitBody(
+                signature=_data_url((400, 200), "PNG", "image/png"), installation_photo=photo))
+        self.assertTrue(res["success"])
+        pdf = self.uploaded[storage.customer_prefix(str(self.cid)) + uploads.INSTALLATION_UPLOAD_KEY][0]
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertLessEqual(len(pdf), 300 * 1024)
+
+    def test_bad_installation_photo_does_not_stop_the_signing(self):
+        res, _ = self._submit(signing.SubmitBody(
+            signature=_data_url((400, 200), "PNG", "image/png"),
+            installation_photo="data:image/jpeg;base64," + base64.b64encode(b"not an image").decode()))
+        self.assertTrue(res["success"])
+        self.assertEqual(len(self.uploaded), 1)
+        self.assertEqual(run(self.db.customers.find_one({"_id": self.cid}))["signing_status"], "signed")
+
     def test_missing_images_upload_nothing(self):
         res, _ = self._submit(signing.SubmitBody(signature=_data_url((400, 200), "PNG", "image/png")))
         self.assertTrue(res["success"])

@@ -53,6 +53,17 @@ def _ten_digit_phone(value) -> str | None:
     return digits if len(digits) == 10 else None
 
 
+# Tasks started outside a request's BackgroundTasks (those don't run when the
+# handler answers with an error). Kept here so they aren't garbage-collected.
+_running: set = set()
+
+
+def _start_background(coro) -> None:
+    task = asyncio.get_event_loop().create_task(coro)
+    _running.add(task)
+    task.add_done_callback(_running.discard)
+
+
 @router.post("/send-link/{customer_id}")
 async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_SEND))):
     db = get_db()
@@ -79,6 +90,25 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
             status_code=400,
             detail="Upload the Stamped NP First Page before sending the link.",
         )
+
+    # Documents made with an older layout (e.g. before units were printed) are
+    # remade first, so the customer reviews what they will get. The remake runs
+    # in the background; the admin's window retries until it's done.
+    from ..services.doc_generation import DOCS_VERSION, validate_customer_for_generation
+    if customer.get("doc_status") == "generating":
+        raise HTTPException(status_code=409, detail={
+            "message": "The documents are being made. The link will be ready in a moment…",
+            "refreshing": True,
+        })
+    if (customer.get("r2_prefix") and customer.get("docs_version") != DOCS_VERSION
+            and not validate_customer_for_generation(customer)):
+        await db.customers.update_one({"_id": oid}, {"$set": {"doc_status": "generating"}})
+        from .documents import _generate_task
+        _start_background(_generate_task(customer_id, customer))
+        raise HTTPException(status_code=409, detail={
+            "message": "Updating the documents to the latest layout. The link will be ready in a moment…",
+            "refreshing": True,
+        })
 
     from ..services.signing import create_signing_token, signing_url
     from ..services.doc_generation import build_signing_manifest
@@ -340,6 +370,7 @@ class SubmitBody(BaseModel):
     signature: str | None = None       # base64 data URL
     aadhar_front: str | None = None    # base64 data URL
     aadhar_back: str | None = None     # base64 data URL
+    installation_photo: str | None = None  # optional; base64 data URL
 
 @router.post("/submit/{token}")
 async def submit_signing(token: str, body: SubmitBody, background_tasks: BackgroundTasks):
@@ -369,6 +400,19 @@ async def submit_signing(token: str, body: SubmitBody, background_tasks: Backgro
         for data, key, mime in images
     ))
 
+    # The optional installation photo becomes the customer's installation photo
+    # document (replacing one the office uploaded). Best effort: a bad photo
+    # never stops the signing.
+    photo_saved = False
+    photo_raw = _decode_base64_image(body.installation_photo)
+    if photo_raw:
+        from .uploads import store_installation_photo
+        try:
+            await store_installation_photo(customer_id, photo_raw)
+            photo_saved = True
+        except Exception as e:
+            print(f"Installation photo from the signing page not saved for {customer_id}: {e!r}")
+
     now = datetime.now(timezone.utc)
     download_expires_at = (now + timedelta(days=settings.DOWNLOAD_WINDOW_DAYS)).isoformat()
     await db.signing_submissions.update_one(
@@ -390,7 +434,8 @@ async def submit_signing(token: str, body: SubmitBody, background_tasks: Backgro
     background_tasks.add_task(_regen_after_signing, customer_id, {
         IMAGE_FOR_KEY[key]: data for data, key, _mime in images
     })
-    await activity.record("customer_signed", None, customer=customer)
+    await activity.record("customer_signed", None, customer=customer,
+                          detail={"installation_photo": True} if photo_saved else None)
 
     return {"success": True, "message": "Documents signed successfully"}
 
@@ -465,7 +510,7 @@ IMAGE_FOR_KEY = {SIGNATURE_KEY: "signature", AADHAR_FRONT_KEY: "aadhar_front", A
 
 
 async def _regen_after_signing(customer_id: str, image_bytes: dict | None = None):
-    from ..services.doc_generation import generate_for_customer
+    from ..services.doc_generation import DOCS_VERSION, generate_for_customer
     db = get_db()
     try:
         customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
@@ -474,7 +519,7 @@ async def _regen_after_signing(customer_id: str, image_bytes: dict | None = None
         prefix = await generate_for_customer(customer, image_bytes)
         await db.customers.update_one(
             {"_id": parse_object_id(customer_id)},
-            {"$set": {"doc_status": "complete", "r2_prefix": prefix}}
+            {"$set": {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION}}
         )
         print(f"Re-generated signed docs for {customer_id}")
     except Exception as e:

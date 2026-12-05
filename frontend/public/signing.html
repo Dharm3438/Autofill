@@ -580,6 +580,49 @@
     mix-blend-mode: multiply;
   }
   .sig-preview-small.show { opacity: 1; }
+  /* Installation photo (optional) + its full-screen camera */
+  .install-photo { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .install-photo-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .install-photo-head strong { font-size: 0.95rem; color: var(--ink); }
+  .optional-tag {
+    font-size: 0.66rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+    padding: 2px 6px; border-radius: 5px; background: var(--surface-2); color: var(--ink-muted);
+  }
+  .install-photo p.hint { font-size: 0.8rem; color: var(--ink-muted); margin: 4px 0 10px; line-height: 1.5; }
+  .install-photo-preview { display: none; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); }
+  .install-photo-preview.show { display: block; }
+  .install-photo-preview img { display: block; width: 100%; max-height: 260px; object-fit: contain; background: #111; }
+  .fullcam {
+    position: fixed; inset: 0; z-index: 1000; background: #000; display: none;
+    flex-direction: column; touch-action: none;
+  }
+  .fullcam.show { display: flex; }
+  .fullcam-stage { position: relative; flex: 1; overflow: hidden; }
+  .fullcam-stage video, .fullcam-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .fullcam-stage img { object-fit: contain; display: none; background: #000; }
+  .fullcam.shot .fullcam-stage img { display: block; }
+  .fullcam.shot .fullcam-stage video { visibility: hidden; }
+  .fullcam-top {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center;
+    justify-content: space-between; padding: max(12px, env(safe-area-inset-top)) 14px 12px;
+    background: linear-gradient(rgba(0,0,0,0.6), transparent); color: #fff; font-size: 0.9rem; font-weight: 600;
+  }
+  .fullcam-x { background: rgba(255,255,255,0.15); color: #fff; border: 0; border-radius: 20px; padding: 8px 14px; font: inherit; cursor: pointer; }
+  .fullcam-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #ddd; font-size: 0.9rem; text-align: center; padding: 20px; }
+  .fullcam-bar {
+    display: flex; align-items: center; justify-content: space-around; gap: 12px;
+    padding: 18px 20px max(18px, env(safe-area-inset-bottom)); background: #000;
+  }
+  .fullcam-shutter { width: 72px; height: 72px; border-radius: 50%; border: 4px solid #fff; background: rgba(255,255,255,0.25); cursor: pointer; }
+  .fullcam-shutter:active { background: #fff; }
+  .fullcam-round { width: 48px; height: 48px; border-radius: 50%; border: 0; background: rgba(255,255,255,0.15); color: #fff; font-size: 1.2rem; cursor: pointer; }
+  .fullcam-btn { flex: 1; max-width: 200px; padding: 14px; border-radius: 12px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
+  .fullcam-btn.light { background: rgba(255,255,255,0.15); color: #fff; }
+  .fullcam-btn.go { background: #fff; color: var(--accent); }
+  .fullcam .live-only { display: flex; }
+  .fullcam .shot-only { display: none; }
+  .fullcam.shot .live-only { display: none; }
+  .fullcam.shot .shot-only { display: flex; }
   .ready-status {
     display: flex; align-items: center; gap: 10px; justify-content: center;
     margin: 16px 0 12px; padding: 12px 14px; border-radius: 10px; font-size: 0.85rem;
@@ -1502,6 +1545,29 @@
         <p class="cropper-hint">📱 On your phone: <strong>drag</strong> to move · <strong>pinch</strong> to zoom · <strong>twist two fingers</strong> to rotate. You can also use the rotate slider and buttons above.</p>
       </div>
 
+      <!-- Installation photo: optional; becomes the customer's installation
+           photo document (the office can also add or replace it). -->
+      <div class="install-photo">
+        <div class="install-photo-head">
+          <strong>🏠 Solar installation photo</strong><span class="optional-tag">Optional</span>
+        </div>
+        <p class="hint">If the panels are already installed, add one clear photo of them on your terrace. You can skip this.</p>
+        <div id="install-photo-drop" class="aadhar-src-btns" style="justify-content:flex-start;margin:0;">
+          <button type="button" class="aadhar-src-btn primary" onclick="installOpenCamera()">📷 Take photo</button>
+          <label class="aadhar-src-btn">📁 Upload
+            <input type="file" accept="image/*" onchange="handleInstallUpload(this)"/>
+          </label>
+          <input type="file" id="install-capture-input" accept="image/*" capture="environment" hidden onchange="handleInstallUpload(this)"/>
+        </div>
+        <div class="install-photo-preview" id="install-photo-preview">
+          <img id="install-photo-img" src="" alt="Installation photo"/>
+          <div class="aadhar-preview-actions">
+            <button class="btn-clear" onclick="installOpenCamera()">📷 Retake</button>
+            <button class="btn-clear" onclick="removeInstallPhoto()">✕ Remove</button>
+          </div>
+        </div>
+      </div>
+
       <div class="mt-16 btn-row">
         <button class="btn btn-secondary" onclick="goTo(2)">← Back</button>
         <button class="btn btn-primary" id="btn-aadhar-next" disabled onclick="goTo(4)">Continue →</button>
@@ -1640,6 +1706,27 @@
 <script>
   // ── API config ─────────────────────────
   const API_BASE = 'https://autofill-blgf.onrender.com/api';
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="fullcam" id="fullcam" role="dialog" aria-label="Camera">
+      <div class="fullcam-stage">
+        <video id="fullcam-video" autoplay playsinline muted></video>
+        <img id="fullcam-shot" alt="Photo taken"/>
+        <div class="fullcam-msg" id="fullcam-msg">Starting camera…</div>
+        <div class="fullcam-top">
+          <span id="fullcam-title">Photo of your solar installation</span>
+          <button type="button" class="fullcam-x" onclick="fullcamClose()">✕ Close</button>
+        </div>
+      </div>
+      <div class="fullcam-bar live-only">
+        <button type="button" class="fullcam-round" title="Switch camera" onclick="fullcamSwitch()">⟲</button>
+        <button type="button" class="fullcam-shutter" title="Take photo" onclick="fullcamCapture()"></button>
+        <span style="width:48px"></span>
+      </div>
+      <div class="fullcam-bar shot-only">
+        <button type="button" class="fullcam-btn light" onclick="fullcamRetake()">↺ Retake</button>
+        <button type="button" class="fullcam-btn go" onclick="fullcamUse()">✓ Use photo</button>
+      </div>
+    </div>`);
   const TOKEN = new URLSearchParams(window.location.search).get('token');
 
   // ── Waiting for a sleeping server ──────
@@ -1825,6 +1912,7 @@
     signatureDataURL: null,
     aadhar:     { front: null, back: null },   // cropped data URLs (submitted)
     aadharOrig: { front: null, back: null },   // original uploads (for re-fit)
+    installPhoto: null,                        // optional installation photo (JPEG data URL)
     documents: [],                             // [{key, name, url?, parts?}] from the backend (url = direct R2 link; parts = NP Agreement as stamp + agreement links)
     viewedDocs: new Set(),                     // keys scrolled through to the end
     reviewedDocs: new Set(),                   // keys the customer ticked as read
@@ -1857,6 +1945,7 @@
       signature: state.signatureDataURL,
       aadhar: state.aadhar,
       aadharOrig: state.aadharOrig,
+      installPhoto: state.installPhoto,
       docs: docFingerprint(),
       viewed: [...state.viewedDocs],
       reviewed: [...state.reviewedDocs],
@@ -1866,7 +1955,7 @@
     } catch (e) {
       // Storage full: drop the full-size originals (only used for Re-fit).
       try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify({ ...data, aadharOrig: { front: null, back: null } }));
+        localStorage.setItem(SAVE_KEY, JSON.stringify({ ...data, aadharOrig: { front: null, back: null }, installPhoto: null }));
       } catch (e2) { /* private mode / no space: carry on without saving */ }
     }
   }
@@ -1899,6 +1988,7 @@
         if (saved.aadharOrig && saved.aadharOrig[side]) state.aadharOrig[side] = saved.aadharOrig[side];
         if (saved.aadhar && saved.aadhar[side]) setAadharImage(side, saved.aadhar[side]);
       });
+      if (saved.installPhoto) setInstallPhoto(saved.installPhoto);
       // Reviews count only for the same documents.
       if (saved.docs === docFingerprint()) {
         state.viewedDocs = new Set(saved.viewed || []);
@@ -1948,7 +2038,7 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     if (n !== 2) sigStopCamera();
-    if (n !== 3) aadharCloseCamera();
+    if (n !== 3) { aadharCloseCamera(); fullcamClose(); }
     if (n === 2 && activeTab === 'draw') setTimeout(initSigPad, 80);
     if (n === 2 && activeTab === 'camera') setTimeout(sigStartCamera, 100);
     if (n === 4) renderDocReview();
@@ -1966,6 +2056,11 @@
     }
     if (typeof closeDocViewer === 'function' && document.getElementById('pdf-modal').classList.contains('show')) {
       closeDocViewer();                             // Back closes an open document first
+      history.pushState({ panel: state.currentPanel }, '');
+      return;
+    }
+    if (document.getElementById('fullcam').classList.contains('show')) {
+      fullcamClose();                               // Back closes the full-screen camera
       history.pushState({ panel: state.currentPanel }, '');
       return;
     }
@@ -2709,6 +2804,133 @@
     saveProgress();
   }
 
+  // ── Installation photo (optional) ──────────────────────────
+  // Taken with a full-screen camera (what is on screen is what is kept) or
+  // picked from the gallery. Shrunk here to a JPEG well under 300 KB; the
+  // server makes it a one-page PDF under 300 KB (services/compress.py).
+  const INSTALL_MAX_PX = 1600;
+  const INSTALL_MAX_BYTES = 280 * 1024;
+  let fullcamStream = null, fullcamFacing = 'environment', fullcamShot = null;
+
+  // A canvas as a JPEG data URL of at most maxBytes (lower quality, then smaller).
+  function canvasToJpegUnder(canvas, maxBytes) {
+    let c = canvas, url = '';
+    for (let round = 0; round < 6; round++) {
+      for (const q of [0.82, 0.72, 0.62, 0.52]) {
+        url = c.toDataURL('image/jpeg', q);
+        if (url.length * 0.75 <= maxBytes) return url;
+      }
+      const s = document.createElement('canvas');
+      s.width = Math.round(c.width * 0.8); s.height = Math.round(c.height * 0.8);
+      s.getContext('2d').drawImage(c, 0, 0, s.width, s.height);
+      c = s;
+    }
+    return url;
+  }
+
+  function scaledCanvas(source, w, h) {
+    const k = Math.min(1, INSTALL_MAX_PX / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  function setInstallPhoto(dataUrl) {
+    state.installPhoto = dataUrl;
+    document.getElementById('install-photo-img').src = dataUrl || '';
+    document.getElementById('install-photo-preview').classList.toggle('show', !!dataUrl);
+    document.getElementById('install-photo-drop').style.display = dataUrl ? 'none' : 'flex';
+    saveProgress();
+  }
+
+  function removeInstallPhoto() { setInstallPhoto(null); }
+
+  async function handleInstallUpload(input) {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+      setInstallPhoto(canvasToJpegUnder(scaledCanvas(bmp, bmp.width, bmp.height), INSTALL_MAX_BYTES));
+      bmp.close && bmp.close();
+    } catch (e) {
+      alert('Could not read this picture. Please choose a JPG or PNG photo.');
+    }
+  }
+
+  async function installOpenCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      document.getElementById('install-capture-input').click();   // phone's camera app
+      return;
+    }
+    const cam = document.getElementById('fullcam');
+    cam.classList.remove('shot');
+    cam.classList.add('show');
+    document.body.style.overflow = 'hidden';
+    await fullcamStart();
+  }
+
+  async function fullcamStart() {
+    const msg = document.getElementById('fullcam-msg');
+    fullcamStop();
+    msg.style.display = 'flex'; msg.textContent = 'Starting camera…';
+    try {
+      fullcamStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: fullcamFacing, width: { ideal: 1920 }, height: { ideal: 1920 } }, audio: false,
+      });
+      const video = document.getElementById('fullcam-video');
+      video.srcObject = fullcamStream;
+      await video.play().catch(() => {});
+      msg.style.display = 'none';
+    } catch (e) {
+      fullcamClose();
+      document.getElementById('install-capture-input').click();
+    }
+  }
+
+  function fullcamStop() {
+    if (fullcamStream) { fullcamStream.getTracks().forEach(t => t.stop()); fullcamStream = null; }
+    const video = document.getElementById('fullcam-video');
+    if (video) video.srcObject = null;
+  }
+
+  function fullcamClose() {
+    fullcamStop();
+    fullcamShot = null;
+    document.getElementById('fullcam').classList.remove('show', 'shot');
+    document.body.style.overflow = '';
+  }
+
+  async function fullcamSwitch() {
+    fullcamFacing = fullcamFacing === 'user' ? 'environment' : 'user';
+    await fullcamStart();
+  }
+
+  // Keep exactly what the screen shows (the video fills it, edges cut).
+  function fullcamCapture() {
+    const video = document.getElementById('fullcam-video');
+    if (!video.videoWidth) return;
+    const seen = cropVideoToGuide(video, video) || grabVideoFrame(video);
+    fullcamShot = canvasToJpegUnder(scaledCanvas(seen, seen.width, seen.height), INSTALL_MAX_BYTES);
+    document.getElementById('fullcam-shot').src = fullcamShot;
+    document.getElementById('fullcam').classList.add('shot');
+  }
+
+  function fullcamRetake() {
+    fullcamShot = null;
+    document.getElementById('fullcam').classList.remove('shot');
+  }
+
+  function fullcamUse() {
+    const shot = fullcamShot;
+    fullcamClose();
+    if (shot) setInstallPhoto(shot);
+  }
+
   // ── Two-finger twist gesture → rotate the image ──────────────
   // Runs alongside Cropper's native pinch-zoom & drag-pan so the user can
   // move, zoom AND rotate at the same time with their fingers.
@@ -3247,6 +3469,7 @@
           signature: state.signatureDataURL,
           aadhar_front: state.aadhar.front,
           aadhar_back:  state.aadhar.back,
+          installation_photo: state.installPhoto || null,
         }),
       });
       const data = await res.json();

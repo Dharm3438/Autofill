@@ -13,14 +13,14 @@ regeneration (which wipes generated PDFs) never deletes them.
 """
 import io
 import asyncio
-from PIL import Image, ImageOps
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from fastapi.responses import StreamingResponse
 from bson import ObjectId
 
 from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
-from ..services import activity, storage
+from ..services import activity, compress, storage
+from ..services.compress import DOC_MAX_BYTES, NP_STAMP_MAX_BYTES
 from ..services.doc_generation import (
     DOWNLOAD_LINK_SECONDS,
     INSTALLATION_UPLOAD_KEY,
@@ -57,34 +57,34 @@ async def _read_limited(file: UploadFile) -> bytes:
     return data
 
 
-# The installation photo is shown on screen and printed at most page-size, so a
-# full phone photo (4000 px, ~1.2 MB as a PDF) only costs bandwidth and storage
-# every time it is saved, previewed or zipped. 1280 px is plenty for A4. The
-# browser shrinks it to this size before uploading (utils/shrinkImage.js); the
-# server still caps anything that arrives bigger.
-INSTALLATION_PHOTO_MAX_PX = 1280
-INSTALLATION_PHOTO_QUALITY = 80
+# Every upload is stored under 300 KB (services/compress.py): the installation
+# photo becomes a one-page A4 PDF within the budget, and an uploaded PDF (DCR,
+# stamped NP page) has its scanned images recompressed when it is bigger. The
+# browser already shrinks photos before sending (utils/shrinkImage.js).
+INSTALLATION_PHOTO_MAX_PX = 1600
 
 
 def _image_to_pdf(raw: bytes) -> bytes:
-    """Convert a single image to a one-page PDF, shrunk to at most
-    INSTALLATION_PHOTO_MAX_PX on its long side."""
+    """One installation photo -> a one-page PDF under DOC_MAX_BYTES."""
     try:
-        img = Image.open(io.BytesIO(raw))
-        # A big JPEG is decoded straight at reduced size (1/2, 1/4 or 1/8, never
-        # below the cap): far less memory and CPU than decoding all of it.
-        img.draft("RGB", (INSTALLATION_PHOTO_MAX_PX, INSTALLATION_PHOTO_MAX_PX))
-        # Phones store the camera's rotation as an EXIF tag; apply it so the
-        # photo isn't sideways once the tag is dropped by re-encoding.
-        img = ImageOps.exif_transpose(img)
-    except Exception:
+        return compress.image_to_pdf(raw, DOC_MAX_BYTES, INSTALLATION_PHOTO_MAX_PX)
+    except ValueError:
         raise HTTPException(status_code=400, detail="Could not read image. Upload a valid JPG/PNG.")
-    if img.mode != "RGB":
-        img = img.convert("RGB")
-    img.thumbnail((INSTALLATION_PHOTO_MAX_PX, INSTALLATION_PHOTO_MAX_PX), Image.LANCZOS)
-    out = io.BytesIO()
-    img.save(out, format="PDF", quality=INSTALLATION_PHOTO_QUALITY)
-    return out.getvalue()
+
+
+async def store_installation_photo(customer_id: str, raw: bytes) -> int:
+    """Save a photo as the customer's installation photo PDF (replacing any
+    earlier one) and set the upload flag. Returns the stored size in bytes.
+    Used by the admin upload and by the customer's signing page."""
+    pdf = await asyncio.to_thread(_image_to_pdf, raw)
+    key = storage.customer_prefix(customer_id) + INSTALLATION_UPLOAD_KEY
+    await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
+    await _set_upload_flag(get_db(), customer_id, "installation", True)
+    return len(pdf)
+
+
+def _kb(n: int) -> str:
+    return f"{max(1, round(n / 1024))} KB"
 
 
 def _ensure_pdf(raw: bytes):
@@ -116,13 +116,9 @@ async def upload_installation(customer_id: str, file: UploadFile = File(...), us
     db = get_db()
     customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
-    pdf = await asyncio.to_thread(_image_to_pdf, raw)
-
-    key = storage.customer_prefix(customer_id) + INSTALLATION_UPLOAD_KEY
-    await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
-    await _set_upload_flag(db, customer_id, "installation", True)
+    size = await store_installation_photo(customer_id, raw)
     await activity.record("file_uploaded", user, customer=customer, detail={"kind": "installation"})
-    return {"success": True, "message": "Installation photo uploaded"}
+    return {"success": True, "message": f"Installation photo uploaded ({_kb(size)})", "data": {"size": size}}
 
 
 @router.post("/{customer_id}/np-stamp")
@@ -131,12 +127,13 @@ async def upload_np_stamp(customer_id: str, file: UploadFile = File(...), user=D
     customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
     _ensure_pdf(raw)
+    pdf = await asyncio.to_thread(compress.fit_pdf_under, raw, NP_STAMP_MAX_BYTES)
 
     key = storage.customer_prefix(customer_id) + NP_STAMP_UPLOAD_KEY
-    await asyncio.to_thread(storage.upload_bytes, raw, key, "application/pdf")
+    await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
     await _set_upload_flag(db, customer_id, "np_stamp", True)
     await activity.record("file_uploaded", user, customer=customer, detail={"kind": "np_stamp"})
-    return {"success": True, "message": "Stamped NP first page uploaded"}
+    return {"success": True, "message": f"Stamped NP first page uploaded ({_kb(len(pdf))})", "data": {"size": len(pdf)}}
 
 
 @router.post("/{customer_id}/dcr")
@@ -145,12 +142,13 @@ async def upload_dcr(customer_id: str, file: UploadFile = File(...), user=Depend
     customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
     _ensure_pdf(raw)
+    pdf = await asyncio.to_thread(compress.fit_pdf_under, raw, DOC_MAX_BYTES)
 
     key = storage.customer_prefix(customer_id) + DCR_UPLOAD_KEY
-    await asyncio.to_thread(storage.upload_bytes, raw, key, "application/pdf")
+    await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
     await _set_upload_flag(db, customer_id, "dcr", True)
     await activity.record("file_uploaded", user, customer=customer, detail={"kind": "dcr"})
-    return {"success": True, "message": "DCR document uploaded"}
+    return {"success": True, "message": f"DCR document uploaded ({_kb(len(pdf))})", "data": {"size": len(pdf)}}
 
 
 @router.get("/{customer_id}/{kind}")
