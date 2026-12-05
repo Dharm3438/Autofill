@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { EARLIEST_WORK_DAY, localToday, workDayProblem } from '../utils/workDay'
-import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check, Phone } from 'lucide-react'
+import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check, Phone, FileText } from 'lucide-react'
 import { updateInstallationPayment, numberPaymentReceipts } from '../api/installations'
 import { updateCustomer } from '../api/customers'
 import toast from 'react-hot-toast'
@@ -8,6 +8,7 @@ import toast from 'react-hot-toast'
 import { fmtLocalDay, fmtDate, fmtINR as fmtINRBlank } from '../utils/format'
 import { useCatalog } from '../context/CatalogContext'
 import ReceiptModal from './ReceiptModal'
+import InvoiceModal from './InvoiceModal'
 import ComboBox from './ComboBox'
 import { Change } from './ConfirmDialog'
 import { useConfirm } from '../utils/useConfirm'
@@ -23,12 +24,14 @@ import { PERM } from '../utils/access'
 // Above it, the customer's Dealer (DEALER_NAME) with a call link from the
 // dealer list's mobile, so staff know whom to contact; admins (payments:manage)
 // can pick or change it from the dealer dropdown (same PUT /customers/{id}).
+// Admins (invoices:manage) also get the customer's tax Invoice row at the top
+// (InvoiceModal: make / edit / print / send).
 // Used by Installations → Manage and the Dashboard's Payment Receipt window.
 //
 // `customer`: { id, CONSUMER_NAME, CONSUMER_PHONE }. `initial`: the
 // installation answer (GET /installations/{id}): total_payment,
 // received_payment, remaining_payment, received_payments, receipt_customer,
-// DEALER_NAME.
+// DEALER_NAME, invoice (admins: {invoice_no, date, total, sent_at, printed_at} or null).
 // Mount it with key={customer.id}: it keeps its own state from `initial`.
 // `onChange(data)` runs after anything is saved (payments or a receipt mark),
 // with the server's answer. `onDirtyChange(bool)`: whether there are unsaved
@@ -156,6 +159,9 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
   const savedRowsRef = useRef(serializeRows(toRows(initial?.received_payments)))  // last-saved rows
   const [confirm, confirmDialog] = useConfirm()
   const { can } = useAuth()
+  const canInvoice = can(PERM.INVOICES_MANAGE)  // admins only
+  const [invoice, setInvoice] = useState(initial?.invoice || null)
+  const [invoiceOpen, setInvoiceOpen] = useState(false)
   const canRemoveSaved = can(PERM.PAYMENTS_MANAGE)
   const canEditTotal = can(PERM.PAYMENTS_MANAGE)  // admins only
   const [editingTotal, setEditingTotal] = useState(false)
@@ -442,6 +448,34 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
         <IndianRupee className="w-4 h-4 text-[#1a3a2a] dark:text-emerald-400" />
         <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">Payment</p>
       </div>
+      {/* Tax invoice — admins only */}
+      {canInvoice && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] mb-2">
+          <span className="text-xs text-gray-400 flex-shrink-0">Invoice</span>
+          <span className="flex items-center gap-1.5 min-w-0">
+            {invoice ? (
+              <span className="text-sm min-w-0 truncate">
+                <span className="font-semibold text-gray-800 dark:text-gray-100">{invoice.invoice_no}</span>
+                <span className="text-gray-500 dark:text-gray-400"> · {fmtDate(invoice.date)} · {fmtINR(invoice.total)}</span>
+                {(invoice.sent_at || invoice.printed_at) && (
+                  <span className="text-xs text-emerald-700 dark:text-emerald-400">
+                    {invoice.sent_at ? ' · ✓ Sent' : ''}{invoice.printed_at ? ' · ✓ Printed' : ''}
+                  </span>
+                )}
+              </span>
+            ) : (
+              <span className="text-sm font-semibold text-amber-600 dark:text-amber-400">Not made</span>
+            )}
+            <button
+              onClick={() => setInvoiceOpen(true)}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-semibold rounded-md text-[#1a3a2a] dark:text-emerald-400 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 flex-shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              {invoice ? 'Open' : 'Make invoice'}
+            </button>
+          </span>
+        </div>
+      )}
       {/* Dealer — whom to contact about this customer; only admins can set / change it here */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] mb-2">
         <span className="text-xs text-gray-400 flex-shrink-0">Dealer</span>
@@ -764,6 +798,13 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       autoPrint={receiptPrint}
     />
   )}
+    {invoiceOpen && (
+      <InvoiceModal
+        customer={customer}
+        onChange={(summary) => setInvoice(summary)}
+        onClose={() => setInvoiceOpen(false)}
+      />
+    )}
     {confirmDialog}
     </>
   )

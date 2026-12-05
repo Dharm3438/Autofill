@@ -236,16 +236,18 @@ function layoutBankLetter(d, opts, reg, bold) {
 }
 
 // The green letterhead band across the top of the page; returns its height.
-// Shared by every letter on our letterhead (bank letter, guarantee certificate).
-export function drawLetterhead(ops, t) {
+// Shared by every letter on our letterhead (bank letter, guarantee certificate)
+// and the tax invoice, which passes the Chalisgaon header (`head`: {name,
+// address, contact[]}; default the Pachora LETTERHEAD).
+export function drawLetterhead(ops, t, head = LETTERHEAD) {
   const W = A4.w
   const H = A4.h
   const bandH = 96
   ops.push({ op: 'rect', x: 0, y: H - bandH, w: W, h: bandH, color: GREEN })
   ops.push({ op: 'rect', x: 0, y: H - bandH - 4, w: W, h: 4, color: DARK })
-  t.centered(LETTERHEAD.name, W / 2, H - 42, { font: 'bold', size: 27, color: WHITE })
-  t.centered(LETTERHEAD.address, W / 2, H - 63, { font: 'bold', size: 10, color: WHITE })
-  const contact = LETTERHEAD.contact.join('    |    ')
+  t.centered(head.name, W / 2, H - 42, { font: 'bold', size: t.fitSize(head.name, 'bold', 27, 14, W - 60), color: WHITE })
+  t.centered(head.address, W / 2, H - 63, { font: 'bold', size: t.fitSize(head.address, 'bold', 10, 7, W - 60), color: WHITE })
+  const contact = head.contact.join('    |    ')
   t.centered(contact, W / 2, H - 79, { font: 'bold', size: t.fitSize(contact, 'bold', 9.5, 7, W - 60), color: WHITE })
   return bandH
 }

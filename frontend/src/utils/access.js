@@ -25,6 +25,7 @@ export const PERM = {
   QUOTATIONS_MANAGE: 'quotations:manage', // every role: make / edit / delete your own
   QUOTATIONS_ALL: 'quotations:all',       // admin: see everyone's, view only
   ACTIVITY_VIEW: 'activity:view',         // admin: Activity page (who did what on a day)
+  INVOICES_MANAGE: 'invoices:manage',     // admin: tax invoices (Payment card → Invoice)
 }
 
 export const CUSTOMERS_VIEW = [PERM.CUSTOMERS_READ_ALL, PERM.CUSTOMERS_READ_OWN]

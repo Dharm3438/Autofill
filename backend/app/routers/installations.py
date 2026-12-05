@@ -31,6 +31,7 @@ from ..services.formatting import fmt_inr
 from ..services.workers import site_worker_names
 from ..services.receipts import bad_payment_date, missing_dates, number_receipts, payments_changed, removed_payments
 from ..services.activity import user_label
+from ..models.invoice import invoice_summary
 from ..core.errors import Conflict, who_when
 from pymongo import ReturnDocument
 from bson import ObjectId
@@ -242,6 +243,7 @@ _PAYMENT_READ = {"CONSUMER_NAME": 1, "SYSTEM_COST": 1, "received_payments": 1}
 _DETAIL_READ = {
     **{f: 1 for f in _RECEIPT_FIELDS}, **_STEPS_READ, **_PAYMENT_READ,
     "INVERTER_SR_NO": 1, "INSTALLATION_DATE": 1, "on_hold": 1, "DEALER_NAME": 1,
+    **{f"invoice.{k}": 1 for k in ("invoice_no", "date", "total", "sent_at", "printed_at")},
 }
 
 
@@ -454,6 +456,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
             **_payment_fields(c, user, P.PAYMENTS_RECORD),
             **_receipt_customer(c, user),
             **_hold_fields(c, user),
+            **({"invoice": invoice_summary(c)} if has_perm(user, P.INVOICES_MANAGE) else {}),
         },
     }
 

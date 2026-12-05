@@ -150,7 +150,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Dashboard Payment Receipt window, ₹ circle, payment line/filter and "money ahead" sort on Installations, payment fields in customer answers, and **removing** a saved payment; the server refuses the payment filter / money sort for everyone else, and a payment save that drops a saved entry with a 403) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`) + the Activity page (`activity:view`). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`), and print their Customer Details sheet (the one Customers-page print button they get; `GET /api/customers/{id}/details-sheet` needs only customer read access and follows `customer_scope`; Generate / NP first page / uploads / signing stay with **documents**); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials, and the Payment card in Installations → Manage (`payments:record`: see / add / edit payments, send / print receipts; never remove a saved payment — the bin shows only on unsaved rows; no ₹ on the list, no Request payments, no inventory, no Print). `payments:record` gates `GET /api/installations/{id}`'s payment fields + `receipt_customer` and the payment / receipt endpoints; admin has it too. **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Dashboard Payment Receipt window, ₹ circle, payment line/filter and "money ahead" sort on Installations, payment fields in customer answers, and **removing** a saved payment; the server refuses the payment filter / money sort for everyone else, and a payment save that drops a saved entry with a 403) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`) + the Activity page (`activity:view`) + tax invoices (`invoices:manage`, see Tax invoices). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`), and print their Customer Details sheet (the one Customers-page print button they get; `GET /api/customers/{id}/details-sheet` needs only customer read access and follows `customer_scope`; Generate / NP first page / uploads / signing stay with **documents**); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials, and the Payment card in Installations → Manage (`payments:record`: see / add / edit payments, send / print receipts; never remove a saved payment — the bin shows only on unsaved rows; no ₹ on the list, no Request payments, no inventory, no Print). `payments:record` gates `GET /api/installations/{id}`'s payment fields + `receipt_customer` and the payment / receipt endpoints; admin has it too. **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - Dashboard quick actions: Add Customer (`/customers?add=1` opens the add form), Installations, Payment
@@ -495,6 +495,27 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   copy). A receipt printed before this window opened prints "DUPLICATE". `PUT /api/installations/{id}/receipts/printed`
   `{receipt_no}` sets `receipt_printed_at` (server-owned like `receipt_sent_at`; activity `receipt_printed`); the row
   shows "✓ Printed dd-mm-yyyy". Tests: `backend/tests/test_receipts.py`.
+- **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
+  `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
+  {invoice_no, date, total, customer_gstin, lines[{key, description, note, hsn, qty, unit, amount, gst_rate}],
+  created/updated at+by, sent_at, printed_at}. Opened from an **Invoice** row at the top of the Payment card
+  (so both Installations → Manage and the Dashboard's Payment Receipt window have it; `GET /api/installations/{id}`
+  adds `invoice` = the short summary for invoice users). The admin picks the total (GST included; buttons for
+  AGREEMENT_SYSTEM_COST / SYSTEM_COST, the draft starts from the agreement cost) and splits it over up to 8 lines
+  (`MAX_LINES`, what fits the page); the draft pre-fills 5 lines from the customer (`DEFAULT_LINES`: panels,
+  inverter, structure, balance of system, installation; HSN/SAC and GST % per line — 5% goods, 18% installation
+  — to be confirmed by the accountant; installation takes what's left). **Each line's amount includes its GST**;
+  the tax is worked backwards in paise (`line_tax` / `invoice_totals`, JS copy `lineTax` / `invoiceTotals`:
+  change both), so the lines always add up to the total (the server refuses a save that doesn't, 422). CGST + SGST
+  only (intra-state, place of supply 27). Numbers `INV/26-27/0001` per financial year of the invoice date
+  (`counters` `invoice:<fy>`), given on the first save and kept after. Invoice date: not in the future, not before
+  2020 (`check_work_day`). A save sends `base_updated_at`; someone else's save in between → 409. The PDF is drawn
+  in the browser (shared green letterhead `drawLetterhead(ops, t, head)` with the quotation's Chalisgaon header,
+  `INVOICE_HEAD`; signed stamp; amounts as "Rs." since the standard fonts lack ₹); "Received so far / Balance"
+  prints only when the invoice total = SYSTEM_COST. Download / Print / WhatsApp (two steps like receipts) need the
+  invoice saved; Print and WhatsApp set `printed_at` / `sent_at` (`PUT /api/invoices/{id}/mark`). `invoice` is a
+  payment field in customer answers (`_PAYMENT_FIELDS`). Activity: `invoice_saved` (old → new date, total, GSTIN,
+  each line's amount @ rate), `invoice_sent`, `invoice_printed`. Tests: `backend/tests/test_invoices.py`.
 - **Quotations page** (`/quotations`, every role — `quotations:manage`; `pages/QuotationsPage.jsx`,
   `routers/quotations.py`, `models/quotation.py`, `quotations` collection). A price offer for a prospect
   (not a customer). Each user lists, edits and deletes only the quotations they made (`created_by`; someone
@@ -600,6 +621,11 @@ submitted_at, ip_address
   FY = 1 April–31 March; running periods compare with the same stretch of the previous period.
 - Tests: `backend/tests/test_sales.py` (needs `pip install mongomock`; mongomock lacks `$substrCP` and
   `$dateToString` timezones, so the pipeline uses `$substr` and tests give every customer an app date).
+
+### Invoices (admin only, `invoices:manage`)
+- `GET /api/invoices/{customer_id}`       — customer details, received total, the saved invoice (+ `totals`) or a pre-filled `draft`
+- `PUT /api/invoices/{customer_id}`       — save `{date, total, customer_gstin?, lines[], base_updated_at}`; first save numbers it
+- `PUT /api/invoices/{customer_id}/mark`  — `{what: sent|printed}`
 
 ### Users (admin only)
 - `GET /api/users`                   — list users + available roles

@@ -41,6 +41,9 @@ ACTION_CATEGORY = {
     "payment_saved": "pay",
     "receipt_sent": "pay",
     "receipt_printed": "pay",
+    "invoice_saved": "pay",
+    "invoice_sent": "pay",
+    "invoice_printed": "pay",
     "documents_generated": "doc",
     "file_uploaded": "doc",
     "file_deleted": "doc",
@@ -64,6 +67,9 @@ VERBS = {
     "payment_saved": "saved payments for",
     "receipt_sent": "sent a payment receipt to",
     "receipt_printed": "printed a payment receipt for",
+    "invoice_saved": "saved the tax invoice for",
+    "invoice_sent": "sent the tax invoice to",
+    "invoice_printed": "printed the tax invoice for",
     "documents_generated": "generated documents for",
     "file_uploaded": "uploaded a file for",
     "file_deleted": "removed an uploaded file for",
@@ -239,6 +245,14 @@ def describe(a: dict, created: dict | None = None) -> dict:
         note = f"Receipt {d['receipt_no']}" if d.get("receipt_no") else ""
         if action == "receipt_sent":
             note = (note + " · " if note else "") + "on WhatsApp"
+    elif action in ("invoice_saved", "invoice_sent", "invoice_printed"):
+        note = f"Invoice {d['invoice_no']}" if d.get("invoice_no") else ""
+        if action == "invoice_saved":
+            if d.get("total") is not None:
+                note = (note + " · " if note else "") + "₹" + fmt_inr(d["total"])
+            changes = _field_rows(d.get("changes"))
+        elif action == "invoice_sent":
+            note = (note + " · " if note else "") + "on WhatsApp"
     elif action in ("file_uploaded", "file_deleted"):
         note = UPLOAD_KINDS.get(d.get("kind"), d.get("kind") or "File")
     elif action == "signing_link_sent":
@@ -369,6 +383,7 @@ _SUMMARY = [
     ("payment_saved", "payment save", "payment saves"),
     ("receipt_sent", "receipt sent", "receipts sent"),
     ("receipt_printed", "receipt printed", "receipts printed"),
+    ("invoice_saved", "invoice", "invoices"),
     ("documents_generated", "document set", "document sets"),
     ("file_uploaded", "upload", "uploads"),
     ("signing_link_sent", "signing link", "signing links"),

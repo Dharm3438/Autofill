@@ -32,11 +32,11 @@ _INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest",
 # or not shown on the Customers page (steps and payments live on Installations).
 # Atlas then sends only what the page uses, and nothing big sits in memory.
 # The edit form needs only the customer's own fields, which stay in.
-_LIST_EXCLUDED = {f: 0 for f in (*_INTERNAL_FIELDS, "installation_steps", "received_payments")}
+_LIST_EXCLUDED = {f: 0 for f in (*_INTERNAL_FIELDS, "installation_steps", "received_payments", "invoice")}
 # Only for users who work on installations / payments.
 _INSTALLATION_FIELDS = ("installation_steps",)
 # Only for users who may see payments (admin).
-_PAYMENT_FIELDS = ("received_payments", "payments_saved")
+_PAYMENT_FIELDS = ("received_payments", "payments_saved", "invoice")
 # Only for users who work on documents.
 _DOCUMENT_FIELDS = ("doc_status", "signing_status", "signing_link_sent_at", "signing_link_sent_via",
                     "uploads", "AGREEMENT_SYSTEM_COST", "dcr")
