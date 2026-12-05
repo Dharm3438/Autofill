@@ -15,17 +15,17 @@ export function AuthShell({ title, subtitle, children }) {
       <div className="hidden lg:flex flex-col justify-between w-96 bg-[#1a3a2a] dark:bg-[#13241b] p-10 flex-shrink-0">
         <div className="flex items-center gap-2.5">
           <Sun className="w-6 h-6 text-white/80" />
-          <span className="text-white font-bold text-lg tracking-tight">Solar Docs</span>
+          <span className="text-white font-bold text-lg tracking-tight">Rajlaxmi Agency</span>
         </div>
         <div>
           <h2 className="text-3xl font-bold text-white leading-tight mb-4">
-            Solar Document Automation Platform
+            Solar installations, documents &amp; payments
           </h2>
           <p className="text-white/60 text-sm leading-relaxed">
             Manage solar installation customers, auto-generate regulatory documents, and collect digital signatures.
           </p>
         </div>
-        <p className="text-white/30 text-xs">Solar Document Platform &copy; {new Date().getFullYear()}</p>
+        <p className="text-white/30 text-xs">Rajlaxmi Agency &copy; {new Date().getFullYear()}</p>
       </div>
 
       <div className="flex-1 flex items-center justify-center p-6 sm:p-8">
@@ -34,7 +34,7 @@ export function AuthShell({ title, subtitle, children }) {
             <div className="w-10 h-10 rounded-xl bg-[#1a3a2a] flex items-center justify-center">
               <Sun className="w-5 h-5 text-white" />
             </div>
-            <span className="text-xl font-bold text-gray-900 dark:text-gray-100">Solar Docs</span>
+            <span className="text-xl font-bold text-gray-900 dark:text-gray-100">Rajlaxmi Agency</span>
           </div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-1">{title}</h1>
           {subtitle && <p className="text-sm text-gray-500 dark:text-gray-400 mb-8">{subtitle}</p>}

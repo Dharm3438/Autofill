@@ -44,7 +44,7 @@ def main() -> int:
     try:
         send_email(
             to=to,
-            subject="Solar Docs test email",
+            subject="Rajlaxmi Agency test email",
             html=layout('<p style="font-size: 15px;">If you can read this, email sending works.</p>'),
         )
     except Exception as e:

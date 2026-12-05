@@ -21,7 +21,7 @@ async def lifespan(app: FastAPI):
     await close_db()
 
 
-app = FastAPI(title="Solar Docs API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Rajlaxmi Agency API", version="1.0.0", lifespan=lifespan)
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 

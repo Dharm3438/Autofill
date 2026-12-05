@@ -51,7 +51,7 @@ export default function DashboardPage() {
         <div className="max-w-7xl mx-auto">
           <div className="flex items-center gap-3 mb-2">
             <Sun className="w-6 h-6 text-white/60" />
-            <span className="text-white/60 text-sm font-medium">Solar Document Platform</span>
+            <span className="text-white/60 text-sm font-medium">Rajlaxmi Agency</span>
           </div>
           <h1 className="text-2xl font-bold text-white">
             Welcome back, {user?.name || 'Admin'}
