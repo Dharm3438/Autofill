@@ -756,3 +756,9 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
 - Templates in `DOCS/` are committed to the repo (no customer data in them).
 - MongoDB Atlas free tier (M0) supports up to 512 MB — sufficient for metadata. Files stored in R2, not MongoDB.
 - Deployment: Frontend → Cloudflare Pages (static, no Functions), Backend → Render web service, DB → MongoDB Atlas.
+- Backend image is built by GitHub Actions (`.github/workflows/backend-image.yml`), not Render, to save
+  Render's monthly build minutes: PRs touching `backend/` run the tests; merges to `main` touching
+  `backend/` (not only tests/docs) run the tests, push `ghcr.io/dharm3438/autofill-backend:{latest,sha}`
+  and, if the repo secret `RENDER_DEPLOY_HOOK_URL` is set, call that hook with `imgURL=<image@digest>`.
+  The Render service deploys from that image (no build on Render; turn its auto-deploy off).
+  `backend/.dockerignore` keeps tests, `.env`, backups and generated docs out of the image.

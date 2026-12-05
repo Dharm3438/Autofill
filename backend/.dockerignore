@@ -1,0 +1,12 @@
+# Keep the image to what the server runs. Never ship secrets or customer data.
+.env
+*.env
+venv/
+**/__pycache__/
+**/*.pyc
+generated_docs/
+test_output/
+backups/
+tests/
+docgen_test.py
+perf_benchmark.py
