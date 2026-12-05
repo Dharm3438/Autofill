@@ -26,6 +26,13 @@ const LINE = [0.8, 0.84, 0.82]
 const BAND = [0.945, 0.969, 0.957]
 const WHITE = [1, 1, 1]
 
+// The signed stamp's size (points), the same on every letter.
+const STAMP_PT = 80
+// "For," down to "Authorised Signatory": 15 + 8 + stamp + 6 + 12.
+const SIGN_OFF_H = 41 + STAMP_PT
+// The letter is laid out for up to this many panel serial numbers.
+export const MAX_SERIALS = 20
+
 const num = (v) => {
   const n = Number(v)
   return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : ''
@@ -199,7 +206,9 @@ function layoutBankLetter(d, opts, reg, bold) {
   // letter always stays on one page.
   const cols = serials.length > 4 ? 3 : Math.max(1, serials.length)
   const perCol = Math.ceil(serials.length / cols) || 1
-  const space = y - 150 // keep room for the signature
+  // Room left above the sign-off block (fixed height, stamp included); rows
+  // tighten to fit — up to MAX_SERIALS (20) panels always fit on the page.
+  const space = y - 10 - 30 - SIGN_OFF_H - 22
   const rowH = Math.max(11, Math.min(19, space / perCol))
   const fs = Math.min(10, rowH - 3)
   const colW = CW / cols
@@ -219,14 +228,13 @@ function layoutBankLetter(d, opts, reg, bold) {
 
   // ── Sign-off: our signed stamp (backend/DOCS/vendor_stamp.png, the same
   // image the other documents carry) between "For, Rajlaxmi Agency" and the
-  // signatory line. It shrinks a little when many serials leave less room.
+  // signatory line, always STAMP_PT square on every letter.
   const signX = R - 170
   t.text('For,', signX, y, { size: 10.5 })
   y -= 15
   t.text(LETTERHEAD.shortName, signX, y, { font: 'bold', size: 11 })
-  const stamp = Math.max(56, Math.min(84, y - 8 - 62))
-  ops.push({ op: 'image', key: 'stamp', x: signX + 8, y: y - 8 - stamp, w: stamp, h: stamp })
-  const sigY = y - 8 - stamp - 6
+  ops.push({ op: 'image', key: 'stamp', x: signX + 8, y: y - 8 - STAMP_PT, w: STAMP_PT, h: STAMP_PT })
+  const sigY = y - 8 - STAMP_PT - 6
   line(signX, sigY, R, sigY, 0.6, MUTED)
   t.text('Authorised Signatory', signX, sigY - 12, { size: 8.5, color: MUTED })
 

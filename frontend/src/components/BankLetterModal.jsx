@@ -3,7 +3,7 @@ import { X, Download, Printer, Loader2, AlertTriangle, Save, FileText, CheckCirc
 import toast from 'react-hot-toast'
 import { getBankLetter, saveBankLetterSerials } from '../api/bankLetter'
 import {
-  bankLetterFileName, buildBankLetterPdf, drawBankLetterPreview, missingForLetter, printBankLetter,
+  bankLetterFileName, buildBankLetterPdf, drawBankLetterPreview, MAX_SERIALS, missingForLetter, printBankLetter,
 } from '../utils/bankLetterPdf'
 import { downloadFile } from '../utils/share'
 
@@ -180,6 +180,9 @@ export default function BankLetterModal({ customer, onClose, onEditCustomer }) {
                   className="w-full rounded-lg border border-gray-200 dark:border-white/10 dark:bg-white/5 px-3 py-2 text-sm font-mono uppercase"
                   placeholder="WS09269076851608"
                 />
+                {typed.length > MAX_SERIALS && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">The letter has room for {MAX_SERIALS} serial numbers; more will be cramped.</p>
+                )}
                 {lengths.size > 1 && (
                   <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">Some serial numbers are a different length from the others.</p>
                 )}
