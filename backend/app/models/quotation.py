@@ -58,7 +58,7 @@ def default_cable(kw: float) -> str:
 # The header: our company. Only company_mobile can be changed per quotation.
 DEFAULT_HEADER = {
     "company_name": "Rajlaxmi Agency",
-    "company_address": "Ch.Shivaji Nagar, Hirapur Road, Beside Post Office Chalisgaon, 424101",
+    "company_address": "Ganesh Cross Road, Near Nike Photo Studio, Chalisgaon-424101",
     "company_mobile": "9975701977",
     "company_gstin": "27CKFPK3379F1ZZ",
 }
@@ -209,6 +209,8 @@ def quotation_out(doc: dict, user_id: Optional[str] = None) -> dict:
     out["id"] = str(doc["_id"])
     for k, v in DEFAULT_HEADER.items():  # saved before the header was editable
         out.setdefault(k, v)
+    # Our address is printed as it is now, also on quotations saved before it moved.
+    out["company_address"] = FIXED_HEADER["company_address"]
     # Saved before type / phase / wire size were chosen.
     out.setdefault("installation_type", "Residential")
     out.setdefault("phase", "Single Phase")

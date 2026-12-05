@@ -24,7 +24,7 @@ export const COMPANY = {
 // backend/app/models/quotation.py.
 export const DEFAULT_HEADER = {
   company_name: 'Rajlaxmi Agency',
-  company_address: 'Ch.Shivaji Nagar, Hirapur Road, Beside Post Office Chalisgaon, 424101',
+  company_address: 'Ganesh Cross Road, Near Nike Photo Studio, Chalisgaon-424101',
   company_mobile: '9975701977',
   company_gstin: '27CKFPK3379F1ZZ',
 }
