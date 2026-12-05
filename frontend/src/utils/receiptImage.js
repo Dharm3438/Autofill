@@ -139,13 +139,17 @@ export function drawReceipt(canvas, r) {
   ctx.fillStyle = C.white
   ctx.fillRect(0, 0, W, scratch.height)
 
-  // Header band
+  // Header band, like the quotation's: name in capitals, address, phone | GSTIN,
+  // and the dark line under the band.
   ctx.fillStyle = C.band
   ctx.fillRect(0, 0, W, 200)
-  font(700, 66)
-  text(COMPANY.name, W / 2, 92, C.white, 'center')
-  font(600, 25)
-  text(COMPANY.address, W / 2, 140, C.white, 'center')
+  ctx.fillStyle = C.brand
+  ctx.fillRect(0, 200, W, 9)
+  font(700, 64)
+  text(COMPANY.name.toUpperCase(), W / 2, 90, C.white, 'center')
+  font(700, 26)
+  text(COMPANY.address, W / 2, 138, C.white, 'center')
+  font(700, 24)
   text(COMPANY.contact, W / 2, 176, C.white, 'center')
 
   // Title row
@@ -322,7 +326,7 @@ export function drawPrintReceipt(canvas, r, { copy = CUSTOMER_COPY, duplicate = 
 
   // Header: company on the left, copy label on the right
   font(800, 50)
-  text(COMPANY.name, M, 76, C.brand)
+  text(COMPANY.name.toUpperCase(), M, 76, C.brand)
   font(400, 22)
   text(COMPANY.address, M, 112, C.muted)
   text(COMPANY.contact, M, 142, C.muted)

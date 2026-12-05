@@ -424,7 +424,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Save. The Installation window and the Dashboard's Payment Receipts window ask before closing (or switching customer)
   with unsaved edits. Server: `PUT /installations/{id}/payment` answers 409 if the save drops saved payments
   (`removed_payments` in `services/receipts.py`) unless `confirm_removals: true`. Tests: `test_receipts.py`.
-- **Payment receipts** (admin and installation staff — `payments:record`, like the Payment card): each saved payment row on the
+- **Payment receipts** (header = the quotation's Chalisgaon header, `COMPANY` in `utils/quotationPdf.js`; admin and installation staff — `payments:record`, like the Payment card): each saved payment row on the
   Installations Payment card has a Receipt button and a "✓ Receipt sent dd-mm-yyyy" mark; after saving a new
   payment a bar offers "Send receipt". One receipt per payment, drawn **in the browser** as a JPG
   (`utils/receiptImage.js`, canvas; ₹ and Marathi names draw with the system font) — no server bandwidth. Its
@@ -457,7 +457,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   is sent; long names shrink and addresses wrap to 2 lines in the PDF. Rules (form + server):
   customer and header mobiles 10 digits (required), system kW > 0 and ≤ 100 with ≤ 2 decimals, panels 1–99,
   units / total pay / subsidy whole numbers; panel type is one of `PANEL_TYPES` (default Mono Bifacial Topcon
-  DCR). Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
+  DCR). Type `installation_type` Residential (default) / Commercial and `phase` Single Phase (default) /
+  Three Phase are picked on the form (subject line, inverter and generation meter rows; Commercial pre-fills
+  subsidy 0). `cable_size` (DC / AC cable rows) is one of `CABLE_SIZES`; blank = `default_cable(system_kw)`:
+  < 4 kW 2.5 sq mm, 4–6.5 kW 4 sq mm, to 10 kW 6 sq mm, above 4 core 10 sq mm aluminium (JS copy
+  `defaultCable` in `utils/quotationPdf.js`; old quotations get the defaults in `quotation_out`). The PDF uses
+  the same style as the bank letters (green band, dark table header, `utils/pdfOps.js`) and carries the signed stamp (`assets/vendor_stamp.png`, 80 pt) beside the terms. Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
   company/watt/count/type/warranty, units per month, total pay and subsidy (pre-filled from
   `subsidyForKw`, the JS copy of `subsidy_for_kw`); price after subsidy is derived. The one-page PDF is
   drawn **in the browser** with pdf-lib (`utils/quotationPdf.js`: company header, the fixed rows —

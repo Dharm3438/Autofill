@@ -25,7 +25,7 @@ from pydantic import ValidationError  # noqa: E402
 from app.core import database  # noqa: E402
 from app.core.permissions import P, has_perm  # noqa: E402
 from app.models.quotation import (  # noqa: E402
-    DEFAULT_PANEL_TYPE, FIXED_HEADER, QuotationIn, quotation_doc, quotation_out,
+    DEFAULT_PANEL_TYPE, FIXED_HEADER, QuotationIn, default_cable, quotation_doc, quotation_out,
 )
 from app.routers import quotations  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
@@ -89,11 +89,35 @@ class ModelTest(unittest.TestCase):
             with self.assertRaises(ValidationError, msg=over):
                 body(**over)
 
+    def test_type_and_phase_default_and_are_fixed_lists(self):
+        q = body()
+        self.assertEqual((q.installation_type, q.phase), ("Residential", "Single Phase"))
+        q = body(installation_type="Commercial", phase="Three Phase")
+        self.assertEqual((q.installation_type, q.phase), ("Commercial", "Three Phase"))
+        for over in ({"installation_type": "Industrial"}, {"phase": "3"}):
+            with self.assertRaises(ValidationError, msg=over):
+                body(**over)
+
+    def test_wire_size_follows_the_system_size_unless_picked(self):
+        for kw, size in ((3, "2.5 sq mm"), (3.99, "2.5 sq mm"), (4, "4 sq mm"), (6.5, "4 sq mm"),
+                         (6.51, "6 sq mm"), (10, "6 sq mm"), (12, "4 core 10 sq mm aluminium")):
+            self.assertEqual(default_cable(kw), size, kw)
+            self.assertEqual(body(system_kw=kw).cable_size, size, kw)
+        self.assertEqual(body(system_kw=8, cable_size="4 core 10 sq mm aluminium").cable_size,
+                         "4 core 10 sq mm aluminium")
+        with self.assertRaises(ValidationError):
+            body(cable_size="16 sq mm")
+
     def test_old_quotation_gets_the_default_header(self):
         from bson import ObjectId
         out = quotation_out({"_id": ObjectId(), "customer_name": "A", "created_by": "u1"}, "u1")
         self.assertEqual(out["company_mobile"], "9975701977")
         self.assertTrue(out["mine"])
+        moved = quotation_out({"_id": ObjectId(), "company_address": "Ch.Shivaji Nagar, Hirapur Road"}, "u1")
+        self.assertEqual(moved["company_address"], "Ganesh Cross Road, Near Naik Photo Studio, Chalisgaon-424101")
+        old = quotation_out({"_id": ObjectId(), "system_kw": 5}, "u1")
+        self.assertEqual((old["installation_type"], old["phase"], old["cable_size"]),
+                         ("Residential", "Single Phase", "4 sq mm"))
         kept = quotation_out({"_id": ObjectId(), "company_gstin": None}, "u2")
         self.assertIsNone(kept["company_gstin"])  # left blank on purpose stays blank
 
