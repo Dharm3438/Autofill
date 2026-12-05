@@ -13,6 +13,8 @@ regeneration (which wipes generated PDFs) never deletes them.
 """
 import io
 import asyncio
+import logging
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from fastapi.responses import StreamingResponse
 from bson import ObjectId
@@ -20,6 +22,7 @@ from bson import ObjectId
 from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
 from ..services import activity, compress, storage
+from ..services.dcr_extract import extract_dcr, dcr_warnings
 from ..services.compress import DOC_MAX_BYTES, NP_STAMP_MAX_BYTES
 from ..services.doc_generation import (
     DOWNLOAD_LINK_SECONDS,
@@ -30,6 +33,7 @@ from ..services.doc_generation import (
 )
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
+log = logging.getLogger(__name__)
 
 # kind -> (storage key suffix, customer.uploads flag)
 UPLOAD_KINDS = {
@@ -147,8 +151,30 @@ async def upload_dcr(customer_id: str, file: UploadFile = File(...), user=Depend
     key = storage.customer_prefix(customer_id) + DCR_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
     await _set_upload_flag(db, customer_id, "dcr", True)
-    await activity.record("file_uploaded", user, customer=customer, detail={"kind": "dcr"})
-    return {"success": True, "message": f"DCR document uploaded ({_kb(len(pdf))})", "data": {"size": len(pdf)}}
+
+    # Read the panel serial numbers (for the bank letter) from the original
+    # file — a new DCR replaces any read or typed before.
+    dcr, warnings = None, []
+    try:
+        dcr = await asyncio.to_thread(extract_dcr, raw)
+        warnings = dcr_warnings(dcr, customer)
+        dcr["extracted_at"] = datetime.now(timezone.utc)
+        await db.customers.update_one({"_id": customer["_id"]}, {"$set": {"dcr": dcr}})
+    except ValueError:
+        log.warning("DCR upload %s: could not read the PDF's text", customer_id)
+        warnings = ["Could not read the panel serial numbers from this PDF. Type them in by hand."]
+
+    await activity.record("file_uploaded", user, customer=customer,
+                          detail={"kind": "dcr", "panel_serials": len((dcr or {}).get("serials") or [])})
+    found = len((dcr or {}).get("serials") or [])
+    message = f"DCR document uploaded ({_kb(len(pdf))})"
+    if found:
+        message += f" — {found} panel serial number{'s' if found != 1 else ''} read"
+    return {"success": True, "message": message, "data": {
+        "size": len(pdf),
+        "serials": (dcr or {}).get("serials") or [],
+        "warnings": warnings,
+    }}
 
 
 @router.get("/{customer_id}/{kind}")
@@ -191,5 +217,8 @@ async def delete_upload(customer_id: str, kind: str, user=Depends(require(P.UPLO
     key = storage.customer_prefix(customer_id) + key_suffix
     await asyncio.to_thread(storage.delete_prefix, key)
     await _set_upload_flag(db, customer_id, flag, False)
+    if kind == "dcr":  # the serials read from it go with it (ones typed by hand stay)
+        await db.customers.update_one({"_id": customer["_id"], "dcr.edited_at": {"$exists": False}},
+                                      {"$unset": {"dcr": ""}})
     await activity.record("file_deleted", user, customer=customer, detail={"kind": flag})
     return {"success": True, "message": "Upload removed"}
