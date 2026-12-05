@@ -476,8 +476,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   are listed (search name/mobile), reopened, edited or deleted. Standard PDF fonts: characters they
   can't draw (Devanagari, ₹) are dropped. Print (saves first, like Download) draws the preview canvas at ~250 dpi
   (`printQuotation`). Tests: `backend/tests/test_quotations.py`.
-- **Bank letter** (Bajaj Finance work completion letter; `uploads:manage`): a Landmark button on the Customers
-  row when BANK_LOAN contains "bajaj" opens `components/BankLetterModal.jsx`. The letter is drawn **in the
+- **Bank documents** (`uploads:manage`): a Landmark button on the Customers row of every customer with a
+  BANK_LOAN opens `components/BankLetterModal.jsx` (`kind`): BANK_LOAN containing "bajaj" → the work
+  completion letter (`utils/bankLetterPdf.js`); any other bank → the **Guarantee Certificate**
+  (`utils/guaranteeCertificatePdf.js`: 8-row table — agency, DISCOM, beneficiary, commissioning date =
+  INSTALLATION_DATE, PV modules with the serials + the DCR's product / performance warranty years
+  (`dcr.product_warranty_years` / `performance_warranty_years`, else PANEL_GUARANTEE), inverter, warranty
+  contact + service centre (`WARRANTY_CONTACT`), signatory `SIGNATORY`, stamp). Both share the letterhead,
+  stamp and PDF / preview / print helpers in `bankLetterPdf.js` (`drawLetterhead`, `buildLetterPdf`, …). The letter is drawn **in the
   browser** (`utils/bankLetterPdf.js` on `utils/pdfOps.js`: layout ops replayed into pdf-lib and the
   preview/print canvas) from `GET /api/bank-letter/{id}` (`routers/bank_letter.py`). Panel serial numbers:
   uploading the DCR reads them (`services/dcr_extract.py`, PyMuPDF text, every page, each serial once) into

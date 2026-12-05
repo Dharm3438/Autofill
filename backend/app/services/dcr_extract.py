@@ -27,6 +27,9 @@ APP_RE = re.compile(r"\b(NP-[A-Z0-9]+-\d+)\b")
 TOTALS_RE = re.compile(
     r"KW\s*\(Kilowatt\)\s*Quantity\s+(\S+)\s+(\d{1,2}-[A-Za-z]{3}-\d{4})\s+([\d.]+)\s+(\d+)", re.I)
 CELL_TECH_RE = re.compile(r"Cell\s+Technology\s*:\s*([A-Za-z][A-Za-z \-]*?)\s*[)\n,]", re.I)
+# Warranty certificate, Section D: "Product / Workmanship Warranty | 10 years".
+PRODUCT_WARRANTY_RE = re.compile(r"Product\s*/\s*Workmanship\s+Warranty\s+(\d{1,2})\s*years?", re.I)
+PERFORMANCE_WARRANTY_RE = re.compile(r"Performance\s+Warranty\s+(\d{1,2})\s*years?", re.I)
 MODULE_MAKER_RE = re.compile(r"Solar\s+Module\s+Manufactured\s+By\s*:\s*(.+?)\s*(?:Address|$)", re.I | re.M)
 
 
@@ -57,6 +60,8 @@ def extract_from_text(text: str) -> dict:
     techs = _unique(t.strip() for t in CELL_TECH_RE.findall(text))
     maker = MODULE_MAKER_RE.search(text)
 
+    product = PRODUCT_WARRANTY_RE.search(text)
+    performance = PERFORMANCE_WARRANTY_RE.search(text)
     quantity = int(totals.group(4)) if totals else None
     kw = float(totals.group(3)) if totals else None
     return {
@@ -68,6 +73,8 @@ def extract_from_text(text: str) -> dict:
         "quantity": quantity,
         "kw": kw,
         "cell_technology": techs[0] if techs else None,
+        "product_warranty_years": int(product.group(1)) if product else None,
+        "performance_warranty_years": int(performance.group(1)) if performance else None,
         "module_maker": re.sub(r"\s+", " ", maker.group(1)).strip() if maker else None,
     }
 

@@ -39,6 +39,8 @@ PAGES = [
     "BI-55-540(DCR) (Wp : 540, Efficiency : 20.98, Cell Technology : Mono Perc)\n"
     "Panel Sr Numbers\n" + "\n".join(f"{s} (540 Wp)" for s in SERIALS) + "\nPrinted on : 23-Oct-2026 09:53\n2/5\n",
     "Section C - Module Details\n" + "\n".join(f"{s}\nBI-55-540(DCR)\n540\nMono Perc" for s in SERIALS),
+    "Section D -  Warranty Terms\nWarranty Type\nManufacturer Offered Period\n"
+    "Product / Workmanship Warranty\n10 years\n23-Oct-2026\nPower Output / Performance Warranty\n30 years\n",
 ]
 
 
@@ -61,6 +63,9 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(info["panel_wp"], [540])
         self.assertEqual(info["cell_technology"], "Mono Perc")
         self.assertEqual(info["module_maker"], "Waaree Energies Limited")
+        # Section D of the warranty certificate (for the guarantee certificate).
+        self.assertEqual(info["product_warranty_years"], 10)
+        self.assertEqual(info["performance_warranty_years"], 30)
 
     def test_serials_on_any_page_and_more_of_them(self):
         many = [f"WS0926907685{n:04d}" for n in range(14)]
@@ -136,6 +141,8 @@ class BankLetterRoutesTest(unittest.TestCase):
         self.assertEqual(data["serials_source"], "dcr")
         self.assertEqual(data["dcr"]["certificate_no"], "1111-2222-3333-4444")
         self.assertEqual(data["PIN_CODE"], "424101")
+        self.assertEqual(data["dcr"]["product_warranty_years"], 10)
+        self.assertIn("INVERTER_GUARANTEE", data)
 
     def test_unreadable_dcr_still_uploads(self):
         res = self.upload(b"%PDF-1.4 not really")

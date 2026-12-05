@@ -33,6 +33,8 @@ LETTER_FIELDS = (
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL", "TOTAL_PANEL_CAPACITY",
     "INVERTER_MAKE", "INVERTER_CAPACITY", "INVERTER_SR_NO",
     "INSTALLATION_DATE", "BANK_LOAN", "SUBSIDY_APP_NO", "CONSUMER_APP_NO",
+    # Guarantee certificate (other banks)
+    "PANEL_GUARANTEE", "INVERTER_GUARANTEE", "DISCOM_REGISTERED_OFFICE",
 )
 
 
@@ -63,6 +65,7 @@ def letter_data(customer: dict) -> dict:
         "serials_source": source,
         "dcr": {k: dcr.get(k) for k in ("certificate_no", "app_no", "quantity", "kw", "panel_wp",
                                        "cell_technology", "module_maker", "invoice_no",
+                                       "product_warranty_years", "performance_warranty_years",
                                        "extracted_at", "edited_at", "edited_by")} if dcr else None,
         "dcr_uploaded": bool((customer.get("uploads") or {}).get("dcr")),
         "warnings": dcr_warnings({**dcr, "serials": serials}, customer) if source else [],
