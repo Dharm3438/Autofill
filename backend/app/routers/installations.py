@@ -27,6 +27,7 @@ from ..models.installation import (
     SerialsUpdate,
 )
 from ..services.formatting import fmt_inr
+from ..services.workers import site_worker_names
 from ..services.receipts import mark_sent, missing_dates, number_receipts, removed_payments
 from bson import ObjectId
 from datetime import datetime, timezone
@@ -435,7 +436,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
     c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _DETAIL_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
-    steps = merge_steps(c.get("installation_steps"))
+    steps = merge_steps(c.get("installation_steps"), await site_worker_names(db))
     return {
         "success": True,
         "data": {
@@ -656,10 +657,13 @@ async def mark_receipt_printed(
     return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
 
 
-def _check_done_by(step_key: str, name, current) -> None:
-    """422 unless `name` is allowed as this step's "Done by" (STEP_WORKERS)."""
+async def _check_done_by(db, step_key: str, name, current) -> None:
+    """422 unless `name` is allowed as this step's "Done by": an active worker
+    in the Workers list for site work, the fixed office list for office work."""
+    if not name or name == current:
+        return
     try:
-        check_performed_by(step_key, name, current)
+        check_performed_by(step_key, name, current, await site_worker_names(db))
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
@@ -698,7 +702,7 @@ async def update_installation_step(
         )
         # Sent blank (the "Done by (select)" option) clears it; not sent keeps it.
         if "performed_by" in body.model_fields_set:
-            _check_done_by(step_key, body.performed_by, target["performed_by"])
+            await _check_done_by(db, step_key, body.performed_by, target["performed_by"])
             target["performed_by"] = body.performed_by
         # Grouped steps share one date and person: keep the group's other done
         # members in sync with this one.
@@ -736,7 +740,7 @@ async def update_installation_group(
     steps = merge_steps(c.get("installation_steps"))
     current = next((s["performed_by"] for s in steps
                     if s.get("group") == group_key and s["status"] == "done" and s["performed_by"]), None)
-    _check_done_by(group_step_keys(group_key)[0], body.performed_by, current)
+    await _check_done_by(db, group_step_keys(group_key)[0], body.performed_by, current)
     apply_group_update(steps, group_key, body)
     return await _save_steps(db, customer_id, steps, user=user, customer=c)
 
@@ -759,6 +763,8 @@ async def _save_steps(db, customer_id: str, steps: list,
             }
         },
     )
+    # The answer shows the checklist again, with its "Done by" names.
+    steps = merge_steps(steps, await site_worker_names(db))
     if customer is not None:
         diff = activity.step_changes(merge_steps(customer.get("installation_steps")), steps)
         if diff["steps"]:

@@ -38,12 +38,25 @@ class _AsyncCursor:
     async def to_list(self, length=None):
         return self._docs if length is None else self._docs[:length]
 
+    def __aiter__(self):
+        self._it = iter(self._docs)
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self._it)
+        except StopIteration:
+            raise StopAsyncIteration
+
 
 class _AsyncCollection:
     """Just enough of motor's collection API for the overview / detail endpoints."""
 
     def __init__(self, coll):
         self._coll = coll
+
+    def find(self, flt=None, projection=None):
+        return _AsyncCursor(self._coll.find(flt or {}, projection))
 
     def aggregate(self, pipeline):
         self.aggregations = getattr(self, "aggregations", 0) + 1
@@ -56,6 +69,7 @@ class _AsyncCollection:
 class _AsyncDB:
     def __init__(self, db):
         self.customers = _AsyncCollection(db.customers)
+        self.catalog_items = _AsyncCollection(db.catalog_items)
 
 
 def paid(percent, cost=1000):

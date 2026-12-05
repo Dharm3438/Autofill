@@ -294,7 +294,10 @@ class EndpointTest(unittest.TestCase):
         from test_permissions import run
         cid = str(self.raw.customers.insert_one(customer("Asha")).inserted_id)
         admin = self.make_user("admin")
-        worker = today_router.job_workers()["structure"][0]
+        self.raw.catalog_items.insert_many([
+            {"type": "worker", "value": w, "active": True} for w in ("Anil Bachav", "Ayush", "Firoz Bhai")])
+        self.raw.catalog_items.insert_one({"type": "worker", "value": "Gone", "active": False})
+        worker = "Anil Bachav"   # the painter: any worker may take any site job
 
         def assign(job, name):
             body = today_router.AssignBody(customer_id=cid, job=job, worker=name)
@@ -307,6 +310,12 @@ class EndpointTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx:
                 assign(job, name)
             self.assertEqual(ctx.exception.status_code, code)
+        for job in ("structure", "panels"):
+            for name in ("Ayush", "Gone"):    # office only / hidden
+                with self.assertRaises(HTTPException):
+                    assign(job, name)
+        self.assertEqual(self.call("admin")["workers"]["wiring"], ["Anil Bachav", "Firoz Bhai"])
+        self.assertEqual(self.call("admin")["workers"]["office"], ["Ayush"])
         assign("office", "Ayush")   # Documents ready
         p = next(iter(self.call("admin")["customers"].values()))
         self.assertEqual(p["assigned"], {"structure": worker, "office": "Ayush"})

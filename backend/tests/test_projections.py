@@ -88,6 +88,7 @@ class _Collection:
 class _DB:
     def __init__(self, db):
         self.customers = _Collection(db.customers)
+        self.catalog_items = _Collection(db.catalog_items)   # the Workers list
         self.counters = db.counters  # receipts numbering (sync is fine: patched below)
 
 

@@ -29,6 +29,10 @@ class _Coll:
     def __init__(self, coll):
         self.c = coll
 
+    def find(self, q, projection=None):
+        from test_new_customer_focus import _Cursor
+        return _Cursor(self.c.find(q, projection))
+
     async def find_one(self, q, projection=None):
         return self.c.find_one(q, projection)
 
@@ -54,6 +58,7 @@ class ReceiptsTest(unittest.TestCase):
         database.db = type("DB", (), {
             "customers": _Coll(self.raw.customers),
             "counters": _Coll(self.raw.counters),
+            "catalog_items": _Coll(self.raw.catalog_items),
         })()
         self.admin = make_user("admin")
         self.id = str(self.raw.customers.insert_one({"CONSUMER_NAME": "Amit", "SYSTEM_COST": 180000}).inserted_id)

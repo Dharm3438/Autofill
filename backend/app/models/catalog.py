@@ -57,9 +57,10 @@ CATALOG_TYPES: dict[str, dict] = {
     "inverter_capacity": {"label": "Inverter Capacities", "format": "kw",   "warranty": False},
     "panel_company":     {"label": "Panel Companies",     "format": "text", "warranty": True},
     "panel_watt":        {"label": "Panel Watts",         "format": "watt", "warranty": False},
-    # The phone book for the task workers (STEP_WORKERS in models/installation):
-    # the Today page WhatsApps a worker the customers assigned to them. Every
-    # STEP_WORKERS name is added on startup (seed_workers); names must match.
+    # The task workers: every active one is offered as "Done by" / Assign for
+    # every site job (services/workers); office names (OFFICE_WORKERS in
+    # models/installation) only for their office step. The Today page WhatsApps
+    # a worker the customers assigned to them. Hide one to take them off the lists.
     "worker":            {"label": "Workers",             "format": "text", "warranty": False,
                           "phone": True},
 }

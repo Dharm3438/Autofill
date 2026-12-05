@@ -158,7 +158,8 @@ class _Coll:
 class ListsTest(unittest.TestCase):
     def setUp(self):
         self.raw = mongomock.MongoClient().db
-        database.db = type("DB", (), {"customers": _Coll(self.raw.customers)})()
+        database.db = type("DB", (), {"customers": _Coll(self.raw.customers),
+                                      "catalog_items": _Coll(self.raw.catalog_items)})()
         self.admin = make_user("admin")
         for name, cat, date, no, phone, subsidy in [
             ("Amit", "new", "2026-03-01", "111111111111", "9000000001", "NP-MHSED26-1"),

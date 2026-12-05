@@ -86,6 +86,9 @@ class StepDoneByTest(unittest.TestCase):
         self.asyncio = asyncio
         self.db = FakeDB()
         self.db.customers = FakeCollection()
+        self.db.catalog_items = FakeCollection()
+        self.db.catalog_items.docs.append(
+            {"_id": ObjectId(), "type": "worker", "value": "Swapnil Jane", "active": True})
         database.db = self.db
         self.cid = ObjectId()
         self.db.customers.docs.append({"_id": self.cid, "installation_steps": [
@@ -111,10 +114,10 @@ class StepDoneByTest(unittest.TestCase):
         step = self.save(status="done", completed_date="2026-03-01", performed_by="Swapnil Jane")
         self.assertEqual(step["performed_by"], "Swapnil Jane")
 
-    def test_name_not_on_the_tasks_list_is_refused(self):
+    def test_name_not_on_the_workers_list_is_refused(self):
         from fastapi import HTTPException
         with self.assertRaises(HTTPException) as cm:
-            self.save(status="done", completed_date="2026-03-01", performed_by="Anil Bachav")
+            self.save(status="done", completed_date="2026-03-01", performed_by="Not A Worker")
         self.assertEqual(cm.exception.status_code, 422)
 
     def test_name_saved_before_the_lists_can_stay(self):
@@ -123,38 +126,49 @@ class StepDoneByTest(unittest.TestCase):
 
 
 class StepWorkersTest(unittest.TestCase):
-    """Each task's "Done by" list (STEP_WORKERS)."""
+    """"Done by": every worker for site work, Ayush only for Documents Ready."""
 
-    def test_each_step_carries_its_list(self):
-        from app.models.installation import workers_for
-        by = {s["key"]: s for s in merge_steps(None)}
-        self.assertEqual(by["painting"]["workers"], ["Anil Bachav"])
-        self.assertIn("Sonu Jadhav", by["cement_grouting"]["workers"])
-        self.assertNotIn("Sonu Jadhav", by["structure"]["workers"])
-        self.assertIn("Siddhesh Patil & Kalpesh Ahire", by["panels"]["workers"])
-        # one list for the whole wiring group
-        for k in WIRING:
-            self.assertEqual(by[k]["workers"], workers_for("wiring"))
-        self.assertIn("Abrar Bhai", workers_for("wiring"))
-        self.assertEqual(by["inverter"]["workers"], workers_for("wiring"))
+    SITE = ["Zoya", "Abrar Bhai", "anil Bachav", "Ayush", "Abrar Bhai", " ", None]
+
+    def test_site_list_is_everyone_a_to_z_without_office_names(self):
+        from app.models.installation import site_workers_from
+        self.assertEqual(site_workers_from(self.SITE), ["Abrar Bhai", "anil Bachav", "Zoya"])
+
+    def test_every_site_step_offers_the_same_list(self):
+        from app.models.installation import site_workers_from
+        site = site_workers_from(self.SITE)
+        by = {s["key"]: s for s in merge_steps(None, site)}
+        for k in ("structure", "painting", "cement_grouting", "inverter", "panels", *WIRING):
+            self.assertEqual(by[k]["workers"], site, k)
+        self.assertEqual(by["document_upload"]["workers"], ["Ayush"])
 
     def test_documents_ready_is_ayush(self):
         from app.models.installation import check_performed_by, workers_for
         keys = [s["key"] for s in INSTALLATION_STEPS]
         self.assertEqual(keys[keys.index("panels") + 1:keys.index("net_meter")],
                          ["document_upload", "dcr_ready", "rts_upload"])
-        self.assertEqual(workers_for("document_upload"), ["Ayush"])
-        check_performed_by("document_upload", "Ayush", None)
+        self.assertEqual(workers_for("document_upload", ["Pranav"]), ["Ayush"])
+        check_performed_by("document_upload", "Ayush", None, ["Pranav"])
         with self.assertRaises(ValueError):
-            check_performed_by("document_upload", "Pranav", None)
+            check_performed_by("document_upload", "Pranav", None, ["Pranav"])
+
+    def test_any_worker_may_do_any_site_job(self):
+        from app.models.installation import check_performed_by
+        for k in ("structure", "painting", "cement_grouting", "wiring", "inverter", "panels"):
+            check_performed_by(k, "Anil Bachav", None, ["Anil Bachav", "Pranav"])
+            with self.assertRaises(ValueError):
+                check_performed_by(k, "Nobody", None, ["Anil Bachav", "Pranav"])
+            with self.assertRaises(ValueError):
+                check_performed_by(k, "Ayush", None, ["Anil Bachav"])   # office only
+            check_performed_by(k, "Old Name", "Old Name", [])           # kept from before
 
     def test_office_steps_have_no_done_by(self):
         from app.models.installation import check_performed_by
-        by = {s["key"]: s for s in merge_steps(None)}
+        by = {s["key"]: s for s in merge_steps(None, ["Pranav"])}
         for k in ("dcr_ready", "rts_upload", "net_meter", "subsidy_received"):
             self.assertIsNone(by[k]["workers"])
             with self.assertRaises(ValueError):
-                check_performed_by(k, "Pranav", None)
+                check_performed_by(k, "Pranav", None, ["Pranav"])
             check_performed_by(k, "Old Name", "Old Name")  # kept from before
             check_performed_by(k, None, "Old Name")
 
@@ -167,16 +181,25 @@ class StepWorkersTest(unittest.TestCase):
         from test_auth import FakeDB, FakeCollection
         db = FakeDB()
         db.customers = FakeCollection()
+        db.catalog_items = FakeCollection()
+        db.catalog_items.docs += [
+            {"_id": ObjectId(), "type": "worker", "value": "Anil Bachav", "active": True},
+            {"_id": ObjectId(), "type": "worker", "value": "Hidden Guy", "active": False},
+        ]
         database.db = db
         cid = ObjectId()
         db.customers.docs.append({"_id": cid, "installation_steps": []})
-        with self.assertRaises(HTTPException):
-            asyncio.run(update_installation_group(str(cid), "wiring", InstallationGroupUpdate(
-                done_keys=["wiring"], performed_by="Anil Bachav")))
-        asyncio.run(update_installation_group(str(cid), "wiring", InstallationGroupUpdate(
-            done_keys=["wiring"], performed_by="Abrar Bhai")))
+        for name in ("Nobody", "Hidden Guy"):
+            with self.assertRaises(HTTPException):
+                asyncio.run(update_installation_group(str(cid), "wiring", InstallationGroupUpdate(
+                    done_keys=["wiring"], performed_by=name)))
+        # The painter may do wiring now: any active worker for any site job.
+        res = asyncio.run(update_installation_group(str(cid), "wiring", InstallationGroupUpdate(
+            done_keys=["wiring"], performed_by="Anil Bachav")))
         wiring = next(s for s in db.customers.docs[0]["installation_steps"] if s["key"] == "wiring")
-        self.assertEqual(wiring["performed_by"], "Abrar Bhai")
+        self.assertEqual(wiring["performed_by"], "Anil Bachav")
+        shown = next(s for s in res["data"]["steps"] if s["key"] == "structure")
+        self.assertEqual(shown["workers"], ["Anil Bachav"])
 
 
 if __name__ == "__main__":
