@@ -141,13 +141,21 @@ def _photo(width, height, orientation=None) -> bytes:
 
 
 class PhotoShrinkTests(unittest.TestCase):
-    def test_installation_photo_pdf_is_capped_and_smaller(self):
+    def _page_and_image(self, pdf):
+        page = fitz.open(stream=pdf, filetype="pdf")[0]
+        xref = page.get_images()[0][0]
+        pix = fitz.Pixmap(page.parent, xref)
+        return page, (pix.width, pix.height)
+
+    def test_installation_photo_pdf_is_capped_and_under_300_kb(self):
         raw = _photo(4000, 3000)
         pdf = _image_to_pdf(raw)
-        page = fitz.open(stream=pdf, filetype="pdf")[0]
-        # Pillow writes the image at 72 dpi, so the page size in points = pixels.
-        self.assertAlmostEqual(max(page.rect.width, page.rect.height), INSTALLATION_PHOTO_MAX_PX, delta=1)
-        self.assertLess(len(pdf), len(raw) / 3)
+        page, size = self._page_and_image(pdf)
+        # One A4 page (landscape for a landscape photo), photo at most 1600 px.
+        self.assertEqual(sorted((round(page.rect.width), round(page.rect.height))), [595, 842])
+        self.assertGreater(page.rect.width, page.rect.height)
+        self.assertLessEqual(max(size), INSTALLATION_PHOTO_MAX_PX)
+        self.assertLessEqual(len(pdf), 300 * 1024)
 
     def test_installation_photo_follows_camera_rotation(self):
         pdf = _image_to_pdf(_photo(400, 200, orientation=6))
@@ -157,14 +165,14 @@ class PhotoShrinkTests(unittest.TestCase):
     def test_big_rotated_photo_is_decoded_small_capped_and_upright(self):
         # A big JPEG is decoded at reduced size (draft), and the camera's
         # rotation still applies afterwards.
-        pdf = _image_to_pdf(_photo(4000, 2000, orientation=6))
-        page = fitz.open(stream=pdf, filetype="pdf")[0]
+        page, (w, h) = self._page_and_image(_image_to_pdf(_photo(4000, 2000, orientation=6)))
         self.assertGreater(page.rect.height, page.rect.width)
-        self.assertAlmostEqual(page.rect.height, INSTALLATION_PHOTO_MAX_PX, delta=1)
+        self.assertGreater(h, w)
+        self.assertLessEqual(h, INSTALLATION_PHOTO_MAX_PX)
 
     def test_small_installation_photo_is_not_enlarged(self):
-        page = fitz.open(stream=_image_to_pdf(_photo(800, 600)), filetype="pdf")[0]
-        self.assertAlmostEqual(page.rect.width, 800, delta=1)
+        _page, size = self._page_and_image(_image_to_pdf(_photo(800, 600)))
+        self.assertEqual(size, (800, 600))
 
     def test_aadhaar_photo_is_capped(self):
         out = _compress_photo(_photo(4000, 3000))

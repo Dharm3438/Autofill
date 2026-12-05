@@ -59,14 +59,14 @@ async def generate_documents(
 
 
 async def _generate_task(customer_id: str, customer: dict):
-    from ..services.doc_generation import generate_for_customer
+    from ..services.doc_generation import DOCS_VERSION, generate_for_customer
     from ..core.database import get_db
     db = get_db()
     try:
         prefix = await generate_for_customer(customer)
         await db.customers.update_one(
             {"_id": parse_object_id(customer_id)},
-            {"$set": {"doc_status": "complete", "r2_prefix": prefix}}
+            {"$set": {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION}}
         )
         print(f"Docs complete for {customer_id}")
     except Exception as e:

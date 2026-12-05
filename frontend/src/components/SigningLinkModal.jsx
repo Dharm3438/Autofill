@@ -19,15 +19,31 @@ export default function SigningLinkModal({ customer, onSent, onClose }) {
   const [link, setLink] = useState(null)
   const [error, setError] = useState('')
   const [sent, setSent] = useState(false)
+  // Documents made with an older layout are remade by the server first (409
+  // with `refreshing`): show its message and ask again every few seconds.
+  const [waiting, setWaiting] = useState('')
 
   useEffect(() => {
     let live = true
-    createSigningLink(customer.id)
-      .then((res) => { if (live) setLink(res.data.data) })
-      .catch((err) => {
-        if (live) setError(err.response?.data?.detail || "Couldn't create the signing link")
-      })
-    return () => { live = false }
+    let timer = null
+    const started = Date.now()
+    function ask() {
+      createSigningLink(customer.id)
+        .then((res) => { if (live) { setWaiting(''); setLink(res.data.data) } })
+        .catch((err) => {
+          if (!live) return
+          const detail = err.response?.data?.detail
+          if (detail?.refreshing && Date.now() - started < 3 * 60 * 1000) {
+            setWaiting(detail.message)
+            timer = setTimeout(ask, 3000)
+            return
+          }
+          setWaiting('')
+          setError((typeof detail === 'string' ? detail : detail?.message) || "Couldn't create the signing link")
+        })
+    }
+    ask()
+    return () => { live = false; clearTimeout(timer) }
   }, [customer.id])
 
   useEffect(() => {
@@ -93,7 +109,7 @@ export default function SigningLinkModal({ customer, onSent, onClose }) {
             <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
           ) : !link ? (
             <div className="h-40 flex items-center justify-center gap-2 text-sm text-gray-500">
-              <Loader2 className="w-5 h-5 animate-spin" /> Making the link…
+              <Loader2 className="w-5 h-5 animate-spin flex-shrink-0" /> {waiting || 'Making the link…'}
             </div>
           ) : (
             <pre className="whitespace-pre-wrap break-words font-sans text-sm text-gray-800 dark:text-gray-100 bg-white dark:bg-white/5 rounded-lg border border-gray-200 dark:border-white/10 p-3 select-all">

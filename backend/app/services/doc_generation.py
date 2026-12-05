@@ -27,11 +27,19 @@ from docx import Document
 from docx.shared import Inches
 
 from . import storage, pdf_fill
+from .compress import fit_pdf_under
 from .formatting import document_value, document_value_with_unit
 from ..models.customer import field_label
 from ..core.config import settings
 
 TEMPLATE_DIR = Path(__file__).parent.parent.parent / "DOCS"
+
+# Bump whenever what the documents print changes (a template, a field's format,
+# units...). Every generation stores it on the customer as `docs_version`; the
+# signing link remakes documents made with an older version first, so the
+# customer never reviews an out-of-date layout.
+#   2 = units on capacities/watts (3.3 kW, 600 W), documents under 300 KB
+DOCS_VERSION = 2
 
 SIGNATURE_KEY = "signature.png"
 PHOTO_KEY = "photo.jpg"
@@ -722,6 +730,16 @@ async def generate_for_customer(customer: dict, image_bytes: dict | None = None)
             combined_pdf = work_dir / f"{safe_name}_{COMBINED_WCR_AADHAR_TYPE}.pdf"
             await loop.run_in_executor(None, _merge_pdf_files, [wcr_pdf, aadhar_pdf], combined_pdf)
             produced = (produced - {wcr_pdf, aadhar_pdf}) | {combined_pdf}
+
+        # Phase 2.75 — every document under 300 KB: photos recompressed where a
+        # PDF is over (services/compress.py). Small ones are left as they are.
+        def _fit(path: Path) -> None:
+            data = path.read_bytes()
+            fitted = fit_pdf_under(data)
+            if fitted is not data:
+                path.write_bytes(fitted)
+        for pdf_path in sorted(produced):
+            await loop.run_in_executor(None, _fit, pdf_path)
 
         # Phase 3 — upload the produced PDFs to R2 in parallel (independent I/O).
         async def _upload(pdf_path: Path):

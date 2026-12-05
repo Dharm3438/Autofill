@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
-import { X, Upload, Check, Eye, Trash2, Loader2, Image, FileText, Stamp } from 'lucide-react'
+import { X, Upload, Check, Eye, Trash2, Loader2, Image, FileText, Stamp, Camera } from 'lucide-react'
 import { getUploadStatus, uploadDocument, previewUpload, getUploadLink, deleteUpload } from '../api/uploads'
 import toast from 'react-hot-toast'
 import { shrinkPhoto } from '../utils/shrinkImage'
+import FullScreenCamera from './FullScreenCamera'
 
 const SLOTS = [
   {
@@ -16,7 +17,7 @@ const SLOTS = [
   {
     kind: 'installation',
     title: 'Customer Installation Photo',
-    hint: 'Upload one photo (JPG/PNG). Converted to PDF for the customer.',
+    hint: 'Take a photo of the panels on the terrace, or upload one (JPG/PNG). Saved as a PDF under 300 KB. The customer can also add it from the signing link.',
     accept: 'image/png,image/jpeg',
     icon: Image,
     required: false,
@@ -24,7 +25,7 @@ const SLOTS = [
   {
     kind: 'dcr',
     title: 'DCR Document',
-    hint: 'Upload the official DCR PDF downloaded from the government portal.',
+    hint: 'Upload the official DCR PDF downloaded from the government portal. Compressed to under 300 KB.',
     accept: 'application/pdf',
     icon: FileText,
     required: false,
@@ -39,6 +40,7 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
   // Map of `${kind}:${action}` → true; each slot/action tracked independently
   const [busy, setBusy] = useState({})
   const fileRefs = useRef({})
+  const [cameraOpen, setCameraOpen] = useState(false)
   // Discard stale refresh responses when multiple uploads complete concurrently
   const refreshIdRef = useRef(0)
 
@@ -86,8 +88,8 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
     setKey(key, true)
     try {
       // The installation photo is shrunk on this device first (1280 px JPEG).
-      await uploadDocument(customer.id, kind, kind === 'installation' ? await shrinkPhoto(file) : file)
-      toast.success('Uploaded')
+      const res = await uploadDocument(customer.id, kind, kind === 'installation' ? await shrinkPhoto(file) : file)
+      toast.success(res?.data?.message || 'Uploaded')
       await refresh()
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Upload failed')
@@ -197,6 +199,16 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
                           : <Upload className="w-3.5 h-3.5" />}
                         {uploaded ? 'Replace' : 'Upload'}
                       </button>
+                      {kind === 'installation' && (
+                        <button
+                          onClick={() => setCameraOpen(true)}
+                          disabled={isUploading}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#1a3a2a] text-[#1a3a2a] dark:border-emerald-400/40 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-white/10 disabled:opacity-50 transition-colors"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          Take photo
+                        </button>
+                      )}
 
                       {uploaded && (
                         <>
@@ -228,6 +240,14 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
             )
           })}
         </div>
+
+        {cameraOpen && (
+          <FullScreenCamera
+            title="Installation photo — panels on the terrace"
+            onClose={() => setCameraOpen(false)}
+            onCapture={(file) => { setCameraOpen(false); handleFile('installation', file) }}
+          />
+        )}
 
         {/* Footer */}
         <div className="px-6 py-4 border-t border-gray-100 dark:border-white/10 flex items-center justify-between">
