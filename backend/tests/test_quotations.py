@@ -114,7 +114,7 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(out["company_mobile"], "9975701977")
         self.assertTrue(out["mine"])
         moved = quotation_out({"_id": ObjectId(), "company_address": "Ch.Shivaji Nagar, Hirapur Road"}, "u1")
-        self.assertEqual(moved["company_address"], "Ganesh Cross Road, Near Nike Photo Studio, Chalisgaon-424101")
+        self.assertEqual(moved["company_address"], "Ganesh Cross Road, Near Naik Photo Studio, Chalisgaon-424101")
         old = quotation_out({"_id": ObjectId(), "system_kw": 5}, "u1")
         self.assertEqual((old["installation_type"], old["phase"], old["cable_size"]),
                          ("Residential", "Single Phase", "4 sq mm"))

@@ -13,20 +13,21 @@ import { A4, getMeasureFonts, loadImage, newPdfDoc, replayToCanvas, replayToPdf,
 import stampUrl from '../assets/vendor_stamp.png'
 import { printCanvases } from './print'
 
-// Our company as printed on payment receipts (utils/receiptImage.js).
-export const COMPANY = {
-  name: 'Rajlaxmi Agency',
-  address: 'Ch.Shivaji Nagar, Hirapur Road, Beside Post Office Chalisgaon, 424101',
-  contact: 'Phone no - 9975701977 GSTIN27CKFPK3379F1ZZ',
-}
-
 // Our own header, the quotation form's starting point. Same as DEFAULT_HEADER in
 // backend/app/models/quotation.py.
 export const DEFAULT_HEADER = {
   company_name: 'Rajlaxmi Agency',
-  company_address: 'Ganesh Cross Road, Near Nike Photo Studio, Chalisgaon-424101',
+  company_address: 'Ganesh Cross Road, Near Naik Photo Studio, Chalisgaon-424101',
   company_mobile: '9975701977',
   company_gstin: '27CKFPK3379F1ZZ',
+}
+
+// Our company as printed on payment receipts (utils/receiptImage.js): the same
+// Chalisgaon header as the quotation.
+export const COMPANY = {
+  name: DEFAULT_HEADER.company_name,
+  address: DEFAULT_HEADER.company_address,
+  contact: `Phone: ${DEFAULT_HEADER.company_mobile}    |    GSTIN: ${DEFAULT_HEADER.company_gstin}`,
 }
 
 // Same lists and rule as backend/app/models/quotation.py.

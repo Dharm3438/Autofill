@@ -424,7 +424,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Save. The Installation window and the Dashboard's Payment Receipts window ask before closing (or switching customer)
   with unsaved edits. Server: `PUT /installations/{id}/payment` answers 409 if the save drops saved payments
   (`removed_payments` in `services/receipts.py`) unless `confirm_removals: true`. Tests: `test_receipts.py`.
-- **Payment receipts** (admin and installation staff — `payments:record`, like the Payment card): each saved payment row on the
+- **Payment receipts** (header = the quotation's Chalisgaon header, `COMPANY` in `utils/quotationPdf.js`; admin and installation staff — `payments:record`, like the Payment card): each saved payment row on the
   Installations Payment card has a Receipt button and a "✓ Receipt sent dd-mm-yyyy" mark; after saving a new
   payment a bar offers "Send receipt". One receipt per payment, drawn **in the browser** as a JPG
   (`utils/receiptImage.js`, canvas; ₹ and Marathi names draw with the system font) — no server bandwidth. Its

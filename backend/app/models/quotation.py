@@ -58,7 +58,7 @@ def default_cable(kw: float) -> str:
 # The header: our company. Only company_mobile can be changed per quotation.
 DEFAULT_HEADER = {
     "company_name": "Rajlaxmi Agency",
-    "company_address": "Ganesh Cross Road, Near Nike Photo Studio, Chalisgaon-424101",
+    "company_address": "Ganesh Cross Road, Near Naik Photo Studio, Chalisgaon-424101",
     "company_mobile": "9975701977",
     "company_gstin": "27CKFPK3379F1ZZ",
 }
