@@ -47,6 +47,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from bson import json_util  # noqa: E402
 from bson.json_util import CANONICAL_JSON_OPTIONS  # noqa: E402
+from app.core.database import forget_startup_jobs  # noqa: E402
 
 LIVE_DB = "solar_docs"
 FORMAT = "solar-docs-db-backup/1"
@@ -213,6 +214,7 @@ def restore(client, path: Path, target_db: str = LIVE_DB, collections=None, incl
                 coll.create_index([tuple(k) for k in ix["key"]], name=ix["name"], **ix["options"])
 
     verify(path, db, names)  # raises if the database doesn't now match exactly
+    forget_startup_jobs(db)
     print("Restored and checked: the database now matches the backup for these collections.")
     return {n: len(docs[n]) for n in names}
 

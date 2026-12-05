@@ -51,10 +51,17 @@ class Settings(BaseSettings):
     # daily digest email (routers/digest.py). 32+ random characters; empty = off.
     DIGEST_KEY: str = ""
 
-    # "pdf": fill the prebuilt PDF templates in DOCS/pdf/ directly (fast, no
-    # LibreOffice) for every document that has one; the rest still go through
-    # DOCX + LibreOffice. "docx": the old pipeline for everything.
-    DOCGEN_ENGINE: str = "docx"
+    # "pdf" (default): fill the prebuilt PDF templates in DOCS/pdf/ directly
+    # (fast, no LibreOffice). Every document must have an up-to-date template;
+    # a missing or stale one fails the generation (never a silent DOCX
+    # fallback: the Docker image has no LibreOffice). "docx": the old DOCX +
+    # LibreOffice pipeline, kept in the code but needing LibreOffice installed.
+    DOCGEN_ENGINE: str = "pdf"
+
+    # Document generations allowed to run at once; the rest wait their turn.
+    # Render's free plan has ~0.1 CPU, so running more at once doesn't finish
+    # them sooner; 2 lets one start while another is uploading.
+    DOCGEN_MAX_PARALLEL: int = 2
 
 
 settings = Settings()

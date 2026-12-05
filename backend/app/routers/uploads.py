@@ -24,6 +24,7 @@ from ..core.permissions import P, require, parse_object_id
 from ..services import activity, compress, storage
 from ..services.dcr_extract import extract_dcr, dcr_warnings
 from ..services.compress import DOC_MAX_BYTES, NP_STAMP_MAX_BYTES
+from ..services.pdf_work import run_pdf
 from ..services.doc_generation import (
     DOWNLOAD_LINK_SECONDS,
     INSTALLATION_UPLOAD_KEY,
@@ -80,7 +81,7 @@ async def store_installation_photo(customer_id: str, raw: bytes) -> int:
     """Save a photo as the customer's installation photo PDF (replacing any
     earlier one) and set the upload flag. Returns the stored size in bytes.
     Used by the admin upload and by the customer's signing page."""
-    pdf = await asyncio.to_thread(_image_to_pdf, raw)
+    pdf = await run_pdf(_image_to_pdf, raw)
     key = storage.customer_prefix(customer_id) + INSTALLATION_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
     await _set_upload_flag(get_db(), customer_id, "installation", True)
@@ -131,7 +132,7 @@ async def upload_np_stamp(customer_id: str, file: UploadFile = File(...), user=D
     customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
     _ensure_pdf(raw)
-    pdf = await asyncio.to_thread(compress.fit_pdf_under, raw, NP_STAMP_MAX_BYTES)
+    pdf = await run_pdf(compress.fit_pdf_under, raw, NP_STAMP_MAX_BYTES)
 
     key = storage.customer_prefix(customer_id) + NP_STAMP_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
@@ -146,7 +147,7 @@ async def upload_dcr(customer_id: str, file: UploadFile = File(...), user=Depend
     customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
     _ensure_pdf(raw)
-    pdf = await asyncio.to_thread(compress.fit_pdf_under, raw, DOC_MAX_BYTES)
+    pdf = await run_pdf(compress.fit_pdf_under, raw, DOC_MAX_BYTES)
 
     key = storage.customer_prefix(customer_id) + DCR_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
@@ -156,7 +157,7 @@ async def upload_dcr(customer_id: str, file: UploadFile = File(...), user=Depend
     # file — a new DCR replaces any read or typed before.
     dcr, warnings = None, []
     try:
-        dcr = await asyncio.to_thread(extract_dcr, raw)
+        dcr = await run_pdf(extract_dcr, raw)
         warnings = dcr_warnings(dcr, customer)
         dcr["extracted_at"] = datetime.now(timezone.utc)
         await db.customers.update_one({"_id": customer["_id"]}, {"$set": {"dcr": dcr}})

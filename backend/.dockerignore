@@ -1,0 +1,15 @@
+# Keep the image small and never copy local data into it.
+venv/
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+.env
+*.env
+backups/
+generated_docs/
+test_output/
+tests/
+Tally/
+perf_benchmark.py
+docgen_test.py

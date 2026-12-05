@@ -81,13 +81,72 @@ async def _ensure_indexes():
             await db.customers.create_index(field, unique=True, **kwargs)
         except Exception as e:
             print(f"Unique {field} index not created (duplicate values exist?): {e}")
-    await _migrate_user_roles()
-    await _setup_auth_collections()
-    await rename_catalog_values(db)
-    await seed_catalog(db)
-    await seed_workers(db)
-    await sync_registered_dates(db)
-    await sync_new_from_date(db)
+    await run_startup_jobs(db)  # first: lower-cases emails before the unique index
+    await _setup_auth_indexes()
+
+
+# ── One-off data jobs ─────────────────────────────────────────────────────────
+# Render's free plan sleeps when idle, so startup runs on many first requests of
+# the day. Index creation (above) is a cheap no-op once done and stays on every
+# boot; the data jobs below read whole collections, so they run only when the
+# fingerprint changes. It changes by itself when the code's renames / default
+# lists / workers change; bump STARTUP_JOBS_VERSION for any other change to a
+# job. Scripts that write outside the API (db_backup.py restore, customer_data.py
+# import) call forget_startup_jobs so the next boot repairs their data.
+STARTUP_JOBS_VERSION = 1
+STARTUP_JOBS_ID = "startup_jobs"
+
+
+def startup_jobs_fingerprint() -> str:
+    import hashlib
+    from ..models.installation import DEFAULT_SITE_WORKERS, OFFICE_WORKERS
+    data = repr((STARTUP_JOBS_VERSION, NEW_FROM, sorted(RENAMED_VALUES.items()),
+                 sorted(CATALOG_DEFAULTS.items()), sorted(DEFAULT_SITE_WORKERS),
+                 sorted(OFFICE_WORKERS.items())))
+    return hashlib.sha256(data.encode()).hexdigest()[:16]
+
+
+def forget_startup_jobs(sync_db) -> None:
+    """For scripts (pymongo, not motor): make the next server start run the
+    data jobs again, after writing customers / lists outside the API."""
+    try:
+        sync_db.app_meta.delete_one({"_id": STARTUP_JOBS_ID})
+    except Exception as e:
+        print(f"Could not reset startup jobs (the next deploy runs them anyway): {e}")
+
+
+async def run_startup_jobs(database, force: bool = False) -> bool:
+    """Run the data jobs if their fingerprint isn't the one stored in
+    `app_meta`. Returns True when they ran."""
+    fingerprint = startup_jobs_fingerprint()
+    try:
+        done = await database.app_meta.find_one({"_id": STARTUP_JOBS_ID})
+    except Exception as e:
+        print(f"Startup jobs check warning: {e}")
+        done = None
+    if not force and done and done.get("fingerprint") == fingerprint:
+        print("Startup data jobs already done for this version (skipped)")
+        return False
+    await _migrate_user_roles(database)
+    try:
+        await _migrate_user_emails(database)
+    except Exception as e:
+        print(f"User email migration warning: {e}")
+    await rename_catalog_values(database)
+    await seed_catalog(database)
+    await seed_workers(database)
+    await sync_registered_dates(database)
+    await sync_new_from_date(database)
+    try:
+        await database.app_meta.update_one(
+            {"_id": STARTUP_JOBS_ID},
+            {"$set": {"fingerprint": fingerprint, "at": datetime.now(timezone.utc).isoformat()}},
+            upsert=True,
+        )
+    except Exception as e:
+        print(f"Startup jobs mark warning: {e}")
+    print("Startup data jobs done")
+    return True
 
 
 async def sync_registered_dates(database) -> int:
@@ -233,7 +292,7 @@ async def rename_catalog_values(database, renames=RENAMED_VALUES):
         print(f"Catalog rename warning: {e}")
 
 
-async def _migrate_user_roles():
+async def _migrate_user_roles(database):
     """
     One-time, idempotent move from the old single `role` string to the
     `roles` list. Before RBAC every account was created with role "admin", so
@@ -241,10 +300,10 @@ async def _migrate_user_roles():
     existing admins would be locked out on deploy). New signups get roles=[].
     """
     try:
-        async for u in db.users.find({"roles": {"$exists": False}}, {"role": 1}):
+        async for u in database.users.find({"roles": {"$exists": False}}, {"role": 1}):
             legacy = u.get("role") or "admin"
             roles = [legacy] if legacy in ("admin", "data_entry", "installation", "documents") else []
-            await db.users.update_one(
+            await database.users.update_one(
                 {"_id": u["_id"]},
                 {"$set": {"roles": roles}, "$unset": {"role": ""}},
             )
@@ -286,12 +345,9 @@ async def _drop_activity_expiry():
             print(f"activity_log: dropped expiry index {ix['name']} (log is kept for good)")
 
 
-async def _setup_auth_collections():
-    """Email normalisation + the unique / expiry indexes the auth flows rely on."""
-    try:
-        await _migrate_user_emails(db)
-    except Exception as e:
-        print(f"User email migration warning: {e}")
+async def _setup_auth_indexes():
+    """The unique / expiry indexes the auth flows rely on (emails are
+    lower-cased first, in run_startup_jobs)."""
     for args, kwargs, label in [
         (("email",), {"unique": True}, "unique users.email"),
         # Only real usernames are unique; older accounts may not have one yet.
