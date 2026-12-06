@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import AmountInput from './AmountInput'
 import { X, UserPlus, Pencil } from 'lucide-react'
 import { createCustomer, updateCustomer, checkUnique } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
@@ -327,6 +328,23 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                           </select>
                         ) : (
                           <>
+                            {field.kind === 'money' && !field.derived ? (
+                              <AmountInput
+                                id={`field-${field.key}`}
+                                {...(field.input || {})}
+                                required={isRequired(field)}
+                                value={form[field.key]}
+                                onChange={v => set(field.key, v)}
+                                onBlur={() => handleBlur(field.key)}
+                                placeholder={field.hint || ''}
+                                aria-invalid={Boolean(errors[field.key])}
+                                className={
+                                  errors[field.key]
+                                    ? `${inputCls} border-red-400 dark:border-red-500 focus:border-red-400 dark:focus:border-red-500`
+                                    : inputCls
+                                }
+                              />
+                            ) : (
                             <input
                               id={`field-${field.key}`}
                               type={field.kind === 'date' ? 'date' : NUMERIC[field.kind] ? 'number' : field.type || 'text'}
@@ -348,6 +366,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                                     : inputCls
                               }
                             />
+                            )}
                             {errors[field.key] && (
                               <p className="mt-1 text-xs text-red-500 dark:text-red-400">{errors[field.key]}</p>
                             )}

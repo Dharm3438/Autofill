@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import AmountInput from '../components/AmountInput'
 import { FileText, Download, MessageCircle, Check, Save, Plus, Trash2, Search, RefreshCw, Eye, Pencil, Printer } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
@@ -568,14 +569,13 @@ export default function QuotationsPage() {
             <h2 className="text-sm font-semibold text-gray-900 dark:text-white mb-3">Price</h2>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Total pay (₹) *">
-                <input className={input} inputMode="numeric" value={form.total_pay} onChange={set('total_pay')} />
+                <AmountInput className={input} value={form.total_pay} onChange={(v) => set('total_pay')({ target: { value: v } })} />
               </Field>
               <Field label="Subsidy (₹)" hint={subsidyTouched ? undefined : 'Filled from the system size'}>
-                <input
+                <AmountInput
                   className={input}
-                  inputMode="numeric"
                   value={form.subsidy}
-                  onChange={(e) => { setSubsidyTouched(true); set('subsidy')(e) }}
+                  onChange={(v) => { setSubsidyTouched(true); set('subsidy')({ target: { value: v } }) }}
                 />
               </Field>
               <Field label="Price after subsidy">

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import AmountInput from './AmountInput'
 import { EARLIEST_WORK_DAY, localToday, workDayProblem } from '../utils/workDay'
 import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check, Phone, FileText } from 'lucide-react'
 import { updateInstallationPayment, numberPaymentReceipts } from '../api/installations'
@@ -558,12 +559,10 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
         {editingTotal ? (
           <span className="flex items-center gap-1.5">
             <span className="text-sm text-gray-400">₹</span>
-            <input
-              type="text"
-              inputMode="numeric"
+            <AmountInput
               autoFocus
               value={totalInput}
-              onChange={(e) => setTotalInput(e.target.value.replace(/[^0-9]/g, ''))}
+              onChange={setTotalInput}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') saveTotal()
                 if (e.key === 'Escape') setEditingTotal(false)
@@ -642,14 +641,11 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
             <div className="flex items-center gap-2">
               <label className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] flex-1 min-w-0">
                 <span className="text-xs text-gray-400 flex-shrink-0">₹</span>
-                <input
-                  type="number"
-                  min={row.tally_ref ? undefined : '0'}
-                  step="1"
-                  inputMode="numeric"
+                <AmountInput
+                  allowNegative={Boolean(row.tally_ref)}
                   placeholder="Amount"
                   value={row.amount}
-                  onChange={(ev) => updatePayRow(i, 'amount', ev.target.value)}
+                  onChange={(v) => updatePayRow(i, 'amount', v)}
                   className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none"
                 />
               </label>

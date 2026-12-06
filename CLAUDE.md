@@ -613,6 +613,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   one document-wide listener blurs a focused `<input type="number">` when the mouse wheel / trackpad
   scrolls over it (value kept, page scrolls) and ignores ↑/↓ in number boxes. It covers every page,
   modal and form, present and future — don't add per-field `onWheel` handlers.
+- **Rupee boxes show Indian commas while typing** (`components/AmountInput.jsx`): customer form money fields
+  (SYSTEM_COST, AGREEMENT_SYSTEM_COST), Payment card amounts + Total, Request payments' cost box, Quotations'
+  total pay / subsidy. It shows "1,50,000" but its `onChange` gives the plain digits ("150000"; a leading "-"
+  only with `allowNegative`, used for Tally rows), so state and saves are unchanged and the cursor stays put.
+  Use it for any new amount box, not `<input type="number">`.
 
 ### SigningSubmission
 ```
