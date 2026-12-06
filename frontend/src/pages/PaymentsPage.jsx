@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import AmountInput from '../components/AmountInput'
 import {
   HandCoins, RefreshCw, ChevronDown, ChevronRight, Phone, ExternalLink, MessageCircle,
   Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save, Check, Search,
@@ -675,10 +676,9 @@ function NoCostRow({ c, onSaved, onOpen }) {
         </div>
         <div className="relative flex-1 sm:flex-none">
           <span className={`absolute left-2.5 top-1/2 -translate-y-1/2 text-sm ${muted}`}>₹</span>
-          <input
-            inputMode="numeric"
+          <AmountInput
             value={cost}
-            onChange={(e) => setCost(e.target.value.replace(/\D/g, ''))}
+            onChange={setCost}
             onKeyDown={(e) => e.key === 'Enter' && save()}
             placeholder="System cost"
             aria-label={`System cost for ${c.name}`}
