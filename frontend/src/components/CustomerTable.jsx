@@ -392,6 +392,8 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           ['Bank Loan', c.BANK_LOAN],
           ['Name Change', c.NAME_CHANGE ? 'Yes' : null],
           ['Solar Capacity', fmtKw(c.SOLAR_CAPACITY)],
+          ['Residential / Commercial', c.INSTALLATION_TYPE],
+          ['Phase', c.PHASE],
           ['Inverter Make', c.INVERTER_MAKE],
           ['Panel Company', c.PANEL_COMPANY],
           ['No of Panels', c.NO_OF_PANEL],

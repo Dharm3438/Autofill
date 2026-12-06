@@ -243,6 +243,11 @@ DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — active cata
   adds options). BANK_LOAN = the bank the solar loan is from; null = no bank loan
   (no amount is tracked)
 NAME_CHANGE (bool, false by default)           — tick box: the consumer's name has changed
+INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
+  wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),
+  any other text is a 422. Optional (older customers have null); the Add form starts on Residential + Single
+  Phase (`NEW_DEFAULTS` in `utils/customerFields.js`). Shown in the form's Solar System section and the
+  customer detail view; not printed on documents.
 SYSTEM_COST, AGREEMENT_SYSTEM_COST             — whole rupees (int)
 SOLAR_CAPACITY, SANCTIONED_CAPACITY, INVERTER_CAPACITY — kW (float); inverter capacity must be in the catalog
 PANEL_WATT (int, must be in the catalog), NO_OF_PANEL (int)
