@@ -39,6 +39,8 @@ ACTION_CATEGORY = {
     "serials_saved": "step",
     "worker_assigned": "step",
     "payment_saved": "pay",
+    "payments_imported": "pay",
+    "payments_import_undone": "pay",
     "receipt_sent": "pay",
     "receipt_printed": "pay",
     "invoice_saved": "pay",
@@ -65,6 +67,8 @@ VERBS = {
     "serials_saved": "saved inverter serials for",
     "worker_assigned": "assigned a worker for",
     "payment_saved": "saved payments for",
+    "payments_imported": "imported Tally payments for",
+    "payments_import_undone": "undid the Tally payment import for",
     "receipt_sent": "sent a payment receipt to",
     "receipt_printed": "printed a payment receipt for",
     "invoice_saved": "saved the tax invoice for",
@@ -231,6 +235,15 @@ def describe(a: dict, created: dict | None = None) -> dict:
         job = JOB_LABELS.get(d.get("job"), GROUP_LABELS.get(d.get("job"), d.get("job") or "job"))
         w = (d.get("field_changes") or {}).get("worker") or {}
         changes = [{"label": f"Worker · {job}", "from": w.get("from") or DASH, "to": w.get("to") or DASH}]
+    elif action in ("payments_imported", "payments_import_undone"):
+        for p in d.get("added") or []:
+            changes.append({"label": "Payment added (Tally)", "from": DASH, "to": _payment_text(p)})
+        for p in d.get("removed") or []:
+            changes.append({"label": "Payment removed (Tally)", "from": _payment_text(p), "to": DASH})
+        for r in d.get("redated") or []:
+            changes.append({"label": f"Payment date · ₹{fmt_inr(r.get('amount') or 0)}",
+                            "from": fmt_date(r.get("from")) or DASH, "to": fmt_date(r.get("to")) or DASH})
+        note = f"Batch {d['batch']}" if d.get("batch") else ""
     elif action == "payment_saved":
         for p in d.get("added") or []:
             changes.append({"label": "Payment added", "from": DASH, "to": _payment_text(p)})

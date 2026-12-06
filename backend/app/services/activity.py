@@ -36,6 +36,8 @@ ACTIONS = {
     "panel_serials_saved": "Saved panel serial numbers",
     "hold_changed": "Put on / took off hold",
     "payment_saved": "Entered payments",
+    "payments_imported": "Imported payments from Tally",
+    "payments_import_undone": "Undid a Tally payment import",
     "documents_generated": "Generated documents",
     "file_uploaded": "Uploaded a file",
     "signing_link_sent": "Sent a signing link",

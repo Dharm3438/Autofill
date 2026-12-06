@@ -266,7 +266,8 @@ installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY
   entries), date (a new row starts blank and must be filled; the server answers 422 for a new
   payment without one or a saved one losing its date — `missing_dates` in `services/receipts.py`;
   only old entries saved without a date may stay so), cheque_no, cheque_bank (required for cheque, cleared otherwise), receipt_no,
-  receipt_sent_at (both server-owned, see Payment receipts)}; admin only),
+  receipt_sent_at (both server-owned, see Payment receipts); payments brought in from Tally also carry
+  source "tally", tally_ref, tally {...} and may be negative — see Tally payments}; admin only),
 doc_status (none/generating/complete), signing_status (none/sent/signed),
 signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_at
 ```
@@ -510,6 +511,20 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   copy). A receipt printed before this window opened prints "DUPLICATE". `PUT /api/installations/{id}/receipts/printed`
   `{receipt_no}` sets `receipt_printed_at` (server-owned like `receipt_sent_at`; activity `receipt_printed`); the row
   shows "✓ Printed dd-mm-yyyy". Tests: `backend/tests/test_receipts.py`.
+- **Tally payments** (old customers' payments from the Tally accounts; `scripts/import_tally_payments.py`):
+  a payment brought in from Tally carries `source: "tally"`, `tally_ref` (the Tally voucher's GUID) and server-owned
+  `tally` {voucher (Receipt/Journal/Payment), no, ledger, against, narration, batch, imported_at}. It gets **no RA
+  receipt number** (Tally has the voucher; no Receipt button, not counted as "Receipt not sent", skipped by
+  `POST .../receipts`) and may be **negative** (refunds, cheque bounces, journals moving money off the account) —
+  any other payment below ₹0 is a 422 (`negative_payment`). Not locked: the Payment card edits it like any row and
+  shows a "From Tally · Journal 264 · against Naval" line. The card sends `tally_ref` back; `attach_tally` keeps it
+  only if the stored entry has it and copies `source` / `tally` from there (never from the client). Saved entries are
+  matched across saves by `entry_key` (receipt number, else Tally ref) in `removed_payments` / `missing_dates` /
+  `bad_payment_date`. Received totals everywhere include negatives. The import applies a hand-checked JSON plan
+  (in `backups/`): dry run, then a verified full `db_backup` (`backups/before-tally-<time>/`) and IMPORT; a customer
+  whose app payments changed since the plan is skipped; each write is guarded on the list as read; activity
+  `payments_imported` (left out of the digest's "payments entered"); `undo --report` takes a batch back out.
+  Tests: `backend/tests/test_tally_payments.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
   {invoice_no, date, total, customer_gstin, lines[{key, description, note, hsn, qty, unit, amount, gst_rate}],
