@@ -10,7 +10,7 @@ import ComboBox from './ComboBox'
 import { Change } from './ConfirmDialog'
 import { useConfirm } from '../utils/useConfirm'
 import {
-  SECTIONS, EMPTY, NUMERIC, NUMBER_INPUT, toForm, toPayload, selectOptions as catalogOptions,
+  SECTIONS, NEW_DEFAULTS, NUMERIC, NUMBER_INPUT, toForm, toPayload, selectOptions as catalogOptions,
   comboOptions, cityDistrict,
   FIELD_RULES, cleanInput, storedValue, fieldError, inputAttrs,
 } from '../utils/customerFields'
@@ -20,7 +20,7 @@ import {
 const EDIT_MAY_STAY_BLANK = ['CONSUMER_AADHAR']
 
 export default function CustomerModal({ customer, onClose, onSaved }) {
-  const [form, setForm] = useState(EMPTY)
+  const [form, setForm] = useState(NEW_DEFAULTS)
   const [loading, setLoading] = useState(false)
   // Problems shown under each field: { CONSUMER_NO: 'Must be exactly 12 digits…' }
   const [errors, setErrors] = useState({})

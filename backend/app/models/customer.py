@@ -13,6 +13,9 @@ calculate on it directly:
                                             stored upper-case. Consumer no, phone, Aadhaar, application no
                                             and subsidy app no are unique (customers router + indexes).
   • yes / no   — bool:                      NAME_CHANGE (false when not sent)
+  • fixed lists — INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" /
+                 "Three Phase"); typed case is tidied, anything else is refused. Optional
+                 (customers from before these existed have null).
   • choices    — from the catalog (catalog_items), checked by services/catalog_rules.py:
                  inverter make/capacity, panel company/watt must be active items;
                  dealer, district, city, bank (BANK_LOAN, null = no loan) take any
@@ -56,6 +59,8 @@ FIELD_LABELS = {
     "BANK_LOAN":                "Bank Loan",
     "NAME_CHANGE":              "Name Change",
     "SOLAR_CAPACITY":           "Solar Capacity",
+    "INSTALLATION_TYPE":        "Residential / Commercial",
+    "PHASE":                    "Phase",
     "INVERTER_MAKE":            "Inverter Make",
     "INVERTER_CAPACITY":        "Inverter Capacity",
     "INVERTER_GUARANTEE":       "Inverter Guarantee",
@@ -281,6 +286,23 @@ def _yes_no(v):
     return False if v is None or v == "" else v
 
 
+# Fixed choices (not catalog lists): the same wording as the Quotations page.
+INSTALLATION_TYPES = ("Residential", "Commercial")
+PHASES = ("Single Phase", "Three Phase")
+
+
+def _one_of(choices, label):
+    def check(v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        key = " ".join(str(v).split()).lower()
+        for c in choices:
+            if c.lower() == key:
+                return c
+        raise ValueError(f"{label} must be {' or '.join(choices)}")
+    return check
+
+
 def normalize_serials(v: Optional[str]) -> Optional[str]:
     """'A1,A2 ,  A3\\nA4' -> 'A1, A2, A3, A4' (commas or new lines separate)."""
     if v is None:
@@ -326,6 +348,8 @@ class CustomerCreate(BaseModel):
     # Ticked when the consumer's name has changed (e.g. on the electricity bill).
     NAME_CHANGE: Annotated[bool, BeforeValidator(_yes_no)] = False
     SOLAR_CAPACITY: Kw = None
+    INSTALLATION_TYPE: Annotated[Text, AfterValidator(_one_of(INSTALLATION_TYPES, "Residential / Commercial"))] = None
+    PHASE: Annotated[Text, AfterValidator(_one_of(PHASES, "Phase"))] = None
     INVERTER_MAKE: Text = None
     INVERTER_CAPACITY: Kw = None
     INVERTER_SR_NO: Serials = None

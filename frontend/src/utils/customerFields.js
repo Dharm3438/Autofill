@@ -13,6 +13,7 @@ import { User2, Zap, MapPin, FileText } from 'lucide-react'
 // Option lists come from the catalog (`catalog: <list type>`):
 //   type 'select'  equipment — pick only; admins add options from the
 //                  Customers page ("Dropdown Lists")
+//   type 'select' + `options` — a fixed list (no catalog), e.g. Residential / Commercial
 //   type 'combo'   long lists (dealer, district, city, bank) — search and pick;
 //                  only an admin adds options (Dropdown Lists)
 // `derived` fields are calculated by the server on save; the form only shows a
@@ -68,6 +69,9 @@ export const SECTIONS = [
       { key: 'PANEL_GUARANTEE',      label: 'Panel Guarantee', derived: true },
       { key: 'SOLAR_CAPACITY', label: 'Solar Capacity (kW)', kind: 'kw', required: true },
       { key: 'INVERTER_SR_NO', label: 'Inverter Serial No', hint: 'Optional · comma-separated if more than one' },
+      // Fixed lists (the server accepts only these). New customers start on the first one.
+      { key: 'INSTALLATION_TYPE', label: 'Residential / Commercial', type: 'select', options: ['Residential', 'Commercial'] },
+      { key: 'PHASE', label: 'Phase', type: 'select', options: ['Single Phase', 'Three Phase'] },
     ],
   },
   {
@@ -105,6 +109,8 @@ export const SECTIONS = [
 
 export const ALL_FIELDS = SECTIONS.flatMap((s) => s.fields.map((f) => ({ ...f, documentsOnly: s.documentsOnly })))
 export const EMPTY = ALL_FIELDS.reduce((acc, f) => ({ ...acc, [f.key]: f.kind === 'check' ? false : '' }), {})
+// A new customer's form starts with these filled in (most sites are home, single phase).
+export const NEW_DEFAULTS = { ...EMPTY, INSTALLATION_TYPE: 'Residential', PHASE: 'Single Phase' }
 export const NUMERIC = { money: true, kw: true, count: true }
 
 // Format rules for the id fields. The server enforces the same ones
@@ -218,6 +224,11 @@ export function toPayload(form, includeDocuments) {
 // is the number and the label the catalog text. Hidden items aren't offered,
 // but the customer's current value always is.
 export function selectOptions(field, current, catalogValues) {
+  if (field.options) {
+    const opts = field.options.map(v => ({ value: v, label: v }))
+    if (current && !field.options.includes(current)) opts.push({ value: current, label: current })
+    return opts
+  }
   if (!NUMERIC[field.kind]) {
     return catalogValues(field.catalog, { keep: current }).map(v => ({ value: v, label: v }))
   }
