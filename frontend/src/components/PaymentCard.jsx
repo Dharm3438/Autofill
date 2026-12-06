@@ -66,6 +66,10 @@ const toRows = (entries) =>
     receipt_no: p.receipt_no || null,
     receipt_sent_at: p.receipt_sent_at || null,
     receipt_printed_at: p.receipt_printed_at || null,
+    // A payment brought in from Tally: its voucher ref goes back to the server
+    // (which keeps the Tally details); the details are only shown.
+    tally_ref: p.source === 'tally' ? p.tally_ref || null : null,
+    tally: p.source === 'tally' ? p.tally || {} : null,
   }))
 
 const hasAmount = (r) => r.amount !== '' && !Number.isNaN(parseFloat(r.amount))
@@ -81,6 +85,7 @@ const toEntries = (rows) =>
       cheque_no: cheque ? r.cheque_no.trim() || null : null,
       cheque_bank: cheque ? r.cheque_bank.trim() || null : null,
       receipt_no: r.receipt_no || null,
+      tally_ref: r.tally_ref || null,
     }
   })
 
@@ -88,6 +93,7 @@ const toEntries = (rows) =>
 const toBase = (entries) => (entries || []).map((e) => ({
   amount: e.amount ?? null, date: e.date || null, mode: e.mode || null,
   cheque_no: e.cheque_no || null, cheque_bank: e.cheque_bank || null, receipt_no: e.receipt_no || null,
+  tally_ref: e.tally_ref || null,
 }))
 
 // Stable serialization for dirty-checking (ignores empty rows).
@@ -98,6 +104,8 @@ const serializeRows = (rows) => JSON.stringify(toEntries(rows))
 // rows (old entries from before modes existed may have none), and cheque details.
 function rowProblem(r) {
   if (r.removed || !hasAmount(r)) return ''
+  // Only payments from Tally may be negative (refunds, cheque bounces).
+  if (toRupees(r.amount) < 0 && !r.tally_ref) return "the amount can't be negative"
   if ((r.isNew || r.needsDate) && !r.date) return 'enter the payment date'
   const dateProblem = workDayProblem(r.date, r.savedDate)
   if (dateProblem) return dateProblem
@@ -140,6 +148,13 @@ function paymentChanges(savedRows, rows) {
 }
 
 const receiptOut = (r) => r.receipt_sent_at || r.receipt_printed_at
+
+// "From Tally · Journal 264 · against Naval" for a payment brought in from Tally.
+function tallyText(r) {
+  const t = r.tally || {}
+  return ['From Tally', [t.voucher, t.no].filter(Boolean).join(' '), t.against && `against ${t.against}`]
+    .filter(Boolean).join(' · ')
+}
 
 export default function PaymentCard({ customer, initial, onChange, onDirtyChange }) {
   const { values: catalogValues, items: catalogItems } = useCatalog()
@@ -612,7 +627,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
               <span className="min-w-0 text-xs">
                 <span className="block font-semibold text-red-600 dark:text-red-400">Will be removed when you save</span>
                 <span className="block text-red-800/70 dark:text-red-200/70 line-through truncate">
-                  {row.receipt_no && `${row.receipt_no} · `}{describe(row)}
+                  {row.receipt_no && `${row.receipt_no} · `}{row.tally_ref && 'From Tally · '}{describe(row)}
                 </span>
               </span>
               <button
@@ -629,7 +644,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
                 <span className="text-xs text-gray-400 flex-shrink-0">₹</span>
                 <input
                   type="number"
-                  min="0"
+                  min={row.tally_ref ? undefined : '0'}
                   step="1"
                   inputMode="numeric"
                   placeholder="Amount"
@@ -705,8 +720,18 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
                 />
               </div>
             )}
+            {/* From Tally: Tally already has the voucher, so no receipt here */}
+            {row.tally_ref && (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100 dark:border-white/5">
+                <span className="text-xs truncate" title={[tallyText(row), row.tally?.ledger && `Tally ledger: ${row.tally.ledger}`, row.tally?.narration].filter(Boolean).join(' · ')}>
+                  <span className="inline-flex items-center px-1.5 py-0.5 mr-1.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300 font-semibold">From Tally</span>
+                  <span className="text-gray-500 dark:text-gray-400">{tallyText(row).replace(/^From Tally( · )?/, '')}</span>
+                  {toRupees(row.amount) < 0 && <span className="ml-1.5 text-red-600 dark:text-red-400 font-medium">(money out)</span>}
+                </span>
+              </div>
+            )}
             {/* Receipt — for saved payments only (it needs its number) */}
-            {!payDirty && !row.isNew && hasAmount(row) && (
+            {!payDirty && !row.isNew && !row.tally_ref && hasAmount(row) && (
               <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100 dark:border-white/5">
                 <span className="text-xs text-gray-400 dark:text-gray-500 truncate">
                   {row.receipt_no && <span className="text-gray-500 dark:text-gray-400">{row.receipt_no} · </span>}

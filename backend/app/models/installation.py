@@ -384,7 +384,9 @@ PAYMENT_MODES = ("cash", "online", "cheque")
 
 
 class ReceivedPayment(BaseModel):
-    amount: int = Field(ge=0)  # whole rupees
+    # Whole rupees. Only a payment brought in from Tally may be negative (a refund
+    # or cheque bounce); the save endpoint refuses any other (receipts.negative_payment).
+    amount: int = Field(ge=-100_000_000, le=100_000_000)
     date: IsoDay = None
     # How it was paid. Optional: entries saved before modes existed have none.
     mode: Optional[Literal["cash", "online", "cheque"]] = None
@@ -397,6 +399,10 @@ class ReceivedPayment(BaseModel):
     receipt_no: Text = None
     receipt_sent_at: Text = None
     receipt_printed_at: Text = None
+    # A payment brought in from Tally: the voucher's GUID, sent back by the form.
+    # Kept only if this customer's stored entry has it; `source` / `tally` are
+    # then copied from that entry (services/receipts.attach_tally).
+    tally_ref: Text = None
 
     @model_validator(mode="after")
     def _cheque_details(self):

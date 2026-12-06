@@ -29,7 +29,10 @@ from ..models.installation import (
 )
 from ..services.formatting import fmt_inr
 from ..services.workers import site_worker_names
-from ..services.receipts import bad_payment_date, missing_dates, number_receipts, payments_changed, removed_payments
+from ..services.receipts import (
+    attach_tally, bad_payment_date, is_tally, missing_dates, negative_payment, number_receipts, payments_changed,
+    removed_payments,
+)
 from ..services.activity import user_label
 from ..models.invoice import invoice_summary
 from ..core.errors import Conflict, who_when
@@ -563,7 +566,7 @@ async def update_installation_payment(
     user=Depends(require(P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD)),
 ):
     db = get_db()
-    submitted = [p.model_dump() for p in body.received_payments]
+    form_entries = [p.model_dump() for p in body.received_payments]
     first_read = None
     for _ in range(PAYMENT_SAVE_TRIES):
         c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _PAYMENT_READ)
@@ -577,6 +580,11 @@ async def update_installation_payment(
             raise _payments_conflict(c)
         if first_read is None:
             first_read = c.get("received_payments") or []
+        # Payments from Tally keep their (server-owned) Tally details.
+        submitted = attach_tally(c.get("received_payments"), form_entries)
+        negative = negative_payment(submitted)
+        if negative:
+            raise HTTPException(status_code=422, detail=negative)
 
         # Every new payment needs the day it was paid (the form starts it blank).
         if missing_dates(c.get("received_payments"), submitted):
@@ -647,7 +655,7 @@ async def number_payment_receipts(
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     stored = c.get("received_payments") or []
-    if any(not e.get("receipt_no") for e in stored):
+    if any(not e.get("receipt_no") and not is_tally(e) for e in stored):
         entries = await number_receipts(db, stored, stored)
         # Only if the list hasn't been saved from somewhere else meanwhile.
         res = await db.customers.update_one(

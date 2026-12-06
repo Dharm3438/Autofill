@@ -18,6 +18,7 @@ from ..core.database import get_db
 from ..core.permissions import P, require
 from ..models.customer import NEW_NOT_ON_HOLD
 from ..services.fuzzy_search import search_filter
+from ..services.receipts import is_tally
 from ..models.installation import (
     PANELS_STEP,
     PAYMENT_STAGES,
@@ -174,9 +175,11 @@ def _last_payment(entries: list):
 
 def receipt_row(c: dict) -> dict:
     """One customer in the Payment Receipt window's list."""
-    entries = [e for e in (c.get("received_payments") or []) if (e.get("amount") or 0) > 0]
+    every = c.get("received_payments") or []
+    # Received counts refunds / cheque bounces from Tally (negative) too.
+    received = sum(e.get("amount") or 0 for e in every)
+    entries = [e for e in every if (e.get("amount") or 0) > 0]
     total = c.get("SYSTEM_COST") or 0
-    received = sum(e.get("amount") or 0 for e in entries)
     last = _last_payment(entries)
     if c.get("on_hold"):
         group = "on_hold"
@@ -200,8 +203,10 @@ def receipt_row(c: dict) -> dict:
             "receipt_no": last.get("receipt_no"),
             "sent_at": last.get("receipt_sent_at"), "printed_at": last.get("receipt_printed_at"),
         } if last else None,
-        # Payments whose receipt was neither sent nor printed.
-        "unsent": sum(1 for e in entries if not e.get("receipt_sent_at") and not e.get("receipt_printed_at")),
+        # Payments whose receipt was neither sent nor printed (Tally payments have
+        # no receipt here: Tally already has the voucher).
+        "unsent": sum(1 for e in entries if not is_tally(e)
+                      and not e.get("receipt_sent_at") and not e.get("receipt_printed_at")),
     }
 
 
@@ -235,6 +240,7 @@ async def receipt_customers(
         "SOLAR_CAPACITY": 1, "SYSTEM_COST": 1, "customer_category": 1, "on_hold": 1,
         "received_payments.amount": 1, "received_payments.date": 1, "received_payments.receipt_no": 1,
         "received_payments.receipt_sent_at": 1, "received_payments.receipt_printed_at": 1,
+        "received_payments.source": 1, "received_payments.tally_ref": 1,
     }
     rows = [receipt_row(c) async for c in db.customers.find(query, fields)]
     counts = {f: sum(1 for r in rows if _matches(r, f)) for f in RECEIPT_FILTERS}

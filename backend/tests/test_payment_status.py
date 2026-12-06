@@ -39,9 +39,12 @@ class ReceivedPaymentTest(unittest.TestCase):
         p = ReceivedPayment(amount="50000", date="2026-03-15")
         self.assertEqual((p.amount, p.date), (50000, "2026-03-15"))
         self.assertIsNone(ReceivedPayment(amount=1, date="").date)
-        for bad in ({"amount": 10.5}, {"amount": -1}, {"amount": 1, "date": "15-03-2026"}):
+        for bad in ({"amount": 10.5}, {"amount": 1, "date": "15-03-2026"}):
             with self.assertRaises(ValidationError):
                 ReceivedPayment(**bad)
+        # A negative amount passes the model (a Tally refund); the save endpoint
+        # refuses it on any other payment (test_tally_payments).
+        self.assertEqual(ReceivedPayment(amount=-1).amount, -1)
 
     def test_mode_and_cheque_details(self):
         self.assertIsNone(ReceivedPayment(amount=1).mode)  # entries from before modes

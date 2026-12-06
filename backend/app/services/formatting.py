@@ -19,9 +19,12 @@ def fmt_number(n) -> str:
 
 
 def fmt_inr(n) -> str:
-    """Whole rupees with Indian grouping: 150000 -> '1,50,000'. None -> ''."""
+    """Whole rupees with Indian grouping: 150000 -> '1,50,000', -78000 ->
+    '-78,000' (a refund from Tally). None -> ''."""
     if n is None:
         return ""
+    if int(n) < 0:
+        return "-" + fmt_inr(-int(n))
     whole = str(int(n))
     if len(whole) <= 3:
         return whole
