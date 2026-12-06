@@ -563,7 +563,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   subsidy 0). `cable_size` (DC / AC cable rows) is one of `CABLE_SIZES`; blank = `default_cable(system_kw)`:
   < 4 kW 2.5 sq mm, 4–6.5 kW 4 sq mm, to 10 kW 6 sq mm, above 4 core 10 sq mm aluminium (JS copy
   `defaultCable` in `utils/quotationPdf.js`; old quotations get the defaults in `quotation_out`). The PDF uses
-  the same style as the bank letters (green band, dark table header, `utils/pdfOps.js`) and carries the signed stamp (`assets/vendor_stamp.png`, 80 pt) beside the terms. Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
+  the same style as the bank letters (green band, dark table header, `utils/pdfOps.js`) and carries the signed stamp (`assets/vendor_stamp.png`, 80 pt) beside the terms. Under the terms and the stamp, a full-width "Bank Details for Payment" box prints our account (`BANK` in `utils/quotationPdf.js`: Rajlaxmi Agency, Kotak Mahindra Bank, Chalisgaon, current account; the one place to change it, also meant for the tax invoice). Fields refuse other characters as you type (`INPUT_FILTERS`). The user fills name, address, mobile, date, system kW, inverter make/kW/warranty, panel
   company/watt/count/type/warranty, units per month, total pay and subsidy (pre-filled from
   `subsidyForKw`, the JS copy of `subsidy_for_kw`); price after subsidy is derived. The one-page PDF is
   drawn **in the browser** with pdf-lib (`utils/quotationPdf.js`: company header, the fixed rows —
