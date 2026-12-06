@@ -30,6 +30,17 @@ export const COMPANY = {
   contact: `Phone: ${DEFAULT_HEADER.company_mobile}    |    GSTIN: ${DEFAULT_HEADER.company_gstin}`,
 }
 
+// Our bank account, printed on the quotation under the payment terms (and to be
+// used on the tax invoice). Change it here only.
+export const BANK = {
+  account_name: 'Rajlaxmi Agency',
+  bank: 'Kotak Mahindra Bank',
+  account_no: '5448180338',
+  ifsc: 'KKBK0002030',
+  branch: 'Chalisgaon',
+  account_type: 'Current',
+}
+
 // Same lists and rule as backend/app/models/quotation.py.
 export const INSTALLATION_TYPES = ['Residential', 'Commercial']
 export const PHASES = ['Single Phase', 'Three Phase']
@@ -236,7 +247,7 @@ function layoutQuotation(q, reg, bold) {
     8.5, priceX - L - 14)
   t.text('Validity: 15 days from the date of this offer', L, priceTop - 12, { font: 'bold', size: 9, color: DARK })
   validity.forEach((ln, k) => t.text(joined(ln), L, priceTop - 25 - k * 10.5, { size: 8.5, color: MUTED }))
-  y = Math.min(y, priceTop - 25 - validity.length * 10.5) - 16
+  y = Math.min(y, priceTop - 25 - validity.length * 10.5) - 12
 
   // ── Terms ──
   const bullet = (s, yy) => {
@@ -276,6 +287,32 @@ function layoutQuotation(q, reg, bold) {
   const sigY = termsTop - 22 - STAMP_PT - 6
   line(signX, sigY, R, sigY, 0.6, MUTED)
   t.text('Authorised Signatory', signX, sigY - 12, { size: 8.5, color: MUTED })
+
+  // ── Bank details, full width under the terms and the sign-off ──
+  const bankHeadH = 17
+  const bankRowH = 12
+  const bankRows = [
+    [['Account name', BANK.account_name], ['IFSC', BANK.ifsc]],
+    [['Bank', BANK.bank], ['Branch', BANK.branch]],
+    [['Account no.', BANK.account_no], ['Account type', BANK.account_type]],
+  ]
+  const bankH = bankHeadH + bankRows.length * bankRowH + 6
+  const bankTop = Math.min(y - 12, sigY - 18)
+  rect(L, bankTop - bankH, CW, bankH, BAND)
+  rect(L, bankTop - bankHeadH, CW, bankHeadH, DARK)
+  t.text('Bank Details for Payment', L + 8, bankTop - 12, { font: 'bold', size: 9.5, color: WHITE })
+  t.text(`  (NEFT / RTGS / IMPS / Cheque in favour of "${BANK.account_name}")`,
+    L + 8 + t.widthOf('Bank Details for Payment', 'bold', 9.5), bankTop - 12, { size: 8.5, color: WHITE })
+  rect(L, bankTop - bankH, CW, bankH, null, { stroke: DARK })
+  const half = CW / 2
+  bankRows.forEach((row, i) => {
+    const by = bankTop - bankHeadH - 12.5 - i * bankRowH
+    row.forEach(([label, value], k) => {
+      const x = L + 8 + k * half
+      t.text(label, x, by, { size: 9, color: MUTED })
+      t.text(value, x + 78, by, { font: 'bold', size: 9.5 })
+    })
+  })
 
   rect(0, 0, W, 6, GREEN)
   return ops
