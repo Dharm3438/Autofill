@@ -321,7 +321,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   customers match. `summary=false` /
   `meta=false` leave out the counts / the step list + missing-field options: the page asks for the
   counts only when a filter other than status changes or a change was saved, and for the step
-  list once; Print (`utils/printInstallations.js`) has a City column; `rows=false` = counts only (Dashboard). Row `steps` carry only key/status/date/who —
+  list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). Row `steps` carry only key/status/date/who —
   labels come from the step list. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.

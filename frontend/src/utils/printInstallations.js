@@ -8,7 +8,8 @@
 // The report does not open the print dialog by itself: the window is opened and
 // written by the Installations page, so the browser runs both in one process,
 // and an open print dialog froze that page too (Print stuck on its spinner).
-// The report has its own Print button instead.
+// The report has its own Print button instead, and a Download Excel button
+// with the same rows (a real .xlsx built in the browser, utils/xlsx.js).
 
 // ₹ with Indian thousands grouping, no decimals (e.g. ₹50,000).
 const fmtINR = (n) =>
@@ -59,6 +60,90 @@ function remainingCell(row, remaining) {
   return '<td class="amt paid">Fully paid</td>'
 }
 
+// Local "YYYY-MM-DD" (India's day in the browser, not toISOString's UTC day).
+function localDay(d) {
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+// The same report as an .xlsx: title + filters on top, one row per customer,
+// money as real numbers (Indian grouping) so it can be summed / sorted, a
+// totals row, the header frozen and filter arrows on it.
+async function buildReportXlsx(rows, { filterText, generatedText }) {
+  const { buildXlsx, colName, STYLE: S } = await import('./xlsx')
+  const money = (n) => ({ v: Number(n || 0), s: S.money })
+  const text = (v) => ({ v: v || '', s: S.cell })
+
+  const header = [
+    '#', 'Consumer No', 'Customer Name', 'Mobile', 'City', 'Dealer', 'System Cost',
+    'Payments Received', 'Total Received', 'Remaining', 'Payment Status', 'Subsidy Received', 'Subsidy Date',
+  ]
+  const last = colName(header.length - 1)
+  const HEADER_ROW = 5
+
+  const data = rows.map((c, i) => {
+    const noCost = c.payment_status === 'no_cost'
+    const remaining = Number(c.remaining_payment || 0)
+    const payments = (c.received_payments || [])
+      .filter((e) => e && Number(e.amount) > 0)
+      .map((e) => `${fmtINR(e.amount)}${e.date ? ` (${fmtDate(e.date)})` : ''}`)
+      .join('\n')
+    const subsidy = (c.steps || []).find((s) => s.key === 'subsidy_received')
+    const subsidyDone = subsidy?.status === 'done'
+    return [
+      { v: i + 1, s: S.cell },
+      text(c.CONSUMER_NO),
+      text(c.CONSUMER_NAME || 'Unnamed'),
+      text(c.CONSUMER_PHONE),
+      text(c.INSTALLATION_CITY),
+      text(c.DEALER_NAME),
+      noCost ? text('') : money(c.total_payment),
+      { v: payments, s: S.wrap },
+      money(c.received_payment),
+      noCost ? text('') : money(remaining),
+      text(noCost ? 'Cost not set' : remaining > 0 ? 'Balance due' : 'Fully paid'),
+      text(subsidyDone ? 'Yes' : 'No'),
+      text(subsidyDone ? fmtDate(subsidy.completed_date) : ''),
+    ]
+  })
+
+  const totals = rows.reduce(
+    (acc, c) => {
+      acc.total += Number(c.total_payment || 0)
+      acc.received += Number(c.received_payment || 0)
+      acc.remaining += Number(c.remaining_payment || 0)
+      return acc
+    },
+    { total: 0, received: 0, remaining: 0 },
+  )
+
+  const sheetRows = [
+    [{ v: 'Installation Payment Report', s: S.title }],
+    [{ v: `${rows.length} customer${rows.length === 1 ? '' : 's'} · Generated ${generatedText}`, s: S.muted }],
+    [{ v: filterText, s: S.muted }],
+    [],
+    header.map((h) => ({ v: h, s: S.header })),
+    ...data,
+  ]
+  if (rows.length) {
+    sheetRows.push([
+      { v: `Total (${rows.length})`, s: S.bold }, '', '', '', '', '',
+      { v: totals.total, s: S.moneyBold }, '',
+      { v: totals.received, s: S.moneyBold },
+      { v: totals.remaining, s: S.moneyBold },
+    ])
+  }
+
+  return buildXlsx({
+    name: 'Installations',
+    rows: sheetRows,
+    widths: [5, 15, 28, 12, 16, 18, 13, 24, 14, 13, 14, 10, 12],
+    merges: [`A1:${last}1`, `A2:${last}2`, `A3:${last}3`],
+    freezeRows: HEADER_ROW,
+    autoFilter: `A${HEADER_ROW}:${last}${HEADER_ROW + Math.max(data.length, 1)}`,
+  })
+}
+
 /**
  * Open a print window for the given installation rows.
  * @param {Array} rows   filtered + sorted customer rows (as shown in the UI)
@@ -67,9 +152,23 @@ function remainingCell(row, remaining) {
  *   fetched after the click: browsers block window.open() once an await has
  *   passed, so the caller opens it first (see openPrintWindow) and fills it here.
  */
-export function printInstallations(rows, opts = {}) {
+export async function printInstallations(rows, opts = {}) {
   const filters = (opts.filters || []).filter((f) => f.value)
   const generatedAt = opts.generatedAt || new Date()
+
+  const generatedText = generatedAt.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+  const filterText = filters.length
+    ? filters.map((f) => `${f.label}: ${f.value}`).join('  ·  ')
+    : 'No filters applied — showing all customers'
+
+  // Built before the window is written; if it fails the report still prints,
+  // just without the Excel button.
+  let xlsx = null
+  try {
+    xlsx = await buildReportXlsx(rows, { filterText, generatedText })
+  } catch (err) {
+    console.error('Excel export failed', err)
+  }
 
   const filterLine = filters.length
     ? filters.map((f) => `${esc(f.label)}: <b>${esc(f.value)}</b>`).join(' &nbsp;·&nbsp; ')
@@ -144,11 +243,14 @@ export function printInstallations(rows, opts = {}) {
     gap: 12px; margin: -24px -24px 16px; padding: 10px 24px; background: #fff; border-bottom: 1px solid #e4ebe7;
   }
   .toolbar span { font-size: 11px; color: #5a6b62; }
-  .toolbar button {
-    font: inherit; font-size: 13px; font-weight: 600; color: #fff; background: #1a3a2a;
+  .toolbar button, .toolbar a {
+    font: inherit; text-decoration: none; font-size: 13px; font-weight: 600; color: #fff; background: #1a3a2a;
     border: 0; border-radius: 8px; padding: 8px 18px; cursor: pointer;
   }
-  .toolbar button:hover { background: #2d5a3d; }
+  .toolbar button:hover, .toolbar a:hover { background: #2d5a3d; }
+  .toolbar a.secondary { color: #1a3a2a; background: #fff; border: 1px solid #1a3a2a; padding: 7px 17px; }
+  .toolbar a.secondary:hover { background: #f1f5f2; }
+  .toolbar a[hidden] { display: none; }
   @media print {
     .toolbar { display: none; }
     body { margin: 0; }
@@ -160,6 +262,7 @@ export function printInstallations(rows, opts = {}) {
 <body>
   <div class="toolbar">
     <span>Print, or choose “Save as PDF” in the print dialog</span>
+    <a id="xlsx" class="secondary" hidden title="Download this list as an Excel file">Download Excel</a>
     <button type="button" onclick="window.print()">Print</button>
   </div>
 
@@ -168,9 +271,7 @@ export function printInstallations(rows, opts = {}) {
       <h1>Installation Payment Report</h1>
       <div class="meta">${rows.length} customer${rows.length === 1 ? '' : 's'}</div>
     </div>
-    <div class="meta">Generated ${esc(
-      generatedAt.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
-    )}</div>
+    <div class="meta">Generated ${esc(generatedText)}</div>
   </div>
 
   <div class="filters">${filterLine}</div>
@@ -217,8 +318,19 @@ export function printInstallations(rows, opts = {}) {
   win.document.open()
   win.document.write(html)
   win.document.close()
+
+  // The file's link is made in the report window itself (its Blob / URL), so
+  // it lives as long as that window, whatever the Installations page does.
+  const link = win.document.getElementById('xlsx')
+  if (xlsx && link) {
+    link.href = win.URL.createObjectURL(new win.Blob([xlsx], { type: XLSX_MIME_TYPE }))
+    link.download = `installations_${localDay(generatedAt)}.xlsx`
+    link.hidden = false
+  }
   return true
 }
+
+const XLSX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 // Open a blank print window synchronously (inside the click handler) with a
 // "Preparing…" note, so it isn't treated as an unrequested popup. Returns null

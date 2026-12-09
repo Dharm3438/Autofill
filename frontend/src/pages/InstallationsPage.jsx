@@ -457,7 +457,7 @@ export default function InstallationsPage() {
     setPrinting(true)
     try {
       const res = await getInstallationOverview({ ...filterParams(), all: true })
-      const ok = printInstallations(res.data.data, {
+      const ok = await printInstallations(res.data.data, {
         win,
         filters: [
           ...activeFilters.map(({ label, value }) => ({ label, value })),
