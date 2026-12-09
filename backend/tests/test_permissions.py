@@ -173,6 +173,7 @@ PUBLIC_ROUTES = {
     ("GET", "/api/auth/me"),
     ("POST", "/api/auth/logout-all"),
     ("POST", "/api/auth/change-password"),
+    ("PUT", "/api/auth/me/name"),
     ("PUT", "/api/auth/me/username"),
     ("POST", "/api/auth/me/email"),
     ("POST", "/api/auth/me/email/confirm"),

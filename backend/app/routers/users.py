@@ -9,6 +9,7 @@ from ..core.permissions import (
 )
 from ..models.user import UserAccessUpdate
 from ..services import activity
+from ..services.user_rename import rename_user
 from .auth import user_to_out
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -63,8 +64,11 @@ async def update_user_access(
         if await db.users.find_one({"username": body.username, "_id": {"$ne": oid}}):
             raise HTTPException(status_code=400, detail="That username is taken")
         update["username"] = body.username
+    # The name is copied into the activity log, customers, quotations and invoices,
+    # so it is changed by rename_user (below), never by this plain $set.
+    new_name = body.name if body.name is not None and body.name != target.get("name") else None
 
-    if not update:
+    if not update and new_name is None:
         return {"success": True, "data": _user_row(target)}
 
     # Guard rails: an admin can't lock themselves out, and the system can never
@@ -90,12 +94,17 @@ async def update_user_access(
         await db.users.update_one({"_id": oid}, {"$set": update})
     except DuplicateKeyError:
         raise HTTPException(status_code=400, detail="That email or username is already used by another account")
+    renamed = None
+    if new_name is not None:
+        renamed = await rename_user(db, oid, new_name)
+        update["name"] = new_name
     before_all = dict(target)
     target = await db.users.find_one({"_id": oid})
     changes = activity.field_changes(before_all, {k: target.get(k) for k in update if k != "updated_at"})
     if changes:
-        await activity.record("user_access_changed", current_user, detail={
+        await activity.record("user_access_changed", target if is_self else current_user, detail={
             "target_id": str(oid), "target": target.get("name") or target.get("username"),
             "changes": changes,
+            **({"records_updated": renamed["total"]} if renamed else {}),
         })
     return {"success": True, "data": _user_row(target)}

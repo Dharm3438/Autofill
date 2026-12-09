@@ -111,6 +111,23 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   `python scripts/send_test_email.py you@example.com` (prints Brevo's error if it fails).
 - Auth tests: `backend/tests/test_auth.py`.
 
+### Changing a person's name (keep the data consistent)
+- A user's display name is **copied** into other records when they are written, so never change `users.name`
+  with a plain `$set`. Everything goes through `rename_user` (`services/user_rename.py`), which sets the name and
+  updates every copy **by the person's id** (never by the old name: two people can share a name): `activity_log.user_name`
+  (+ `detail.target` / deleted-customer `detail.record`), `customers.created_by_name`, `customer_saved.by_name`,
+  `payments_saved.by_name`, `on_hold.by_name`, `today_assign.<job>.by_name`, `invoice.created_by_name /
+  updated_by_name`, `quotations.created_by_name`. It is idempotent (run it again to repair a record written mid-rename)
+  and has a `dry_run` that only counts.
+- Three entry points, one function: admin Users page → Edit → Name (`PUT /api/users/{id}` `{name}`, confirm popup),
+  Account page → Name (`PUT /api/auth/me/name`), and the server script
+  `python scripts/rename_user.py <email-or-username> "New Name" [--dry-run] [--no-backup]` (takes a `db_backup` first).
+- Invoices now store `created_by` / `updated_by` ids; older ones carry only a name and are matched through the
+  activity log (`invoice_saved`); any it cannot tie to the person are counted as `invoices_unresolved` and left alone.
+- **Any new field that stores a person's name must carry their id next to it and be added to `rename_user`**;
+  `tests/test_user_rename.py` (`NothingLeftBehindTest`) fails if a new `…by_name` field is written but not renamed.
+  A username is not copied anywhere (records keep the name), so a username change needs nothing else.
+
 ### Super admin, activity log & daily digest
 - **Activity log** (`services/activity.py`, collection `activity_log`) = the app's history, **kept
   for good** (no TTL; startup drops the TTL index an early version had). Indexed by `(day, at)` (India's
@@ -646,6 +663,7 @@ submitted_at, ip_address
 - `POST /api/auth/forgot-password`   — `{identifier}`; always the same answer
 - `POST /api/auth/reset-password`    — `{identifier, code, password}`
 - `POST /api/auth/change-password`   — logged in; `{current_password, new_password}`
+- `PUT  /api/auth/me/name`            — change your display name everywhere (`rename_user`)
 - `PUT  /api/auth/me/username`
 - `POST /api/auth/me/email`          — `{email, password}`: emails a code (new or current address)
 - `POST /api/auth/me/email/confirm`  — `{code}`: sets the email + marks it verified
@@ -671,7 +689,7 @@ submitted_at, ip_address
 
 ### Users (admin only)
 - `GET /api/users`                   — list users + available roles
-- `PUT /api/users/{id}`              — set `roles[]`, `is_active`, `email` (→ unverified), `username`
+- `PUT /api/users/{id}`              — set `roles[]`, `is_active`, `email` (→ unverified), `username`, `name` (renamed everywhere)
 
 ### Catalog (dealer & equipment dropdowns)
 - `GET  /api/catalog`                — all lists (incl. hidden items, flagged); any customer-form/installations user

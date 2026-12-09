@@ -31,9 +31,10 @@ from ..core.security import (
 )
 from ..models.user import (
     ChangePassword, EmailChangeConfirm, EmailChangeStart, ForgotPassword, RegisterStart,
-    RegisterVerify, ResetPassword, UserLogin, UsernameUpdate,
+    NameUpdate, RegisterVerify, ResetPassword, UserLogin, UsernameUpdate,
 )
 from ..services import auth_emails
+from ..services.user_rename import rename_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -410,6 +411,20 @@ async def change_password(body: ChangePassword, request: Request,
 
 
 # ── Profile: username and email ───────────────────────────────────────────────
+
+@router.put("/me/name")
+async def set_name(body: NameUpdate, current_user=Depends(get_current_user)):
+    """Change your own display name. It is copied into the activity log, customers,
+    quotations and invoices, so it goes through rename_user, which fixes all of them."""
+    db = get_db()
+    old = current_user.get("name")
+    counts = await rename_user(db, current_user["_id"], body.name)
+    user = await db.users.find_one({"_id": current_user["_id"]})
+    if user.get("name") != old:
+        await activity.record("name_changed", user, detail={
+            "from": old, "to": user.get("name"), "records_updated": counts["total"]})
+    return {"success": True, "data": user_to_out(user), "message": "Name saved"}
+
 
 @router.put("/me/username")
 async def set_username(body: UsernameUpdate, current_user=Depends(get_current_user)):
