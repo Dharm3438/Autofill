@@ -59,10 +59,14 @@ class TaxMathsTest(unittest.TestCase):
              "INVERTER_GUARANTEE": 10, "PANEL_GUARANTEE": 30}
         lines = default_lines(c, 180450)
         self.assertEqual(sum(l["amount"] for l in lines), 180450)
-        self.assertEqual([l["key"] for l in lines], ["panels", "inverter", "structure", "bos", "installation"])
-        self.assertEqual(lines[0]["qty"], 6)
-        self.assertIn("WAAREE 550 Wp", lines[0]["description"])
-        self.assertIn("S3A1", lines[1]["note"])
+        self.assertEqual([l["key"] for l in lines], ["kit", "bos"])     # two rows only
+        self.assertEqual(lines[0]["amount"], 126300)                    # 70%, to Rs 100
+        self.assertEqual([l["gst_rate"] for l in lines], [5, 18])
+        self.assertIn("WAAREE 550 Wp DCR x 6", lines[0]["description"])
+        self.assertIn("SOLIS 3 kW", lines[0]["description"])
+        self.assertIn("S3A1", lines[0]["note"])
+        self.assertIn("installation", lines[1]["note"])
+        self.assertTrue(all(len(l["description"]) <= 160 for l in default_lines({"PANEL_COMPANY": "X" * 200}, 1)))
         self.assertEqual(sum(l["amount"] for l in default_lines({}, 0)), 0)
 
 
