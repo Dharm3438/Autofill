@@ -466,6 +466,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   off), **Payment received** (any
   payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
   registered first; registered = the registered date, see above); the last two start folded (`splitByPayment` in `TodayPage.jsx`).
+  **Sort by** (above the tables, in the browser, `SORTS` / `sortRows`; remembered in `localStorage` `today.sort`):
+  Default (the orders above), Oldest → Latest / Latest → Oldest (the row's "N days", `wait`; no date last), Money
+  received (most ₹ first, then most days; only with `payments:manage`, the only users sent `received`). A chosen
+  sort applies inside every table (Assigned keeps its by-worker grouping) and the WhatsApp lists.
   Not-ready rows stay in their table. Each row: Assign (every active worker for site jobs, Ayush for Documents ready — `job_workers`; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
   assigned worker; mobile from the Workers dropdown list), Mark done (off until a worker is assigned),

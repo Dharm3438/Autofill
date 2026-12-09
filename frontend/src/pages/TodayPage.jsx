@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ListChecks, Search, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown } from 'lucide-react'
+import { ListChecks, Search, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown, ArrowUpDown } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker } from '../api/today'
 import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
@@ -120,15 +120,44 @@ const newestFirst = (a, b) => (b.registered || '').localeCompare(a.registered ||
 // Assigned: rows with a worker for this job, grouped by worker (A–Z), each
 // worker's in the same order as the two tables below. Assigning moves a row
 // there at once; Mark done takes it off the board.
-function splitByPayment(rows, people, job) {
+// With a chosen sort (`sorted`), the rows come in already in that order and
+// each table keeps it.
+function splitByPayment(rows, people, job, sorted = false) {
   const paid = [], unpaid = []
   for (const r of rows) (people[r.id]?.paid ? paid : unpaid).push(r)
-  paid.sort((a, b) => (people[b.id].received || 0) - (people[a.id].received || 0) || newestFirst(people[a.id], people[b.id]))
-  unpaid.sort((a, b) => newestFirst(people[a.id], people[b.id]))
+  if (!sorted) {
+    paid.sort((a, b) => (people[b.id].received || 0) - (people[a.id].received || 0) || newestFirst(people[a.id], people[b.id]))
+    unpaid.sort((a, b) => newestFirst(people[a.id], people[b.id]))
+  }
   const worker = (r) => people[r.id]?.assigned?.[job]
   const assigned = [...paid, ...unpaid].filter(worker)
     .sort((a, b) => worker(a).localeCompare(worker(b)))   // stable: keeps the order above per worker
   return { assigned, paid: paid.filter((r) => !worker(r)), unpaid: unpaid.filter((r) => !worker(r)) }
+}
+
+// "Sort by" on a list, by the days each row shows (r.wait) or money received.
+// 'default' = the list's own order. Rows without a date go last; equal values
+// keep the list's own order (Array.sort is stable).
+const SORTS = [
+  ['default', 'Default', null],
+  ['oldest', 'Oldest → Latest', 'Most days waiting first'],
+  ['latest', 'Latest → Oldest', 'Fewest days waiting first'],
+  ['money', 'Money received', 'Most money received first'],
+]
+function sortRows(rows, people, how) {
+  if (how === 'default') return rows
+  const days = (r) => (r.wait == null ? null : r.wait)
+  const byDays = (a, b, dir) => {
+    const x = days(a), y = days(b)
+    if (x == null || y == null) return (x == null) - (y == null)
+    return dir * (x - y)
+  }
+  const cmp = {
+    oldest: (a, b) => byDays(a, b, -1),
+    latest: (a, b) => byDays(a, b, 1),
+    money: (a, b) => (people[b.id]?.received || 0) - (people[a.id]?.received || 0) || byDays(a, b, -1),
+  }[how]
+  return cmp ? [...rows].sort(cmp) : rows
 }
 
 // Put one customer's fresh rows (GET /today/customer/{id}) into the board:
@@ -228,7 +257,13 @@ export default function TodayPage() {
   const dealers = useMemo(() => [...new Set(Object.values(people).map((p) => p.dealer).filter(Boolean))].sort(), [people])
 
   const current = TEAMS.find((t) => t.id === team) || TEAMS[0]
-  const rows = rowsFor(current.id)
+  // Money amounts reach the page only for payments:manage, so only they get that sort.
+  const canMoney = can(PERM.PAYMENTS_MANAGE)
+  const [savedSort, setSavedSort] = useState(() => saved('today.sort', 'default'))
+  const sortBy = SORTS.some(([v]) => v === savedSort) && (canMoney || savedSort !== 'money') ? savedSort : 'default'
+  function pickSort(v) { setSavedSort(v); save('today.sort', v) }
+  const sortHint = SORTS.find(([v]) => v === sortBy)[2]
+  const rows = sortRows(rowsFor(current.id), people, sortBy)
   const open = (id) => setManageCustomer({ id, CONSUMER_NAME: people[id]?.name })
 
   // Mark done saves exactly what Installations → Manage saves: today's date
@@ -287,7 +322,7 @@ export default function TodayPage() {
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
   const workers = data?.workers?.[current.id] || null   // null = no workers for this job
-  const split = workers && !current.noSplit ? splitByPayment(rows, people, current.id) : null
+  const split = workers && !current.noSplit ? splitByPayment(rows, people, current.id, sortBy !== 'default') : null
   // Assigned customers per worker on this list, in the order shown.
   const byWorker = new Map()
   if (workers) {
@@ -552,6 +587,33 @@ export default function TodayPage() {
                   </div>
                 )}
 
+                {/* Sort by: applies inside every table of this list; remembered on this device */}
+                <div role="radiogroup" aria-label="Sort customers" className="mx-4 sm:mx-5 mt-4 flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 mr-1">
+                    <ArrowUpDown className="w-3.5 h-3.5" /> Sort by
+                  </span>
+                  {SORTS.filter(([v]) => canMoney || v !== 'money').map(([v, label, hint]) => {
+                    const active = sortBy === v
+                    return (
+                      <button
+                        key={v}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        title={hint || "The list's own order"}
+                        onClick={() => pickSort(v)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                          active
+                            ? 'bg-[#1a3a2a] text-white border-[#1a3a2a] dark:bg-emerald-600 dark:border-emerald-600'
+                            : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200 dark:border-white/10 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+
                 <div className="px-4 sm:px-5 pb-4">
                   {rows.length === 0 ? (
                     searching ? (
@@ -572,7 +634,11 @@ export default function TodayPage() {
                       <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
                     )
                   ) : split ? (
-                    [['assigned', 'Assigned', 'By worker', split.assigned], ['paid', 'Payment received', 'Most received first', split.paid], ['unpaid', 'No payment', 'Newest registered first', split.unpaid]].map(([kind, title, sub, list]) => {
+                    [
+                      ['assigned', 'Assigned', sortHint ? `By worker · ${sortHint.toLowerCase()}` : 'By worker', split.assigned],
+                      ['paid', 'Payment received', sortHint || 'Most received first', split.paid],
+                      ['unpaid', 'No payment', sortHint || 'Newest registered first', split.unpaid],
+                    ].map(([kind, title, sub, list]) => {
                       const key = `${current.id}|${kind}`
                       // Assigned starts open (its key in openTables means folded);
                       // the other two start folded. A search opens all three, so
