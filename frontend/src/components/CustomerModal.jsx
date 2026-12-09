@@ -312,6 +312,16 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                             />
                             <span className="text-sm text-gray-700 dark:text-gray-200">{field.hint}</span>
                           </label>
+                        ) : field.type === 'textarea' ? (
+                          <textarea
+                            id={`field-${field.key}`}
+                            rows={3}
+                            maxLength={2000}
+                            value={form[field.key]}
+                            onChange={e => set(field.key, e.target.value)}
+                            placeholder={field.hint || ''}
+                            className={`${inputCls} resize-y`}
+                          />
                         ) : field.type === 'select' ? (
                           <select
                             required={isRequired(field)}

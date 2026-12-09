@@ -1,4 +1,4 @@
-import { User2, Zap, MapPin, FileText } from 'lucide-react'
+import { User2, Zap, MapPin, FileText, StickyNote } from 'lucide-react'
 
 // Customer form fields, shared by the customer form (CustomerModal) and the
 // Missing Required Fields popup, so a field looks and saves the same in both.
@@ -32,6 +32,7 @@ export const SECTIONS = [
       { key: 'PIN_CODE', label: 'Pin Code', required: true, hint: '6 digits' },
       { key: 'SANCTIONED_CAPACITY', label: 'Sanctioned Capacity (kW)', kind: 'kw' },
       { key: 'CONSUMER_PHONE',   label: 'Phone',            required: true, type: 'tel', hint: '10-digit mobile number' },
+      { key: 'ALT_PHONE',        label: 'Alternate Phone',  type: 'tel', hint: 'Optional · second 10-digit mobile' },
       { key: 'CONSUMER_AADHAR',  label: 'Aadhaar Number',   required: true, hint: 'xxxx  xxxx  xxxx' },
       { key: 'CONSUMER_EMAIL',   label: 'Email',            type: 'email', hint: 'name@example.com' },
       { key: 'DEALER_NAME',      label: 'Dealer Name',      required: true, type: 'combo', catalog: 'dealer' },
@@ -88,6 +89,18 @@ export const SECTIONS = [
     ],
   },
   {
+    title: 'Notes',
+    icon: StickyNote,
+    color: 'text-violet-600',
+    bg: 'bg-violet-50',
+    fields: [
+      {
+        key: 'NOTES', label: 'Notes', type: 'textarea', span: 2,
+        hint: 'Anything else worth noting about this customer (optional)',
+      },
+    ],
+  },
+  {
     // Document users only (the backend also hides and ignores these fields for
     // other roles). Shown on edit, not create — the agreement cost is normally
     // asked for in the Missing Required Fields popup when generating documents.
@@ -123,6 +136,7 @@ export const FIELD_RULES = {
   CONSUMER_NO:     { digits: 12, unique: 'consumer_no', name: 'consumer number' },
   PIN_CODE:        { digits: 6, first: /^[1-9]/, name: 'pin code' },
   CONSUMER_PHONE:  { digits: 10, unique: 'phone', name: 'phone number' },
+  ALT_PHONE:       { digits: 10, name: 'alternate phone number' },
   CONSUMER_AADHAR: { digits: 12, groups: true, unique: 'aadhaar', name: 'Aadhaar number' },
   CONSUMER_APP_NO: { digits: 8, unique: 'app_no', name: 'application number' },
   SUBSIDY_APP_NO:  { upper: true, unique: 'subsidy_app_no', name: 'subsidy portal application number' },

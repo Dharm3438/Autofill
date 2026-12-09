@@ -47,6 +47,7 @@ FIELD_LABELS = {
     "CONSUMER_ADDRESS":         "Address",
     "PIN_CODE":                 "Pin Code",
     "CONSUMER_PHONE":           "Phone",
+    "ALT_PHONE":                "Alternate Phone",
     "CONSUMER_EMAIL":           "Email",
     "CONSUMER_AADHAR":          "Aadhaar Number",
     "CONSUMER_NO":              "Consumer No",
@@ -78,6 +79,7 @@ FIELD_LABELS = {
     "DISCOM_REGISTERED_OFFICE": "DISCOM Registered Office",
     "SYSTEM_COST":              "System Cost",
     "AGREEMENT_SYSTEM_COST":    "Agreement System Cost",
+    "NOTES":                    "Notes",
 }
 
 
@@ -332,6 +334,8 @@ class CustomerCreate(BaseModel):
     CONSUMER_ADDRESS: Text = None
     PIN_CODE: Annotated[Text, AfterValidator(_pin_code)] = None
     CONSUMER_PHONE: Annotated[Text, AfterValidator(_phone)] = None
+    # A second mobile (optional, not unique: family members often share one).
+    ALT_PHONE: Annotated[Text, AfterValidator(_phone)] = None
     CONSUMER_EMAIL: Annotated[Optional[EmailStr], Blank] = None
     CONSUMER_AADHAR: Annotated[Text, AfterValidator(_aadhaar)] = None
     CONSUMER_NO: Annotated[Text, AfterValidator(_consumer_no)] = None
@@ -364,6 +368,8 @@ class CustomerCreate(BaseModel):
     # Amount printed on the documents (Net-Metering Agreement). Documents role /
     # admin only (see customers router).
     AGREEMENT_SYSTEM_COST: Rupees = None
+    # Free text for anything else worth noting (bottom of the form). Never printed.
+    NOTES: Annotated[Optional[Annotated[str, Field(max_length=2000)]], Blank] = None
 
     def to_store(self, only_sent: bool = False) -> dict:
         """Values as stored in MongoDB (dates as "YYYY-MM-DD").
