@@ -228,7 +228,8 @@ Defined in `backend/app/models/customer.py` — every value is stored with a rea
 MongoDB can sort, filter and calculate on it. Never store numbers or dates as free text.
 ```
 _id, CONSUMER_NAME, CONSUMER_ADDRESS, CONSUMER_EMAIL (valid email), PIN_CODE (6 digits, required),
-CONSUMER_PHONE (10 digits), CONSUMER_AADHAR (12 digits, stored without spaces; the form, the customer
+CONSUMER_PHONE (10 digits), ALT_PHONE (optional second 10-digit mobile; not unique, not searched),
+NOTES (optional free text ≤ 2000 chars, the form's last "Notes" box; never printed), CONSUMER_AADHAR (12 digits, stored without spaces; the form, the customer
   detail view and the Customer Details sheet show it as "xxxx  xxxx  xxxx" — two spaces, `AADHAAR_GAP`),
 CONSUMER_NO (12 digits) — digits only, nothing else, checked on the server and in the form
   (`FIELD_RULES` in `utils/customerFields.js`).

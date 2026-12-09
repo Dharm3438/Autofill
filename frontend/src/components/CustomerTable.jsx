@@ -383,6 +383,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {[
           ['Pin Code', c.PIN_CODE],
+          ['Alternate Phone', c.ALT_PHONE],
           ['Email', c.CONSUMER_EMAIL],
           ['Aadhar', formatAadhaar(c.CONSUMER_AADHAR)],
           ['Consumer No', c.CONSUMER_NO],
@@ -403,6 +404,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           ['System Cost', fmtINR(c.SYSTEM_COST)],
           // Only returned by the API to document users.
           ['Agreement System Cost', fmtINR(c.AGREEMENT_SYSTEM_COST)],
+          ['Notes', c.NOTES],
         ].filter(([, val]) => val).map(([label, val]) => (
           <div key={label} className="bg-white dark:bg-white/5 rounded-lg px-3 py-2 border border-[#1a3a2a]/10 dark:border-white/10">
             <p className="text-xs text-gray-400 dark:text-gray-500 mb-0.5">{label}</p>
