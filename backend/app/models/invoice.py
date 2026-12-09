@@ -27,15 +27,14 @@ GST_RATES = (0, 5, 12, 18, 28)
 
 MAX_LINES = 8   # what fits on the one-page PDF
 
-# The five standard lines, in print order, with the share of the total each
-# starts with (installation takes whatever is left so the sum is exact).
-# HSN/SAC and GST % are pre-filled here and can be changed per invoice.
+# The two standard lines, in print order, with the share of the total each
+# starts with: the solar kit (panels + inverter, goods) and everything else
+# (structure, balance of system, installation), which takes whatever is left so
+# the sum is exact. 70 / 30 at 5% / 18% is the usual split for a solar system;
+# HSN/SAC, GST % and the amounts can be changed per invoice.
 DEFAULT_LINES = (
-    {"key": "panels", "hsn": "8541 43", "unit": "Nos", "gst_rate": 5, "share": 0.58},
-    {"key": "inverter", "hsn": "8504 40", "unit": "No", "gst_rate": 5, "share": 0.15},
-    {"key": "structure", "hsn": "7308 90", "unit": "Set", "gst_rate": 5, "share": 0.11},
-    {"key": "bos", "hsn": "8537 10", "unit": "Set", "gst_rate": 5, "share": 0.07},
-    {"key": "installation", "hsn": "9954", "unit": "Job", "gst_rate": 18, "share": None},
+    {"key": "kit", "hsn": "8541 43", "unit": "Set", "gst_rate": 5, "share": 0.70},
+    {"key": "bos", "hsn": "9954", "unit": "Job", "gst_rate": 18, "share": None},
 )
 
 GSTIN_RE = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
@@ -177,33 +176,26 @@ def _num(v):
 
 
 def default_lines(c: dict, total: int) -> list:
-    """The five standard lines pre-filled from the customer, with `total`
-    split by DEFAULT_LINES' shares (rounded to Rs 100; installation takes the rest)."""
+    """The two standard lines pre-filled from the customer, with `total`
+    split by DEFAULT_LINES' shares (rounded to Rs 100; the second takes the rest)."""
     kw = _num(c.get("SOLAR_CAPACITY"))
     watt, count = _num(c.get("PANEL_WATT")), _num(c.get("NO_OF_PANEL"))
     inv_kw = _num(c.get("INVERTER_CAPACITY"))
+    panels = " ".join(x for x in [
+        "Solar PV modules", c.get("PANEL_COMPANY") or "", f"{watt} Wp" if watt else "",
+        "DCR", f"x {count}" if count else ""] if x)
+    inverter = " ".join(x for x in ["on-grid inverter", c.get("INVERTER_MAKE") or "",
+                                    f"{inv_kw} kW" if inv_kw else ""] if x)
+    kit_note = " · ".join(x for x in [
+        f"Inverter sr. no. {c['INVERTER_SR_NO']}" if c.get("INVERTER_SR_NO") else "",
+        f"Panel warranty {c['PANEL_GUARANTEE']} YEAR" if c.get("PANEL_GUARANTEE") else "",
+        f"Inverter warranty {c['INVERTER_GUARANTEE']} YEAR" if c.get("INVERTER_GUARANTEE") else "",
+    ] if x) or None
     text = {
-        "panels": (
-            " ".join(x for x in ["Solar PV modules,", c.get("PANEL_COMPANY") or "",
-                                 f"{watt} Wp" if watt else "", "DCR"] if x),
-            f"Warranty {c['PANEL_GUARANTEE']} YEAR" if c.get("PANEL_GUARANTEE") else None,
-            count or 1,
-        ),
-        "inverter": (
-            " ".join(x for x in ["On-grid solar inverter,", c.get("INVERTER_MAKE") or "",
-                                 f"{inv_kw} kW" if inv_kw else ""] if x),
-            " · ".join(x for x in [
-                f"Sr. no. {c['INVERTER_SR_NO']}" if c.get("INVERTER_SR_NO") else "",
-                f"Warranty {c['INVERTER_GUARANTEE']} YEAR" if c.get("INVERTER_GUARANTEE") else "",
-            ] if x) or None,
-            1,
-        ),
-        "structure": ("Module mounting structure, hot-dip galvanised",
-                      f"For {kw} kW" if kw else None, 1),
-        "bos": ("Balance of system",
-                "DCDB, ACDB, DC/AC cables, earthing kit, lightning arrester", 1),
-        "installation": ("Installation, testing & commissioning",
-                         "Labour, transport, civil work", 1),
+        "kit": (f"{panels} + {inverter}"[:160], kit_note and kit_note[:160]),
+        "bos": ("Structure, balance of system & installation" + (f" for {kw} kW" if kw else ""),
+                "Mounting structure, DCDB, ACDB, DC/AC cables, earthing, lightning arrester; "
+                "installation, testing & commissioning"),
     }
     lines, used = [], 0
     for d in DEFAULT_LINES:
@@ -212,7 +204,7 @@ def default_lines(c: dict, total: int) -> list:
         else:
             amount = int(round(total * d["share"] / 100.0)) * 100
             used += amount
-        desc, note, qty = text[d["key"]]
+        desc, note = text[d["key"]]
         lines.append({"key": d["key"], "description": desc, "note": note, "hsn": d["hsn"],
-                      "qty": qty, "unit": d["unit"], "amount": amount, "gst_rate": d["gst_rate"]})
+                      "qty": 1, "unit": d["unit"], "amount": amount, "gst_rate": d["gst_rate"]})
     return lines

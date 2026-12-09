@@ -538,9 +538,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (so both Installations → Manage and the Dashboard's Payment Receipt window have it; `GET /api/installations/{id}`
   adds `invoice` = the short summary for invoice users). The admin picks the total (GST included; buttons for
   AGREEMENT_SYSTEM_COST / SYSTEM_COST, the draft starts from the agreement cost) and splits it over up to 8 lines
-  (`MAX_LINES`, what fits the page); the draft pre-fills 5 lines from the customer (`DEFAULT_LINES`: panels,
-  inverter, structure, balance of system, installation; HSN/SAC and GST % per line — 5% goods, 18% installation
-  — to be confirmed by the accountant; installation takes what's left). **Each line's amount includes its GST**;
+  (`MAX_LINES`, what fits the page); the draft pre-fills **2 lines** from the customer (`DEFAULT_LINES`: panels + inverter — make, Wp, count,
+  inverter kW, serial, warranties — 70% at 5%, HSN 8541 43; structure, balance of system & installation — the rest
+  at 18%, SAC 9954; to be confirmed by the accountant, all editable). **Each line's amount includes its GST**;
   the tax is worked backwards in paise (`line_tax` / `invoice_totals`, JS copy `lineTax` / `invoiceTotals`:
   change both), so the lines always add up to the total (the server refuses a save that doesn't, 422). CGST + SGST
   only (intra-state, place of supply 27). **The invoice number is typed by the admin** (required; up to 40
