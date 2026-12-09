@@ -693,8 +693,10 @@ submitted_at, ip_address
 - `GET  /api/documents/status/{customer_id}`    — check status
 - `GET  /api/documents/download/{customer_id}`  — zip download all docs
 - `GET  /api/documents/download/{customer_id}/links` — the same bundle as short-lived R2 links
-  (`{name, url, stamp_url?}`); the browser downloads them, puts the stamp page in front of the NP
-  Agreement (pdf-lib) and zips them (fflate) — `utils/directDownload.js`. The server-built `/zip`
+  (`{name, url, stamp_url?}`); the browser downloads them, puts the first page in front of the NP
+  Agreement (pdf-lib) and zips them (fflate) — `utils/directDownload.js`. The first page is the
+  stamped upload, or the generated (unstamped) first page until one is uploaded (`bundle_plan`), so
+  Download right after Generate gives the whole agreement (bank / loan papers). Never both. The server-built `/zip`
   is only the fallback. Upload previews (`/uploads/{id}/{kind}/link`) and the NP first page
   (`.../np-first-page/link`) open R2 links too. Why: Render bills every byte the API sends out;
   R2 downloads are free. Keep new file downloads on links, never streamed through the API.

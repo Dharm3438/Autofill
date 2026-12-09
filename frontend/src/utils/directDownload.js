@@ -2,8 +2,9 @@
 //
 // Render bills every byte the server sends out; R2 downloads are free. So the
 // server only hands out short-lived links (it still decides who may see what),
-// and the browser fetches the files, puts the stamped first page in front of
-// the NP Agreement, and builds the zip itself. pdf-lib and fflate load only
+// and the browser fetches the files, puts the first page in front of the NP
+// Agreement (the stamped upload, or the generated page until one is uploaded),
+// and builds the zip itself. pdf-lib and fflate load only
 // when a download starts.
 
 async function fetchBytes(url) {
@@ -14,7 +15,7 @@ async function fetchBytes(url) {
   return new Uint8Array(await res.arrayBuffer())
 }
 
-// The admin's stamped first page(s), then the generated agreement — the same
+// The first page(s) (stamped upload or generated), then the agreement — the same
 // result as the server's merge_pdf_front.
 export async function stampInFront(stamp, base) {
   const { PDFDocument } = await import('pdf-lib')

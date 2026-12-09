@@ -342,7 +342,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
 
         {showDocs && (
         <button
-          title="Download All Documents"
+          title="Download All Documents (full NP Agreement included — for bank / loan papers)"
           onClick={() => handleDownload(c)}
           disabled={loadingId === `dl-${c.id}` || c.doc_status !== 'complete'}
           className="p-2 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"

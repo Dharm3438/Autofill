@@ -1047,10 +1047,14 @@ def list_customer_documents(prefix: str, objects: list[dict]) -> list[dict]:
 def bundle_plan(prefix: str, objects: list[dict]) -> tuple[list[tuple[str, str, bool]], str | None]:
     """
     What the delivered bundle holds, without downloading anything:
-    ([(output name, R2 key, needs the stamped first page in front)], stamp key
+    ([(output name, R2 key, needs the first page in front)], first-page key
     or None). Generated deliverables first (sorted by name), then the admin's
     installation photo and DCR. Shared by the server-side zip and the
     direct-from-R2 download links so both deliver exactly the same files.
+
+    The NP Agreement PDF holds pages 2+. Its first page is the admin's stamped
+    upload once there is one; until then the generated (unstamped) first page,
+    so a download right after Generate (for a bank loan) is the whole agreement.
     """
     keys = {o["key"] for o in objects}
     plan: list[tuple[str, str, bool]] = []
@@ -1063,7 +1067,15 @@ def bundle_plan(prefix: str, objects: list[dict]) -> tuple[list[tuple[str, str, 
         if upload_key in keys:
             plan.append((out_name, upload_key, False))
     stamp_key = prefix + NP_STAMP_UPLOAD_KEY
-    return plan, (stamp_key if stamp_key in keys else None)
+    if stamp_key in keys:
+        return plan, stamp_key
+    generated_first = next(
+        (o["key"] for o in objects
+         if o["name"].endswith(NP_FIRST_PAGE_SUFFIX)
+         and not o["key"].startswith(prefix + UPLOAD_PREFIX)),
+        None,
+    )
+    return plan, generated_first
 
 
 # Download links only need to outlive the downloads started right away.
@@ -1075,8 +1087,9 @@ async def bundle_links(prefix: str) -> list[dict]:
     The delivered bundle as short-lived direct R2 links, for the browser to
     download and zip itself (R2 downloads are free; streaming them through
     Render is billed). Each item: {name, url} plus `stamp_url` when the
-    browser must put the stamped first page in front of that PDF (the NP
-    Agreement), exactly as `build_customer_bundle` does on the server.
+    browser must put the first page (stamped upload, else the generated one)
+    in front of that PDF (the NP Agreement), exactly as
+    `build_customer_bundle` does on the server.
     """
     loop = asyncio.get_event_loop()
     objects = await loop.run_in_executor(None, storage.list_objects, prefix)
@@ -1096,7 +1109,8 @@ async def build_customer_bundle(prefix: str) -> list[tuple[str, bytes]]:
     """
     Assemble the final set of PDFs delivered to the customer:
       • generated docs (Annexure, Aadhar, WCR, etc.)
-      • NP Agreement with the admin's stamped first page merged in front
+      • NP Agreement with its first page merged in front: the admin's stamped
+        upload, or the generated first page until one is uploaded
       • admin-uploaded installation photo PDF and government DCR PDF
     Internal artifacts (signature, photo, unstamped first page) are excluded.
     """
