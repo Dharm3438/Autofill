@@ -16,7 +16,11 @@ from ..services.doc_generation import (
     list_customer_documents,
     validate_customer_for_generation,
     NP_FIRST_PAGE_SUFFIX as _NP_FIRST_PAGE_SUFFIX,
+    NP_AGREEMENT_SUFFIX as _NP_AGREEMENT_SUFFIX,
+    UPLOAD_PREFIX as _UPLOAD_PREFIX,
+    merge_pdf_front,
 )
+from ..services.pdf_work import run_pdf
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -143,6 +147,52 @@ async def np_first_page_link(customer_id: str, _=Depends(require(P.DOCUMENTS_MAN
     url = storage.presigned_url(target["key"], DOWNLOAD_LINK_SECONDS,
                                 filename=target["name"], content_type="application/pdf")
     return {"success": True, "data": {"url": url}}
+
+
+async def _np_agreement_parts(customer_id: str) -> tuple[dict, dict | None]:
+    """The generated NP Agreement (pages 2+) and its generated first page
+    (None for documents made before the first page existed). Never the
+    stamped upload: this is the copy printed onto stamp paper."""
+    db = get_db()
+    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"r2_prefix": 1})
+    if not customer or not customer.get("r2_prefix"):
+        raise HTTPException(status_code=404, detail="No documents found")
+    prefix = customer["r2_prefix"]
+    objects = [o for o in await asyncio.to_thread(storage.list_objects, prefix)
+               if not o["key"].startswith(prefix + _UPLOAD_PREFIX)]
+    agreement = next((o for o in objects if o["name"].endswith(_NP_AGREEMENT_SUFFIX)), None)
+    if not agreement:
+        raise HTTPException(status_code=404, detail="NP Agreement not found")
+    first = next((o for o in objects if o["name"].endswith(_NP_FIRST_PAGE_SUFFIX)), None)
+    return agreement, first
+
+
+@router.get("/download/{customer_id}/np-agreement/links")
+async def np_agreement_links(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE))):
+    """The whole filled (unsigned) NP Agreement for printing, as direct R2
+    links: the browser puts the first page in front of the rest and opens it,
+    so the PDF doesn't pass through this server."""
+    agreement, first = await _np_agreement_parts(customer_id)
+    return {"success": True, "data": {
+        "name": agreement["name"],
+        "url": storage.presigned_url(agreement["key"], DOWNLOAD_LINK_SECONDS),
+        "first_page_url": storage.presigned_url(first["key"], DOWNLOAD_LINK_SECONDS) if first else None,
+    }}
+
+
+# Server-joined copy: the fallback if the direct R2 route fails.
+@router.get("/download/{customer_id}/np-agreement")
+async def download_np_agreement(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE))):
+    agreement, first = await _np_agreement_parts(customer_id)
+    data = await asyncio.to_thread(storage.download_bytes, agreement["key"])
+    if first:
+        front = await asyncio.to_thread(storage.download_bytes, first["key"])
+        data = await run_pdf(merge_pdf_front, front, data)
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{agreement["name"]}"'}
+    )
 
 
 @router.get("/download/{customer_id}/links")

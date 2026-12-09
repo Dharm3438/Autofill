@@ -59,6 +59,10 @@ def fake_link(key, expires_seconds=3600, *, filename=None, content_type=None):
     return f"https://r2.example/{key}?exp={expires_seconds}"
 
 
+async def _collect(iterator):
+    return [chunk async for chunk in iterator]
+
+
 class FakeStorage:
     """Patches the storage functions the code under test calls."""
 
@@ -161,6 +165,39 @@ class DocumentLinkEndpointTests(unittest.TestCase):
                 PREFIX + f"{NAME}_NP_Agreement_First_Page.pdf", dg.DOWNLOAD_LINK_SECONDS,
                 filename=f"{NAME}_NP_Agreement_First_Page.pdf", content_type="application/pdf")
         self.assertTrue(res["data"]["url"].startswith("https://r2.example/"))
+
+    def test_np_agreement_print_links_are_the_generated_first_page_and_the_rest(self):
+        """Print = the whole filled agreement, never the stamped upload."""
+        with FakeStorage(FULL_FOLDER), mock.patch.object(documents, "get_db", lambda: self.db):
+            data = run(documents.np_agreement_links(str(self.cid), None))["data"]
+        self.assertEqual(data["name"], f"{NAME}_NP_Agreement.pdf")
+        self.assertEqual(data["url"], fake_link(PREFIX + f"{NAME}_NP_Agreement.pdf", dg.DOWNLOAD_LINK_SECONDS))
+        self.assertEqual(data["first_page_url"],
+                         fake_link(PREFIX + f"{NAME}_NP_Agreement_First_Page.pdf", dg.DOWNLOAD_LINK_SECONDS))
+
+    def test_np_agreement_print_fallback_joins_the_pages(self):
+        blobs = {o["key"]: _pdf(1, o["name"]) for o in FULL_FOLDER}
+        blobs[PREFIX + f"{NAME}_NP_Agreement.pdf"] = _pdf(3, "agreement")
+        with FakeStorage(FULL_FOLDER, blobs), mock.patch.object(documents, "get_db", lambda: self.db):
+            res = run(documents.download_np_agreement(str(self.cid), None))
+            body = b"".join(run(_collect(res.body_iterator)))
+        pdf = fitz.open(stream=body, filetype="pdf")
+        self.assertEqual(pdf.page_count, 4)
+        self.assertIn("NP_Agreement_First_Page", pdf[0].get_text())
+        self.assertIn("agreement 1", pdf[1].get_text())
+
+    def test_np_agreement_print_without_a_first_page_is_just_the_agreement(self):
+        folder = [o for o in FULL_FOLDER if not o["name"].endswith(dg.NP_FIRST_PAGE_SUFFIX)]
+        with FakeStorage(folder), mock.patch.object(documents, "get_db", lambda: self.db):
+            data = run(documents.np_agreement_links(str(self.cid), None))["data"]
+        self.assertIsNone(data["first_page_url"])
+
+    def test_np_agreement_print_404_without_the_agreement(self):
+        folder = [o for o in FULL_FOLDER if not o["name"].endswith(f"{NAME}_NP_Agreement.pdf")]
+        with FakeStorage(folder), mock.patch.object(documents, "get_db", lambda: self.db):
+            with self.assertRaises(HTTPException) as e:
+                run(documents.np_agreement_links(str(self.cid), None))
+        self.assertEqual(e.exception.status_code, 404)
 
     def test_customer_without_documents_is_404(self):
         cid = ObjectId()

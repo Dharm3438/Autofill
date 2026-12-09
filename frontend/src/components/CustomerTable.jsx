@@ -2,10 +2,10 @@ import { useState, useEffect, useRef, Fragment } from 'react'
 import { Pencil, Trash2, FileText, Send, Download, Printer, ClipboardList, ChevronDown, ChevronUp, Loader2, UploadCloud, Landmark } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
-  generateDocs, getDocStatus, downloadZip, downloadNpFirstPage,
-  getBundleLinks, getNpFirstPageLink,
+  generateDocs, getDocStatus, downloadZip, downloadNpAgreement,
+  getBundleLinks, getNpAgreementLinks,
 } from '../api/documents'
-import { saveBlob, zipFromLinks } from '../utils/directDownload'
+import { saveBlob, zipFromLinks, npAgreementFromLinks } from '../utils/directDownload'
 import UploadsModal from './UploadsModal'
 import BankLetterModal from './BankLetterModal'
 import MissingFieldsModal from './MissingFieldsModal'
@@ -212,21 +212,29 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
     }
   }
 
-  async function handlePrintFirstPage(customer) {
+  // The whole filled NP Agreement (unsigned; the generated first page, not the
+  // stamped upload), opened in a new tab to print: the first page goes onto
+  // stamp paper and is uploaded back as the stamped page. The tab opens on the
+  // tap, before the PDF is ready, so pop-up blockers allow it.
+  async function handlePrintAgreement(customer) {
     setLoadingId(`print-${customer.id}`)
+    const win = window.open('', '_blank')
+    if (win) win.document.write('<p style="font-family:sans-serif;padding:2rem">Preparing NP Agreement…</p>')
     try {
-      let url
+      let blob
       try {
-        url = (await getNpFirstPageLink(customer.id)).data.data.url
+        blob = await npAgreementFromLinks((await getNpAgreementLinks(customer.id)).data.data)
       } catch (err) {
-        console.warn('No direct link; using the server copy instead.', err)
-        url = URL.createObjectURL((await downloadNpFirstPage(customer.id)).data)
-        setTimeout(() => URL.revokeObjectURL(url), 60000)
+        console.warn('Direct download failed; using the server copy instead.', err)
+        blob = (await downloadNpAgreement(customer.id)).data
       }
-      const win = window.open(url, '_blank')
-      if (!win) toast.error('Allow pop-ups to open the document for printing')
+      const url = URL.createObjectURL(blob)
+      setTimeout(() => URL.revokeObjectURL(url), 10 * 60000)
+      if (win) win.location.href = url
+      else if (!window.open(url, '_blank')) toast.error('Allow pop-ups to open the document for printing')
     } catch {
-      toast.error('Failed to open NP Agreement first page')
+      if (win) win.close()
+      toast.error('Failed to open NP Agreement')
     } finally {
       setLoadingId(null)
     }
@@ -295,8 +303,8 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         </button>
 
         <button
-          title="Print NP Agreement First Page"
-          onClick={() => handlePrintFirstPage(c)}
+          title="Print NP Agreement (full, filled, unsigned — first page goes on stamp paper)"
+          onClick={() => handlePrintAgreement(c)}
           disabled={loadingId === `print-${c.id}` || c.doc_status !== 'complete'}
           className="p-2 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >

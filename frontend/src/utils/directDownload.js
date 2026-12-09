@@ -45,6 +45,13 @@ export async function zipFromLinks(files) {
   return new Blob([zipSync(Object.fromEntries(entries), { level: 0 })], { type: 'application/zip' })
 }
 
+// { url, first_page_url? } from /np-agreement/links → the whole agreement as a PDF Blob.
+export async function npAgreementFromLinks({ url, first_page_url: firstUrl }) {
+  const [first, rest] = await Promise.all([firstUrl ? fetchBytes(firstUrl) : null, fetchBytes(url)])
+  const bytes = first ? await stampInFront(first, rest) : rest
+  return new Blob([bytes], { type: 'application/pdf' })
+}
+
 export function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
