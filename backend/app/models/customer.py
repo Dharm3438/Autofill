@@ -47,7 +47,6 @@ FIELD_LABELS = {
     "CONSUMER_ADDRESS":         "Address",
     "PIN_CODE":                 "Pin Code",
     "CONSUMER_PHONE":           "Phone",
-    "ALT_PHONE":                "Alternate Phone",
     "CONSUMER_EMAIL":           "Email",
     "CONSUMER_AADHAR":          "Aadhaar Number",
     "CONSUMER_NO":              "Consumer No",
@@ -334,8 +333,6 @@ class CustomerCreate(BaseModel):
     CONSUMER_ADDRESS: Text = None
     PIN_CODE: Annotated[Text, AfterValidator(_pin_code)] = None
     CONSUMER_PHONE: Annotated[Text, AfterValidator(_phone)] = None
-    # A second mobile (optional, not unique: family members often share one).
-    ALT_PHONE: Annotated[Text, AfterValidator(_phone)] = None
     CONSUMER_EMAIL: Annotated[Optional[EmailStr], Blank] = None
     CONSUMER_AADHAR: Annotated[Text, AfterValidator(_aadhaar)] = None
     CONSUMER_NO: Annotated[Text, AfterValidator(_consumer_no)] = None
