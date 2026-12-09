@@ -103,8 +103,40 @@ class BundleLinksTests(unittest.TestCase):
         agreement = dict(bundle)[f"{NAME}_NP_Agreement.pdf"]
         self.assertEqual(fitz.open(stream=agreement, filetype="pdf").page_count, 4)
 
-    def test_no_stamp_means_no_merge(self):
+    def test_before_the_stamp_upload_the_generated_first_page_goes_in_front(self):
+        """Download right after Generate (bank loan papers) = the whole agreement."""
         folder = [o for o in FULL_FOLDER if not o["key"].endswith(dg.NP_STAMP_UPLOAD_KEY)]
+        first_key = PREFIX + f"{NAME}_NP_Agreement_First_Page.pdf"
+        blobs = {o["key"]: _pdf(1, o["name"]) for o in folder}
+        blobs[PREFIX + f"{NAME}_NP_Agreement.pdf"] = _pdf(3, "agreement")
+        with FakeStorage(folder, blobs):
+            links = run(dg.bundle_links(PREFIX))
+            bundle = run(dg.build_customer_bundle(PREFIX))
+
+        # Still delivered once, inside the agreement, never as its own file.
+        self.assertEqual([f["name"] for f in links], [name for name, _ in bundle])
+        self.assertNotIn(f"{NAME}_NP_Agreement_First_Page.pdf", [f["name"] for f in links])
+        merged = [f for f in links if "stamp_url" in f]
+        self.assertEqual([f["name"] for f in merged], [f"{NAME}_NP_Agreement.pdf"])
+        self.assertEqual(merged[0]["stamp_url"], fake_link(first_key, dg.DOWNLOAD_LINK_SECONDS))
+        agreement = fitz.open(stream=dict(bundle)[f"{NAME}_NP_Agreement.pdf"], filetype="pdf")
+        self.assertEqual(agreement.page_count, 4)
+        self.assertIn("NP_Agreement_First_Page", agreement[0].get_text())
+
+    def test_stamped_upload_replaces_the_generated_first_page(self):
+        blobs = {o["key"]: _pdf(1, o["name"]) for o in FULL_FOLDER}
+        blobs[PREFIX + dg.NP_STAMP_UPLOAD_KEY] = _pdf(1, "stamp")
+        blobs[PREFIX + f"{NAME}_NP_Agreement.pdf"] = _pdf(3, "agreement")
+        with FakeStorage(FULL_FOLDER, blobs):
+            bundle = run(dg.build_customer_bundle(PREFIX))
+        agreement = fitz.open(stream=dict(bundle)[f"{NAME}_NP_Agreement.pdf"], filetype="pdf")
+        self.assertEqual(agreement.page_count, 4)          # one first page, not two
+        self.assertIn("stamp", agreement[0].get_text())
+
+    def test_without_any_first_page_the_agreement_is_unchanged(self):
+        folder = [o for o in FULL_FOLDER
+                  if not o["key"].endswith(dg.NP_STAMP_UPLOAD_KEY)
+                  and not o["name"].endswith(dg.NP_FIRST_PAGE_SUFFIX)]
         with FakeStorage(folder):
             links = run(dg.bundle_links(PREFIX))
         self.assertFalse(any("stamp_url" in f for f in links))
