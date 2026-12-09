@@ -383,7 +383,6 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {[
           ['Pin Code', c.PIN_CODE],
-          ['Alternate Phone', c.ALT_PHONE],
           ['Email', c.CONSUMER_EMAIL],
           ['Aadhar', formatAadhaar(c.CONSUMER_AADHAR)],
           ['Consumer No', c.CONSUMER_NO],
