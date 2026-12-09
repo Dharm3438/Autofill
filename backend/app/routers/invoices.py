@@ -6,23 +6,23 @@ router hands the browser the customer's details plus the saved invoice (or a
 pre-filled draft) and stores what the admin saves. See models/invoice.py.
 
   GET /invoices/{id}             customer details, saved invoice or draft
-  PUT /invoices/{id}             save (the first save gives the number)
+  PUT /invoices/{id}             save (the admin types the invoice number)
   PUT /invoices/{id}/mark        {what: sent|printed}: WhatsApp / print marks
 """
-from datetime import date, datetime, timezone
+import re
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from ..core.database import get_db
 from ..core.localtime import local_today
 from ..core.permissions import P, parse_object_id, require
 from ..models.invoice import (
-    GST_RATES, INVOICE_PREFIX, InvoiceIn, InvoiceMark, check_invoice_date, default_lines, invoice_totals,
+    GST_RATES, InvoiceIn, InvoiceMark, check_invoice_date, default_lines, invoice_totals,
 )
 from ..services import activity
 from ..services.formatting import fmt_inr
-from ..services.receipts import fy_label
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -37,15 +37,11 @@ CUSTOMER_FIELDS = (
 _READ = {**{f: 1 for f in CUSTOMER_FIELDS}, "invoice": 1, "received_payments": 1}
 
 
-async def next_invoice_no(db, day: date) -> str:
-    fy = fy_label(day)
-    doc = await db.counters.find_one_and_update(
-        {"_id": f"invoice:{fy}"},
-        {"$inc": {"seq": 1}},
-        upsert=True,
-        return_document=ReturnDocument.AFTER,
-    )
-    return f"{INVOICE_PREFIX}/{fy}/{doc['seq']:04d}"
+async def number_taken(db, invoice_no: str, customer_id) -> bool:
+    """Another customer's invoice already has this number (case ignored)."""
+    pattern = f"^{re.escape(invoice_no)}$"
+    return bool(await db.customers.find_one(
+        {"_id": {"$ne": customer_id}, "invoice.invoice_no": {"$regex": pattern, "$options": "i"}}, {"_id": 1}))
 
 
 def _answer(c: dict) -> dict:
@@ -59,6 +55,7 @@ def _answer(c: dict) -> dict:
         "totals": invoice_totals(inv["lines"]) if inv else None,
         # Pre-filled start for a customer without an invoice.
         "draft": None if inv else {
+            "invoice_no": None,                # the admin types it
             "date": local_today().isoformat(),
             "total": suggested,
             "total_source": ("agreement" if c.get("AGREEMENT_SYSTEM_COST") else
@@ -96,6 +93,7 @@ def _changes(before: dict | None, after: dict) -> dict:
         if old != new:
             out[label] = {"from": old, "to": new}
 
+    put("Invoice no.", before.get("invoice_no"), after["invoice_no"])
     put("Invoice date", before.get("date"), after["date"])
     put("Invoice total", f"₹{fmt_inr(before['total'])}" if before.get("total") else None,
         f"₹{fmt_inr(after['total'])}")
@@ -123,6 +121,9 @@ async def save_invoice(customer_id: str, body: InvoiceIn, user=Depends(require(P
         check_invoice_date(body.date, (stored or {}).get("date"))
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err))
+    if await number_taken(db, body.invoice_no, c["_id"]):
+        raise HTTPException(status_code=409, detail=f"Invoice number {body.invoice_no} is already used "
+                                                    "for another customer")
 
     now = datetime.now(timezone.utc).isoformat()
     who = activity.user_label(user)
@@ -133,13 +134,16 @@ async def save_invoice(customer_id: str, body: InvoiceIn, user=Depends(require(P
     else:
         invoice = {
             **data,
-            "invoice_no": await next_invoice_no(db, date.fromisoformat(body.date)),
             "created_at": now, "created_by_name": who,
             "updated_at": now, "updated_by_name": who,
             "sent_at": None, "printed_at": None,
         }
         guard = {"invoice": {"$exists": False}}
-    res = await db.customers.update_one({"_id": c["_id"], **guard}, {"$set": {"invoice": invoice}})
+    try:
+        res = await db.customers.update_one({"_id": c["_id"], **guard}, {"$set": {"invoice": invoice}})
+    except DuplicateKeyError:   # the unique index: saved for someone else at the same moment
+        raise HTTPException(status_code=409, detail=f"Invoice number {body.invoice_no} is already used "
+                                                    "for another customer")
     if not getattr(res, "matched_count", 1):
         raise HTTPException(status_code=409, detail="Someone else saved this invoice meanwhile. "
                                                     "Close and open it again to see their version.")

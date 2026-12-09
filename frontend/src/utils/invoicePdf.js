@@ -149,7 +149,7 @@ function layoutInvoice(d, inv, reg, bold) {
   ly -= 8
 
   const kv = [
-    ['Invoice no.', inv.invoice_no || 'Not saved yet', true],
+    ['Invoice no.', inv.invoice_no || '—', true],
     ['Invoice date', fmtDay(inv.date)],
     ['Place of supply', '27 - Maharashtra'],
     ['Reverse charge', 'No'],

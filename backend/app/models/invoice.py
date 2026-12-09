@@ -8,8 +8,8 @@ from it (`line_tax`), so the invoice always adds up to the total exactly.
 Amounts are whole rupees; the tax split is in paise.
 
 The PDF is drawn in the browser (utils/invoicePdf.js, which has a copy of
-`line_tax` / `invoice_totals`: change both together). Numbers INV/26-27/0001
-run per financial year of the invoice date (`counters`, `invoice:<fy>`).
+`line_tax` / `invoice_totals`: change both together). The invoice number is
+typed by the admin (required, unique across customers; `INVOICE_NO_RE`).
 """
 import re
 from typing import List, Optional
@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .installation import check_work_day
 
-INVOICE_PREFIX = "INV"
+# Letters, digits and / - . _ and spaces, e.g. "INV/26-27/0001" or "RA-112".
+INVOICE_NO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9/\-._ ]{0,39}$")
 
 # GST slabs the form offers. Which one applies to which line is the
 # accountant's call; DEFAULT_LINES only pre-fills a sensible start.
@@ -75,6 +76,7 @@ class InvoiceLine(BaseModel):
 
 
 class InvoiceIn(BaseModel):
+    invoice_no: str                            # typed by the admin, required, unique
     date: str                                  # "YYYY-MM-DD"
     total: int = Field(gt=0, le=100_000_000)   # rupees, GST included
     customer_gstin: Optional[str] = None
@@ -82,6 +84,16 @@ class InvoiceIn(BaseModel):
     # updated_at of the invoice the form opened (None = it had none): someone
     # else's save in between is refused instead of overwritten.
     base_updated_at: Optional[str] = None
+
+    @field_validator("invoice_no", mode="before")
+    @classmethod
+    def _invoice_no(cls, v):
+        v = _clean(v) if isinstance(v, str) else None
+        if not v:
+            raise ValueError("Invoice number is required")
+        if not INVOICE_NO_RE.match(v):
+            raise ValueError("Invoice number: up to 40 letters, digits and / - . _ (like INV/26-27/0001)")
+        return v
 
     @field_validator("customer_gstin", mode="before")
     @classmethod
