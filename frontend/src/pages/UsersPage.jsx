@@ -5,6 +5,8 @@ import { getUsers, updateUserAccess } from '../api/users'
 import { useAuth } from '../context/AuthContext'
 import { apiError, usernameProblem } from '../utils/authForm'
 import { filterBySearch } from '../utils/search'
+import { Change } from '../components/ConfirmDialog'
+import { useConfirm } from '../utils/useConfirm'
 
 const ROLE_HINTS = {
   admin: "Everything, including user management; sees everyone's quotations",
@@ -23,13 +25,33 @@ function formatDate(iso) {
 
 // Admin fix for a mistyped email (so password reset reaches the person) or a username.
 function EditUserModal({ user, onClose, onSaved }) {
+  const [name, setName] = useState(user.name || '')
   const [email, setEmail] = useState(user.email)
   const [username, setUsername] = useState(user.username || '')
   const [saving, setSaving] = useState(false)
+  const [confirm, dialog] = useConfirm()
 
   async function save(e) {
     e.preventDefault()
     const body = {}
+    const newName = name.trim().replace(/\s+/g, ' ')
+    if (newName !== (user.name || '')) {
+      if (newName.length < 2) return toast.error('Name must be at least 2 characters')
+      const ok = await confirm({
+        title: `Rename ${user.name}?`,
+        confirmLabel: 'Rename everywhere',
+        body: (
+          <>
+            <Change label="Name" from={user.name} to={newName} />
+            <p className="mt-2 text-gray-500 dark:text-gray-400">
+              Also changed on everything it appears on: the Activity page, customers they added or saved, quotations and invoices.
+            </p>
+          </>
+        ),
+      })
+      if (!ok) return
+      body.name = newName
+    }
     if (email.trim().toLowerCase() !== user.email) body.email = email.trim()
     if (username.trim().toLowerCase() !== (user.username || '')) {
       const problem = usernameProblem(username)
@@ -62,6 +84,14 @@ function EditUserModal({ user, onClose, onSaved }) {
           </button>
         </div>
         <label className="block">
+          <span className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Name</span>
+          <input type="text" required minLength={2} maxLength={100} value={name}
+            onChange={(e) => setName(e.target.value)} className={field} />
+          <span className="block text-xs text-gray-500 dark:text-gray-400 mt-1.5">
+            Shown on the Activity page and on records this person made. Changing it updates them all.
+          </span>
+        </label>
+        <label className="block">
           <span className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">Email</span>
           <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={field} />
           <span className="block text-xs text-gray-500 dark:text-gray-400 mt-1.5">
@@ -84,6 +114,7 @@ function EditUserModal({ user, onClose, onSaved }) {
           </button>
         </div>
       </form>
+      {dialog}
     </div>
   )
 }
@@ -98,7 +129,7 @@ function identity(u, onEdit) {
       ) : (
         <span className="px-1.5 rounded bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">unverified</span>
       )}
-      <button onClick={onEdit} title="Edit email / username" aria-label={`Edit ${u.name}`}
+      <button onClick={onEdit} title="Edit name / email / username" aria-label={`Edit ${u.name}`}
         className="p-0.5 text-gray-400 hover:text-[#1a3a2a] dark:hover:text-emerald-400">
         <Pencil className="w-3 h-3" />
       </button>

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, AtSign, BadgeCheck, KeyRound, Lock, LogOut, Mail, TriangleAlert, UserCog } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
-import { changePassword, confirmEmailChange, logoutAll, setUsername, startEmailChange } from '../api/auth'
+import { changePassword, confirmEmailChange, logoutAll, setName, setUsername, startEmailChange } from '../api/auth'
 import { homePath } from '../utils/access'
 import { apiError, passwordProblem, suggestEmail, usernameProblem } from '../utils/authForm'
 import { CodeInput, Field, PasswordInput, TextButton, inputClass } from '../components/AuthUI'
@@ -30,6 +30,42 @@ function SaveButton({ loading, children, disabled }) {
     >
       {loading ? 'Please wait…' : children}
     </button>
+  )
+}
+
+function NameCard() {
+  const { user, setUser } = useAuth()
+  const [value, setValue] = useState(user?.name || '')
+  const [loading, setLoading] = useState(false)
+  const clean = value.trim().replace(/\s+/g, ' ')
+
+  async function save(e) {
+    e.preventDefault()
+    if (clean.length < 2) return toast.error('Name must be at least 2 characters')
+    setLoading(true)
+    try {
+      const res = await setName(clean)
+      setUser(res.data.data)
+      setValue(res.data.data.name)
+      toast.success('Name saved')
+    } catch (err) {
+      toast.error(apiError(err, "Couldn't save the name"))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <Card icon={UserCog} title="Name">
+      <form onSubmit={save} className="space-y-3">
+        <Field label="Name" icon={UserCog}
+          hint="Shown on the Activity page and on everything you added. Changing it updates all of it.">
+          <input type="text" value={value} onChange={(e) => setValue(e.target.value)}
+            autoComplete="name" maxLength={100} className={inputClass} />
+        </Field>
+        <SaveButton loading={loading} disabled={clean === user?.name}>Save name</SaveButton>
+      </form>
+    </Card>
   )
 }
 
@@ -262,6 +298,7 @@ export default function AccountPage() {
           </div>
         </div>
 
+        <NameCard />
         <UsernameCard />
         <EmailCard />
         <PasswordCard />

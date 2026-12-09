@@ -294,8 +294,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
         n = d.get("customers") or 0
         note = kind.capitalize() + (f" · {n} customer{'s' if n != 1 else ''} updated" if n else "")
         changes = [{"label": "Name", "from": d.get("from") or DASH, "to": d.get("to") or DASH}]
-    elif action in ("username_changed", "email_changed"):
-        f = "username" if action == "username_changed" else "email"
+    elif action in ("name_changed", "username_changed", "email_changed"):
+        f = {"name_changed": "name", "username_changed": "username"}.get(action, "email")
         changes = [{"label": _label(f), "from": show_value(f, d.get("from")), "to": show_value(f, d.get("to"))}]
 
     verb = VERBS.get(action) or (ACTIONS.get(action) or action or "").lower()

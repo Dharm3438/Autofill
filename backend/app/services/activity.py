@@ -63,6 +63,7 @@ ACTIONS = {
     "worker_assigned": "Assigned a worker",
     "password_changed": "Changed their password",
     "password_reset": "Reset their password",
+    "name_changed": "Changed their name",
     "username_changed": "Changed their username",
     "email_changed": "Changed their email",
     "logout_all": "Signed out everywhere",

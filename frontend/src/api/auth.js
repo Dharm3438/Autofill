@@ -37,6 +37,10 @@ export const resetPassword = (identifier, code, password) =>
 export const changePassword = (current_password, new_password) =>
   api.post('/auth/change-password', { current_password, new_password })
 
+// Changes the display name everywhere it is shown (the server updates every record).
+export const setName = (name) =>
+  api.put('/auth/me/name', { name })
+
 export const setUsername = (username) =>
   api.put('/auth/me/username', { username })
 

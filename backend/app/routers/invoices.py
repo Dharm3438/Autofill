@@ -129,13 +129,13 @@ async def save_invoice(customer_id: str, body: InvoiceIn, user=Depends(require(P
     who = activity.user_label(user)
     data = body.model_dump(exclude={"base_updated_at"})
     if stored:
-        invoice = {**stored, **data, "updated_at": now, "updated_by_name": who}
+        invoice = {**stored, **data, "updated_at": now, "updated_by_name": who, "updated_by": str(user["_id"])}
         guard = {"invoice.updated_at": stored.get("updated_at")}
     else:
         invoice = {
             **data,
-            "created_at": now, "created_by_name": who,
-            "updated_at": now, "updated_by_name": who,
+            "created_at": now, "created_by_name": who, "created_by": str(user["_id"]),
+            "updated_at": now, "updated_by_name": who, "updated_by": str(user["_id"]),
             "sent_at": None, "printed_at": None,
         }
         guard = {"invoice": {"$exists": False}}

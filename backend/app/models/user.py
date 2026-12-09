@@ -176,6 +176,25 @@ class ChangePassword(BaseModel):
 
 # ── Profile ───────────────────────────────────────────────────────────────────
 
+def normalize_name(value: str) -> str:
+    """A person's display name: spaces collapsed, 2-100 characters, capitals kept as typed."""
+    value = " ".join((value or "").split())
+    if len(value) < 2:
+        raise ValueError("must be at least 2 characters")
+    if len(value) > 100:
+        raise ValueError("is too long (100 characters at most)")
+    return value
+
+
+class NameUpdate(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return normalize_name(v)
+
+
 class UsernameUpdate(BaseModel):
     username: str
 
@@ -207,6 +226,12 @@ class UserAccessUpdate(BaseModel):
     is_active: Optional[bool] = None
     email: Optional[EmailStr] = None
     username: Optional[str] = None
+    name: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        return normalize_name(v) if v is not None else v
 
     @field_validator("email")
     @classmethod
