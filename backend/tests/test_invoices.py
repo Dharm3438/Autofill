@@ -1,4 +1,4 @@
-"""Tax invoices: GST worked backwards, numbering, saving, marks, access.
+"""Tax invoices: GST worked backwards, the typed invoice number, saving, marks, access.
 Run from backend/:
 
     python -m unittest discover -s tests
@@ -25,12 +25,10 @@ from app.core.permissions import P  # noqa: E402
 from app.models.invoice import InvoiceIn, default_lines, invoice_totals, line_tax  # noqa: E402
 from app.routers import installations, invoices  # noqa: E402
 from app.routers.customers import customer_to_out  # noqa: E402
-from app.services.receipts import fy_label  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
 from test_receipts import _Coll  # noqa: E402
 
 TODAY = local_today().isoformat()
-FY = fy_label(local_today())
 
 
 class TaxMathsTest(unittest.TestCase):
@@ -73,7 +71,8 @@ def _body(total=180000, **kw):
         {"description": "Solar PV modules", "qty": 6, "unit": "Nos", "hsn": "8541 43", "amount": total - 20000, "gst_rate": 5},
         {"description": "Installation", "qty": 1, "unit": "Job", "hsn": "9954", "amount": 20000, "gst_rate": 18},
     ]
-    return InvoiceIn(date=kw.pop("date", TODAY), total=total, lines=lines, **kw)
+    return InvoiceIn(invoice_no=kw.pop("invoice_no", "INV/26-27/0001"), date=kw.pop("date", TODAY),
+                     total=total, lines=lines, **kw)
 
 
 class ValidationTest(unittest.TestCase):
@@ -84,6 +83,12 @@ class ValidationTest(unittest.TestCase):
     def test_only_known_gst_rates(self):
         with self.assertRaises(ValidationError):
             _body(total=100, lines=[{"description": "x", "qty": 1, "amount": 100, "gst_rate": 7}])
+
+    def test_invoice_number_is_required(self):
+        for bad in (None, "", "   ", "INV#1", "/starts-with-slash", "x" * 41):
+            with self.assertRaises(ValidationError, msg=repr(bad)):
+                _body(invoice_no=bad)
+        self.assertEqual(_body(invoice_no="  RA/26-27   0012 ").invoice_no, "RA/26-27 0012")
 
     def test_customer_gstin_format(self):
         self.assertEqual(_body(customer_gstin="27abcde1234f1z5").customer_gstin, "27ABCDE1234F1Z5")
@@ -112,24 +117,34 @@ class SaveTest(unittest.TestCase):
     def test_draft_uses_the_agreement_cost(self):
         d = run(invoices.get_invoice(self.id, _=self.admin))["data"]
         self.assertIsNone(d["invoice"])
+        self.assertIsNone(d["draft"]["invoice_no"])      # the admin types it
         self.assertEqual(d["draft"]["total"], 195000)
         self.assertEqual(d["draft"]["total_source"], "agreement")
         self.assertEqual(sum(l["amount"] for l in d["draft"]["lines"]), 195000)
         self.assertEqual(d["received"], 50000)
 
-    def test_first_save_numbers_it_and_later_saves_keep_the_number(self):
-        d = self.save(_body())
+    def test_the_typed_number_is_saved_and_can_be_changed(self):
+        d = self.save(_body(invoice_no="INV/26-27/0042"))
         inv = d["invoice"]
-        self.assertEqual(inv["invoice_no"], f"INV/{FY}/0001")
+        self.assertEqual(inv["invoice_no"], "INV/26-27/0042")
         self.assertIsNone(d["draft"])
         self.assertEqual(d["totals"]["taxable"] + d["totals"]["tax"], 180000 * 100)
-        d = self.save(_body(total=190000, base_updated_at=inv["updated_at"]))
-        self.assertEqual(d["invoice"]["invoice_no"], f"INV/{FY}/0001")
+        d = self.save(_body(invoice_no="INV/26-27/0043", total=190000, base_updated_at=inv["updated_at"]))
+        self.assertEqual(d["invoice"]["invoice_no"], "INV/26-27/0043")
         self.assertEqual(d["invoice"]["total"], 190000)
-        # The next customer gets the next number.
+        # Re-saving with its own number is fine.
+        self.save(_body(invoice_no="INV/26-27/0043", base_updated_at=d["invoice"]["updated_at"]))
+
+    def test_a_number_used_for_another_customer_is_refused(self):
+        self.save(_body(invoice_no="INV/26-27/0001"))
         other = str(self.raw.customers.insert_one({"CONSUMER_NAME": "B"}).inserted_id)
-        d2 = run(invoices.save_invoice(other, _body(), user=self.admin))["data"]
-        self.assertEqual(d2["invoice"]["invoice_no"], f"INV/{FY}/0002")
+        for taken in ("INV/26-27/0001", "inv/26-27/0001"):
+            with self.assertRaises(HTTPException) as ctx:
+                run(invoices.save_invoice(other, _body(invoice_no=taken), user=self.admin))
+            self.assertEqual(ctx.exception.status_code, 409)
+        self.assertNotIn("invoice", self.raw.customers.find_one({"CONSUMER_NAME": "B"}))
+        d = run(invoices.save_invoice(other, _body(invoice_no="INV/26-27/0002"), user=self.admin))["data"]
+        self.assertEqual(d["invoice"]["invoice_no"], "INV/26-27/0002")
 
     def test_a_stale_form_is_refused(self):
         self.save(_body())
@@ -154,7 +169,7 @@ class SaveTest(unittest.TestCase):
     def test_payment_card_summary_only_for_invoice_users(self):
         self.save(_body())
         d = run(installations.get_installation(self.id, user=self.admin))["data"]
-        self.assertEqual(d["invoice"]["invoice_no"], f"INV/{FY}/0001")
+        self.assertEqual(d["invoice"]["invoice_no"], "INV/26-27/0001")
         staff = run(installations.get_installation(self.id, user=make_user("installation")))["data"]
         self.assertNotIn("invoice", staff)
 

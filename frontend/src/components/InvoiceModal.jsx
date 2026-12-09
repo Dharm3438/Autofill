@@ -18,11 +18,16 @@ const label = 'block text-[11px] font-medium text-gray-500 dark:text-gray-400 mb
 const btn = 'inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-xl disabled:opacity-50'
 const wa = `${btn} border border-[#25D366] text-[#128C7E] dark:text-[#25D366] hover:bg-[#25D366]/10`
 
+// Same rule as INVOICE_NO_RE in models/invoice.py.
+const INVOICE_NO_RE = /^[A-Za-z0-9][A-Za-z0-9/\-._ ]{0,39}$/
+const invoiceNoChars = (v) => String(v ?? '').replace(/[^A-Za-z0-9/\-._ ]/g, '').slice(0, 40)
+
 const wholeRupees = (v) => String(v ?? '').replace(/[^0-9]/g, '')
 
 // The form's state from a saved invoice or the server's draft.
 function toForm(src) {
   return {
+    invoice_no: src.invoice_no || '',
     date: src.date || localToday(),
     total: src.total ? String(src.total) : '',
     customer_gstin: src.customer_gstin || '',
@@ -42,6 +47,7 @@ function toForm(src) {
 // The form as the server takes it (and as the PDF draws it).
 function toInvoice(form) {
   return {
+    invoice_no: form.invoice_no.trim().replace(/\s+/g, ' '),
     date: form.date,
     total: Number(form.total) || 0,
     customer_gstin: form.customer_gstin.trim() || null,
@@ -59,6 +65,8 @@ function toInvoice(form) {
 }
 
 function problem(inv, savedDate) {
+  if (!inv.invoice_no) return 'Enter the invoice number'
+  if (!INVOICE_NO_RE.test(inv.invoice_no)) return 'Invoice number: letters, digits and / - . _ only (like INV/26-27/0001)'
   if (!inv.date) return 'Enter the invoice date'
   const dp = workDayProblem(inv.date, savedDate)
   if (dp) return `Invoice date: ${dp}`
@@ -78,7 +86,7 @@ function problem(inv, savedDate) {
 }
 
 // A customer's tax invoice (admin only): the total and its split over the line
-// items, a live preview, Save (the first save gives the number), then Download,
+// items, a live preview, Save (the admin types the invoice number), then Download,
 // Print and WhatsApp (two steps, like receipts: message, then the PDF).
 // `onChange(summary)` gets {invoice_no, date, total, sent_at, printed_at} after a save / mark.
 export default function InvoiceModal({ customer, onClose, onChange }) {
@@ -106,7 +114,7 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
     return () => { live = false }
   }, [customer.id])
 
-  const inv = useMemo(() => (form ? { ...toInvoice(form), invoice_no: data?.invoice?.invoice_no } : null), [form, data])
+  const inv = useMemo(() => (form ? toInvoice(form) : null), [form])
   const saved = data?.invoice
   const dirty = !!form && JSON.stringify(toInvoice(form)) !== savedForm
   const why = inv ? problem(inv, saved?.date) : ''
@@ -276,9 +284,16 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
             <div className="space-y-4 min-w-0">
               {!saved && (
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Pre-filled from the customer. Check the split and the GST rates with your accountant, then Save to give it a number.
+                  Pre-filled from the customer. Check the split and the GST rates with your accountant, type the invoice number, then Save.
                 </p>
               )}
+
+              <div>
+                <label className={label} htmlFor="inv-no">Invoice number <span className="text-red-500">*</span></label>
+                <input id="inv-no" className={`${input} font-semibold ${form.invoice_no.trim() ? '' : 'border-red-300 dark:border-red-500/50'}`}
+                  value={form.invoice_no} maxLength={40} placeholder="e.g. INV/26-27/0001" required autoFocus={!saved}
+                  onChange={(e) => setForm({ ...form, invoice_no: invoiceNoChars(e.target.value) })} />
+              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

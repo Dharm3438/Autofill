@@ -533,7 +533,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Tests: `backend/tests/test_tally_payments.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
-  {invoice_no, date, total, customer_gstin, lines[{key, description, note, hsn, qty, unit, amount, gst_rate}],
+  {invoice_no (admin-typed), date, total, customer_gstin, lines[{key, description, note, hsn, qty, unit, amount, gst_rate}],
   created/updated at+by, sent_at, printed_at}. Opened from an **Invoice** row at the top of the Payment card
   (so both Installations → Manage and the Dashboard's Payment Receipt window have it; `GET /api/installations/{id}`
   adds `invoice` = the short summary for invoice users). The admin picks the total (GST included; buttons for
@@ -543,8 +543,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   — to be confirmed by the accountant; installation takes what's left). **Each line's amount includes its GST**;
   the tax is worked backwards in paise (`line_tax` / `invoice_totals`, JS copy `lineTax` / `invoiceTotals`:
   change both), so the lines always add up to the total (the server refuses a save that doesn't, 422). CGST + SGST
-  only (intra-state, place of supply 27). Numbers `INV/26-27/0001` per financial year of the invoice date
-  (`counters` `invoice:<fy>`), given on the first save and kept after. Invoice date: not in the future, not before
+  only (intra-state, place of supply 27). **The invoice number is typed by the admin** (required; up to 40
+  letters, digits and / - . _, `INVOICE_NO_RE`, JS copy in `InvoiceModal.jsx`; may be changed later) and is
+  unique across customers, case ignored (409; partial unique index on `invoice.invoice_no`). Invoice date: not in the future, not before
   2020 (`check_work_day`). A save sends `base_updated_at`; someone else's save in between → 409. The PDF is drawn
   in the browser (shared green letterhead `drawLetterhead(ops, t, head)` with the quotation's Chalisgaon header,
   `INVOICE_HEAD`; signed stamp; amounts as "Rs." since the standard fonts lack ₹); "Received so far / Balance"
@@ -665,7 +666,7 @@ submitted_at, ip_address
 
 ### Invoices (admin only, `invoices:manage`)
 - `GET /api/invoices/{customer_id}`       — customer details, received total, the saved invoice (+ `totals`) or a pre-filled `draft`
-- `PUT /api/invoices/{customer_id}`       — save `{date, total, customer_gstin?, lines[], base_updated_at}`; first save numbers it
+- `PUT /api/invoices/{customer_id}`       — save `{invoice_no, date, total, customer_gstin?, lines[], base_updated_at}`; `invoice_no` required, unique (409)
 - `PUT /api/invoices/{customer_id}/mark`  — `{what: sent|printed}`
 
 ### Users (admin only)

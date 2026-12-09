@@ -43,6 +43,8 @@ INDEXES = [
     ("customers", "CONSUMER_AADHAR", {"unique": True, **_PARTIAL_STR("CONSUMER_AADHAR")}),
     ("customers", "CONSUMER_APP_NO", {"unique": True, **_PARTIAL_STR("CONSUMER_APP_NO")}),
     ("customers", "SUBSIDY_APP_NO", {"unique": True, **_PARTIAL_STR("SUBSIDY_APP_NO")}),
+    # Tax invoice numbers are typed by the admin: never two the same.
+    ("customers", "invoice.invoice_no", {"unique": True, **_PARTIAL_STR("invoice.invoice_no")}),
     # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
     ("catalog_items", [("type", 1), ("key", 1)], {"unique": True}),
     ("quotations", "created_at", {}),                      # admin: everyone's, newest first
