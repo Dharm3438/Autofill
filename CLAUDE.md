@@ -184,7 +184,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   and balance due); registrations by month (the FY summary); money and work stage for the period; today's
   activity (`GET /api/activity`, sign-ins left out). Only small aggregations: never fetch customer rows here.
 - **Customers page**: New / Old / On hold / All are tabs with counts (one `limit=1` list request per tab, again
-  after an add or delete); search, portal dates and sort sit beside them; rows per page 10/20/50
+  after an add or delete); search, portal dates and sort sit beside them; rows per page 10/20/50, 20 by default
   (`localStorage` `customers.limit`). The table never scrolls sideways: `table-fixed`, System and Dealer drop out
   below `xl`, phones/tablets (< `lg`) get cards. Clicking a row (or its name) opens the details panel on the
   right (every field + the same actions); Esc closes it. **Payment Receipt** (`payments:manage`) opens
@@ -231,7 +231,9 @@ parent (cities only: the district's text), active, added_from_customer_form?, cr
 - To change a seeded spelling, add old → new to `RENAMED_VALUES` (`models/catalog.py`): on startup
   `rename_catalog_values` renames the list item, the cities under a renamed district, and customers using it.
   District names are written in full ("Chhatrapati Sambhajinagar", not "CH. Sambhaji Nagar").
-- **Only an admin adds options** (Dropdown Lists screen, `catalog:manage`). The customer form can only
+- **Only an admin adds options** (Dropdown Lists screen, `catalog:manage`; `components/CatalogModal.jsx`: a fixed-height
+  window, the lists in a left column grouped Customer / Equipment / Team (`LIST_GROUPS`; a picker on phones), the
+  search-or-add box on top, and the list below as the only part that scrolls — never sideways). The customer form can only
   pick an active option: dealer, district, city and bank use a search-and-pick box
   (`components/ComboBox.jsx`: typing filters; text that isn't an option goes back to the last value),
   the rest are selects. The server refuses anything else with a 422 (`check_choices`).

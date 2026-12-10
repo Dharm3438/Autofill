@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { X, ListPlus, Plus, Eye, EyeOff, RefreshCw, Pencil, Trash2, Check } from 'lucide-react'
+import { X, ListPlus, Plus, Eye, EyeOff, RefreshCw, Pencil, Trash2, Check, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { addCatalogItem, updateCatalogItem, getCatalogUsage, deleteCatalogItem } from '../api/catalog'
 import { useCatalog } from '../context/CatalogContext'
@@ -64,6 +64,13 @@ function UsageNote({ usage, docsNote }) {
     </div>
   )
 }
+
+// The lists in the left column, grouped. Keys are the catalog types.
+const LIST_GROUPS = [
+  { label: 'Customer', keys: ['dealer', 'district', 'city', 'bank'] },
+  { label: 'Equipment', keys: ['inverter_make', 'inverter_capacity', 'panel_company', 'panel_watt'] },
+  { label: 'Team', keys: ['worker'] },
+]
 
 const HELP = {
   kw: 'Saved as “7 kW”. ',
@@ -340,12 +347,20 @@ export default function CatalogModal({ onClose }) {
     if (await update(item, { phone: draft.trim() }, msg)) clear()
   }
 
-  const inputCls = 'w-full px-3 py-2.5 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 focus:bg-white dark:focus:bg-white/10 transition-all'
+  const inputCls = 'h-9 w-full px-3 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-[13px] text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 transition-colors'
+  const cellInput = 'h-8 px-2 text-xs rounded-md border border-transparent hover:border-gray-200 dark:hover:border-white/10 bg-transparent text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:border-[#1a3a2a]/40 focus:bg-white dark:focus:bg-white/5 focus:ring-2 focus:ring-[#1a3a2a]/15 transition-colors'
+
+  // Extra columns this list has (district, mobile, warranty), for the header.
+  const columns = [
+    type.parent && { key: 'parent', label: 'District', width: 'w-52' },
+    type.has_phone && { key: 'phone', label: 'Mobile', width: 'w-28 sm:w-32' },
+    type.has_warranty && { key: 'warranty', label: 'Warranty', width: 'w-24' },
+  ].filter(Boolean)
 
   function renderRow(item) {
     const busy = busyId === item.id
     return (
-      <li key={item.id} className={`flex items-center gap-3 px-3 py-2.5 rounded-lg ${item.active ? 'bg-gray-50 dark:bg-white/[0.03]' : 'bg-gray-50/50 dark:bg-white/[0.015]'}`}>
+      <li key={item.id} className="group flex items-center gap-2 px-4 sm:px-5 min-h-11 py-1 hover:bg-gray-50 dark:hover:bg-white/[0.03]">
         {editing?.id === item.id ? (
           <span className="flex-1 min-w-0 flex items-center gap-1">
             <input
@@ -358,21 +373,21 @@ export default function CatalogModal({ onClose }) {
               disabled={busy}
               autoFocus
               aria-label={`New name for ${item.value}`}
-              className="flex-1 min-w-0 px-2 py-1 text-sm rounded-md border border-[#1a3a2a]/40 dark:border-emerald-500/40 bg-white dark:bg-white/5 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
+              className="flex-1 min-w-0 h-8 px-2 text-[13px] rounded-md border border-[#1a3a2a]/40 dark:border-emerald-500/40 bg-white dark:bg-white/5 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20"
             />
             <button type="button" onClick={() => saveRename(item)} disabled={busy}
               className="p-1.5 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50"
               aria-label="Save new name" title="Save">
-              <Check className="w-3.5 h-3.5" />
+              <Check className="w-4 h-4" />
             </button>
             <button type="button" onClick={() => setEditing(null)} disabled={busy}
               className="p-1.5 rounded-md text-gray-500 hover:bg-gray-100 dark:hover:bg-white/5"
               aria-label="Cancel rename" title="Cancel">
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </span>
         ) : (
-          <span className={`flex-1 min-w-0 truncate text-sm ${item.active ? 'text-gray-800 dark:text-gray-100 font-medium' : 'text-gray-400 dark:text-gray-500 line-through'}`}>
+          <span className={`flex-1 min-w-0 truncate text-[13px] ${item.active ? 'text-gray-900 dark:text-gray-100 font-medium' : 'text-gray-400 dark:text-gray-500 line-through'}`} title={`${item.value}${unit}`}>
             {item.value}{unit}
           </span>
         )}
@@ -382,7 +397,7 @@ export default function CatalogModal({ onClose }) {
             onChange={(e) => changeParent(item, e.target.value)}
             disabled={busy}
             aria-label={`District for ${item.value}`}
-            className="w-36 px-2 py-1 text-xs rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-gray-600 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
+            className={`${cellInput} w-52 hidden sm:block cursor-pointer`}
           >
             <option value="">No district</option>
             {[...new Set([...parents, ...(item.parent ? [item.parent] : [])])].map((d) => (
@@ -398,10 +413,10 @@ export default function CatalogModal({ onClose }) {
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
             disabled={busy}
             inputMode="numeric"
-            placeholder="Mobile"
+            placeholder="Add mobile"
             aria-label={`Mobile number for ${item.value}`}
             title={`Mobile — used ${PHONE_USE[type.key] || 'for WhatsApp'}`}
-            className="w-32 px-2 py-1 text-xs text-center rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
+            className={`${cellInput} w-28 sm:w-32 tabular-nums`}
           />
         )}
         {type.has_warranty && (
@@ -413,176 +428,221 @@ export default function CatalogModal({ onClose }) {
             disabled={busy}
             aria-label={`Warranty for ${item.value}`}
             title="Warranty — the guarantee of every customer with this make"
-            className="w-24 px-2 py-1 text-xs text-center rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25"
+            className={`${cellInput} w-24`}
           />
         )}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => toggleActive(item)}
-          className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md border transition-colors disabled:opacity-50 flex-shrink-0 ${
-            item.active
-              ? 'border-gray-200 dark:border-white/10 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5'
-              : 'border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10'
-          }`}
-        >
-          {busy
-            ? <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-            : item.active ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-          {item.active ? 'Hide' : 'Show'}
-        </button>
-        {type.renamable && editing?.id !== item.id && (
+        <span className="flex items-center gap-0.5 flex-shrink-0 w-[104px] justify-end">
+          {type.renamable && editing?.id !== item.id && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setEditing({ id: item.id, value: item.value })}
+              className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-50"
+              aria-label={`Rename ${item.value}`}
+              title="Rename — changes it on every customer too"
+            >
+              <Pencil className="w-4 h-4" />
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
-            onClick={() => setEditing({ id: item.id, value: item.value })}
-            className="p-1.5 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5 disabled:opacity-50 flex-shrink-0"
-            aria-label={`Rename ${item.value}`}
-            title="Rename — changes it on every customer too"
+            onClick={() => toggleActive(item)}
+            className={`p-1.5 rounded-md disabled:opacity-50 ${item.active
+              ? 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-white/10'
+              : 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10'}`}
+            aria-label={item.active ? `Hide ${item.value}` : `Show ${item.value}`}
+            title={item.active ? 'Hide — stop offering it for new customers' : 'Show — offer it again'}
           >
-            <Pencil className="w-3.5 h-3.5" />
+            {busy
+              ? <RefreshCw className="w-4 h-4 animate-spin" />
+              : item.active ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
-        )}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => removeOption(item)}
-          className="p-1.5 rounded-md text-gray-400 dark:text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-500/10 disabled:opacity-50 flex-shrink-0"
-          aria-label={`Delete ${item.value}`}
-          title="Delete — only when no customer uses it"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => removeOption(item)}
+            className="p-1.5 rounded-md text-gray-400 dark:text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-500/10 disabled:opacity-50"
+            aria-label={`Delete ${item.value}`}
+            title="Delete — only when no customer uses it"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </span>
       </li>
     )
   }
 
+  // The lists, grouped for the left column; a list the server adds later
+  // lands under Other.
+  const grouped = LIST_GROUPS
+    .map((g) => ({ ...g, types: types.filter((t) => g.keys.includes(t.key)) }))
+    .concat([{ label: 'Other', types: types.filter((t) => !LIST_GROUPS.some((g) => g.keys.includes(t.key))) }])
+    .filter((g) => g.types.length > 0)
+  const activeCount = (key) => (items[key] || []).filter((i) => i.active).length
+
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm overflow-y-auto py-6 px-4">
-      <div className="bg-white dark:bg-[#16201b] rounded-2xl shadow-2xl w-full max-w-2xl ring-1 ring-black/10 dark:ring-white/10 my-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4">
+      <div className="bg-white dark:bg-[#16201b] sm:rounded-2xl shadow-2xl w-full max-w-5xl h-full sm:h-[min(88vh,780px)] ring-1 ring-black/10 dark:ring-white/10 flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 bg-[#1a3a2a] rounded-t-2xl">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
-              <ListPlus className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h2 className="font-semibold text-white text-base leading-tight">Dropdown Lists</h2>
-              <p className="text-white/60 text-xs mt-0.5">Options offered in the customer form and inventory</p>
-            </div>
+        <div className="flex items-center gap-3 px-4 sm:px-5 h-16 flex-shrink-0 border-b border-gray-200 dark:border-white/10">
+          <div className="w-9 h-9 rounded-xl bg-[#1a3a2a]/10 dark:bg-emerald-500/15 flex items-center justify-center flex-shrink-0">
+            <ListPlus className="w-[18px] h-[18px] text-[#1a3a2a] dark:text-emerald-400" />
           </div>
-          <button onClick={onClose} className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors" aria-label="Close">
-            <X className="w-4 h-4 text-white" />
+          <div className="flex-1 min-w-0">
+            <h2 className="font-semibold text-gray-900 dark:text-gray-100 text-base leading-tight">Dropdown lists</h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400 truncate">Options offered in the customer form, Installations and Today</p>
+          </div>
+          <button onClick={onClose} className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-white/10 transition-colors" aria-label="Close">
+            <X className="w-5 h-5" />
           </button>
         </div>
         {confirmDialog}
 
-        {/* Tabs */}
-        <div className="flex gap-1 px-4 pt-4 overflow-x-auto border-b border-gray-100 dark:border-white/10">
-          {types.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => switchTab(t.key)}
-              className={`px-3 py-2 text-xs font-semibold whitespace-nowrap rounded-t-lg border-b-2 transition-colors ${
-                tab === t.key
-                  ? 'border-[#1a3a2a] dark:border-emerald-400 text-[#1a3a2a] dark:text-emerald-400'
-                  : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
-              }`}
-            >
-              {t.label}
-              <span className="ml-1.5 text-[10px] font-normal text-gray-400 dark:text-gray-500">
-                {(items[t.key] || []).filter((i) => i.active).length}
-              </span>
-            </button>
-          ))}
-        </div>
+        <div className="flex-1 min-h-0 flex">
+          {/* Which list (computers / tablets) */}
+          <nav aria-label="Lists" className="hidden sm:flex flex-col w-56 flex-shrink-0 border-r border-gray-200 dark:border-white/10 bg-gray-50/70 dark:bg-white/[0.02] p-3 overflow-y-auto">
+            {grouped.map((g) => (
+              <div key={g.label} className="mb-3">
+                <p className="px-2.5 mb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">{g.label}</p>
+                {g.types.map((t) => (
+                  <button
+                    key={t.key}
+                    onClick={() => switchTab(t.key)}
+                    aria-current={tab === t.key ? 'true' : undefined}
+                    className={`w-full flex items-center gap-2 h-9 px-2.5 rounded-lg text-[13px] font-medium transition-colors ${tab === t.key
+                      ? 'bg-white dark:bg-white/10 text-[#1a3a2a] dark:text-emerald-300 shadow-sm ring-1 ring-gray-200 dark:ring-white/10'
+                      : 'text-gray-600 dark:text-gray-300 hover:bg-white/70 dark:hover:bg-white/5'}`}
+                  >
+                    <span className="flex-1 text-left truncate">{t.label}</span>
+                    <span className="text-xs tabular-nums text-gray-400 dark:text-gray-500">{activeCount(t.key)}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
 
-        <div className="px-6 py-5 space-y-5">
-          {/* Add */}
-          <form onSubmit={submit} className="space-y-1.5">
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                placeholder={PLACEHOLDERS[tab] || 'New option'}
-                className={inputCls}
-                autoFocus
-              />
-              {type.parent && (
-                <select
-                  value={parent}
-                  onChange={(e) => setParent(e.target.value)}
-                  aria-label="District"
-                  className={`${inputCls} sm:w-48 appearance-none cursor-pointer`}
-                >
-                  <option value="">District…</option>
-                  {parents.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
-              )}
-              {type.has_phone && (
-                <input
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  inputMode="numeric"
-                  placeholder="Mobile (optional)"
-                  className={`${inputCls} sm:w-44`}
-                />
-              )}
-              {type.has_warranty && (
-                <input
-                  value={warranty}
-                  onChange={(e) => setWarranty(e.target.value)}
-                  placeholder="Warranty (years)"
-                  className={`${inputCls} sm:w-40`}
-                />
-              )}
-              <button
-                type="submit"
-                disabled={adding || !value.trim()}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-[#1a3a2a] text-white text-sm font-semibold rounded-lg hover:bg-[#2d5a3d] disabled:opacity-50 transition-colors flex-shrink-0"
+          {/* The chosen list */}
+          <div className="flex-1 min-w-0 flex flex-col">
+            <div className="px-4 sm:px-5 pt-4 pb-3 space-y-3 flex-shrink-0 border-b border-gray-200 dark:border-white/10">
+              {/* Phones: pick the list here */}
+              <select
+                value={tab}
+                onChange={(e) => switchTab(e.target.value)}
+                aria-label="Which list"
+                className={`${inputCls} sm:hidden font-semibold`}
               >
-                <Plus className="w-4 h-4" /> Add
-              </button>
-            </div>
-            <p className="text-[11px] text-gray-400 dark:text-gray-500">
-              {HELP[type.format] || ''}
-              {type.has_warranty && 'The warranty is the guarantee of every customer with this make. '}
-              {type.has_phone && `The mobile number is used ${PHONE_USE[type.key] || 'for WhatsApp'}. `}
-              {type.renamable
-                ? 'Renaming an option renames it on every customer too. '
-                : 'These can’t be renamed: add the right one and hide this one. '}
-              Delete works only while no customer uses an option; Hide stops offering it.
-            </p>
-          </form>
+                {types.map((t) => <option key={t.key} value={t.key}>{t.label} ({activeCount(t.key)})</option>)}
+              </select>
+              <div className="hidden sm:flex items-baseline gap-2">
+                <h3 className="text-[15px] font-semibold text-gray-900 dark:text-gray-100">{type.label}</h3>
+                <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                  {activeCount(tab)} offered{(items[tab] || []).length > activeCount(tab) ? ` · ${(items[tab] || []).length - activeCount(tab)} hidden` : ''}
+                </span>
+              </div>
 
-          {/* List */}
-          {loading && list.length === 0 ? (
-            <div className="flex justify-center py-10">
-              <RefreshCw className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
+              {/* Add (what's typed also searches the list) */}
+              <form onSubmit={submit} className="flex flex-wrap gap-2">
+                <label className="relative flex-1 min-w-[200px]">
+                  <span className="sr-only">Search or add</span>
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+                  <input
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                    placeholder={`Search or add — ${PLACEHOLDERS[tab] || 'new option'}`}
+                    className={`${inputCls} pl-9`}
+                    autoFocus
+                  />
+                </label>
+                {type.parent && (
+                  <select
+                    value={parent}
+                    onChange={(e) => setParent(e.target.value)}
+                    aria-label="District"
+                    className={`${inputCls} !w-44 cursor-pointer`}
+                  >
+                    <option value="">District…</option>
+                    {parents.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                )}
+                {type.has_phone && (
+                  <input
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    inputMode="numeric"
+                    placeholder="Mobile (optional)"
+                    aria-label="Mobile (optional)"
+                    className={`${inputCls} !w-40`}
+                  />
+                )}
+                {type.has_warranty && (
+                  <input
+                    value={warranty}
+                    onChange={(e) => setWarranty(e.target.value)}
+                    placeholder="Warranty (years)"
+                    aria-label="Warranty in years"
+                    className={`${inputCls} !w-36`}
+                  />
+                )}
+                <button
+                  type="submit"
+                  disabled={adding || !value.trim()}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-4 bg-[#1a3a2a] text-white text-[13px] font-semibold rounded-lg hover:bg-[#2d5a3d] disabled:opacity-40 transition-colors flex-shrink-0"
+                >
+                  {adding ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Add
+                </button>
+              </form>
+              <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
+                {HELP[type.format] || ''}
+                {type.has_warranty && 'The warranty is the guarantee of every customer with this make. '}
+                {type.has_phone && `The mobile number is used ${PHONE_USE[type.key] || 'for WhatsApp'}. `}
+                {type.renamable
+                  ? 'Renaming an option renames it on every customer too. '
+                  : 'These can’t be renamed: add the right one and hide this one. '}
+                Delete works only while no customer uses an option; Hide stops offering it.
+              </p>
             </div>
-          ) : (
-            <div className="max-h-[50vh] overflow-y-auto space-y-4 pr-1">
-              {active.length === 0 ? (
-                <p className="text-sm text-gray-400 dark:text-gray-500 py-4 text-center">
-                  {value.trim() ? `Nothing matches “${value.trim()}” — Add puts it in the list` : 'Nothing in this list yet'}
-                </p>
-              ) : (
-                <ul className="space-y-1.5">
-                  {active.map(renderRow)}
-                </ul>
-              )}
-              {hidden.length > 0 && (
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500 mb-1.5">
-                    Hidden — not offered for new customers
-                  </p>
-                  <ul className="space-y-1.5">
-                    {hidden.map(renderRow)}
-                  </ul>
+
+            {/* Column titles */}
+            <div className="flex items-center gap-2 px-4 sm:px-5 h-8 flex-shrink-0 bg-gray-50/80 dark:bg-white/[0.03] border-b border-gray-200 dark:border-white/10 text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+              <span className="flex-1">Name</span>
+              {columns.map((c) => (
+                <span key={c.key} className={`${c.width} flex-shrink-0 px-2 ${c.key === 'parent' ? 'hidden sm:block' : ''}`}>{c.label}</span>
+              ))}
+              <span className="w-[104px] text-right">Actions</span>
+            </div>
+
+            {/* The only part that scrolls */}
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              {loading && list.length === 0 ? (
+                <div className="flex justify-center py-12">
+                  <RefreshCw className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
                 </div>
+              ) : (
+                <>
+                  {active.length === 0 ? (
+                    <p className="text-sm text-gray-500 dark:text-gray-400 py-10 text-center px-4">
+                      {value.trim() ? `Nothing matches “${value.trim()}” — Add puts it in the list` : 'Nothing in this list yet'}
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-gray-100 dark:divide-white/[0.06]">
+                      {active.map(renderRow)}
+                    </ul>
+                  )}
+                  {hidden.length > 0 && (
+                    <div className="border-t border-gray-200 dark:border-white/10">
+                      <p className="px-4 sm:px-5 pt-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                        Hidden ({hidden.length}) — not offered for new customers
+                      </p>
+                      <ul className="divide-y divide-gray-100 dark:divide-white/[0.06]">
+                        {hidden.map(renderRow)}
+                      </ul>
+                    </div>
+                  )}
+                </>
               )}
             </div>
-          )}
+          </div>
         </div>
       </div>
     </div>
