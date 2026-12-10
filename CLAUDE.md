@@ -161,7 +161,9 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   derived fields such as REGISTERED_DATE left out) — plus tiles and a card per person (every active user
   with a role, "No entries today" for idle ones). The whole day comes back at once (capped at 2,000
   records); the page filters by person, kind and search in the browser, has Timeline / By customer views,
-  hides sign-ins unless ticked, and opens a customer in Installations → Manage. A new action needs an
+  hides sign-ins unless ticked, and opens a customer in Installations → Manage. `?person=<user id>` opens it
+  filtered to one person (the Users page's details panel links there: click a user for roles, name / email /
+  username, enable / disable). A new action needs an
   `ACTION_CATEGORY` + `VERBS` entry and, if its `detail` has changes, a branch in `describe`.
   Tests: `backend/tests/test_activity_feed.py`.
 

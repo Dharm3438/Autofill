@@ -45,3 +45,9 @@ export function homePath(user) {
   if (hasPerm(user, PERM.QUOTATIONS_MANAGE)) return '/quotations' // e.g. a dealer
   return '/welcome'
 }
+
+// Short role names shown in the side menu and on the Account page.
+export const ROLE_NAMES = {
+  admin: 'Admin', data_entry: 'Data entry', installation: 'Installation',
+  documents: 'Documents', dealer: 'Dealer',
+}

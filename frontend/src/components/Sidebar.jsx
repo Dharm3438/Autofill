@@ -7,7 +7,7 @@ import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 import { logout } from '../api/auth'
-import { PERM, CUSTOMERS_VIEW } from '../utils/access'
+import { PERM, CUSTOMERS_VIEW, ROLE_NAMES } from '../utils/access'
 
 // Every page in the app, grouped. A link shows only for someone who can open
 // its page; a group with no links left is dropped.
@@ -30,11 +30,6 @@ const GROUPS = [
     { path: '/users', Icon: ShieldCheck, label: 'Users', perm: PERM.USERS_MANAGE },
   ] },
 ]
-
-const ROLE_NAMES = {
-  admin: 'Admin', data_entry: 'Data entry', installation: 'Installation',
-  documents: 'Documents', dealer: 'Dealer',
-}
 
 // The app's side menu. On a computer it is always there: icons only
 // (`expanded` false, the default) or icons with names. On a phone it slides in
