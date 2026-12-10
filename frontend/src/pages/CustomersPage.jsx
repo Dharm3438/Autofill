@@ -87,7 +87,7 @@ export default function CustomersPage() {
   const searching = debouncedSearch.trim() !== ''
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState(() => load(SORT_STORAGE_KEY, (v) => SORTS[v], DEFAULT_SORT))
-  const [limit, setLimit] = useState(() => Number(load(LIMIT_STORAGE_KEY, (v) => PAGE_SIZES.includes(Number(v)), 10)))
+  const [limit, setLimit] = useState(() => Number(load(LIMIT_STORAGE_KEY, (v) => PAGE_SIZES.includes(Number(v)), 20)))
   const [category, setCategory] = useState('new')
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
