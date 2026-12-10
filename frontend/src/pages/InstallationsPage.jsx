@@ -1,30 +1,47 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Wrench, Search, RefreshCw, Settings2, Printer, PencilLine, X, Filter } from 'lucide-react'
+import {
+  Wrench, Search, RefreshCw, Settings2, Printer, X, SlidersHorizontal, CalendarDays,
+  ChevronLeft, ChevronRight, AlertTriangle,
+} from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { getCustomer } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
-import InstallationStats from '../components/InstallationStats'
 import InstallationModal from '../components/InstallationModal'
 import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import toast from 'react-hot-toast'
 
-// Rows per page — same as the Customers page.
-const PAGE_SIZE = 10
+// Rows per page — same choices as the Customers page (20 by default).
+const PAGE_SIZES = [10, 20, 50]
+const LIMIT_STORAGE_KEY = 'installations.limit'
 
-const STATUS_BADGE = {
-  completed: 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20',
-  in_progress: 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/20',
-  not_started: 'bg-gray-100 text-gray-500 border border-gray-200 dark:bg-white/5 dark:text-gray-400 dark:border-white/10',
-}
 const STATUS_LABEL = {
   completed: 'Completed',
   in_progress: 'In Progress',
   not_started: 'Not Started',
 }
+
+// The status strip above the list: the counts split the filtered list by
+// status (the summary follows every filter except status); clicking one sets
+// the status filter. '' = every status.
+const STATUS_TABS = [
+  { key: '', label: 'All', count: 'total_customers', dot: 'bg-gray-400' },
+  { key: 'not_started', label: 'Not started', count: 'not_started', dot: 'bg-gray-300 dark:bg-gray-500' },
+  { key: 'in_progress', label: 'In progress', count: 'in_progress', dot: 'bg-amber-400' },
+  { key: 'completed', label: 'Completed', count: 'completed', dot: 'bg-emerald-500' },
+]
+
+// Which customers, as tabs (same as the Customers page). New and Old leave
+// on-hold customers out; On hold is admin-only. A search looks at everyone.
+const CATEGORY_TABS = [
+  { key: 'new', label: 'New' },
+  { key: 'old', label: 'Old' },
+  { key: 'on_hold', label: 'On hold', hold: true },
+  { key: '', label: 'All' },
+]
 
 // ₹ with Indian thousands grouping (e.g. ₹50,000); blank shows ₹0.
 const fmtINR = (n) => fmtINRBlank(n || 0)
@@ -36,22 +53,13 @@ const PAYMENT_LABEL = {
   no_cost: 'Cost not set',
 }
 
-// Filter boxes: an applied filter gets a coloured border and tint, so it's
-// easy to see at a glance which ones are in use.
-const FIELD_BASE = 'px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 shadow-sm transition-colors'
-function fieldCls(active) {
-  return active
-    ? `${FIELD_BASE} bg-amber-50 border-amber-400 text-amber-900 font-medium dark:bg-amber-500/10 dark:border-amber-400/60 dark:text-amber-200`
-    : `${FIELD_BASE} bg-white dark:bg-[#16201b] border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200`
-}
-
 // Sort options — values match the server's `sort` param.
 const SORT_LABEL = {
-  progress: 'Sort: Progress',
-  money_ahead: 'Sort: Money ahead of work',
-  registered_desc: 'Sort: Registered date (latest)',
-  registered_asc: 'Sort: Registered date (earliest)',
-  missing_desc: 'Sort: Most missing fields',
+  progress: 'Progress',
+  money_ahead: 'Money ahead of work',
+  registered_desc: 'Registered date (latest)',
+  registered_asc: 'Registered date (earliest)',
+  missing_desc: 'Most missing fields',
 }
 // Registered date = portal date, else application date, else the day added
 // (the same order Customers, Today and Sales use).
@@ -63,8 +71,8 @@ const SORT_HINT = {
   missing_desc: 'Customers with the most blank customer details first, so they can be filled in',
 }
 
-// The chosen sort is remembered per browser (storage can be unavailable, e.g.
-// in a private window — fall back to the default).
+// The chosen sort and rows per page are remembered per browser (storage can
+// be unavailable, e.g. in a private window — fall back to the default).
 const SORT_STORAGE_KEY = 'installations.sort'
 function loadSort() {
   try {
@@ -76,45 +84,42 @@ function loadSort() {
     return 'progress'
   }
 }
-function saveSort(v) {
-  try { localStorage.setItem(SORT_STORAGE_KEY, v) } catch { /* ignore */ }
+function loadLimit() {
+  try {
+    const v = Number(localStorage.getItem(LIMIT_STORAGE_KEY))
+    return PAGE_SIZES.includes(v) ? v : 20
+  } catch {
+    return 20
+  }
+}
+function remember(key, v) {
+  try { localStorage.setItem(key, String(v)) } catch { /* ignore */ }
 }
 
-// The ₹ circle at the end of the status row: derived from the payment ledger
-// (received vs system cost), never ticked by hand. Gray when no cost is set.
-const PAYMENT_CIRCLE = {
-  paid: 'bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
-  due: 'bg-red-100 text-red-600 border border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/20',
-  no_cost: 'bg-gray-100 text-gray-400 border border-gray-200 dark:bg-white/5 dark:text-gray-500 dark:border-white/10',
+// Page numbers to show: first, last, and the two around the current page.
+function pageList(page, totalPages) {
+  const pages = new Set([1, totalPages, page - 1, page, page + 1])
+  const list = [...pages].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b)
+  const out = []
+  list.forEach((p, i) => {
+    if (i > 0 && p - list[i - 1] > 1) out.push(`gap-${p}`)
+    out.push(p)
+  })
+  return out
 }
 
-function PaymentCircle({ customer: c }) {
-  const status = c.payment_status || 'no_cost'
-  const tip = status === 'paid'
-    ? `Full payment received (${fmtINR(c.received_payment)})`
-    : status === 'due'
-      ? `Balance due — ${fmtINR(c.remaining_payment)} of ${fmtINR(c.total_payment)} remaining`
-      : 'Payment — system cost not set'
-  return (
-    <span
-      title={tip}
-      className={`inline-flex items-center justify-center min-w-[1.4rem] h-5 px-1 rounded-full text-[10px] font-bold leading-none cursor-default select-none ${PAYMENT_CIRCLE[status]}`}
-    >
-      ₹
-    </span>
-  )
-}
+const control = 'h-9 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg text-[13px] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50'
+// A filter in use gets a tinted border so it's easy to spot in the menu.
+const filterControl = (active) => `${control} w-full pl-2.5 pr-7 ${active ? '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 dark:bg-amber-500/10' : ''}`
 
-// Order the status circles are shown in below each customer's name.
-// Independent of the checklist order — this is purely the at-a-glance row.
+// Order the status chips are shown in on each row. Independent of the
+// checklist order — this is purely the at-a-glance row. A step not listed
+// (e.g. a future addition) is appended at the end so nothing is lost.
 const CIRCLE_ORDER = [
   'structure', 'painting', 'cement_grouting', 'wiring', 'earthing_la',
   'acdb', 'dcdb', 'inverter', 'panels', 'generation_meter',
   'net_meter', 'document_upload', 'dcr_ready', 'rts_upload', 'subsidy_received',
 ]
-
-// Return a customer's steps ordered for the circle row. Any step not listed in
-// CIRCLE_ORDER (e.g. a future addition) is appended at the end so nothing is lost.
 function orderedCircleSteps(steps) {
   const byKey = new Map((steps || []).map((s) => [s.key, s]))
   const ordered = CIRCLE_ORDER.map((k) => byKey.get(k)).filter(Boolean)
@@ -122,45 +127,17 @@ function orderedCircleSteps(steps) {
   return [...ordered, ...extras]
 }
 
-// Panel watt and count are stored as bare numbers ("540", "10"); add units so
-// the line reads naturally ("540 W", "10 panels"). Text values pass through as-is.
-function panelWatt(w) {
-  if (w == null || w === '') return ''
-  const str = String(w).trim()
-  return /^\d+(\.\d+)?$/.test(str) ? `${str} W` : str
+// Panel watt and count are stored as bare numbers ("540", "10").
+function panelText(c) {
+  const watt = c.PANEL_WATT != null && c.PANEL_WATT !== '' && /^\d+(\.\d+)?$/.test(String(c.PANEL_WATT).trim())
+    ? `${String(c.PANEL_WATT).trim()} W` : (c.PANEL_WATT || '')
+  const size = c.NO_OF_PANEL && watt ? `${c.NO_OF_PANEL} × ${watt}` : (watt || (c.NO_OF_PANEL ? `${c.NO_OF_PANEL} panels` : ''))
+  return [c.PANEL_COMPANY, size].filter(Boolean).join(' ')
 }
-
-function panelCount(n) {
-  if (n == null || n === '') return ''
-  const str = String(n).trim()
-  if (!/^\d+$/.test(str)) return str
-  return `${str} ${str === '1' ? 'panel' : 'panels'}`
-}
-
-// One line: "Inverter: Growatt · 5 kW | Panels: Waaree · 540 W · 10 panels".
-// A side with no data is left out; the whole line is hidden if both are empty.
-// "Missing (3): Pin Code, Application No, City" — the customer details still
-// blank (the server's list of fields every customer should have).
-function MissingLine({ customer: c, labelOf, onFill }) {
-  const missing = c.missing_fields || []
-  if (!missing.length) return null
-  return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-amber-700 dark:text-amber-300">
-      <span>
-        Missing ({missing.length}): <span className="font-medium">{missing.map(labelOf).join(', ')}</span>
-      </span>
-      {onFill && (
-        <button
-          type="button"
-          onClick={() => onFill(c)}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-200 dark:border-amber-500/30 dark:hover:bg-amber-500/20"
-        >
-          <PencilLine className="w-3 h-3" />
-          Fill in
-        </button>
-      )}
-    </p>
-  )
+// "Growatt 5 kW · Waaree 10 × 540 W" — the equipment, as a tooltip / line.
+function equipmentText(c) {
+  const inverter = [c.INVERTER_MAKE, fmtKw(c.INVERTER_CAPACITY)].filter(Boolean).join(' ')
+  return [inverter, panelText(c)].filter(Boolean).join(' · ')
 }
 
 // The customer's type, as the category filter splits them: On hold wins over
@@ -170,83 +147,153 @@ const TYPE_TAG = {
   old: ['Old', 'bg-gray-100 text-gray-700 border-gray-200 dark:bg-white/10 dark:text-gray-300 dark:border-white/15'],
   new: ['New', 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20'],
 }
-
 function TypeTag({ customer: c }) {
   const type = c.on_hold ? 'on_hold' : c.customer_category === 'old' ? 'old' : 'new'
   const [label, cls] = TYPE_TAG[type]
+  const tip = c.on_hold
+    ? `On hold${c.hold?.by_name ? ` (by ${c.hold.by_name})` : ''}${c.hold?.reason ? `: ${c.hold.reason}` : ''}`
+    : `${label} customer`
   return (
-    <span className={`inline-block text-[11px] font-medium px-1.5 py-px rounded border ${cls}`}>{label}</span>
+    <span title={tip} className={`inline-block flex-shrink-0 text-[10.5px] font-semibold px-1.5 py-px rounded border ${cls}`}>{label}</span>
   )
 }
 
-function EquipmentLine({ customer: c }) {
-  const inverter = [c.INVERTER_MAKE, fmtKw(c.INVERTER_CAPACITY)].filter(Boolean).join(' · ')
-  const panels = [c.PANEL_COMPANY, panelWatt(c.PANEL_WATT), panelCount(c.NO_OF_PANEL)].filter(Boolean).join(' · ')
-  if (!inverter && !panels) return null
+// "3 missing" — the customer details still blank (the server's list of fields
+// every customer should have). A button that opens the customer form for
+// users who may edit customers; the tooltip lists them.
+function MissingBadge({ customer: c, labelOf, onFill }) {
+  const missing = c.missing_fields || []
+  if (!missing.length) return null
+  const names = missing.map(labelOf).join(', ')
+  const cls = 'inline-flex items-center gap-1 flex-shrink-0 text-[10.5px] font-semibold px-1.5 py-px rounded border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:border-amber-500/30'
+  const body = (
+    <>
+      <AlertTriangle className="w-3 h-3" />
+      {missing.length} missing
+    </>
+  )
+  if (!onFill) return <span title={`Missing: ${names}`} className={cls}>{body}</span>
   return (
-    <p className="flex flex-wrap items-center gap-x-2">
-      {inverter && (
-        <span>Inverter: <span className="text-gray-600 dark:text-gray-300">{inverter}</span></span>
-      )}
-      {inverter && panels && <span aria-hidden="true" className="text-gray-300 dark:text-gray-600">|</span>}
-      {panels && (
-        <span>Panels: <span className="text-gray-600 dark:text-gray-300">{panels}</span></span>
-      )}
-    </p>
+    <button
+      type="button"
+      onClick={() => onFill(c)}
+      title={`Missing: ${names} — click to fill in`}
+      className={`${cls} hover:bg-amber-100 dark:hover:bg-amber-500/20`}
+    >
+      {body}
+    </button>
   )
 }
 
-// "Payment: ₹20,000 of ₹1,00,000 · ₹80,000 remaining" (or "Fully paid").
-// Without a system cost there's no total to compare against, so only the
-// received amount is shown with a hint that the total is missing.
+// The steps as small chips — green = done, red = pending — in one tight row.
+function StepChips({ customer: c, stepByKey, canPayments }) {
+  return (
+    <div className="flex flex-wrap items-center gap-[3px]">
+      {orderedCircleSteps(c.steps.map((s) => ({ ...stepByKey.get(s.key), ...s }))).map((s) => {
+        const done = s.status === 'done'
+        const who = [s.completed_date && fmtDate(s.completed_date), s.performed_by].filter(Boolean).join(' · ')
+        return (
+          <span
+            key={s.key}
+            title={done ? `${s.label} — Done${who ? ` (${who})` : ''}` : `${s.label} — Pending`}
+            className={`inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[9.5px] font-bold leading-none cursor-default select-none ${
+              done
+                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                : 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25'
+            }`}
+          >
+            {s.short || s.label?.slice(0, 2)}
+          </span>
+        )
+      })}
+      {canPayments && <PaymentChip customer={c} />}
+    </div>
+  )
+}
+
+// The ₹ chip after the steps: derived from the payment ledger (received vs
+// system cost), never ticked by hand. Gray when no cost is set.
+const PAYMENT_CHIP = {
+  paid: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+  due: 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25',
+  no_cost: 'bg-gray-100 text-gray-400 dark:bg-white/5 dark:text-gray-500',
+}
+function PaymentChip({ customer: c }) {
+  const status = c.payment_status || 'no_cost'
+  const tip = status === 'paid'
+    ? `Full payment received (${fmtINR(c.received_payment)})`
+    : status === 'due'
+      ? `Balance due — ${fmtINR(c.remaining_payment)} of ${fmtINR(c.total_payment)} remaining`
+      : 'Payment — system cost not set'
+  return (
+    <span
+      title={tip}
+      className={`ml-1 inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[10px] font-bold leading-none cursor-default select-none ${PAYMENT_CHIP[status]}`}
+    >
+      ₹
+    </span>
+  )
+}
+
+// Received of total with a thin bar; "₹80,000 due" / "Fully paid" under it.
 // With `showGap` (the "money ahead of work" sort) it also shows the numbers
 // that sort is based on, e.g. "50% paid · 0% done · +50".
-function PaymentLine({ customer: c, showGap }) {
+function PaymentCell({ customer: c, showGap }) {
   const received = c.received_payment || 0
   const total = c.total_payment || 0
   const paidPct = Math.round(c.paid_percent || 0)
   const workPct = c.total ? Math.round((c.done_count / c.total) * 100) : 0
   const gap = paidPct - workPct
   return (
-    <p className="flex flex-wrap items-center gap-x-1">
-      <span>
-      Payment:{' '}
-      <span className="font-medium text-gray-700 dark:text-gray-200">{fmtINR(received)}</span>
-      {total > 0 ? (
-        <>
-          {' '}of <span className="font-medium text-gray-700 dark:text-gray-200">{fmtINR(total)}</span>
-          {' · '}
-          {c.remaining_payment > 0 ? (
-            <span className="font-medium text-amber-600 dark:text-amber-400">{fmtINR(c.remaining_payment)} remaining</span>
-          ) : (
-            <span className="font-medium text-emerald-600 dark:text-emerald-400">Fully paid</span>
-          )}
-        </>
-      ) : (
-        <> received · <span className="italic">total not set</span></>
+    <div className="min-w-0 text-[12px] leading-tight">
+      <p className="tabular-nums truncate">
+        <span className="font-semibold text-gray-800 dark:text-gray-100">{fmtINR(received)}</span>
+        <span className="text-gray-400 dark:text-gray-500"> / {total > 0 ? fmtINR(total) : 'no cost'}</span>
+      </p>
+      {total > 0 && (
+        <div className="mt-1 h-1 rounded-full bg-gray-100 dark:bg-white/10 overflow-hidden">
+          <div
+            className={`h-full rounded-full ${c.remaining_payment > 0 ? 'bg-amber-400' : 'bg-emerald-500'}`}
+            style={{ width: `${Math.min(100, Math.max(0, total ? (received / total) * 100 : 0))}%` }}
+          />
+        </div>
       )}
-      </span>
-      {showGap && (
-        <span
-          title="Paid % minus work-done %"
-          className={`ml-1 px-1.5 py-px rounded-md text-[11px] font-medium ${
-            gap > 0
+      <p className="mt-1 flex items-center gap-1.5 text-[11px] tabular-nums">
+        {total > 0 ? (
+          c.remaining_payment > 0
+            ? <span className="font-medium text-amber-700 dark:text-amber-400">{fmtINR(c.remaining_payment)} due</span>
+            : <span className="font-medium text-emerald-700 dark:text-emerald-400">Fully paid</span>
+        ) : (
+          <span className="italic text-gray-400 dark:text-gray-500">Total not set</span>
+        )}
+        {showGap && (
+          <span
+            title={`Paid % minus work-done %: ${paidPct}% paid · ${workPct}% done`}
+            className={`px-1 rounded text-[10.5px] font-semibold ${gap > 0
               ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
-              : 'bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400'
-          }`}
-        >
-          {paidPct}% paid · {workPct}% done · {gap > 0 ? '+' : ''}{gap}
-        </span>
-      )}
-    </p>
+              : 'bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400'}`}
+          >
+            {gap > 0 ? '+' : ''}{gap}
+          </span>
+        )}
+      </p>
+    </div>
   )
 }
+
+// The list's columns (fixed widths for the step chips and the button, so
+// every row lines up with the titles). Static strings so Tailwind sees them. Dealer & site gets
+// its own column from xl; below that it rides on the customer's second line.
+// On phones each row is a small card (no grid).
+const GRID_PAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_404px_minmax(140px,0.7fr)_92px] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_404px_minmax(150px,0.75fr)_92px]'
+const GRID_NOPAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_380px_92px] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_380px_92px]'
 
 export default function InstallationsPage() {
   const [rows, setRows] = useState([])
   // Rows matching every filter (all pages) — drives the pager.
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
+  const [limit, setLimit] = useState(loadLimit)
   const [printing, setPrinting] = useState(false)
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
@@ -275,9 +322,12 @@ export default function InstallationsPage() {
   const [editCustomer, setEditCustomer] = useState(null)
   const [openingEdit, setOpeningEdit] = useState(false)
   const [savedSort, setSortBy] = useState(loadSort)
+  // The Filters menu (dealer, pending step, payment, missing, portal dates).
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const filtersRef = useRef(null)
   const { values: catalogValues } = useCatalog()
   const { can } = useAuth()
-  // Payments (amounts, the ₹ circle, payment filter, money sort) are admin-only.
+  // Payments (amounts, the ₹ chip, payment filter, money sort) are admin-only.
   const canPayments = can(PERM.PAYMENTS_MANAGE)
   // The Payment card in Manage: installation staff too (add / edit, no removing).
   const canRecordPayments = can(PERM.PAYMENTS_RECORD)
@@ -287,8 +337,9 @@ export default function InstallationsPage() {
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // On hold: only admins move customers there (in Manage) and see that list.
   const canHold = can(PERM.CUSTOMERS_HOLD)
-  // "Fill in" opens the customer form — only for users who may edit customers.
+  // "N missing" opens the customer form — only for users who may edit customers.
   const canEditCustomers = can(PERM.CUSTOMERS_UPDATE)
+  const categoryTabs = CATEGORY_TABS.filter((t) => !t.hold || canHold)
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [manageCustomer, setManageCustomer] = useState(null)
@@ -302,6 +353,19 @@ export default function InstallationsPage() {
     }, 350)
     return () => clearTimeout(t)
   }, [search, debouncedSearch])
+
+  // The Filters menu closes on a click outside it or on Escape.
+  useEffect(() => {
+    if (!filtersOpen) return
+    const onDown = (e) => { if (!filtersRef.current?.contains(e.target)) setFiltersOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setFiltersOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [filtersOpen])
 
   // The filters as API params — shared by the page fetch and Print.
   const filterParams = useCallback(() => ({
@@ -322,7 +386,7 @@ export default function InstallationsPage() {
   // must not overwrite it).
   const requestIdRef = useRef(0)
 
-  // The summary counts follow every filter except status (the cards split the
+  // The summary counts follow every filter except status (the strip splits the
   // filtered list by status), so they're asked for again only when one of those
   // filters changes (or a change was saved); paging, sorting and the status
   // filter reuse the counts already shown. The step list and the missing-field
@@ -340,19 +404,19 @@ export default function InstallationsPage() {
     const wantSummary = fresh || summaryKeyRef.current !== summaryKey
     try {
       const res = await getInstallationOverview({
-        ...params, page, limit: PAGE_SIZE, summary: wantSummary, meta: !metaLoadedRef.current,
+        ...params, page, limit, summary: wantSummary, meta: !metaLoadedRef.current,
       })
       if (id !== requestIdRef.current) return
       const { data, total: count, summary: sum, steps, expected_fields: fields } = res.data
       // The current page can empty out (e.g. after Manage moves a customer to
       // another status under an active filter) — step back to the last page.
-      const lastPage = Math.max(1, Math.ceil(count / PAGE_SIZE))
+      const lastPage = Math.max(1, Math.ceil(count / limit))
       if (page > lastPage) {
         setPage(lastPage)
         return
       }
-      setRows(data)
-      setTotal(count)
+      setRows(data || [])
+      setTotal(count || 0)
       if (sum) {
         setSummary(sum)
         summaryKeyRef.current = summaryKey
@@ -367,13 +431,15 @@ export default function InstallationsPage() {
     } finally {
       if (id === requestIdRef.current) setLoading(false)
     }
-  }, [filterParams, page])
+  }, [filterParams, page, limit])
 
   useEffect(() => {
     fetchData()
   }, [fetchData])
 
-  const totalPages = Math.ceil(total / PAGE_SIZE)
+  const totalPages = Math.max(1, Math.ceil(total / limit))
+  const first = total === 0 ? 0 : (page - 1) * limit + 1
+  const lastShown = Math.min(total, page * limit)
 
   // Rows carry each step's key / status / date / who; the label and short code
   // come from the step list (sent once).
@@ -403,34 +469,44 @@ export default function InstallationsPage() {
     [stepDefs],
   )
 
-  // Every filter in use, for the "Filters applied" row and the printout.
-  // `clear` removes that one filter.
+  // The first step still pending, in checklist order: what's next for them.
+  const nextStep = useCallback((c) => {
+    const pending = new Set(c.steps.filter((s) => s.status !== 'done').map((s) => s.key))
+    const step = stepDefs.find((s) => pending.has(s.key))
+    return step?.label || ''
+  }, [stepDefs])
+
+  // Every filter in use, for the chips row and the printout. `clear` removes
+  // that one filter. `menu` = set from the Filters menu (counted on its button).
   const activeFilters = useMemo(() => {
     const list = [
       { label: 'Search', value: debouncedSearch.trim(), clear: () => { setSearch(''); setDebouncedSearch('') } },
       { label: 'Customers', value: searching ? '' : { new: 'New', old: 'Old', on_hold: 'On hold' }[categoryFilter] || '',
-        clear: () => setCategoryFilter('') },
-      { label: 'Dealer', value: dealerFilter, clear: () => setDealerFilter('') },
-      { label: 'Status', value: STATUS_LABEL[statusFilter] || '', clear: () => setStatusFilter('') },
-      { label: 'Pending', value: stepLabel(pendingStep), clear: () => setPendingStep('') },
-      { label: 'Payment', value: canPayments ? PAYMENT_LABEL[paymentFilter] || '' : '', clear: () => setPaymentFilter('') },
+        clear: () => setCategoryFilter(''), tab: true },
+      { label: 'Status', value: STATUS_LABEL[statusFilter] || '', clear: () => setStatusFilter(''), tab: true },
+      { label: 'Dealer', value: dealerFilter, clear: () => setDealerFilter(''), menu: true },
+      { label: 'Pending', value: stepLabel(pendingStep), clear: () => setPendingStep(''), menu: true },
+      { label: 'Payment', value: canPayments ? PAYMENT_LABEL[paymentFilter] || '' : '', clear: () => setPaymentFilter(''), menu: true },
       { label: 'Missing', value: missingFilter === 'any' ? 'Any detail' : missingFilter ? fieldLabel(missingFilter) : '',
-        clear: () => setMissingFilter('') },
+        clear: () => setMissingFilter(''), menu: true },
       { label: 'Portal date', value: dateFrom || dateTo
         ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '',
-        clear: () => { setDateFrom(''); setDateTo('') } },
+        clear: () => { setDateFrom(''); setDateTo('') }, menu: true },
     ]
     return list.filter((f) => f.value)
   }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
     paymentFilter, canPayments, missingFilter, dateFrom, dateTo, stepLabel, fieldLabel])
+
+  // The chips row shows only what the tabs / search box don't already show.
+  const menuFilters = activeFilters.filter((f) => f.menu)
 
   function clearFilter(f) {
     f.clear()
     setPage(1)
   }
 
-  function clearAllFilters() {
-    activeFilters.forEach((f) => f.clear())
+  function clearMenuFilters() {
+    menuFilters.forEach((f) => f.clear())
     setPage(1)
   }
 
@@ -461,7 +537,7 @@ export default function InstallationsPage() {
         win,
         filters: [
           ...activeFilters.map(({ label, value }) => ({ label, value })),
-          { label: 'Sorted by', value: sortBy === 'progress' ? '' : SORT_LABEL[sortBy].replace('Sort: ', '') },
+          { label: 'Sorted by', value: sortBy === 'progress' ? '' : SORT_LABEL[sortBy] },
         ],
       })
       if (!ok) toast.error('The print window was closed')
@@ -473,359 +549,415 @@ export default function InstallationsPage() {
     }
   }
 
+  const tabLabel = categoryTabs.find((t) => t.key === categoryFilter)?.label || 'All'
+  const grid = canPayments ? GRID_PAY : GRID_NOPAY
+  const s = summary || {}
+
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#0e1512]">
-      <div className="max-w-[88rem] mx-auto px-4 sm:px-6 lg:px-8 py-8">
-
-        {/* Header */}
-        <div className="flex items-center gap-4 mb-6">
-          <div className="w-11 h-11 rounded-xl bg-[#1a3a2a] flex items-center justify-center shadow-sm">
-            <Wrench className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100">Installation Progress</h1>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-              Track what's done and what's remaining for each customer
-            </p>
-          </div>
+    <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center gap-3 mb-3">
+        <div className="flex items-baseline gap-3 flex-1 min-w-[200px]">
+          <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Installations</h1>
+          <p className="text-[13px] text-gray-500 dark:text-gray-400 tabular-nums">
+            {loading && !summary
+              ? 'Loading…'
+              : searching
+                ? `${total} found in all customers`
+                : `${total} ${tabLabel === 'All' ? '' : `${tabLabel.toLowerCase()} `}${total === 1 ? 'customer' : 'customers'}${activeFilters.some((f) => f.menu || f.label === 'Status') ? ' match' : ''}`}
+          </p>
         </div>
+        {canPrint && (
+          <button
+            onClick={handlePrint}
+            disabled={loading || printing || total === 0}
+            title="Print every customer matching the filters (all pages)"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {printing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            Print list
+          </button>
+        )}
+      </div>
 
-        {/* Summary stats */}
-        <div className="mb-6">
-          <InstallationStats
-            summary={summary}
-            activeStatus={statusFilter}
-            onSelect={(v) => { setStatusFilter(v); setPage(1) }}
-            filtered={activeFilters.some((f) => f.label !== 'Status')}
-          />
-        </div>
-
-        {/* The list (the Inventory card moved to Today → Inventory & Orders) */}
-        <div className="flex flex-col lg:flex-row gap-6">
-        <div className="flex-1 min-w-0">
-
-        {/* Filter bar */}
-        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-5">
-          <div className="relative flex-1 sm:min-w-[14rem]">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search all customers: name, phone, consumer no, subsidy no…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl text-sm text-gray-800 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 transition-all shadow-sm"
-            />
+      <div className="bg-white dark:bg-[#16201b] rounded-xl border border-gray-200 dark:border-white/10">
+        {/* Bar 1: which customers (tabs) + search, Filters menu, sort */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 sm:px-4 pt-1 pb-2 sm:py-0 border-b border-gray-200 dark:border-white/10">
+          <div role="tablist" aria-label="Which customers" className="flex items-center -mb-px overflow-x-auto [scrollbar-width:none]">
+            {categoryTabs.map((t) => {
+              const active = !searching && categoryFilter === t.key
+              return (
+                <button
+                  key={t.key || 'all'}
+                  role="tab"
+                  aria-selected={active}
+                  disabled={searching}
+                  title={searching ? 'Searching looks at all customers' : undefined}
+                  onClick={() => { setCategoryFilter(t.key); setPage(1) }}
+                  className={`flex items-center gap-2 h-11 px-3 border-b-2 text-[13px] font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${active
+                    ? 'border-[#1a3a2a] dark:border-emerald-400 text-[#1a3a2a] dark:text-emerald-300'
+                    : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100'}`}
+                >
+                  {t.label}
+                </button>
+              )
+            })}
           </div>
-          <select
-            value={searching ? '' : categoryFilter}
-            onChange={changeFilter(setCategoryFilter)}
-            disabled={searching}
-            title={searching ? 'Searching looks at all customers' : undefined}
-            aria-label="Old or new customers"
-            className={fieldCls(!searching && !!categoryFilter)}
-          >
-            <option value="">All customers</option>
-            <option value="new">New customers</option>
-            <option value="old">Old customers</option>
-            {canHold && <option value="on_hold">On hold</option>}
-          </select>
-          <select
-            value={dealerFilter}
-            onChange={changeFilter(setDealerFilter)}
-            className={fieldCls(!!dealerFilter)}
-          >
-            <option value="">All dealers</option>
-            {/* Hidden dealers too: older customers still carry them. */}
-            {catalogValues('dealer', { includeInactive: true }).map((d) => (
-              <option key={d} value={d}>{d}</option>
-            ))}
-          </select>
-          <select
-            value={statusFilter}
-            onChange={changeFilter(setStatusFilter)}
-            className={fieldCls(!!statusFilter)}
-          >
-            <option value="">All statuses</option>
-            <option value="not_started">Not Started</option>
-            <option value="in_progress">In Progress</option>
-            <option value="completed">Completed</option>
-          </select>
-          <select
-            value={pendingStep}
-            onChange={changeFilter(setPendingStep)}
-            className={fieldCls(!!pendingStep)}
-          >
-            <option value="">Any pending step</option>
-            {stepDefs.map((s) => (
-              <option key={s.key} value={s.key}>Pending: {s.label}</option>
-            ))}
-          </select>
-          {canPayments && (
-          <select
-            value={paymentFilter}
-            onChange={changeFilter(setPaymentFilter)}
-            className={fieldCls(!!paymentFilter)}
-          >
-            <option value="">All payments</option>
-            {Object.entries(PAYMENT_LABEL).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
-          )}
-          <select
-            value={missingFilter}
-            onChange={changeFilter(setMissingFilter)}
-            title="Customers whose details are not filled in yet"
-            aria-label="Missing customer details"
-            className={fieldCls(!!missingFilter)}
-          >
-            <option value="">All details</option>
-            <option value="any">Missing: any detail</option>
-            {expectedFields.map((f) => (
-              <option key={f.key} value={f.key}>Missing: {f.label}</option>
-            ))}
-          </select>
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2" title="Date the application was made on the government portal">
-            <span className="text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">Portal date</span>
-            <input
-              type="date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={changeFilter(setDateFrom)}
-              aria-label="Portal date from"
-              className={`${fieldCls(!!dateFrom)} min-w-0 flex-1 sm:flex-none`}
-            />
-            <span className="text-xs text-gray-400">to</span>
-            <input
-              type="date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={changeFilter(setDateTo)}
-              aria-label="Portal date to"
-              className={`${fieldCls(!!dateTo)} min-w-0 flex-1 sm:flex-none`}
-            />
-            {(dateFrom || dateTo) && (
+
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:flex-1 lg:justify-end pb-1 lg:py-2">
+            <label className="relative flex-1 min-w-[200px] lg:max-w-sm">
+              <span className="sr-only">Search all customers</span>
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search name, phone, consumer no, subsidy no…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className={`${control} w-full pl-9 pr-8 placeholder-gray-400 dark:placeholder-gray-500`}
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </label>
+
+            {/* Filters menu */}
+            <div ref={filtersRef} className="relative">
               <button
                 type="button"
-                onClick={() => { setDateFrom(''); setDateTo(''); setPage(1) }}
-                className="text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+                onClick={() => setFiltersOpen((o) => !o)}
+                aria-expanded={filtersOpen}
+                className={`${control} inline-flex items-center gap-1.5 px-3 font-semibold ${menuFilters.length
+                  ? '!border-amber-400 bg-amber-50 text-amber-900 dark:!border-amber-400/60 dark:bg-amber-500/10 dark:text-amber-200'
+                  : 'hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40'}`}
               >
-                Clear
+                <SlidersHorizontal className="w-4 h-4" />
+                Filters
+                {menuFilters.length > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[11px] leading-[18px] text-center tabular-nums">
+                    {menuFilters.length}
+                  </span>
+                )}
               </button>
-            )}
-          </div>
-          <select
-            value={sortBy}
-            onChange={(e) => { setSortBy(e.target.value); saveSort(e.target.value); setPage(1) }}
-            title={SORT_HINT[sortBy]}
-            className={fieldCls(false)}
-          >
-            {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_ahead').map(([value, label]) => (
-              <option key={value} value={value} title={SORT_HINT[value]}>{label}</option>
-            ))}
-          </select>
-          {canPrint && (
-            <button
-              onClick={handlePrint}
-              disabled={loading || printing || total === 0}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#1a3a2a] text-white text-sm font-semibold rounded-xl hover:bg-[#2d5a3d] transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
-              title="Print the list shown below (filters applied)"
-            >
-              {printing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-              <span className="hidden sm:inline">Print</span>
-            </button>
-          )}
-        </div>
-
-        {/* Filters ribbon: which filters are applied + how many customers match */}
-        <div
-          aria-live="polite"
-          className={`flex flex-wrap items-center gap-2 mb-4 px-4 py-3 rounded-xl border-l-4 text-sm ${
-            activeFilters.length
-              ? 'bg-amber-50 border-amber-400 dark:bg-amber-500/10 dark:border-amber-400/70'
-              : 'bg-gray-100 border-gray-300 dark:bg-white/5 dark:border-white/20'
-          }`}
-        >
-          <span className={`inline-flex items-center gap-1.5 font-semibold ${
-            activeFilters.length ? 'text-amber-900 dark:text-amber-200' : 'text-gray-600 dark:text-gray-300'
-          }`}>
-            <Filter className="w-4 h-4" />
-            {activeFilters.length
-              ? `${activeFilters.length} filter${activeFilters.length === 1 ? '' : 's'} applied`
-              : 'No filters applied'}
-          </span>
-          {activeFilters.map((f) => (
-            <span
-              key={f.label}
-              className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full text-xs bg-white text-gray-800 border border-amber-300 shadow-sm dark:bg-[#16201b] dark:text-gray-100 dark:border-amber-400/40"
-            >
-              <span className="text-gray-500 dark:text-gray-400">{f.label}:</span>
-              <span className="font-semibold">{f.value}</span>
-              <button
-                type="button"
-                onClick={() => clearFilter(f)}
-                aria-label={`Remove filter ${f.label}`}
-                title="Remove this filter"
-                className="p-0.5 rounded-full text-gray-400 hover:text-gray-800 hover:bg-gray-100 dark:hover:text-gray-100 dark:hover:bg-white/10"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          ))}
-          <span className="ml-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1a3a2a] text-white text-xs font-semibold dark:bg-emerald-600">
-            <span className="tabular-nums">{loading && rows.length === 0 ? '…' : total}</span>
-            customer{total === 1 ? '' : 's'} {activeFilters.length ? 'match' : 'in total'}
-          </span>
-          {activeFilters.length > 0 && (
-            <button
-              type="button"
-              onClick={clearAllFilters}
-              className="text-xs font-medium text-amber-900 hover:text-amber-950 dark:text-amber-200 underline"
-            >
-              Clear all
-            </button>
-          )}
-        </div>
-
-        {/* List */}
-        <div className="bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 overflow-hidden shadow-sm">
-          {/* Full spinner only when there's nothing on screen yet; a background
-              refetch (e.g. after a Manage save) keeps the rows visible, dimmed,
-              so the scroll position survives it. */}
-          {loading && rows.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-24 gap-3">
-              <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
-              <p className="text-sm text-gray-400 dark:text-gray-500">Loading…</p>
-            </div>
-          ) : rows.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-24">
-              <div className="w-14 h-14 rounded-2xl bg-gray-100 dark:bg-white/5 flex items-center justify-center mb-4">
-                <Wrench className="w-6 h-6 text-gray-400 dark:text-gray-500" />
-              </div>
-              <p className="text-gray-600 dark:text-gray-300 font-medium mb-1">No customers found</p>
-              <p className="text-sm text-gray-400 dark:text-gray-500">Try adjusting the filters</p>
-            </div>
-          ) : (
-            <ul className={`divide-y divide-gray-100 dark:divide-white/10 transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
-              {rows.map((c) => {
-                return (
-                  <li key={c.id} className="px-4 sm:px-6 py-4">
-                    <div className="flex items-center gap-4">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
-                            {c.CONSUMER_NAME || 'Unnamed'}
-                          </p>
-                          <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${STATUS_BADGE[c.overall_status]}`}>
-                            {STATUS_LABEL[c.overall_status]}
-                          </span>
-                          {c.on_hold && (
-                            <span
-                              title={c.hold?.reason ? `On hold: ${c.hold.reason}` : 'On hold'}
-                              className="text-xs font-medium px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/20"
-                            >
-                              On hold
-                            </span>
-                          )}
-                        </div>
-                        {c.hold?.reason && (
-                          <p className="mt-0.5 text-xs text-sky-700 dark:text-sky-300">Hold reason: {c.hold.reason}</p>
-                        )}
-                        <div className="mt-0.5 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
-                          <p className="flex items-center flex-wrap gap-x-2">
-                            {c.DEALER_NAME && (
-                              <>
-                                <span>Dealer: <span className="text-gray-600 dark:text-gray-300">{c.DEALER_NAME}</span></span>
-                                <span aria-hidden="true" className="text-gray-300 dark:text-white/20">|</span>
-                              </>
-                            )}
-                            <span>Type: <TypeTag customer={c} /></span>
-                          </p>
-                          {c.SUBSIDY_APP_DATE && (
-                            <p>Portal date: <span className="text-gray-600 dark:text-gray-300">{fmtDate(c.SUBSIDY_APP_DATE)}</span></p>
-                          )}
-                          <p>{[c.CONSUMER_NO, c.INSTALLATION_CITY, c.CONSUMER_PHONE].filter(Boolean).join(' · ') || '—'}</p>
-                          <EquipmentLine customer={c} />
-                          <MissingLine customer={c} labelOf={fieldLabel} onFill={canEditCustomers ? openFill : null} />
-                          {canPayments && <PaymentLine customer={c} showGap={sortBy === 'money_ahead'} />}
-                        </div>
-
-                        {/* At-a-glance status circles — red = pending, green = done */}
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {orderedCircleSteps(c.steps.map((s) => ({ ...stepByKey.get(s.key), ...s }))).map((s) => {
-                            const done = s.status === 'done'
-                            const tip = done
-                              ? `${s.label} — Done${[s.completed_date, s.performed_by].filter(Boolean).length ? ' (' + [s.completed_date, s.performed_by].filter(Boolean).join(' · ') + ')' : ''}`
-                              : `${s.label} — Pending`
-                            return (
-                              <span
-                                key={s.key}
-                                title={tip}
-                                className={`inline-flex items-center justify-center min-w-[1.4rem] h-5 px-1 rounded-full text-[10px] font-bold leading-none cursor-default select-none transition-colors ${
-                                  done
-                                    ? 'bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
-                                    : 'bg-red-100 text-red-600 border border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/20'
-                                }`}
-                              >
-                                {s.short || s.label?.slice(0, 2)}
-                              </span>
-                            )
-                          })}
-                          {canPayments && <PaymentCircle customer={c} />}
-                        </div>
-                      </div>
-
-                      {/* Steps done, with Manage underneath */}
-                      <div className="flex flex-col items-center gap-2 flex-shrink-0">
-                        <span className="text-lg font-semibold text-gray-700 dark:text-gray-200 tabular-nums">
-                          {c.done_count}/{c.total}
-                        </span>
-                        <button
-                          onClick={() => setManageCustomer(c)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] transition-colors"
-                        >
-                          <Settings2 className="w-4 h-4" />
-                          Manage
-                        </button>
+              {filtersOpen && (
+                <div className="absolute right-0 top-full mt-2 z-30 w-[min(92vw,26rem)] rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1b2620] shadow-xl p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Dealer</span>
+                      <select value={dealerFilter} onChange={changeFilter(setDealerFilter)} className={filterControl(!!dealerFilter)}>
+                        <option value="">All dealers</option>
+                        {/* Hidden dealers too: older customers still carry them. */}
+                        {catalogValues('dealer', { includeInactive: true }).map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Step still pending</span>
+                      <select value={pendingStep} onChange={changeFilter(setPendingStep)} className={filterControl(!!pendingStep)}>
+                        <option value="">Any step</option>
+                        {stepDefs.map((st) => (
+                          <option key={st.key} value={st.key}>{st.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {canPayments && (
+                      <label className="block">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Payment</span>
+                        <select value={paymentFilter} onChange={changeFilter(setPaymentFilter)} className={filterControl(!!paymentFilter)}>
+                          <option value="">All payments</option>
+                          {Object.entries(PAYMENT_LABEL).map(([value, label]) => (
+                            <option key={value} value={value}>{label}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <label className="block" title="Customers whose details are not filled in yet">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Missing details</span>
+                      <select value={missingFilter} onChange={changeFilter(setMissingFilter)} className={filterControl(!!missingFilter)}>
+                        <option value="">Don't filter</option>
+                        <option value="any">Any detail missing</option>
+                        {expectedFields.map((f) => (
+                          <option key={f.key} value={f.key}>{f.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="sm:col-span-2" title="Date the application was made on the government portal">
+                      <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">
+                        <CalendarDays className="w-3.5 h-3.5" /> Portal date
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="date"
+                          value={dateFrom}
+                          max={dateTo || undefined}
+                          onChange={changeFilter(setDateFrom)}
+                          aria-label="Portal date from"
+                          className={`${filterControl(!!dateFrom)} !pr-2 min-w-0`}
+                        />
+                        <span className="text-xs text-gray-400">to</span>
+                        <input
+                          type="date"
+                          value={dateTo}
+                          min={dateFrom || undefined}
+                          onChange={changeFilter(setDateTo)}
+                          aria-label="Portal date to"
+                          className={`${filterControl(!!dateTo)} !pr-2 min-w-0`}
+                        />
                       </div>
                     </div>
+                  </div>
+                  <div className="flex items-center justify-between mt-4 pt-3 border-t border-gray-100 dark:border-white/10">
+                    <button
+                      type="button"
+                      onClick={clearMenuFilters}
+                      disabled={!menuFilters.length}
+                      className="text-[13px] font-medium text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100 disabled:opacity-40"
+                    >
+                      Clear filters
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFiltersOpen(false)}
+                      className="h-8 px-3.5 rounded-lg text-[13px] font-semibold bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] tabular-nums"
+                    >
+                      Show {loading ? '…' : total}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
-                  </li>
-                )
-              })}
-            </ul>
+            <label className="flex items-center">
+              <span className="sr-only">Sort by</span>
+              <select
+                value={sortBy}
+                onChange={(e) => { setSortBy(e.target.value); remember(SORT_STORAGE_KEY, e.target.value); setPage(1) }}
+                title={SORT_HINT[sortBy]}
+                className={`${control} pl-2.5 pr-7`}
+              >
+                {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_ahead').map(([value, label]) => (
+                  <option key={value} value={value} title={SORT_HINT[value]}>Sort: {label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+
+        {/* Bar 2: status counts (click to filter) + the filters in use */}
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 px-3 sm:px-4 py-2 border-b border-gray-200 dark:border-white/10 bg-gray-50/70 dark:bg-white/[0.02]" aria-live="polite">
+          {STATUS_TABS.map((t) => {
+            const active = statusFilter === t.key
+            return (
+              <button
+                key={t.key || 'all'}
+                type="button"
+                onClick={() => { setStatusFilter(t.key); setPage(1) }}
+                aria-pressed={active}
+                title={t.key ? `Show only ${t.label.toLowerCase()}` : 'Show every status'}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors ${active
+                  ? 'bg-white text-gray-900 shadow-sm ring-1 ring-gray-200 dark:bg-white/10 dark:text-gray-100 dark:ring-white/10'
+                  : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'}`}
+              >
+                <span className={`w-2 h-2 rounded-full ${t.dot}`} />
+                {t.label}
+                <span className="tabular-nums font-semibold">{summary ? s[t.count] ?? 0 : '…'}</span>
+              </button>
+            )
+          })}
+
+          {menuFilters.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 lg:ml-auto">
+              {menuFilters.map((f) => (
+                <span
+                  key={f.label}
+                  className="inline-flex items-center gap-1 h-6 pl-2 pr-0.5 rounded-full text-[11.5px] bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:border-amber-400/30"
+                >
+                  <span className="opacity-70">{f.label}:</span>
+                  <span className="font-semibold max-w-[14rem] truncate">{f.value}</span>
+                  <button
+                    type="button"
+                    onClick={() => clearFilter(f)}
+                    aria-label={`Remove filter ${f.label}`}
+                    title="Remove this filter"
+                    className="p-0.5 rounded-full hover:bg-amber-100 dark:hover:bg-white/10"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                onClick={clearMenuFilters}
+                className="text-[12px] font-medium text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100 underline"
+              >
+                Clear all
+              </button>
+            </div>
           )}
         </div>
 
-        {/* Pagination — same as the Customers page */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between mt-4">
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              Page <span className="font-medium text-gray-700 dark:text-gray-200">{page}</span> of{' '}
-              <span className="font-medium text-gray-700 dark:text-gray-200">{totalPages}</span>
-            </p>
-            <div className="flex gap-2">
-              <button
-                disabled={page === 1 || loading}
-                onClick={() => setPage(p => p - 1)}
-                className="px-4 py-2 text-sm font-medium border border-gray-200 dark:border-white/10 rounded-xl bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 disabled:opacity-40 hover:border-[#1a3a2a] hover:text-[#1a3a2a] dark:hover:border-emerald-500/50 dark:hover:text-emerald-400 transition-colors"
-              >
-                Previous
-              </button>
-              <button
-                disabled={page === totalPages || loading}
-                onClick={() => setPage(p => p + 1)}
-                className="px-4 py-2 text-sm font-medium border border-gray-200 dark:border-white/10 rounded-xl bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 disabled:opacity-40 hover:border-[#1a3a2a] hover:text-[#1a3a2a] dark:hover:border-emerald-500/50 dark:hover:text-emerald-400 transition-colors"
-              >
-                Next
-              </button>
-            </div>
+        {/* Column titles (wide screens) */}
+        {rows.length > 0 && (
+          <div className={`hidden ${grid} gap-x-5 items-center px-4 py-2 border-b border-gray-100 dark:border-white/10 text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500`}>
+            <span>Customer</span>
+            <span className="hidden xl:block">Dealer · site</span>
+            <span>Progress</span>
+            {canPayments && <span>Payment</span>}
+            <span />
           </div>
         )}
 
-        </div>{/* /list column */}
+        {/* List */}
+        {loading && rows.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-24 gap-3">
+            <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
+            <p className="text-sm text-gray-400 dark:text-gray-500">Loading…</p>
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20">
+            <div className="w-12 h-12 rounded-xl bg-gray-100 dark:bg-white/5 flex items-center justify-center mb-3">
+              <Wrench className="w-5 h-5 text-gray-400 dark:text-gray-500" />
+            </div>
+            <p className="text-gray-700 dark:text-gray-200 font-medium mb-1">No customers found</p>
+            <p className="text-sm text-gray-500 dark:text-gray-400">Try other filters</p>
+          </div>
+        ) : (
+          /* A background refetch (e.g. after a Manage save) keeps the rows
+             visible, dimmed, so the scroll position survives it. */
+          <ul className={`divide-y divide-gray-100 dark:divide-white/10 transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
+            {rows.map((c) => {
+              const site = [c.INSTALLATION_CITY, c.SUBSIDY_APP_DATE && `Portal ${fmtDate(c.SUBSIDY_APP_DATE)}`].filter(Boolean).join(' · ')
+              const equipment = equipmentText(c)
+              const next = c.done_count < c.total ? nextStep(c) : ''
+              return (
+                <li
+                  key={c.id}
+                  className={`relative ${grid} gap-x-5 gap-y-2 items-center px-4 py-2.5 hover:bg-gray-50/80 dark:hover:bg-white/[0.03] transition-colors`}
+                >
+                  {/* Customer */}
+                  <div className="min-w-0 pr-24 lg:pr-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setManageCustomer(c)}
+                        title={[c.CONSUMER_NAME, equipment].filter(Boolean).join(' — ') || undefined}
+                        className="text-[13.5px] font-semibold text-gray-900 dark:text-gray-100 truncate hover:text-[#1a3a2a] dark:hover:text-emerald-300 text-left"
+                      >
+                        {c.CONSUMER_NAME || 'Unnamed'}
+                      </button>
+                      <TypeTag customer={c} />
+                      <MissingBadge customer={c} labelOf={fieldLabel} onFill={canEditCustomers ? openFill : null} />
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-gray-500 dark:text-gray-400 truncate">
+                      {/* Below xl the dealer and city ride on this line. */}
+                      <span className="xl:hidden">
+                        {[c.DEALER_NAME, c.INSTALLATION_CITY].filter(Boolean).join(' · ')}
+                        {(c.DEALER_NAME || c.INSTALLATION_CITY) && (c.CONSUMER_PHONE || c.CONSUMER_NO) ? ' · ' : ''}
+                      </span>
+                      {[c.CONSUMER_PHONE, c.CONSUMER_NO].filter(Boolean).join(' · ') || (c.DEALER_NAME || c.INSTALLATION_CITY ? '' : '—')}
+                    </p>
+                  </div>
 
-        </div>{/* /two-column */}
+                  {/* Dealer · site (xl and up) */}
+                  <div className="hidden xl:block min-w-0 text-[12px]" title={equipment || undefined}>
+                    <p className={`truncate ${c.DEALER_NAME ? 'font-medium text-gray-700 dark:text-gray-200' : 'italic text-gray-400 dark:text-gray-500'}`}>
+                      {c.DEALER_NAME || 'No dealer'}
+                    </p>
+                    <p className="mt-0.5 truncate text-gray-500 dark:text-gray-400">{site || '—'}</p>
+                  </div>
+
+                  {/* Progress */}
+                  <div className="min-w-0">
+                    <StepChips customer={c} stepByKey={stepByKey} canPayments={canPayments} />
+                    <p className="mt-1 text-[11.5px] text-gray-500 dark:text-gray-400 truncate tabular-nums">
+                      <span className={`font-semibold ${c.done_count === c.total
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-gray-700 dark:text-gray-200'}`}
+                      >
+                        {c.done_count}/{c.total} done
+                      </span>
+                      {next && <> · Next: {next}</>}
+                    </p>
+                  </div>
+
+                  {/* Payment */}
+                  {canPayments && (
+                    <PaymentCell customer={c} showGap={sortBy === 'money_ahead'} />
+                  )}
+
+                  {/* Manage — top-right of the card on phones */}
+                  <div className="absolute right-4 top-2.5 lg:static lg:flex lg:justify-end">
+                    <button
+                      onClick={() => setManageCustomer(c)}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] transition-colors"
+                    >
+                      <Settings2 className="w-3.5 h-3.5" />
+                      Manage
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        {/* Footer: what's shown, rows per page, pages */}
+        {total > 0 && (
+          <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 border-t border-gray-200 dark:border-white/10 text-[13px] text-gray-500 dark:text-gray-400">
+            <span className="tabular-nums">Showing <b className="font-semibold text-gray-800 dark:text-gray-200">{first}–{lastShown}</b> of {total}</span>
+            <label className="flex items-center gap-1.5">
+              Rows
+              <select
+                value={limit}
+                onChange={(e) => { const v = Number(e.target.value); setLimit(v); remember(LIMIT_STORAGE_KEY, v); setPage(1) }}
+                className={`${control} h-8 pl-2 pr-6`}
+              >
+                {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+            {totalPages > 1 && (
+              <nav aria-label="Pages" className="ml-auto flex items-center gap-1">
+                <button
+                  disabled={page === 1 || loading}
+                  onClick={() => setPage((p) => p - 1)}
+                  aria-label="Previous page"
+                  className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-white/5"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                {pageList(page, totalPages).map((p) => (typeof p === 'string' ? (
+                  <span key={p} className="px-1">…</span>
+                ) : (
+                  <button
+                    key={p}
+                    onClick={() => setPage(p)}
+                    aria-current={p === page ? 'page' : undefined}
+                    className={`min-w-8 h-8 px-2 rounded-lg text-[13px] font-semibold tabular-nums ${p === page
+                      ? 'bg-[#1a3a2a] text-white dark:bg-emerald-500 dark:text-[#0f2419]'
+                      : 'border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5'}`}
+                  >
+                    {p}
+                  </button>
+                )))}
+                <button
+                  disabled={page === totalPages || loading}
+                  onClick={() => setPage((p) => p + 1)}
+                  aria-label="Next page"
+                  className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-white/5"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </nav>
+            )}
+          </div>
+        )}
       </div>
 
       {editCustomer && (
@@ -845,7 +977,6 @@ export default function InstallationsPage() {
           onChanged={() => { fetchData({ fresh: true }) }}
         />
       )}
-
     </div>
   )
 }

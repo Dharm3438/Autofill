@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
-import { X, Check, Loader2, Calendar, User, Save, Hash, CalendarCheck } from 'lucide-react'
+import {
+  X, Check, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
+} from 'lucide-react'
 import {
   getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationSerials,
 } from '../api/installations'
@@ -42,15 +44,37 @@ function groupShared(members) {
   return { completed_date: d?.completed_date || '', performed_by: d?.performed_by || '' }
 }
 
-// `workers` = the names offered for this task (from the server, sorted A–Z:
-// every active worker in the Workers list for site work, Ayush for Documents
-// Ready); null = the task has no "Done by" (DCR, RTS, net meter, subsidy), so
-// only the date shows. A name saved before the lists stays
-// selectable so editing the date doesn't lose it.
+// The checklist's stages, by step key (a group goes by its own key). A step
+// not listed here (a future addition) lands under "Other" so nothing is lost.
+const STAGES = [
+  { key: 'site', label: 'Site work', keys: ['structure', 'painting', 'cement_grouting', 'wiring', 'inverter', 'panels'] },
+  { key: 'office', label: 'Office', keys: ['document_upload', 'dcr_ready', 'rts_upload'] },
+  { key: 'final', label: 'Net meter & subsidy', keys: ['net_meter', 'subsidy_received'] },
+]
+
+// Render items split into stages, in checklist order within each stage.
+function toStages(items) {
+  const out = STAGES.map((st) => ({ ...st, items: [] }))
+  const other = { key: 'other', label: 'Other', items: [] }
+  items.forEach((item) => {
+    const stage = out.find((st) => st.keys.includes(item.key)) || other
+    stage.items.push(item)
+  })
+  return [...out, other].filter((st) => st.items.length)
+}
+
+// Small inputs for a done step's date and "Done by". `workers` = the names
+// offered for this task (from the server, sorted A–Z: every active worker in
+// the Workers list for site work, Ayush for Documents Ready); null = the task
+// has no "Done by" (DCR, RTS, net meter, subsidy), so only the date shows. A
+// name saved before the lists stays selectable so editing the date doesn't
+// lose it.
+const smallField = 'h-8 flex items-center gap-1.5 px-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] focus-within:ring-2 focus-within:ring-[#1a3a2a]/20 dark:focus-within:ring-emerald-500/30'
+
 function DoneDetails({ date, person, workers, onDate, onPerson }) {
   return (
-    <div className={`mt-3 grid grid-cols-1 gap-2 ${workers ? 'sm:grid-cols-2' : ''}`}>
-      <label className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b]">
+    <>
+      <label className={`${smallField} w-[8.75rem]`} title="Date done">
         <Calendar className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
         <input
           type="date"
@@ -58,42 +82,73 @@ function DoneDetails({ date, person, workers, onDate, onPerson }) {
           max={localToday()}
           value={date || ''}
           onChange={(ev) => onDate(ev.target.value)}
-          className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none"
+          aria-label="Date done"
+          className="w-full min-w-0 bg-transparent text-[12.5px] text-gray-700 dark:text-gray-200 focus:outline-none"
         />
       </label>
       {workers && (
-        <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b]">
+        <label className={`${smallField} w-[9.5rem]`} title="Done by">
           <User className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
           <select
             value={person || ''}
             onChange={(ev) => onPerson(ev.target.value)}
-            className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none cursor-pointer"
+            aria-label="Done by"
+            className={`w-full min-w-0 bg-transparent text-[12.5px] focus:outline-none cursor-pointer ${person ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400'}`}
           >
-            <option value="">Done by (select)</option>
+            <option value="">Done by…</option>
             {workers.map((name) => (
               <option key={name} value={name}>{name}</option>
             ))}
             {person && !workers.includes(person) && <option value={person}>{person}</option>}
           </select>
-        </div>
+        </label>
       )}
-    </div>
+    </>
   )
 }
 
 function SaveButton({ onClick, saving }) {
   return (
-    <div className="mt-3">
-      <button
-        onClick={onClick}
-        disabled={saving}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 transition-colors"
-      >
-        {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-        Save
-      </button>
+    <button
+      onClick={onClick}
+      disabled={saving}
+      className="inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 transition-colors shadow-sm"
+    >
+      {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+      Save
+    </button>
+  )
+}
+
+// A ring showing how many steps are done.
+function ProgressRing({ done, total }) {
+  const pct = total ? done / total : 0
+  const r = 20
+  const len = 2 * Math.PI * r
+  return (
+    <div className="relative w-14 h-14 flex-shrink-0" title={`${done} of ${total} steps done`}>
+      <svg viewBox="0 0 48 48" className="w-14 h-14 -rotate-90">
+        <circle cx="24" cy="24" r={r} fill="none" strokeWidth="4" className="stroke-gray-100 dark:stroke-white/10" />
+        <circle
+          cx="24" cy="24" r={r} fill="none" strokeWidth="4" strokeLinecap="round"
+          strokeDasharray={len} strokeDashoffset={len * (1 - pct)}
+          className={pct === 1 ? 'stroke-emerald-500' : 'stroke-[#1a3a2a] dark:stroke-emerald-400'}
+        />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center text-[12px] font-bold tabular-nums text-gray-800 dark:text-gray-100">
+        {done}/{total}
+      </span>
     </div>
   )
+}
+
+// Equipment as one line: "Growatt 5 kW · Waaree 10 × 540 W".
+function equipmentLine(c) {
+  const inverter = [c.INVERTER_MAKE, c.INVERTER_CAPACITY != null && c.INVERTER_CAPACITY !== '' ? `${Number(c.INVERTER_CAPACITY)} kW` : '']
+    .filter(Boolean).join(' ')
+  const watt = c.PANEL_WATT ? (/^\d+(\.\d+)?$/.test(String(c.PANEL_WATT).trim()) ? `${String(c.PANEL_WATT).trim()} W` : c.PANEL_WATT) : ''
+  const panels = [c.PANEL_COMPANY, c.NO_OF_PANEL && watt ? `${c.NO_OF_PANEL} × ${watt}` : watt].filter(Boolean).join(' ')
+  return [inverter, panels].filter(Boolean).join(' · ')
 }
 
 export default function InstallationModal({ customer, canPayments = false, canHold = false, onClose, onChanged }) {
@@ -108,6 +163,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
   const [payData, setPayData] = useState(null)  // the Payment card's starting data (payments:record)
   const [payDirty, setPayDirty] = useState(false)  // the Payment card has unsaved edits
+  const [pane, setPane] = useState('checklist')  // phones: which half shows (checklist / payment + hold)
   const [confirm, confirmDialog] = useConfirm()
   const changedRef = useRef(false)
   const backdropDownRef = useRef(false)        // the mouse went down on the backdrop
@@ -378,60 +434,64 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     const done = e.status === 'done'
     const isInverter = step.key === INVERTER_STEP
     const dirty = stepDirty(step)
+    const serialBad = serialMissing && !serials.INVERTER_SR_NO.trim()
     return (
       <div
         key={step.key}
-        className={`rounded-xl border p-4 transition-colors ${done ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/20 dark:bg-emerald-500/10' : 'border-gray-200 bg-gray-50/60 dark:border-white/10 dark:bg-white/5'}`}
+        className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 rounded-xl border transition-colors ${dirty
+          ? 'border-amber-300 bg-amber-50/50 dark:border-amber-400/40 dark:bg-amber-500/5'
+          : done
+            ? 'border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-500/20 dark:bg-emerald-500/[0.07]'
+            : 'border-gray-200 bg-white dark:border-white/10 dark:bg-white/[0.02]'}`}
       >
-        <div className="flex items-start gap-3">
-          <button
-            onClick={() => toggleDone(step.key)}
-            title={done ? 'Mark as pending' : 'Mark as done'}
-            className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${done ? 'bg-emerald-500 text-white' : 'bg-gray-100 text-gray-400 hover:bg-gray-200 dark:bg-white/10 dark:text-gray-400 dark:hover:bg-white/20'}`}
-          >
-            <Check className="w-5 h-5" />
-          </button>
+        <button
+          onClick={() => toggleDone(step.key)}
+          title={done ? 'Mark as pending' : 'Mark as done'}
+          aria-pressed={done}
+          className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${done
+            ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+            : 'border-2 border-gray-300 text-transparent hover:border-emerald-400 hover:text-emerald-400 dark:border-white/20'}`}
+        >
+          <Check className="w-4 h-4" strokeWidth={3} />
+        </button>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">{step.label}</p>
-              <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${done ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300' : 'bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400'}`}>
-                {done ? 'Done' : 'Pending'}
-              </span>
-            </div>
-
-            {done && (
-              <DoneDetails
-                date={e.completed_date}
-                person={e.performed_by}
-                workers={step.workers}
-                onDate={(v) => patch(step.key, 'completed_date', v)}
-                onPerson={(v) => patch(step.key, 'performed_by', v)}
-              />
-            )}
-
-            {isInverter && done && (
-              <div className="mt-2">
-                <label className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border bg-white dark:bg-[#16201b] ${serialMissing && !serials.INVERTER_SR_NO.trim() ? 'border-red-400 dark:border-red-500/60' : 'border-gray-200 dark:border-white/10'}`}>
-                  <Hash className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                  <input
-                    type="text"
-                    required
-                    value={serials.INVERTER_SR_NO}
-                    onChange={(ev) => setSerials({ INVERTER_SR_NO: ev.target.value })}
-                    placeholder="Inverter serial number * (comma-separated if more than one)"
-                    className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none"
-                  />
-                </label>
-                {serialMissing && !serials.INVERTER_SR_NO.trim() && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">Required to save the Inverter Installation step.</p>
-                )}
-              </div>
-            )}
-
-            {dirty && <SaveButton onClick={() => save(step.key)} saving={!!saving[step.key]} />}
-          </div>
+        <div className="min-w-[8rem] flex-1">
+          <p className={`text-[13.5px] font-semibold ${done ? 'text-gray-900 dark:text-gray-100' : 'text-gray-700 dark:text-gray-200'}`}>{step.label}</p>
+          {!done && <p className="text-[11.5px] text-gray-400 dark:text-gray-500">Pending</p>}
         </div>
+
+        {done && (
+          <div className="flex flex-wrap items-center gap-2">
+            <DoneDetails
+              date={e.completed_date}
+              person={e.performed_by}
+              workers={step.workers}
+              onDate={(v) => patch(step.key, 'completed_date', v)}
+              onPerson={(v) => patch(step.key, 'performed_by', v)}
+            />
+          </div>
+        )}
+
+        {dirty && <SaveButton onClick={() => save(step.key)} saving={!!saving[step.key]} />}
+
+        {isInverter && done && (
+          <div className="basis-full pl-10">
+            <label className={`${smallField} w-full ${serialBad ? '!border-red-400 dark:!border-red-500/60' : ''}`}>
+              <Hash className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+              <input
+                type="text"
+                required
+                value={serials.INVERTER_SR_NO}
+                onChange={(ev) => setSerials({ INVERTER_SR_NO: ev.target.value })}
+                placeholder="Inverter serial number * (comma-separated if more than one)"
+                className="w-full bg-transparent text-[12.5px] text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none"
+              />
+            </label>
+            {serialBad && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">Required to save the Inverter Installation step.</p>
+            )}
+          </div>
+        )}
       </div>
     )
   }
@@ -445,17 +505,45 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     return (
       <div
         key={`group-${item.key}`}
-        className={`rounded-xl border p-4 transition-colors ${allDone ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/20 dark:bg-emerald-500/10' : 'border-gray-200 bg-gray-50/60 dark:border-white/10 dark:bg-white/5'}`}
+        className={`px-3 py-2.5 rounded-xl border transition-colors ${dirty
+          ? 'border-amber-300 bg-amber-50/50 dark:border-amber-400/40 dark:bg-amber-500/5'
+          : allDone
+            ? 'border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-500/20 dark:bg-emerald-500/[0.07]'
+            : 'border-gray-200 bg-white dark:border-white/10 dark:bg-white/[0.02]'}`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">{item.label}</p>
-          <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${allDone ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300' : anyDone ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300' : 'bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400'}`}>
-            {allDone ? 'Done' : `${doneMembers.length}/${item.steps.length} done`}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span
+            className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 text-[11px] font-bold tabular-nums ${allDone
+              ? 'bg-emerald-500 text-white'
+              : anyDone
+                ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                : 'border-2 border-gray-300 text-gray-400 dark:border-white/20'}`}
+            title={`${doneMembers.length} of ${item.steps.length} done`}
+          >
+            {allDone ? <Check className="w-4 h-4" strokeWidth={3} /> : `${doneMembers.length}/${item.steps.length}`}
           </span>
+          <div className="min-w-[8rem] flex-1">
+            <p className="text-[13.5px] font-semibold text-gray-900 dark:text-gray-100">{item.label}</p>
+            <p className="text-[11.5px] text-gray-400 dark:text-gray-500">
+              {allDone ? 'All done' : `${doneMembers.length} of ${item.steps.length} done · tick each part below`}
+            </p>
+          </div>
+          {anyDone && (
+            <div className="flex flex-wrap items-center gap-2">
+              <DoneDetails
+                date={g.completed_date}
+                person={g.performed_by}
+                workers={item.steps[0]?.workers}
+                onDate={(v) => patchGroup(item.key, 'completed_date', v)}
+                onPerson={(v) => patchGroup(item.key, 'performed_by', v)}
+              />
+            </div>
+          )}
+          {dirty && <SaveButton onClick={() => saveGroup(item)} saving={!!saving[item.key]} />}
         </div>
 
-        {/* One checkbox per step, laid out horizontally */}
-        <div className="mt-3 flex flex-wrap gap-2">
+        {/* One tick per part */}
+        <div className="mt-2 pl-10 flex flex-wrap gap-1.5">
           {item.steps.map((m) => {
             const done = edits[m.key]?.status === 'done'
             return (
@@ -463,38 +551,52 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                 key={m.key}
                 onClick={() => toggleGroupMember(item.key, m.key)}
                 title={done ? 'Mark as pending' : 'Mark as done'}
-                className={`inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${done ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-white/10 dark:bg-[#16201b] dark:text-gray-300 dark:hover:bg-white/10'}`}
+                aria-pressed={done}
+                className={`inline-flex items-center gap-1.5 h-7 pl-1.5 pr-2.5 rounded-lg border text-[12px] font-medium transition-colors ${done
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200'
+                  : 'border-gray-200 bg-white text-gray-600 hover:border-emerald-300 dark:border-white/10 dark:bg-[#16201b] dark:text-gray-300'}`}
               >
                 <span className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 ${done ? 'bg-emerald-500 text-white' : 'border border-gray-300 dark:border-white/20'}`}>
-                  {done && <Check className="w-3 h-3" />}
+                  {done && <Check className="w-3 h-3" strokeWidth={3} />}
                 </span>
                 {chipLabel(m.label)}
               </button>
             )
           })}
         </div>
-
-        {anyDone && (
-          <DoneDetails
-            date={g.completed_date}
-            person={g.performed_by}
-            workers={item.steps[0]?.workers}
-            onDate={(v) => patchGroup(item.key, 'completed_date', v)}
-            onPerson={(v) => patchGroup(item.key, 'performed_by', v)}
-          />
-        )}
-
-        {dirty && <SaveButton onClick={() => saveGroup(item)} saving={!!saving[item.key]} />}
       </div>
     )
   }
+
+  // The header's facts about the customer: from the row that opened the
+  // window (Installations has them all; other pages may pass only the name),
+  // else from this window's own answer.
+  const info = { ...(payData?.receipt_customer || {}), ...customer }
+  const dealer = customer.DEALER_NAME ?? payData?.DEALER_NAME
+  const phone = info.CONSUMER_PHONE
+  const facts = [
+    phone && { Icon: Phone, text: phone, href: `tel:${phone}`, title: 'Call' },
+    info.CONSUMER_NO && { Icon: Hash, text: info.CONSUMER_NO, title: 'Consumer no' },
+    info.INSTALLATION_CITY && { Icon: MapPin, text: info.INSTALLATION_CITY, title: 'City' },
+    dealer && { Icon: Store, text: dealer, title: 'Dealer' },
+    equipmentLine(info) && { Icon: Zap, text: equipmentLine(info), title: 'Inverter · panels' },
+  ].filter(Boolean)
+
+  const items = toItems(steps)
+  const stages = toStages(items)
+  const doneOf = (stage) => {
+    const keys = stage.items.flatMap((it) => (it.type === 'group' ? it.steps.map((m) => m.key) : [it.key]))
+    return [steps.filter((st) => keys.includes(st.key) && st.status === 'done').length, keys.length]
+  }
+  const hasSide = canPayments || canHold
+  const unsaved = loading ? [] : unsavedParts()
 
   return (
     <>
     {/* Closes only on a click that starts AND ends on the backdrop: dragging to
         select text in a field and letting go outside the window doesn't close it. */}
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-0 sm:p-4"
       onMouseDown={(e) => { backdropDownRef.current = e.target === e.currentTarget }}
       onClick={(e) => {
         const fromBackdrop = backdropDownRef.current && e.target === e.currentTarget
@@ -503,83 +605,161 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       }}
     >
       <div
-        className="bg-white dark:bg-[#16201b] rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto"
+        className={`bg-gray-50 dark:bg-[#121a16] sm:rounded-2xl shadow-2xl w-full ${hasSide ? 'max-w-6xl' : 'max-w-3xl'} h-full sm:h-[min(92vh,880px)] flex flex-col overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Manage ${customer.CONSUMER_NAME || 'customer'}`}
       >
-        {/* Header */}
-        <div className="flex items-start justify-between px-6 py-5 border-b border-gray-100 dark:border-white/10">
-          <div>
-            <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">Installation Progress</h2>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-              {customer.CONSUMER_NAME}
-              {steps.length > 0 && (
-                <span className="ml-2 text-gray-400 dark:text-gray-500">· {doneCount}/{steps.length} done</span>
+        {/* Header: who, the facts staff need, progress */}
+        <div className="flex items-start gap-4 px-4 sm:px-6 py-4 bg-white dark:bg-[#16201b] border-b border-gray-200 dark:border-white/10">
+          {!loading && steps.length > 0 && <ProgressRing done={doneCount} total={steps.length} />}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-bold tracking-tight text-gray-900 dark:text-gray-100 truncate">{customer.CONSUMER_NAME || 'Customer'}</h2>
+              {hold.on_hold && (
+                <span className="text-[11px] font-semibold px-1.5 py-px rounded border bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/20">On hold</span>
               )}
-            </p>
+            </div>
+            {facts.length > 0 && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-gray-600 dark:text-gray-300">
+                {facts.map((fact) => {
+                  const { Icon, text, href, title } = fact
+                  const body = (<><Icon className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />{text}</>)
+                  return href ? (
+                    <a key={title} href={href} title={title} className="inline-flex items-center gap-1.5 hover:text-[#1a3a2a] dark:hover:text-emerald-300 tabular-nums">{body}</a>
+                  ) : (
+                    <span key={title} title={title} className="inline-flex items-center gap-1.5 min-w-0 tabular-nums">{body}</span>
+                  )
+                })}
+              </div>
+            )}
+            {!loading && (
+              <p className="mt-1.5 inline-flex items-center gap-1.5 text-[12px]">
+                <CalendarCheck className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                {installationDate ? (
+                  <span className="text-gray-600 dark:text-gray-300">
+                    Installed on <span className="font-semibold text-emerald-700 dark:text-emerald-300">{fmtDate(installationDate)}</span>
+                  </span>
+                ) : (
+                  <span className="text-amber-700 dark:text-amber-400">
+                    Installation date not set — mark the Inverter or Solar Panel step done
+                  </span>
+                )}
+              </p>
+            )}
           </div>
-          <button onClick={handleClose} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300">
+          <button
+            onClick={handleClose}
+            aria-label="Close"
+            className="p-1.5 -mr-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Payment — admin + installation staff (payments:record; only admins remove saved payments) */}
-        {!loading && canPayments && payData && (
-          <div className="px-6 pt-6">
-            <PaymentCard
-              key={customer.id}
-              customer={customer}
-              initial={payData}
-              onChange={() => { changedRef.current = true }}
-              onDirtyChange={setPayDirty}
-            />
+        {/* Phones / tablets: one pane at a time */}
+        {hasSide && (
+          <div role="tablist" className="lg:hidden flex px-4 bg-white dark:bg-[#16201b] border-b border-gray-200 dark:border-white/10">
+            {[
+              { key: 'checklist', label: 'Checklist', Icon: ListChecks },
+              { key: 'side', label: canPayments ? (canHold ? 'Payment & hold' : 'Payment') : 'On hold', Icon: IndianRupee },
+            ].map((tab) => {
+              const { key, label, Icon } = tab
+              return (
+              <button
+                key={key}
+                role="tab"
+                aria-selected={pane === key}
+                onClick={() => setPane(key)}
+                className={`flex items-center gap-1.5 h-10 px-3 border-b-2 text-[13px] font-semibold ${pane === key
+                  ? 'border-[#1a3a2a] text-[#1a3a2a] dark:border-emerald-400 dark:text-emerald-300'
+                  : 'border-transparent text-gray-500 dark:text-gray-400'}`}
+              >
+                <Icon className="w-4 h-4" />
+                {label}
+              </button>
+              )
+            })}
           </div>
         )}
 
-        {/* Steps */}
-        <div className="p-6 space-y-3">
-          {!loading && (
-            <div className="flex items-center justify-between gap-2 pb-1">
-              <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">Installation Checklist</p>
-              <span className="inline-flex items-center gap-1.5 text-xs">
-                <CalendarCheck className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                {installationDate ? (
-                  <span className="text-gray-600 dark:text-gray-300">
-                    Installation date: <span className="font-semibold text-emerald-700 dark:text-emerald-300">{fmtDate(installationDate)}</span>
-                  </span>
-                ) : (
-                  <span className="text-amber-600 dark:text-amber-400">
-                    Not set — mark the Inverter or Solar Panel Installation step done
-                  </span>
-                )}
-              </span>
-            </div>
-          )}
-          {loading ? (
-            <div className="flex items-center justify-center py-10 text-gray-400">
-              <Loader2 className="w-6 h-6 animate-spin" />
-            </div>
-          ) : (
-            toItems(steps).map((item) =>
-              item.type === 'group' ? renderGroup(item) : renderStep(item.step)
-            )
+        {/* Body: checklist | payment + hold — each scrolls on its own */}
+        <div className="flex-1 min-h-0 flex">
+          <div className={`flex-1 min-w-0 overflow-y-auto ${hasSide && pane !== 'checklist' ? 'hidden lg:block' : ''}`}>
+            {loading ? (
+              <div className="flex items-center justify-center py-16 text-gray-400">
+                <Loader2 className="w-6 h-6 animate-spin" />
+              </div>
+            ) : (
+              <div className="px-4 sm:px-6 py-4 space-y-5">
+                {stages.map((stage) => {
+                  const [d, t] = doneOf(stage)
+                  return (
+                    <section key={stage.key}>
+                      <div className="flex items-center gap-2 mb-2">
+                        <h3 className="text-[11.5px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">{stage.label}</h3>
+                        <span className={`text-[11px] font-semibold px-1.5 py-px rounded-full tabular-nums ${d === t
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          : 'bg-gray-200/70 text-gray-600 dark:bg-white/10 dark:text-gray-300'}`}
+                        >
+                          {d}/{t}
+                        </span>
+                        <div className="flex-1 h-px bg-gray-200 dark:bg-white/10" />
+                      </div>
+                      <div className="space-y-1.5">
+                        {stage.items.map((item) => (item.type === 'group' ? renderGroup(item) : renderStep(item.step)))}
+                      </div>
+                    </section>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {hasSide && (
+            <aside className={`w-full lg:w-[400px] xl:w-[430px] flex-shrink-0 overflow-y-auto lg:border-l border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] ${pane !== 'side' ? 'hidden lg:block' : ''}`}>
+              {!loading && (
+                <div className="p-4 sm:p-5 space-y-4">
+                  {/* Payment — admin + installation staff (payments:record; only admins remove saved payments) */}
+                  {canPayments && payData && (
+                    <PaymentCard
+                      key={customer.id}
+                      customer={customer}
+                      initial={payData}
+                      onChange={() => { changedRef.current = true }}
+                      onDirtyChange={setPayDirty}
+                    />
+                  )}
+                  {/* On hold — admin only, last so it isn't clicked by mistake */}
+                  {canHold && (
+                    <HoldSection
+                      customerId={customer.id}
+                      onHold={hold.on_hold}
+                      hold={hold.hold}
+                      onSaved={(data) => { setHold({ on_hold: !!data.on_hold, hold: data.hold || null }); changedRef.current = true }}
+                    />
+                  )}
+                </div>
+              )}
+            </aside>
           )}
         </div>
 
-        {/* On hold — admin only, last so it isn't clicked by mistake */}
-        {!loading && canHold && (
-          <HoldSection
-            customerId={customer.id}
-            onHold={hold.on_hold}
-            hold={hold.hold}
-            onSaved={(data) => { setHold({ on_hold: !!data.on_hold, hold: data.hold || null }); changedRef.current = true }}
-          />
-        )}
-
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-gray-100 dark:border-white/10 flex items-center justify-end">
+        <div className="flex items-center gap-3 px-4 sm:px-6 py-3 bg-white dark:bg-[#16201b] border-t border-gray-200 dark:border-white/10">
+          <p className="flex-1 min-w-0 text-[12px] truncate">
+            {unsaved.length ? (
+              <span className="text-amber-700 dark:text-amber-400 font-medium">
+                Not saved yet: {unsaved.join(', ')}
+              </span>
+            ) : (
+              <span className="text-gray-400 dark:text-gray-500">Tick a step, then press its Save. Each step saves on its own.</span>
+            )}
+          </p>
           <button
             onClick={handleClose}
-            className="px-4 py-2 text-sm font-medium rounded-xl border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 transition-colors"
+            className="h-9 px-4 text-[13px] font-semibold rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/10 transition-colors"
           >
             Done
           </button>
