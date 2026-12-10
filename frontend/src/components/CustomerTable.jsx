@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, Fragment } from 'react'
-import { Pencil, Trash2, FileText, Send, Download, Printer, ClipboardList, ChevronDown, ChevronUp, Loader2, UploadCloud, Landmark } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { Pencil, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
   generateDocs, getDocStatus, downloadZip, downloadNpAgreement,
@@ -36,12 +36,17 @@ const SIGN_STATUS_STYLES = {
 }
 
 const STATUS_LABELS = {
-  none:       'Not Generated',
+  none:       'Not generated',
   generating: 'Generating…',
   complete:   'Complete',
   failed:     'Failed',
-  sent:       'Link Sent',
-  signed:     'Signed',
+}
+
+// Signing has its own "none": no link sent yet (not "not generated").
+const SIGN_LABELS = {
+  none:   'Not sent',
+  sent:   'Link sent',
+  signed: 'Signed',
 }
 
 // How often to ask whether document generation has finished. Generation takes
@@ -67,7 +72,8 @@ function HoldBadge({ c }) {
 const isBajajLoan = (c) => /bajaj/i.test(c.BANK_LOAN || '')
 
 export default function CustomerTable({ customers, onEdit, onRefresh, onRowReplace, onRowPatch }) {
-  const [expanded, setExpanded]   = useState(null)
+  // Customer shown in the details panel (id, so it follows row updates).
+  const [openId, setOpenId] = useState(null)
   const [loadingId, setLoadingId] = useState(null)
   const [uploadsFor, setUploadsFor] = useState(null)
   const [bankLetterFor, setBankLetterFor] = useState(null)
@@ -86,7 +92,6 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
   const canEdit   = can(PERM.CUSTOMERS_UPDATE)
   const canDelete = can(PERM.CUSTOMERS_DELETE)
   const hasDocActions = showDocs || canUpload || canSign
-  const colCount = 5 + (showDocs ? 2 : 0)
 
   // Latest row-patch callback for the polling intervals, so they never call a
   // stale one and the polling effect doesn't restart when it changes.
@@ -139,6 +144,16 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
       }, DOC_STATUS_POLL_MS)
     })
   }, [customers, showDocs])
+
+  // Esc closes the details panel (a popup opened from it handles its own Esc).
+  useEffect(() => {
+    if (!openId) return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !uploadsFor && !bankLetterFor && !linkFor && !missingFor) setOpenId(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [openId, uploadsFor, bankLetterFor, linkFor, missingFor])
 
   useEffect(() => () => {
     Object.values(pollingRef.current).forEach(clearInterval)
@@ -260,9 +275,9 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
 
   function docBadge(c) {
     return (
-      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${DOC_STATUS_STYLES[c.doc_status] || DOC_STATUS_STYLES.none}`}>
+      <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${DOC_STATUS_STYLES[c.doc_status] || DOC_STATUS_STYLES.none}`}>
         {c.doc_status === 'generating' && <Loader2 className="w-3 h-3 animate-spin" />}
-        {STATUS_LABELS[c.doc_status] || 'Not Generated'}
+        {STATUS_LABELS[c.doc_status] || 'Not generated'}
       </span>
     )
   }
@@ -271,9 +286,9 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
     return (
       <span
         title={c.signing_link_sent_at ? `Link sent ${fmtLocalDay(c.signing_link_sent_at)}${c.signing_link_sent_via === 'copy' ? ' (copied)' : ' on WhatsApp'}` : undefined}
-        className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${SIGN_STATUS_STYLES[c.signing_status] || SIGN_STATUS_STYLES.none}`}
+        className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${SIGN_STATUS_STYLES[c.signing_status] || SIGN_STATUS_STYLES.none}`}
       >
-        {STATUS_LABELS[c.signing_status] || 'Not Sent'}
+        {SIGN_LABELS[c.signing_status] || 'Not sent'}
       </span>
     )
   }
@@ -287,7 +302,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           title="Print Customer Details"
           onClick={() => handlePrintDetails(c)}
           disabled={loadingId === `details-${c.id}`}
-          className="p-2 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-500/10 text-amber-600 dark:text-amber-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="p-1.5 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-500/10 text-amber-600 dark:text-amber-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           {loadingId === `details-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <ClipboardList className="w-4 h-4" />}
         </button>
@@ -297,7 +312,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           title="Generate Documents"
           onClick={() => handleGenerateDocs(c)}
           disabled={loadingId === `gen-${c.id}` || c.doc_status === 'generating'}
-          className="p-2 rounded-lg hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="p-1.5 rounded-lg hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           {loadingId === `gen-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
         </button>
@@ -306,7 +321,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           title="Print NP Agreement (full, filled, unsigned — first page goes on stamp paper)"
           onClick={() => handlePrintAgreement(c)}
           disabled={loadingId === `print-${c.id}` || c.doc_status !== 'complete'}
-          className="p-2 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="p-1.5 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           {loadingId === `print-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
         </button>
@@ -316,11 +331,11 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         <button
           title="Upload Documents (Installation Photo, Stamped NP Page, DCR)"
           onClick={() => setUploadsFor(c)}
-          className={`relative p-2 rounded-lg hover:bg-violet-50 dark:hover:bg-violet-500/10 transition-colors ${canSendLink(c) ? 'text-violet-600 dark:text-violet-400' : 'text-violet-400 dark:text-violet-400/60'}`}
+          className={`relative p-1.5 rounded-lg hover:bg-violet-50 dark:hover:bg-violet-500/10 transition-colors ${canSendLink(c) ? 'text-violet-600 dark:text-violet-400' : 'text-violet-400 dark:text-violet-400/60'}`}
         >
           <UploadCloud className="w-4 h-4" />
           {!canSendLink(c) && (
-            <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-500" />
+            <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-500" />
           )}
         </button>
         )}
@@ -331,7 +346,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
             ? 'Bank Letter (Bajaj Finance) — work completion with panel serial numbers'
             : `Guarantee Certificate (${c.BANK_LOAN}) — with panel serial numbers`}
           onClick={() => setBankLetterFor(c)}
-          className="p-2 rounded-lg hover:bg-sky-50 dark:hover:bg-sky-500/10 text-sky-700 dark:text-sky-400 transition-colors"
+          className="p-1.5 rounded-lg hover:bg-sky-50 dark:hover:bg-sky-500/10 text-sky-700 dark:text-sky-400 transition-colors"
         >
           <Landmark className="w-4 h-4" />
         </button>
@@ -342,7 +357,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           title={canSendLink(c) ? 'Send Signing Link on WhatsApp' : 'Upload the Stamped NP first page before sending'}
           onClick={() => handleSendLink(c)}
           disabled={c.doc_status !== 'complete' || !canSendLink(c)}
-          className="p-2 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-500/10 text-blue-600 dark:text-blue-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-500/10 text-blue-600 dark:text-blue-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           <Send className="w-4 h-4" />
         </button>
@@ -353,21 +368,21 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           title="Download All Documents (full NP Agreement included — for bank / loan papers)"
           onClick={() => handleDownload(c)}
           disabled={loadingId === `dl-${c.id}` || c.doc_status !== 'complete'}
-          className="p-2 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="p-1.5 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           {loadingId === `dl-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
         </button>
         )}
 
         {hasDocActions && (canEdit || canDelete) && (
-          <div className="w-px h-4 bg-gray-200 dark:bg-white/10 mx-1" />
+          <div className="w-px h-4 bg-gray-200 dark:bg-white/10 mx-1.5" />
         )}
 
         {canEdit && (
         <button
           title="Edit"
           onClick={() => onEdit(c)}
-          className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+          className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
         >
           <Pencil className="w-4 h-4" />
         </button>
@@ -377,7 +392,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         <button
           title="Delete"
           onClick={() => handleDelete(c)}
-          className="p-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+          className="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 transition-colors"
         >
           <Trash2 className="w-4 h-4" />
         </button>
@@ -386,141 +401,186 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
     )
   }
 
-  function detailGrid(c) {
-    return (
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-        {[
-          ['Pin Code', c.PIN_CODE],
-          ['Email', c.CONSUMER_EMAIL],
-          ['Aadhar', formatAadhaar(c.CONSUMER_AADHAR)],
-          ['Consumer No', c.CONSUMER_NO],
-          ['Application Date', fmtDate(c.CONSUMER_APP_DATE)],
-          ['Subsidy Portal App No', c.SUBSIDY_APP_NO],
-          ['Subsidy Portal App Date', fmtDate(c.SUBSIDY_APP_DATE)],
-          ['Bank Loan', c.BANK_LOAN],
-          ['Name Change', c.NAME_CHANGE ? 'Yes' : null],
-          ['Solar Capacity', fmtKw(c.SOLAR_CAPACITY)],
-          ['Residential / Commercial', c.INSTALLATION_TYPE],
-          ['Phase', c.PHASE],
-          ['Inverter Make', c.INVERTER_MAKE],
-          ['Panel Company', c.PANEL_COMPANY],
-          ['No of Panels', c.NO_OF_PANEL],
-          ['Installation City', c.INSTALLATION_CITY],
-          ['Installation District', c.INSTALLATION_DISTRICT],
-          ['Installation Date', fmtDate(c.INSTALLATION_DATE)],
-          ['System Cost', fmtINR(c.SYSTEM_COST)],
-          // Only returned by the API to document users.
-          ['Agreement System Cost', fmtINR(c.AGREEMENT_SYSTEM_COST)],
-          ['Notes', c.NOTES],
-        ].filter(([, val]) => val).map(([label, val]) => (
-          <div key={label} className="bg-white dark:bg-white/5 rounded-lg px-3 py-2 border border-[#1a3a2a]/10 dark:border-white/10">
-            <p className="text-xs text-gray-400 dark:text-gray-500 mb-0.5">{label}</p>
-            <p className="text-sm font-medium text-gray-800 dark:text-gray-200 break-words whitespace-pre-wrap">{val}</p>
-          </div>
-        ))}
-      </div>
-    )
+  // Everything else we know about a customer, for the details panel.
+  function detailFields(c) {
+    return [
+      ['Phone', c.CONSUMER_PHONE],
+      ['Email', c.CONSUMER_EMAIL],
+      ['Address', c.CONSUMER_ADDRESS],
+      ['Pin Code', c.PIN_CODE],
+      ['Aadhar', formatAadhaar(c.CONSUMER_AADHAR)],
+      ['Consumer No', c.CONSUMER_NO],
+      ['Application No', c.CONSUMER_APP_NO],
+      ['Application Date', fmtDate(c.CONSUMER_APP_DATE)],
+      ['Subsidy Portal App No', c.SUBSIDY_APP_NO],
+      ['Subsidy Portal App Date', fmtDate(c.SUBSIDY_APP_DATE)],
+      ['Dealer', c.DEALER_NAME],
+      ['Bank Loan', c.BANK_LOAN],
+      ['Name Change', c.NAME_CHANGE ? 'Yes' : null],
+      ['Solar Capacity', fmtKw(c.SOLAR_CAPACITY)],
+      ['Residential / Commercial', c.INSTALLATION_TYPE],
+      ['Phase', c.PHASE],
+      ['Inverter Make', c.INVERTER_MAKE],
+      ['Panel Company', c.PANEL_COMPANY],
+      ['No of Panels', c.NO_OF_PANEL],
+      ['Installation City', c.INSTALLATION_CITY],
+      ['Installation District', c.INSTALLATION_DISTRICT],
+      ['Installation Date', fmtDate(c.INSTALLATION_DATE)],
+      ['System Cost', fmtINR(c.SYSTEM_COST)],
+      // Only returned by the API to document users.
+      ['Agreement System Cost', fmtINR(c.AGREEMENT_SYSTEM_COST)],
+      ['Notes', c.NOTES],
+    ].filter(([, val]) => val)
   }
+
+  const place = (c) => [c.INSTALLATION_CITY, c.CONSUMER_PHONE].filter(Boolean).join(' · ')
+  const panels = (c) => (c.NO_OF_PANEL && c.PANEL_WATT ? `${c.NO_OF_PANEL} × ${c.PANEL_WATT} W` : '')
+
+  // Room for the action buttons this user gets (each ~30px), so the column
+  // never squeezes them onto two lines.
+  const actionCount = 1 + (showDocs ? 3 : 0) + (canUpload ? 2 : 0) + (canSign ? 1 : 0) + (canEdit ? 1 : 0) + (canDelete ? 1 : 0)
+  const actionsWidth = actionCount * 30 + (hasDocActions && (canEdit || canDelete) ? 12 : 0) + 24
+
+  const open = customers.find((c) => c.id === openId)
+  const th = 'px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400'
 
   return (
     <>
-      {/* Desktop / tablet: table */}
-      <div className="hidden md:block overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="bg-gray-50 dark:bg-white/5 border-b-2 border-gray-100 dark:border-white/10">
-              <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Name</th>
-              <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Portal Date</th>
-              <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Consumer No</th>
-              <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Phone</th>
-              {showDocs && <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Docs</th>}
-              {showDocs && <th className="text-left px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Signing</th>}
-              <th className="text-right px-5 py-3.5 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Actions</th>
+      {/* Computers: one table that always fits the width (no sideways
+          scrolling). Less important columns drop out on narrower screens. */}
+      <table className="hidden lg:table w-full table-fixed text-sm">
+        <thead>
+          <tr className="bg-gray-50/80 dark:bg-white/[.03] border-b border-gray-200 dark:border-white/10">
+            <th className={`${th} pl-5`}>Customer</th>
+            <th className={`${th} w-[150px]`}>Consumer no</th>
+            <th className={`${th} w-[120px] hidden xl:table-cell`}>System</th>
+            <th className={`${th} w-[160px] hidden xl:table-cell`}>Dealer</th>
+            {showDocs && <th className={`${th} w-[210px]`}>Documents</th>}
+            <th className={`${th} text-right pr-5`} style={{ width: actionsWidth }}>Actions</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100 dark:divide-white/[.06]">
+          {customers.map((c) => (
+            <tr
+              key={c.id}
+              onClick={(e) => { if (!e.target.closest('button, a, input')) setOpenId(c.id) }}
+              className={`cursor-pointer transition-colors ${openId === c.id ? 'bg-emerald-50/70 dark:bg-emerald-500/[.07]' : 'hover:bg-gray-50 dark:hover:bg-white/[.03]'}`}
+            >
+              <td className="pl-5 pr-3 py-[7px]">
+                <button onClick={() => setOpenId(c.id)} className="block max-w-full text-left group" title="Show details">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span title={c.CONSUMER_NAME} className="font-semibold text-gray-900 dark:text-gray-100 truncate group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-300">{c.CONSUMER_NAME}</span>
+                    <HoldBadge c={c} />
+                  </span>
+                  <span className="block text-xs text-gray-500 dark:text-gray-400 truncate tabular-nums">{place(c) || '—'}</span>
+                </button>
+              </td>
+              <td className="px-3 py-[7px]">
+                <span className="block text-[13px] text-gray-800 dark:text-gray-200 tabular-nums truncate">{c.CONSUMER_NO || '—'}</span>
+                <span className="block text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                  {c.SUBSIDY_APP_DATE ? `Portal ${fmtDate(c.SUBSIDY_APP_DATE)}` : 'No portal date'}
+                </span>
+              </td>
+              <td className="px-3 py-[7px] hidden xl:table-cell">
+                <span className="block text-[13px] font-medium text-gray-800 dark:text-gray-200">{fmtKw(c.SOLAR_CAPACITY) || '—'}</span>
+                <span className="block text-xs text-gray-500 dark:text-gray-400 truncate">{panels(c)}</span>
+              </td>
+              <td className="px-3 py-[7px] hidden xl:table-cell">
+                <span className="block text-[13px] text-gray-700 dark:text-gray-300 truncate" title={c.DEALER_NAME || ''}>{c.DEALER_NAME || '—'}</span>
+              </td>
+              {showDocs && (
+                <td className="px-3 py-[7px]">
+                  <div className="flex gap-1">{docBadge(c)}{signBadge(c)}</div>
+                </td>
+              )}
+              <td className="pl-3 pr-4 py-1">
+                <div className="flex justify-end">{actions(c)}</div>
+              </td>
             </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100 dark:divide-white/10">
-            {customers.map((c) => (
-              <Fragment key={c.id}>
-                <tr
-                  className={`transition-colors ${expanded === c.id ? 'bg-[#f0f7f3] dark:bg-white/5' : 'bg-white dark:bg-[#16201b] hover:bg-[#f0f7f3] dark:hover:bg-white/5'}`}
-                >
-                  <td className="px-5 py-4">
-                    <button
-                      onClick={() => setExpanded(expanded === c.id ? null : c.id)}
-                      className="flex items-center gap-2 font-semibold text-gray-800 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-400 transition-colors text-left"
-                    >
-                      <span className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 ${expanded === c.id ? 'bg-[#1a3a2a] text-white' : 'bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400'}`}>
-                        {expanded === c.id
-                          ? <ChevronUp className="w-3 h-3" />
-                          : <ChevronDown className="w-3 h-3" />}
-                      </span>
-                      {c.CONSUMER_NAME}
-                      <HoldBadge c={c} />
-                    </button>
-                  </td>
-                  <td className="px-5 py-4 text-gray-600 dark:text-gray-300 whitespace-nowrap">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</td>
-                  <td className="px-5 py-4 text-gray-500 dark:text-gray-400 font-mono text-xs">{c.CONSUMER_NO || '—'}</td>
-                  <td className="px-5 py-4 text-gray-600 dark:text-gray-300">{c.CONSUMER_PHONE}</td>
-                  {showDocs && <td className="px-5 py-4">{docBadge(c)}</td>}
-                  {showDocs && <td className="px-5 py-4">{signBadge(c)}</td>}
-                  <td className="px-5 py-4">
-                    <div className="flex justify-end">{actions(c)}</div>
-                  </td>
-                </tr>
+          ))}
+        </tbody>
+      </table>
 
-                {expanded === c.id && (
-                  <tr className="bg-[#f0f7f3]/70 dark:bg-white/5">
-                    <td colSpan={colCount} className="px-5 py-4">{detailGrid(c)}</td>
-                  </tr>
-                )}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Mobile: stacked cards */}
-      <div className="md:hidden divide-y divide-gray-100 dark:divide-white/10">
+      {/* Phones and tablets: one card per customer */}
+      <div className="lg:hidden divide-y divide-gray-100 dark:divide-white/10">
         {customers.map((c) => (
           <div key={c.id} className="p-4">
-            <div className="flex items-start justify-between gap-3">
-              <button
-                onClick={() => setExpanded(expanded === c.id ? null : c.id)}
-                className="flex items-center gap-2 font-semibold text-gray-800 dark:text-gray-100 text-left min-w-0"
-              >
-                <span className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 ${expanded === c.id ? 'bg-[#1a3a2a] text-white' : 'bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400'}`}>
-                  {expanded === c.id
-                    ? <ChevronUp className="w-3 h-3" />
-                    : <ChevronDown className="w-3 h-3" />}
-                </span>
-                <span className="truncate">{c.CONSUMER_NAME}</span>
+            <button onClick={() => setOpenId(c.id)} className="w-full text-left">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">{c.CONSUMER_NAME}</span>
                 <HoldBadge c={c} />
-              </button>
-            </div>
-
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-              {c.CONSUMER_NO && <span className="font-mono">#{c.CONSUMER_NO}</span>}
-              {c.SUBSIDY_APP_DATE && <span>Portal {fmtDate(c.SUBSIDY_APP_DATE)}</span>}
-              {c.CONSUMER_PHONE && <span>{c.CONSUMER_PHONE}</span>}
-            </div>
-
+              </span>
+              <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                {place(c) && <span>{place(c)}</span>}
+                {c.CONSUMER_NO && <span>#{c.CONSUMER_NO}</span>}
+                {c.SUBSIDY_APP_DATE && <span>Portal {fmtDate(c.SUBSIDY_APP_DATE)}</span>}
+                {c.SOLAR_CAPACITY && <span>{fmtKw(c.SOLAR_CAPACITY)}</span>}
+              </span>
+            </button>
             {showDocs && (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                 {docBadge(c)}
                 {signBadge(c)}
               </div>
             )}
-
-            <div className="mt-3 flex flex-wrap items-center gap-0.5 border-t border-gray-100 dark:border-white/10 pt-2">
+            <div className="mt-2 -ml-1.5 flex flex-wrap items-center gap-0.5">
               {actions(c)}
             </div>
-
-            {expanded === c.id && (
-              <div className="mt-3 bg-[#f0f7f3]/70 dark:bg-white/5 rounded-xl p-3">{detailGrid(c)}</div>
-            )}
           </div>
         ))}
       </div>
+
+      {/* Details panel: slides in from the right over the list */}
+      {open && (
+        <>
+          <div className="fixed inset-0 z-[44] bg-black/20 dark:bg-black/40" onClick={() => setOpenId(null)} aria-hidden="true" />
+          <aside
+            role="dialog"
+            aria-label={`${open.CONSUMER_NAME} details`}
+            className="fixed inset-y-0 right-0 z-[45] w-full sm:w-[440px] bg-white dark:bg-[#121b16] border-l border-gray-200 dark:border-white/10 shadow-2xl flex flex-col"
+          >
+            <div className="flex items-start gap-3 px-5 pt-5 pb-4 border-b border-gray-100 dark:border-white/10">
+              <span className="w-10 h-10 rounded-full bg-[#1a3a2a]/10 dark:bg-emerald-500/15 text-[#1a3a2a] dark:text-emerald-300 flex items-center justify-center font-bold flex-shrink-0">
+                {(open.CONSUMER_NAME || '?')[0].toUpperCase()}
+              </span>
+              <div className="flex-1 min-w-0">
+                <p className="flex items-center gap-2 min-w-0">
+                  <span className="text-base font-bold text-gray-900 dark:text-gray-100 truncate">{open.CONSUMER_NAME}</span>
+                  <HoldBadge c={open} />
+                </p>
+                <p className="text-[13px] text-gray-500 dark:text-gray-400 truncate">
+                  {[open.INSTALLATION_CITY, open.INSTALLATION_DISTRICT].filter(Boolean).join(', ') || 'No city set'}
+                </p>
+              </div>
+              <button
+                onClick={() => setOpenId(null)}
+                aria-label="Close details"
+                className="p-2 -mr-2 -mt-1 rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="px-4 py-2.5 border-b border-gray-100 dark:border-white/10 flex flex-wrap items-center gap-2">
+              {actions(open)}
+            </div>
+            {showDocs && (
+              <div className="px-5 py-3 border-b border-gray-100 dark:border-white/10 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-gray-500 dark:text-gray-400 mr-1">Documents</span>
+                {docBadge(open)}
+                {signBadge(open)}
+              </div>
+            )}
+            <dl className="flex-1 overflow-y-auto px-5 py-4 grid grid-cols-2 gap-x-5 gap-y-3.5 content-start">
+              {detailFields(open).map(([label, val]) => (
+                <div key={label} className={label === 'Address' || label === 'Notes' || label === 'Email' ? 'col-span-2' : ''}>
+                  <dt className="text-xs text-gray-500 dark:text-gray-400">{label}</dt>
+                  <dd className="mt-0.5 text-[13px] font-medium text-gray-900 dark:text-gray-100 break-words whitespace-pre-wrap tabular-nums">{val}</dd>
+                </div>
+              ))}
+            </dl>
+          </aside>
+        </>
+      )}
 
       {uploadsFor && (
         <UploadsModal
