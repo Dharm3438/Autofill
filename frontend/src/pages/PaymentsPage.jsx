@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import AmountInput from '../components/AmountInput'
 import {
-  HandCoins, RefreshCw, ChevronDown, ChevronRight, Phone, ExternalLink, MessageCircle,
+  HandCoins, RefreshCw, ChevronRight, Phone, ExternalLink, MessageCircle,
   Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save, Check, Search,
   Clock3, CheckCircle2,
 } from 'lucide-react'
@@ -86,9 +86,18 @@ function monthSummary(rows) {
 const NO_DEALER = '__none__'
 const dealerKey = (name) => name ?? NO_DEALER
 
-const card = 'bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 shadow-sm'
+const card = 'bg-white dark:bg-[#16201b] rounded-xl border border-gray-200 dark:border-white/10'
 const muted = 'text-gray-500 dark:text-gray-400'
-const select = 'px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25'
+const control = 'h-9 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg text-[13px] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 disabled:opacity-60'
+const activeTint = '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 dark:bg-amber-500/10'
+const iconBtn = 'w-8 h-8 inline-flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 hover:text-[#1a3a2a] dark:hover:text-emerald-300'
+const btnGhost = 'inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors'
+const btnPrimary = 'inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-[#1a3a2a] text-white hover:bg-[#24503a] dark:bg-emerald-500 dark:text-[#0f2419] dark:hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors'
+// Each stage's colour as a thin bar (the selected card, a row's edge).
+const STAGE_BAR = {
+  not_started: 'bg-gray-300 dark:bg-white/20', before_panels: 'bg-sky-400', installed: 'bg-amber-400',
+  balance: 'bg-emerald-500', paid_up: 'bg-teal-400', no_cost: 'bg-rose-400',
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`
@@ -275,52 +284,46 @@ export default function PaymentsPage() {
   const shownRows = shownDealers.flatMap((d) => byDealer.get(dealerKey(d.dealer)))
   const summary = monthSummary(shownRows)
 
+  const periodOn = Boolean(period.period) && !searching
+  const anyFilter = Boolean(stage || dealer || search || period.period)
+  const clearAll = () => { setStage(''); setDealer(''); clearSearch(); setPeriodPart({ period: '', from: '', to: '' }) }
+  const stageName = stage === NO_COST ? 'Cost not set' : STAGE[stage]?.short
+
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#0e1512]">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-              <HandCoins className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400" /> Request payments
-            </h1>
-            <p className={`text-xs mt-0.5 ${muted}`}>
+    <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="flex items-baseline gap-3 flex-1 min-w-[200px]">
+          <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Request payments</h1>
+          <p className={`hidden sm:block text-[13px] ${muted} truncate`}>Who owes what now, dealer by dealer · new customers, not on hold</p>
+        </div>
+        <button onClick={load} className={btnGhost} title="Fetch the latest numbers">
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
+        </button>
+      </div>
+
+      {/* To collect + the five cards (every customer is in one) + Cost not set — click to filter */}
+      <div className={`${card} overflow-hidden mb-4`}>
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 px-4 sm:px-5 pt-4 pb-3.5">
+          <div className="min-w-0">
+            <p className={`flex items-center gap-1.5 text-[12px] font-medium ${muted}`}>
+              <HandCoins className="w-4 h-4 text-[#1a3a2a] dark:text-emerald-400" /> To collect now
+              {(searching || period.period) && data && <span className="font-normal">· of {fmtINR(data.total_due)} in all</span>}
+            </p>
+            <p className="mt-0.5 text-[28px] leading-tight font-bold tracking-tight tabular-nums text-gray-900 dark:text-gray-100">
+              {data ? fmtINR(totalDue) : '—'}
+            </p>
+            <p className={`text-[12.5px] ${muted}`}>
               {data
-                ? `${customers.length} customers · ${owingCount} owe now · ${dealers.length} dealers · ${fmtINR(totalDue)} to collect${searching || period.period ? ` (of ${fmtINR(data.total_due)} in all)` : ''}`
+                ? `${owingCount} customer${owingCount === 1 ? '' : 's'} owe now · ${dealers.length} dealer${dealers.length === 1 ? '' : 's'} · ${customers.length} in ${searching ? 'the search' : period.period ? 'this period' : 'all'}`
                 : 'Loading…'}
             </p>
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1 sm:w-72">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Escape') clearSearch() }}
-                placeholder="Search name, phone, consumer no, dealer…"
-                aria-label="Search customers"
-                className={`${select} w-full pl-9 pr-8 ${searching ? 'ring-2 ring-[#1a3a2a]/25 dark:ring-emerald-500/30' : ''}`}
-              />
-              {search && (
-                <button
-                  onClick={clearSearch}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                  aria-label="Clear search" title="Clear search"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            <button onClick={load} className={`${select} inline-flex items-center gap-1.5 flex-shrink-0`} title="Fetch the latest numbers">
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> <span className="hidden sm:inline">Refresh</span>
-            </button>
-          </div>
+          {data && <PeriodTotals rows={customers} />}
         </div>
-
-        {/* The five cards (every customer is in one) + Cost not set — click to filter */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
-          {CARDS.map((s) => {
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-gray-100 dark:bg-white/5 border-t border-gray-100 dark:border-white/5">
+          {[...CARDS, { key: NO_COST }].map((s) => {
+            const isNoCost = s.key === NO_COST
             const t = stageTotals[s.key]
             const active = stage === s.key
             const money = isMoneyStage(s.key)
@@ -328,24 +331,37 @@ export default function PaymentsPage() {
               <button
                 key={s.key}
                 onClick={() => setStage(active ? '' : s.key)}
-                className={`${card} p-3 sm:p-4 text-left min-w-0 transition-colors ${active ? 'ring-2 ring-[#1a3a2a] dark:ring-emerald-500' : 'hover:border-gray-300 dark:hover:border-white/20'}`}
-                title={CARD_HELP[s.key]}
+                aria-pressed={active}
+                title={isNoCost
+                  ? 'Customers (started or not) with no system cost saved: nothing can be worked out for them. Set the cost to track them.'
+                  : CARD_HELP[s.key]}
+                className={`relative text-left min-w-0 px-4 py-3 transition-colors ${active
+                  ? 'bg-[#f3f7f4] dark:bg-[#18271f]'
+                  : 'bg-white dark:bg-[#16201b] hover:bg-gray-50 dark:hover:bg-[#1a2620]'}`}
               >
-                <div className={`flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs ${muted}`}>
-                  <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-[11px] font-bold flex-shrink-0 ${s.tag}`}>{cardMark(s)}</span>
-                  <span className="truncate">{s.short}</span>
+                {active && <span className={`absolute inset-x-0 bottom-0 h-0.5 ${STAGE_BAR[s.key]}`} />}
+                <div className={`flex items-center gap-1.5 text-[12px] ${muted}`}>
+                  {isNoCost ? (
+                    <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border flex-shrink-0 ${NO_COST_TAG}`}><IndianRupee className="w-3 h-3" /></span>
+                  ) : (
+                    <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-[11px] font-bold flex-shrink-0 ${s.tag}`}>{cardMark(s)}</span>
+                  )}
+                  <span className={`truncate ${active ? 'font-semibold text-gray-900 dark:text-gray-100' : ''}`}>{isNoCost ? 'Cost not set' : s.short}</span>
                 </div>
-                {money ? (
+                {isNoCost ? (
                   <>
-                    <p className="mt-1.5 sm:mt-2 text-sm sm:text-xl font-bold text-gray-900 dark:text-gray-100 tabular-nums break-all">{fmtINR(t.due)}</p>
-                    <p className={`text-[11px] sm:text-xs ${muted}`}>{t.count} customer{t.count === 1 ? '' : 's'}</p>
+                    <p className="mt-1.5 text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400">{noCost.length}</p>
+                    <p className={`text-[11.5px] ${muted}`}>customer{noCost.length === 1 ? '' : 's'} to set</p>
+                  </>
+                ) : money ? (
+                  <>
+                    <p className="mt-1.5 text-lg font-bold tabular-nums text-gray-900 dark:text-gray-100 truncate">{fmtINR(t.due)}</p>
+                    <p className={`text-[11.5px] ${muted}`}>{t.count} customer{t.count === 1 ? '' : 's'}</p>
                   </>
                 ) : (
                   <>
-                    <p className="mt-1.5 sm:mt-2 text-sm sm:text-xl font-bold text-gray-900 dark:text-gray-100 tabular-nums">
-                      {t.count} <span className={`text-xs font-normal ${muted}`}>customer{t.count === 1 ? '' : 's'}</span>
-                    </p>
-                    <p className={`text-[11px] sm:text-xs ${muted} truncate`}>
+                    <p className="mt-1.5 text-lg font-bold tabular-nums text-gray-900 dark:text-gray-100">{t.count}</p>
+                    <p className={`text-[11.5px] ${muted} truncate`}>
                       {s.key === 'not_started' ? `${fmtINR(t.received)} advance` : `${fmtINR(t.balance)} later`}
                     </p>
                   </>
@@ -353,103 +369,113 @@ export default function PaymentsPage() {
               </button>
             )
           })}
-          <button
-            onClick={() => setStage(stage === NO_COST ? '' : NO_COST)}
-            className={`${card} p-3 sm:p-4 text-left min-w-0 transition-colors border-rose-200 dark:border-rose-500/30 ${stage === NO_COST ? 'ring-2 ring-rose-500' : 'hover:border-rose-300 dark:hover:border-rose-500/50'}`}
-            title="Customers (started or not) with no system cost saved: nothing can be worked out for them. Set the cost to track them."
-          >
-            <div className={`flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs ${muted}`}>
-              <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border flex-shrink-0 ${NO_COST_TAG}`}>
-                <IndianRupee className="w-3 h-3" />
-              </span>
-              <span className="truncate">Cost not set</span>
-            </div>
-            <p className="mt-1.5 sm:mt-2 text-sm sm:text-xl font-bold text-rose-600 dark:text-rose-400 tabular-nums">{noCost.length}</p>
-            <p className={`text-[11px] sm:text-xs ${muted}`}>customer{noCost.length === 1 ? '' : 's'} to set</p>
-          </button>
         </div>
+      </div>
 
-        {/* Filters */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="flex items-center gap-2 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 sm:pb-0">
-          <span className={`text-xs flex-shrink-0 ${muted}`}>Stage</span>
-          {[{ key: '', short: `All (${customers.length})` }, ...CARDS, { key: NO_COST, short: `Cost not set (${noCost.length})` }].map((s) => (
+      {/* Filters: search, month, dealer — one bar */}
+      <div className={`${card} flex flex-wrap items-center gap-2 px-3 py-2.5 mb-4`}>
+        <label className="relative flex-1 min-w-[220px] lg:max-w-md">
+          <span className="sr-only">Search customers</span>
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') clearSearch() }}
+            placeholder="Search name, phone, consumer no, dealer…"
+            className={`${control} w-full pl-9 pr-8 ${searching ? '!border-[#1a3a2a] ring-2 ring-[#1a3a2a]/15 dark:!border-emerald-500/60 dark:ring-emerald-500/20' : ''}`}
+          />
+          {search && (
             <button
-              key={s.key || 'all'}
-              onClick={() => setStage(s.key)}
-              className={`flex-shrink-0 whitespace-nowrap px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-                stage === s.key
-                  ? 'bg-[#1a3a2a] border-[#1a3a2a] text-white'
-                  : 'border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/5'
-              }`}
+              onClick={clearSearch}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+              aria-label="Clear search" title="Clear search"
             >
-              {STAGE[s.key] ? `${cardMark(s)} · ${s.short}` : s.short}
+              <X className="w-3.5 h-3.5" />
             </button>
-          ))}
-          </div>
-          <span className="hidden sm:block flex-1" />
-          <select
-            className={`${select} w-full sm:w-auto`}
-            value={period.period}
-            onChange={(e) => setPeriodPart({ period: e.target.value })}
-            aria-label="Registered month"
-            title={searching ? 'A search looks at every month' : 'Registered date (portal date)'}
-            disabled={searching}
-          >
-            <option value="">All months</option>
-            {monthOptions.map(([ym, n]) => <option key={ym} value={ym}>{monthLabel(ym)} ({n})</option>)}
-            {period.period && period.period !== 'custom' && !monthOptions.some(([ym]) => ym === period.period) && (
-              <option value={period.period}>{monthLabel(period.period)} (0)</option>
-            )}
-            <option value="custom">Custom dates…</option>
-          </select>
-          {period.period === 'custom' && !searching && (
-            <div className="flex items-center gap-2">
-              <input type="date" className={`${select} flex-1 sm:flex-none`} value={period.from} max={period.to || undefined}
-                onChange={(e) => setPeriodPart({ from: e.target.value })} aria-label="Registered from" />
-              <span className={`text-xs ${muted}`}>to</span>
-              <input type="date" className={`${select} flex-1 sm:flex-none`} value={period.to} min={period.from || undefined}
-                onChange={(e) => setPeriodPart({ to: e.target.value })} aria-label="Registered to" />
-            </div>
           )}
-          <select className={`${select} w-full sm:w-auto`} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
-            <option value="">All dealers</option>
-            {dealers.map((d) => (
-              <option key={dealerKey(d.dealer)} value={dealerKey(d.dealer)}>{d.dealer || 'No dealer'}</option>
-            ))}
-          </select>
-        </div>
+        </label>
+        <select
+          className={`${control} pl-2.5 pr-7 ${periodOn ? activeTint : ''}`}
+          value={period.period}
+          onChange={(e) => setPeriodPart({ period: e.target.value })}
+          aria-label="Registered month"
+          title={searching ? 'A search looks at every month' : 'Registered date (portal date)'}
+          disabled={searching}
+        >
+          <option value="">All months</option>
+          {monthOptions.map(([ym, n]) => <option key={ym} value={ym}>{monthLabel(ym)} ({n})</option>)}
+          {period.period && period.period !== 'custom' && !monthOptions.some(([ym]) => ym === period.period) && (
+            <option value={period.period}>{monthLabel(period.period)} (0)</option>
+          )}
+          <option value="custom">Custom dates…</option>
+        </select>
+        {period.period === 'custom' && !searching && (
+          <div className="flex items-center gap-1.5">
+            <input type="date" className={`${control} px-2.5`} value={period.from} max={period.to || undefined}
+              onChange={(e) => setPeriodPart({ from: e.target.value })} aria-label="Registered from" />
+            <span className={`text-[12px] ${muted}`}>to</span>
+            <input type="date" className={`${control} px-2.5`} value={period.to} min={period.from || undefined}
+              onChange={(e) => setPeriodPart({ to: e.target.value })} aria-label="Registered to" />
+          </div>
+        )}
+        <select className={`${control} pl-2.5 pr-7 max-w-[13rem] ${dealer ? activeTint : ''}`} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
+          <option value="">All dealers</option>
+          {dealers.map((d) => (
+            <option key={dealerKey(d.dealer)} value={dealerKey(d.dealer)}>{d.dealer || 'No dealer'}</option>
+          ))}
+        </select>
+        {stage && (
+          <button
+            onClick={() => setStage('')}
+            className={`inline-flex items-center gap-1.5 h-9 pl-3 pr-2 rounded-lg border text-[13px] font-medium text-gray-800 dark:text-gray-100 ${activeTint}`}
+            title="Show every stage"
+          >
+            {stageName} <X className="w-3.5 h-3.5 text-gray-500" />
+          </button>
+        )}
+        {anyFilter && (
+          <button onClick={clearAll} className={`text-[13px] font-semibold ${muted} hover:text-gray-900 dark:hover:text-gray-100 px-1`}>
+            Clear
+          </button>
+        )}
+      </div>
 
-        {/* Dealer list (or, on the 4th card, the customers to set a cost for) */}
-        {stage === NO_COST && data ? (
-          <NoCostList rows={shownNoCost} searching={searching} onSaved={load} onOpen={(c) => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
-        ) : loading && !data ? (
-          <div className="flex justify-center py-16">
-            <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
+      {/* Dealer list (or, on Cost not set, the customers to set a cost for) */}
+      {stage === NO_COST && data ? (
+        <NoCostList rows={shownNoCost} searching={searching} onSaved={load} onOpen={(c) => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
+      ) : loading && !data ? (
+        <div className="flex justify-center py-16">
+          <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
+        </div>
+      ) : shownDealers.length === 0 ? (
+        <div className={`${card} p-10 text-center text-sm ${muted}`}>
+          {searching ? (
+            <>
+              <p>Nobody here matches “{query.trim()}”{stage ? ' in this stage' : ''}{dealer ? ' for this dealer' : ''}.</p>
+              <FoundIn stageTotals={stageTotals} noCost={noCost.length} stage={stage} onPick={(k) => { setStage(k); setDealer('') }} />
+              <p className="mt-2 text-xs">
+                Only new customers (registered from 1 April 2026) who are not on hold are on this page.
+              </p>
+            </>
+          ) : (
+            <>Nobody{stage ? ` in “${STAGE[stage]?.short}”` : ''}{period.period ? ' registered in this period' : ''}{dealer ? ' for this dealer' : ''}.</>
+          )}
+        </div>
+      ) : (
+        <div className={`${card} overflow-hidden`}>
+          <MonthSummary s={summary} filtered={Boolean(stage || dealer)} />
+          <div className={`hidden md:flex items-center gap-3 pl-11 pr-4 h-9 bg-gray-50 dark:bg-white/[0.03] border-y border-gray-100 dark:border-white/5 text-[11px] font-semibold uppercase tracking-wide ${muted}`}>
+            <span className="flex-1">Dealer · {shownDealers.length}</span>
+            {STAGES.map((s) => (
+              <span key={s.key} className="w-28 text-right flex items-center justify-end gap-1.5">
+                <span className={`w-1.5 h-1.5 rounded-full ${STAGE_BAR[s.key]}`} />{s.short}
+              </span>
+            ))}
+            <span className="w-28 text-right">Due now</span>
+            <span className="w-32" />
           </div>
-        ) : shownDealers.length === 0 ? (
-          <div className={`${card} p-10 text-center text-sm ${muted}`}>
-            {searching ? (
-              <>
-                <p>Nobody here matches “{query.trim()}”{stage ? ' in this stage' : ''}{dealer ? ' for this dealer' : ''}.</p>
-                <FoundIn stageTotals={stageTotals} noCost={noCost.length} stage={stage} onPick={(k) => { setStage(k); setDealer('') }} />
-                <p className="mt-2 text-xs">
-                  Only new customers (registered from 1 April 2026) who are not on hold are on this page.
-                </p>
-              </>
-            ) : (
-              <>Nobody{stage ? ` in “${STAGE[stage]?.short}”` : ''}{period.period ? ' registered in this period' : ''}{dealer ? ' for this dealer' : ''}.</>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <MonthSummary s={summary} />
-            <div className={`hidden md:flex items-center gap-3 px-4 text-[11px] ${muted}`}>
-              <span className="flex-1">Dealer</span>
-              {STAGES.map((s) => <span key={s.key} className="w-28 text-right">Stage {s.n}</span>)}
-              <span className="w-28 text-right">Due now</span>
-              <span className="w-36" />
-            </div>
+          <div className="divide-y divide-gray-100 dark:divide-white/5">
             {shownDealers.map((d) => {
               const k = dealerKey(d.dealer)
               const rows = byDealer.get(k)
@@ -457,30 +483,32 @@ export default function PaymentsPage() {
               const total = owing.reduce((a, c) => a + c.due, 0)
               // While searching every dealer with a match opens, so the customer shows.
               const isOpen = open[k] ?? (searching || shownDealers.length === 1)
+              const toggle = () => setOpen((o) => ({ ...o, [k]: !isOpen }))
               return (
-                <div key={k} className={`${card} overflow-hidden`}>
+                <div key={k}>
                   <div
                     role="button"
                     tabIndex={0}
-                    onClick={() => setOpen((o) => ({ ...o, [k]: !isOpen }))}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpen((o) => ({ ...o, [k]: !isOpen })))}
-                    className="flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-white/[0.03]"
+                    aria-expanded={isOpen}
+                    onClick={toggle}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle())}
+                    className={`flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-3 cursor-pointer transition-colors ${isOpen ? 'bg-gray-50/70 dark:bg-white/[0.03]' : 'hover:bg-gray-50 dark:hover:bg-white/[0.03]'}`}
                   >
-                    {isOpen ? <ChevronDown className="w-4 h-4 text-gray-400 flex-shrink-0" /> : <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />}
+                    <ChevronRight className={`w-4 h-4 text-gray-400 flex-shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">{d.dealer || 'No dealer'}</p>
-                      <p className={`text-[11px] ${muted}`}>
+                      <p className="text-[14px] font-semibold text-gray-900 dark:text-gray-100 truncate">{d.dealer || 'No dealer'}</p>
+                      <p className={`text-[12px] ${muted} tabular-nums`}>
                         {rows.length} customer{rows.length === 1 ? '' : 's'}
                         {owing.length !== rows.length && ` · ${owing.length} owe now`}
-                        {d.dealer && (d.phone ? ` · ${d.phone}` : ' · no mobile saved')}
+                        {d.dealer && (d.phone ? ` · ${d.phone}` : <span className="text-amber-600 dark:text-amber-400"> · no mobile saved</span>)}
                       </p>
-                      <div className="md:hidden flex flex-wrap gap-1 mt-1">
+                      <div className="md:hidden flex flex-wrap gap-1 mt-1.5">
                         {STAGES.map((s) => {
                           const sub = owing.filter((c) => c.stage === s.key)
                           if (!sub.length) return null
                           return (
-                            <span key={s.key} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${s.tag}`}>
-                              {s.n} · {fmtINR(sub.reduce((a, c) => a + c.due, 0))}
+                            <span key={s.key} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10.5px] font-semibold tabular-nums ${s.tag}`}>
+                              {s.short} · {fmtINR(sub.reduce((a, c) => a + c.due, 0))}
                             </span>
                           )
                         })}
@@ -493,23 +521,28 @@ export default function PaymentsPage() {
                         <div key={s.key} className="hidden md:block w-28 text-right">
                           {sub.length ? (
                             <>
-                              <p className="text-sm text-gray-800 dark:text-gray-100">{fmtINR(amt)}</p>
-                              <p className={`text-[10px] ${muted}`}>{sub.length}</p>
+                              <p className="text-[13px] font-medium tabular-nums text-gray-800 dark:text-gray-100">{fmtINR(amt)}</p>
+                              <p className={`text-[11px] ${muted}`}>{sub.length} customer{sub.length === 1 ? '' : 's'}</p>
                             </>
-                          ) : <p className="text-sm text-gray-300 dark:text-gray-600">—</p>}
+                          ) : <p className="text-[13px] text-gray-300 dark:text-gray-600">—</p>}
                         </div>
                       )
                     })}
                     <div className="flex-shrink-0 md:w-28 text-right">
-                      <p className={`text-sm font-bold tabular-nums ${total ? 'text-red-600 dark:text-red-400' : 'text-gray-300 dark:text-gray-600'}`}>{total ? fmtINR(total) : '—'}</p>
+                      <p className={`text-[15px] font-bold tabular-nums ${total ? 'text-red-600 dark:text-red-400' : 'text-gray-300 dark:text-gray-600'}`}>{total ? fmtINR(total) : '—'}</p>
                     </div>
-                    <div className="w-full md:w-36 md:flex-shrink-0 text-right">
-                      {owing.length > 0 && <button
-                        onClick={(e) => { e.stopPropagation(); setMessageFor(messageFor === k ? null : k) }}
-                        className="w-full md:w-auto justify-center inline-flex items-center gap-1.5 px-3 py-2 md:py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" /> Message dealer
-                      </button>}
+                    <div className="w-full md:w-32 md:flex-shrink-0 flex md:justify-end">
+                      {owing.length > 0 && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); setMessageFor(messageFor === k ? null : k) }}
+                          aria-pressed={messageFor === k}
+                          className={`w-full md:w-auto inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] font-semibold transition-colors ${messageFor === k
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20'}`}
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" /> Message
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -523,7 +556,7 @@ export default function PaymentsPage() {
                   )}
 
                   {isOpen && (
-                    <ul className="border-t border-gray-100 dark:border-white/10 divide-y divide-gray-100 dark:divide-white/10">
+                    <ul className="border-t border-gray-100 dark:border-white/5 divide-y divide-gray-100 dark:divide-white/5">
                       {rows
                         .slice()
                         .sort((a, b) => STAGE[a.stage].n - STAGE[b.stage].n || b.due - a.due || a.name.localeCompare(b.name))
@@ -536,8 +569,8 @@ export default function PaymentsPage() {
               )
             })}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {manageCustomer && (
         <InstallationModal
@@ -552,8 +585,24 @@ export default function PaymentsPage() {
   )
 }
 
-// One line of month tracking over what is shown: sale value, received, balance, due now.
-function MonthSummary({ s }) {
+// Sale value / received / balance of the period (or search) — beside To collect.
+function PeriodTotals({ rows }) {
+  const s = monthSummary(rows)
+  const items = [['Sale value', s.value], ['Received', s.received], ['Balance', s.balance]]
+  return (
+    <div className="flex gap-5 sm:gap-8">
+      {items.map(([label, v]) => (
+        <div key={label} className="min-w-0">
+          <p className={`text-[11px] font-medium uppercase tracking-wide ${muted}`}>{label}</p>
+          <p className={`text-[15px] font-semibold tabular-nums ${label === 'Received' ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-900 dark:text-gray-100'}`}>{fmtINR(v)}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// One line over the dealer list: what is shown (stage + dealer filters).
+function MonthSummary({ s, filtered }) {
   const items = [
     ['Customers', s.count],
     ['Sale value', fmtINR(s.value)],
@@ -562,19 +611,18 @@ function MonthSummary({ s }) {
     ['Due now', fmtINR(s.due)],
   ]
   return (
-    <div className={`${card} px-4 py-3`}>
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-2">
-        {items.map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <p className={`text-[11px] ${muted}`}>{label}</p>
-            <p className={`text-sm font-bold tabular-nums truncate ${label === 'Due now' && s.due ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>{value}</p>
-          </div>
-        ))}
-      </div>
+    <div className="px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px]">
+      <span className={`font-medium ${muted}`}>{filtered ? 'Shown' : 'All shown'}:</span>
+      {items.map(([label, value]) => (
+        <span key={label} className="tabular-nums">
+          <span className={muted}>{label} </span>
+          <span className={`font-semibold ${label === 'Due now' && s.due ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>{value}</span>
+        </span>
+      ))}
       {s.noCost > 0 && (
-        <p className="mt-2 text-[11px] text-rose-600 dark:text-rose-400">
-          {s.noCost} customer{s.noCost === 1 ? '' : 's'} without a system cost {s.noCost === 1 ? 'is' : 'are'} not in Sale value / Balance.
-        </p>
+        <span className="text-[11.5px] text-rose-600 dark:text-rose-400">
+          {s.noCost} without a system cost {s.noCost === 1 ? 'is' : 'are'} not in Sale value / Balance
+        </span>
       )}
     </div>
   )
@@ -591,7 +639,7 @@ function FoundIn({ stageTotals, noCost, stage, onPick }) {
     <p className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
       <span>Found in:</span>
       {places.map((p) => (
-        <button key={p.key} onClick={() => onPick(p.key)} className="px-2 py-1 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/10 text-[#1a3a2a] dark:text-emerald-300 hover:bg-gray-50 dark:hover:bg-white/5">
+        <button key={p.key} onClick={() => onPick(p.key)} className="h-7 px-2.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/10 text-[#1a3a2a] dark:text-emerald-300 hover:bg-gray-50 dark:hover:bg-white/5">
           {p.label} ({p.n})
         </button>
       ))}
@@ -610,12 +658,15 @@ function NoCostList({ rows, onSaved, onOpen, searching }) {
   return (
     // No overflow-hidden here: it would clip each row's dealer pick-list.
     <div className={card}>
-      <p className={`px-4 py-3 text-xs border-b border-gray-100 dark:border-white/10 ${muted}`}>
-        No system cost is saved for these customers (started or not), so the page can&apos;t work out what they owe.
-        Pick the dealer and type the cost, then Save (either one can be saved on its own). Once the cost is saved
-        they leave this list (they stay in their card); then add their payments in Manage to see what is still owed.
-      </p>
-      <ul className="divide-y divide-gray-100 dark:divide-white/10">
+      <div className="flex items-start gap-3 px-4 py-3 border-b border-gray-100 dark:border-white/5 bg-rose-50/50 dark:bg-rose-500/[0.06] rounded-t-xl">
+        <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-rose-500" />
+        <p className="text-[12.5px] text-gray-700 dark:text-gray-300">
+          <span className="font-semibold">{rows.length} customer{rows.length === 1 ? '' : 's'} without a system cost</span>, so the page
+          can&apos;t work out what they owe. Pick the dealer and type the cost, then Save (either one can be saved on its own).
+          Once the cost is saved they leave this list and stay in their stage; add their payments in Manage.
+        </p>
+      </div>
+      <ul className="divide-y divide-gray-100 dark:divide-white/5">
         {rows.map((c) => <NoCostRow key={c.id} c={c} onSaved={onSaved} onOpen={() => onOpen(c)} />)}
       </ul>
     </div>
@@ -655,49 +706,47 @@ function NoCostRow({ c, onSaved, onOpen }) {
   }
 
   return (
-    <li className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-3">
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words">{c.work === 'subsidy' && <SubsidyTick />}{c.name}</p>
-        <p className={`text-[11px] ${muted}`}>
+    <li className="flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      <div className="flex-1 min-w-[200px]">
+        <button onClick={onOpen} className="text-left text-[14px] font-semibold text-gray-900 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-300 hover:underline underline-offset-2 break-words">
+          {c.work === 'subsidy' && <SubsidyTick />}{c.name}
+        </button>
+        <p className={`text-[12px] ${muted} tabular-nums`}>
           {[c.dealer || 'No dealer', c.kw ? `${c.kw} kW` : null, WORK_LABEL[c.work],
             c.registered ? `registered ${fmtDate(c.registered)}` : null,
             c.received ? `${fmtINR(c.received)} received` : null].filter(Boolean).join(' · ')}
         </p>
       </div>
-      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full sm:w-auto">
-        <div className="w-full sm:w-48">
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full lg:w-auto">
+        <div className="w-full sm:w-52">
           <ComboBox
             value={dealerName}
             onChange={setDealerName}
             options={dealerOptions}
             placeholder="Dealer"
-            className={`${select} w-full`}
+            className={`${control} w-full px-3`}
           />
         </div>
         <div className="relative flex-1 sm:flex-none">
-          <span className={`absolute left-2.5 top-1/2 -translate-y-1/2 text-sm ${muted}`}>₹</span>
+          <span className={`absolute left-2.5 top-1/2 -translate-y-1/2 text-[13px] ${muted}`}>₹</span>
           <AmountInput
             value={cost}
             onChange={setCost}
             onKeyDown={(e) => e.key === 'Enter' && save()}
             placeholder="System cost"
             aria-label={`System cost for ${c.name}`}
-            className={`${select} w-full sm:w-36 pl-6`}
+            className={`${control} w-full sm:w-36 pl-6 pr-3`}
           />
         </div>
-        <button
-          onClick={save}
-          disabled={!ok || saving}
-          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-40"
-        >
+        <button onClick={save} disabled={!ok || saving} className={btnPrimary}>
           <Save className="w-3.5 h-3.5" /> {saving ? 'Saving…' : 'Save'}
         </button>
         {c.phone ? (
-          <a href={`tel:+${waNumber(c.phone)}`} title={`Call ${c.phone}`} className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
+          <a href={`tel:+${waNumber(c.phone)}`} title={`Call ${c.phone}`} className={iconBtn}>
             <Phone className="w-4 h-4" />
           </a>
-        ) : <span className="hidden sm:block w-7" aria-hidden="true" />}
-        <button onClick={onOpen} title="Open installation" className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
+        ) : <span className="hidden sm:block w-8" aria-hidden="true" />}
+        <button onClick={onOpen} title="Open installation" className={iconBtn}>
           <ExternalLink className="w-4 h-4" />
         </button>
       </div>
@@ -709,6 +758,7 @@ function CustomerRow({ c, onOpen }) {
   const s = STAGE[c.stage]
   const paidPct = c.target ? Math.min(c.received / c.target, 1) * 100 : 0
   const sinceLabel = c.subsidy_pending ? 'installed' : (s.since || SINCE_FOR_WORK[c.work])
+  const paidLine = `Paid ${fmtINR(c.received)} of ${fmtINR(c.target)}${isMoneyStage(c.stage) && c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)} later` : ''}${c.stage === 'paid_up' && c.balance > 0 ? ` · ${fmtINR(c.balance)} later` : ''}`
   // Right-hand column: what is due now, else where they stand.
   const status = c.due > 0 ? null
     : !c.cost_set ? ['Cost not set', 'text-rose-600 dark:text-rose-400']
@@ -716,47 +766,51 @@ function CustomerRow({ c, onOpen }) {
         : c.balance > 0 ? ['Share paid', 'text-teal-700 dark:text-teal-300']
           : ['Fully paid', 'text-teal-700 dark:text-teal-300']
   return (
-    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] sm:grid-cols-[auto_minmax(0,1fr)_11rem_6rem_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:py-2.5 sm:pl-11">
+    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] sm:grid-cols-[auto_minmax(0,1fr)_15.5rem_7rem_auto] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 sm:pl-11 hover:bg-gray-50/70 dark:hover:bg-white/[0.02]">
       <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-[11px] font-bold flex-shrink-0 ${s.tag}`} title={s.label}>
         {cardMark(s)}
       </span>
       <div className="min-w-0">
-        <p className="text-sm font-medium text-gray-800 dark:text-gray-100 break-words sm:truncate">{c.stage === 'balance' && !c.subsidy_pending && <SubsidyTick />}{c.name}</p>
-        <p className={`text-[11px] ${muted} truncate`}>
-          {c.kw ? `${c.kw} kW` : ''}
-          {c.since ? `${c.kw ? ' · ' : ''}${sinceLabel} ${fmtDate(c.since)}` : ''}
-          {c.subsidy_pending ? ' · subsidy pending' : ''}
-          {c.registered ? `${c.kw || c.since ? ' · ' : ''}registered ${fmtDate(c.registered)}` : ''}
+        <button onClick={onOpen} className="max-w-full text-left text-[13px] font-semibold text-gray-900 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-300 hover:underline underline-offset-2 break-words sm:truncate">
+          {c.stage === 'balance' && !c.subsidy_pending && <SubsidyTick />}{c.name}
+        </button>
+        <p className={`text-[11.5px] ${muted} truncate tabular-nums`}>
+          {[
+            c.kw ? `${c.kw} kW` : '',
+            c.since ? `${sinceLabel} ${fmtDate(c.since)}` : '',
+            c.subsidy_pending ? 'subsidy pending' : '',
+            c.registered ? `registered ${fmtDate(c.registered)}` : '',
+          ].filter(Boolean).join(' · ')}
         </p>
       </div>
       <div className="min-w-0 col-start-2 order-4 sm:order-none sm:col-start-auto">
-        <div className="h-1 rounded-full bg-gray-100 dark:bg-white/10 overflow-hidden">
-          <div className="h-full bg-emerald-500" style={{ width: `${paidPct}%` }} />
+        <div className="h-1.5 rounded-full bg-gray-100 dark:bg-white/10 overflow-hidden">
+          <div className="h-full rounded-full bg-emerald-500" style={{ width: `${paidPct}%` }} />
         </div>
         {c.cost_set ? (
-          <p className={`text-[10px] mt-0.5 ${muted}`}>
+          <p className={`text-[10.5px] mt-1 ${muted} truncate tabular-nums`} title={paidLine}>
             Paid {fmtINR(c.received)} of {fmtINR(c.target)}
             {isMoneyStage(c.stage) && c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)} later` : ''}
             {c.stage === 'paid_up' && c.balance > 0 ? ` · ${fmtINR(c.balance)} later` : ''}
           </p>
         ) : (
-          <p className="text-[10px] mt-0.5 text-rose-600 dark:text-rose-400">
+          <p className="text-[10.5px] mt-1 text-rose-600 dark:text-rose-400 truncate">
             No system cost{c.received ? ` · ${fmtINR(c.received)} received` : ''}
           </p>
         )}
       </div>
       {status ? (
-        <span className={`text-right text-[11px] font-semibold order-3 sm:order-none ${status[1]}`}>{status[0]}</span>
+        <span className={`text-right text-[12px] font-semibold order-3 sm:order-none ${status[1]}`}>{status[0]}</span>
       ) : (
-        <span className="text-right text-sm font-bold tabular-nums text-red-600 dark:text-red-400 order-3 sm:order-none">{fmtINR(c.due)}</span>
+        <span className="text-right text-[14px] font-bold tabular-nums text-red-600 dark:text-red-400 order-3 sm:order-none">{fmtINR(c.due)}</span>
       )}
-      <div className="flex items-center justify-end gap-1 order-5 sm:order-none">
+      <div className="flex items-center justify-end gap-0.5 order-5 sm:order-none">
         {c.phone && (
-          <a href={`tel:+${waNumber(c.phone)}`} title={`Call ${c.phone}`} className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
+          <a href={`tel:+${waNumber(c.phone)}`} title={`Call ${c.phone}`} className={iconBtn}>
             <Phone className="w-4 h-4" />
           </a>
         )}
-        <button onClick={onOpen} title="Open installation" className="p-1.5 rounded-lg text-[#1a3a2a] dark:text-emerald-400 hover:bg-gray-100 dark:hover:bg-white/5">
+        <button onClick={onOpen} title="Open installation" className={iconBtn}>
           <ExternalLink className="w-4 h-4" />
         </button>
       </div>
@@ -782,50 +836,49 @@ function MessagePanel({ dealer, customers, stageFilter, onClose }) {
   }
 
   return (
-    <div className="border-t border-gray-100 dark:border-white/10 bg-gray-50 dark:bg-white/[0.02] px-4 py-4">
-      <div className="flex items-center gap-2 mb-2">
-        <p className={`text-xs flex-1 ${muted}`}>
-          WhatsApp to <span className="font-semibold text-gray-700 dark:text-gray-200">{dealer.dealer || 'dealer'}</span>
-          {dealer.phone ? ` (${dealer.phone})` : ''}
+    <div className="border-t border-emerald-100 dark:border-emerald-500/20 bg-emerald-50/40 dark:bg-emerald-500/[0.04] px-4 py-4 sm:pl-11">
+      <div className="flex items-center gap-2 mb-2.5">
+        <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+        <p className="text-[13px] flex-1 text-gray-700 dark:text-gray-200">
+          WhatsApp to <span className="font-semibold">{dealer.dealer || 'dealer'}</span>
+          {dealer.phone ? <span className={muted}> · {dealer.phone}</span> : ''}
         </p>
-        <button onClick={onClose} className="p-1 rounded-md text-gray-400 hover:bg-gray-200 dark:hover:bg-white/10" aria-label="Close message">
+        <button onClick={onClose} className={iconBtn} aria-label="Close message">
           <X className="w-4 h-4" />
         </button>
       </div>
       {present.length > 1 && (
-        <div className="flex flex-wrap gap-1.5 mb-2">
-          {[{ key: '', label: 'All stages' }, ...present.map((s) => ({ key: s.key, label: `Only ${s.n} · ${s.short}` }))].map((o) => (
+        <div className="inline-flex flex-wrap gap-1 p-1 mb-2.5 rounded-lg bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10">
+          {[{ key: '', label: 'All stages' }, ...present.map((s) => ({ key: s.key, label: `Only ${s.short}` }))].map((o) => (
             <button
               key={o.key || 'all'}
               onClick={() => setOnly(o.key)}
-              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border ${
-                only === o.key
-                  ? 'bg-[#1a3a2a] border-[#1a3a2a] text-white'
-                  : 'border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/5'
-              }`}
+              className={`h-7 px-2.5 text-[12px] font-semibold rounded-md transition-colors ${only === o.key
+                ? 'bg-[#1a3a2a] text-white dark:bg-emerald-500 dark:text-[#0f2419]'
+                : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10'}`}
             >
               {o.label}
             </button>
           ))}
         </div>
       )}
-      <pre className="whitespace-pre-wrap text-xs leading-relaxed font-mono bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg p-3 text-gray-800 dark:text-gray-100 max-h-72 overflow-y-auto">
+      <pre className="whitespace-pre-wrap text-[12px] leading-relaxed font-mono bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg p-3 text-gray-800 dark:text-gray-100 max-h-72 overflow-y-auto">
         {text}
       </pre>
       {!dealer.phone && (
-        <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1">
-          <AlertCircle className="w-3.5 h-3.5" />
+        <p className="mt-2 text-[12px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
           {dealer.dealer
             ? 'No mobile saved for this dealer: WhatsApp will ask you to pick the contact. Add it in Dropdown Lists → Dealers.'
             : 'These customers have no dealer: WhatsApp will ask you to pick the contact.'}
         </p>
       )}
       <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 mt-3">
-        <button onClick={copy} className="justify-center inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-white/5">
+        <button onClick={copy} className={btnGhost}>
           <Copy className="w-3.5 h-3.5" /> Copy
         </button>
-        <a href={href} target="_blank" rel="noopener noreferrer" className="justify-center inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d]">
-          <MessageCircle className="w-3.5 h-3.5" /> Open WhatsApp
+        <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-[#25D366] text-white hover:bg-[#1fb757] transition-colors">
+          <MessageCircle className="w-4 h-4" /> Open WhatsApp
         </a>
       </div>
     </div>

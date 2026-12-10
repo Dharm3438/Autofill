@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import AmountInput from './AmountInput'
-import { X, UserPlus, Pencil } from 'lucide-react'
+import { X, UserPlus, Pencil, Check, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react'
 import { createCustomer, updateCustomer, checkUnique } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
@@ -18,6 +18,13 @@ import {
 // Required fields an edit may leave blank while the customer still lacks them
 // (EDIT_MAY_STAY_BLANK in backend/app/models/customer.py).
 const EDIT_MAY_STAY_BLANK = ['CONSUMER_AADHAR']
+
+const fieldBase = 'w-full px-3 text-[13px] rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1713] text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 transition-colors'
+const inputCls = `${fieldBase} h-9`
+const selectCls = `${inputCls} cursor-pointer`
+const btn = 'inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg text-[13px] font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap'
+const btnPrimary = `${btn} bg-[#1a3a2a] text-white hover:bg-[#24503a] dark:bg-emerald-500 dark:text-[#0f2419] dark:hover:bg-emerald-400`
+const btnGhost = `${btn} border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/10`
 
 export default function CustomerModal({ customer, onClose, onSaved }) {
   const [form, setForm] = useState(NEW_DEFAULTS)
@@ -41,6 +48,10 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   // server can tell if someone else changed one of them meanwhile.
   const baseRef = useRef(null)
   const [confirm, confirmDialog] = useConfirm()
+  // The scrolling field list, each part's box in it, and the part on screen.
+  const scrollRef = useRef(null)
+  const sectionRefs = useRef([])
+  const [activeSection, setActiveSection] = useState(0)
 
   useEffect(() => {
     if (customer) {
@@ -234,177 +245,285 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     }
   }
 
-  const inputCls = 'w-full px-3 py-2.5 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 focus:bg-white dark:focus:bg-white/10 transition-all'
-  const readOnlyCls = 'w-full px-3 py-2.5 rounded-lg border border-gray-100 dark:border-white/5 bg-gray-100 dark:bg-white/[0.03] text-sm text-gray-400 dark:text-gray-500 cursor-not-allowed'
-  const selectCls = `${inputCls} appearance-none cursor-pointer`
+  const sectionInfo = sections.map(section => {
+    const required = section.fields.filter(f => isRequired(f) && f.kind !== 'check' && !f.derived)
+    const filled = required.filter(f => String(form[f.key] ?? '').trim() !== '').length
+    const problems = section.fields.filter(f => errors[f.key]).length
+    return { title: section.title, required: required.length, filled, problems }
+  })
+  const requiredLeft = sectionInfo.reduce((n, s) => n + s.required - s.filled, 0)
+  const problemCount = sectionInfo.reduce((n, s) => n + s.problems, 0)
+
+  // A section picked in the nav stays marked while the window scrolls to it
+  // (short last sections would otherwise mark the last one).
+  const pinned = useRef(null)
+  const pinTimer = useRef(null)
+  function goTo(i) {
+    const box = scrollRef.current
+    const el = sectionRefs.current[i]
+    if (!box || !el) return
+    pinned.current = i
+    setActiveSection(i)
+    box.scrollTo({ top: el.offsetTop - 16, behavior: 'smooth' })
+    clearTimeout(pinTimer.current)
+    pinTimer.current = setTimeout(() => { pinned.current = null }, 900)
+  }
+
+  // The nav follows the part on screen.
+  function onScroll() {
+    const box = scrollRef.current
+    if (!box) return
+    if (pinned.current !== null) {
+      // Still on the way to the picked section: let it settle first.
+      clearTimeout(pinTimer.current)
+      pinTimer.current = setTimeout(() => { pinned.current = null }, 150)
+      return
+    }
+    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4
+    let current = 0
+    sectionRefs.current.forEach((el, i) => { if (el && el.offsetTop - 80 <= box.scrollTop) current = i })
+    setActiveSection(atEnd ? sections.length - 1 : current)
+  }
+
+  const errorCls = 'border-red-400 dark:border-red-500 focus:border-red-400 dark:focus:border-red-500 focus:ring-red-500/20'
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm overflow-y-auto py-6 px-4">
-      <div className="bg-white dark:bg-[#16201b] rounded-2xl shadow-2xl w-full max-w-3xl ring-1 ring-black/10 dark:ring-white/10 my-auto">
-
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-5 bg-[#1a3a2a] rounded-t-2xl">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-0 sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEdit ? 'Edit customer' : 'Add customer'}
+        className="bg-gray-50 dark:bg-[#121a16] sm:rounded-2xl shadow-2xl w-full max-w-5xl h-full sm:h-[min(92vh,880px)] flex flex-col overflow-hidden"
+      >
+        {/* Header */}
+        <div className="flex items-center gap-3 px-4 sm:px-6 h-16 flex-shrink-0 bg-white dark:bg-[#16201b] border-b border-gray-200 dark:border-white/10">
+          <div className="w-9 h-9 rounded-xl bg-[#1a3a2a]/10 dark:bg-emerald-500/15 flex items-center justify-center flex-shrink-0">
+            {isEdit
+              ? <Pencil className="w-[18px] h-[18px] text-[#1a3a2a] dark:text-emerald-400" />
+              : <UserPlus className="w-[18px] h-[18px] text-[#1a3a2a] dark:text-emerald-400" />}
+          </div>
+          <div className="flex-1 min-w-0">
+            <h2 className="text-base font-semibold leading-tight text-gray-900 dark:text-gray-100 truncate">
+              {isEdit ? `Edit ${customer.CONSUMER_NAME || 'customer'}` : 'Add customer'}
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
               {isEdit
-                ? <Pencil className="w-5 h-5 text-white" />
-                : <UserPlus className="w-5 h-5 text-white" />}
-            </div>
-            <div>
-              <h2 className="font-semibold text-white text-base leading-tight">
-                {isEdit ? 'Edit Customer' : 'Add New Customer'}
-              </h2>
-              <p className="text-white/60 text-xs mt-0.5">
-                {isEdit ? 'Update the customer details below' : 'Fill in the customer details below'}
-              </p>
-            </div>
+                ? ([customer.CONSUMER_NO && `Consumer no ${customer.CONSUMER_NO}`, customer.CONSUMER_PHONE].filter(Boolean).join(' · ') || 'Change what you need, then Save')
+                : <>Fields marked <span className="text-red-500">*</span> are required</>}
+            </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors"
+            aria-label="Close"
+            className="p-2 -mr-2 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:text-gray-500 dark:hover:bg-white/10 dark:hover:text-gray-300 transition-colors"
           >
-            <X className="w-4 h-4 text-white" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit}>
-          <div data-scroll-container className="px-6 py-5 space-y-5 max-h-[70vh] overflow-y-auto">
-            {sections.map(section => {
-              const Icon = section.icon
-              return (
-                <div key={section.title} className="rounded-xl border border-gray-200 dark:border-white/10">
-                  {/* Section Header */}
-                  <div className={`flex items-center gap-2.5 px-4 py-3 rounded-t-xl ${section.bg} dark:bg-white/5 border-b border-gray-200 dark:border-white/10`}>
-                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-white/10 flex items-center justify-center shadow-sm">
-                      <Icon className={`w-4 h-4 ${section.color}`} />
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 flex">
+            {/* Parts of the form (computers / tablets) */}
+            <nav aria-label="Form parts" className="hidden md:flex flex-col w-56 flex-shrink-0 border-r border-gray-200 dark:border-white/10 bg-white/60 dark:bg-white/[0.02] p-3 gap-1 overflow-y-auto">
+              {sectionInfo.map((s, i) => {
+                const done = s.required > 0 && s.filled === s.required && !s.problems
+                const on = activeSection === i
+                return (
+                  <button
+                    key={s.title}
+                    type="button"
+                    onClick={() => goTo(i)}
+                    aria-current={on ? 'true' : undefined}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${on
+                      ? 'bg-white dark:bg-white/10 shadow-sm ring-1 ring-gray-200 dark:ring-white/10'
+                      : 'hover:bg-white/70 dark:hover:bg-white/5'}`}
+                  >
+                    <span className={`w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center text-[11px] font-bold ${s.problems
+                      ? 'bg-red-100 text-red-600 dark:bg-red-500/15 dark:text-red-300'
+                      : done
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                        : on
+                          ? 'bg-[#1a3a2a] text-white dark:bg-emerald-500 dark:text-[#0f2419]'
+                          : 'bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400'}`}
+                    >
+                      {s.problems ? '!' : done ? <Check className="w-3.5 h-3.5" /> : i + 1}
+                    </span>
+                    <span className="min-w-0">
+                      <span className={`block text-[13px] font-medium truncate ${on ? 'text-[#1a3a2a] dark:text-emerald-300' : 'text-gray-700 dark:text-gray-200'}`}>{s.title}</span>
+                      <span className={`block text-[11px] ${s.problems ? 'text-red-500 dark:text-red-400' : 'text-gray-400 dark:text-gray-500'}`}>
+                        {s.problems
+                          ? `${s.problems} to fix`
+                          : s.required
+                            ? `${s.filled} of ${s.required} required`
+                            : 'Optional'}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </nav>
+
+            {/* The fields */}
+            <div ref={scrollRef} onScroll={onScroll} data-scroll-container className="relative flex-1 min-w-0 overflow-y-auto p-3 sm:p-5 space-y-4">
+              {sections.map((section, i) => {
+                const info = sectionInfo[i]
+                return (
+                  <section
+                    key={section.title}
+                    ref={el => { sectionRefs.current[i] = el }}
+                    className="rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b]"
+                  >
+                    <div className="flex items-center justify-between gap-2 px-4 sm:px-5 pt-4 pb-1">
+                      <h3 className="flex items-center gap-2 text-[14px] font-semibold text-gray-900 dark:text-white">
+                        <span className="w-5 h-5 rounded-full bg-[#1a3a2a] dark:bg-emerald-500 text-white dark:text-[#0f2419] text-[11px] font-bold flex items-center justify-center">{i + 1}</span>
+                        {section.title}
+                      </h3>
+                      {info.required > 0 && (
+                        <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full tabular-nums ${info.filled === info.required
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
+                          : 'bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400'}`}
+                        >
+                          {info.filled}/{info.required} required
+                        </span>
+                      )}
                     </div>
-                    <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100">{section.title}</h3>
-                  </div>
 
-                  {/* Section Fields */}
-                  <div className="p-4 rounded-b-xl bg-white dark:bg-[#16201b] grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
-                    {section.fields.map(field => (
-                      <div key={field.key} className={field.span === 2 ? 'sm:col-span-2' : ''}>
-                        <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1.5 uppercase tracking-wide">
-                          {field.label}
-                          {isRequired(field) && <span className="text-red-500 dark:text-red-400 ml-0.5 normal-case">*</span>}
-                          {field.derived && <span className="ml-1 font-normal normal-case text-[10px] text-gray-400 dark:text-gray-500">(auto)</span>}
-                        </label>
-
-                        {field.type === 'combo' ? (
-                          <ComboBox
-                            value={form[field.key]}
-                            onChange={val => set(field.key, val)}
-                            onPick={field.catalog === 'city' ? pickCity : undefined}
-                            options={comboOptions(field, form, catalogItems)}
-                            required={isRequired(field)}
-                            emptyLabel={field.emptyLabel}
-                            className={inputCls}
-                          />
-                        ) : field.kind === 'check' ? (
-                          <label className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={form[field.key] === true}
-                              onChange={e => set(field.key, e.target.checked)}
-                              className="w-4 h-4 rounded accent-[#1a3a2a] dark:accent-emerald-500"
-                            />
-                            <span className="text-sm text-gray-700 dark:text-gray-200">{field.hint}</span>
+                    <div className="px-4 sm:px-5 pt-2 pb-4 sm:pb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3.5">
+                      {section.fields.map(field => (
+                        <div
+                          key={field.key}
+                          className={`min-w-0 ${field.type === 'textarea' ? 'col-span-full' : field.span === 2 ? 'sm:col-span-2' : ''}`}
+                        >
+                          <label htmlFor={`field-${field.key}`} className="flex items-center gap-1 text-[12px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                            {field.label}
+                            {isRequired(field) && <span className="text-red-500 dark:text-red-400">*</span>}
+                            {field.derived && (
+                              <span className="ml-1 text-[10px] font-semibold uppercase tracking-wide px-1.5 py-px rounded bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400">Auto</span>
+                            )}
                           </label>
-                        ) : field.type === 'textarea' ? (
-                          <textarea
-                            id={`field-${field.key}`}
-                            rows={3}
-                            maxLength={2000}
-                            value={form[field.key]}
-                            onChange={e => set(field.key, e.target.value)}
-                            placeholder={field.hint || ''}
-                            className={`${inputCls} resize-y`}
-                          />
-                        ) : field.type === 'select' ? (
-                          <select
-                            required={isRequired(field)}
-                            value={form[field.key]}
-                            onChange={e => set(field.key, e.target.value)}
-                            className={selectCls}
-                          >
-                            <option value="">Select…</option>
-                            {/* Hidden (deactivated) options aren't offered, but the
-                                value this customer already has always is. */}
-                            {selectOptions(field).map(o => (
-                              <option key={o.value} value={o.value}>{o.label}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          <>
-                            {field.kind === 'money' && !field.derived ? (
-                              <AmountInput
-                                id={`field-${field.key}`}
-                                {...(field.input || {})}
-                                required={isRequired(field)}
-                                value={form[field.key]}
-                                onChange={v => set(field.key, v)}
-                                onBlur={() => handleBlur(field.key)}
-                                placeholder={field.hint || ''}
-                                aria-invalid={Boolean(errors[field.key])}
-                                className={
-                                  errors[field.key]
-                                    ? `${inputCls} border-red-400 dark:border-red-500 focus:border-red-400 dark:focus:border-red-500`
-                                    : inputCls
-                                }
-                              />
-                            ) : (
-                            <input
+
+                          {field.type === 'combo' ? (
+                            <ComboBox
                               id={`field-${field.key}`}
-                              type={field.kind === 'date' ? 'date' : NUMERIC[field.kind] ? 'number' : field.type || 'text'}
-                              {...(NUMBER_INPUT[field.kind] || {})}
-                              {...inputAttrs(field.key)}
-                              {...(field.input || {})}
+                              value={form[field.key]}
+                              onChange={val => set(field.key, val)}
+                              onPick={field.catalog === 'city' ? pickCity : undefined}
+                              options={comboOptions(field, form, catalogItems)}
                               required={isRequired(field)}
-                              readOnly={field.derived}
-                              value={field.derived ? derivedPreview(field.key) : form[field.key]}
-                              onChange={field.derived ? undefined : e => set(field.key, cleanInput(field.key, e.target.value))}
-                              onBlur={() => handleBlur(field.key)}
-                              placeholder={field.hint || ''}
-                              aria-invalid={Boolean(errors[field.key])}
-                              className={
-                                field.derived
-                                  ? readOnlyCls
-                                  : errors[field.key]
-                                    ? `${inputCls} border-red-400 dark:border-red-500 focus:border-red-400 dark:focus:border-red-500`
-                                    : inputCls
-                              }
+                              emptyLabel={field.emptyLabel}
+                              className={inputCls}
                             />
-                            )}
-                            {errors[field.key] && (
-                              <p className="mt-1 text-xs text-red-500 dark:text-red-400">{errors[field.key]}</p>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
+                          ) : field.kind === 'check' ? (
+                            <label className="flex items-center gap-2.5 h-9 px-3 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1713] cursor-pointer select-none hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40">
+                              <input
+                                id={`field-${field.key}`}
+                                type="checkbox"
+                                checked={form[field.key] === true}
+                                onChange={e => set(field.key, e.target.checked)}
+                                className="w-4 h-4 rounded accent-[#1a3a2a] dark:accent-emerald-500"
+                              />
+                              <span className="text-[13px] text-gray-700 dark:text-gray-200 truncate">{field.hint}</span>
+                            </label>
+                          ) : field.type === 'textarea' ? (
+                            <textarea
+                              id={`field-${field.key}`}
+                              rows={3}
+                              maxLength={2000}
+                              value={form[field.key]}
+                              onChange={e => set(field.key, e.target.value)}
+                              placeholder={field.hint || ''}
+                              className={`${fieldBase} py-2 resize-y`}
+                            />
+                          ) : field.type === 'select' ? (
+                            <select
+                              id={`field-${field.key}`}
+                              required={isRequired(field)}
+                              value={form[field.key]}
+                              onChange={e => set(field.key, e.target.value)}
+                              className={selectCls}
+                            >
+                              <option value="">Select…</option>
+                              {/* Hidden (deactivated) options aren't offered, but the
+                                  value this customer already has always is. */}
+                              {selectOptions(field).map(o => (
+                                <option key={o.value} value={o.value}>{o.label}</option>
+                              ))}
+                            </select>
+                          ) : field.derived ? (
+                            <div
+                              id={`field-${field.key}`}
+                              className="h-9 px-3 flex items-center rounded-lg bg-gray-50 dark:bg-white/[0.03] border border-dashed border-gray-200 dark:border-white/10 text-[13px] tabular-nums text-gray-500 dark:text-gray-400"
+                            >
+                              {derivedPreview(field.key) || <span className="text-gray-300 dark:text-gray-600">Filled in on save</span>}
+                            </div>
+                          ) : (
+                            <>
+                              {field.kind === 'money' ? (
+                                <AmountInput
+                                  id={`field-${field.key}`}
+                                  {...(field.input || {})}
+                                  required={isRequired(field)}
+                                  value={form[field.key]}
+                                  onChange={v => set(field.key, v)}
+                                  onBlur={() => handleBlur(field.key)}
+                                  placeholder={field.hint || ''}
+                                  aria-invalid={Boolean(errors[field.key])}
+                                  className={errors[field.key] ? `${inputCls} ${errorCls}` : inputCls}
+                                />
+                              ) : (
+                                <input
+                                  id={`field-${field.key}`}
+                                  type={field.kind === 'date' ? 'date' : NUMERIC[field.kind] ? 'number' : field.type || 'text'}
+                                  {...(NUMBER_INPUT[field.kind] || {})}
+                                  {...inputAttrs(field.key)}
+                                  {...(field.input || {})}
+                                  required={isRequired(field)}
+                                  value={form[field.key]}
+                                  onChange={e => set(field.key, cleanInput(field.key, e.target.value))}
+                                  onBlur={() => handleBlur(field.key)}
+                                  placeholder={field.hint || ''}
+                                  aria-invalid={Boolean(errors[field.key])}
+                                  className={errors[field.key] ? `${inputCls} ${errorCls}` : inputCls}
+                                />
+                              )}
+                              {errors[field.key] && (
+                                <p className="mt-1 text-[11px] text-red-500 dark:text-red-400">{errors[field.key]}</p>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )
+              })}
+            </div>
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-gray-100 dark:border-white/10 bg-gray-50 dark:bg-white/5 rounded-b-2xl">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2.5 text-sm font-medium text-gray-600 dark:text-gray-300 bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl hover:bg-gray-50 dark:hover:bg-white/10 hover:border-gray-300 dark:hover:border-white/20 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-6 py-2.5 bg-[#1a3a2a] text-white text-sm font-semibold rounded-xl hover:bg-[#2d5a3d] disabled:opacity-60 transition-colors shadow-sm"
-            >
-              {loading ? 'Saving…' : isEdit ? 'Save Changes' : 'Add Customer'}
+          <div className="flex items-center gap-2 sm:gap-3 px-4 sm:px-6 py-3 flex-shrink-0 bg-white dark:bg-[#16201b] border-t border-gray-200 dark:border-white/10">
+            <p className="flex-1 min-w-0 flex items-center gap-1.5 text-[12px] truncate">
+              {problemCount ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-red-600 dark:text-red-400">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  {problemCount} field{problemCount === 1 ? '' : 's'} to fix
+                </span>
+              ) : requiredLeft ? (
+                <span className="font-medium text-amber-700 dark:text-amber-400">
+                  {requiredLeft} required field{requiredLeft === 1 ? '' : 's'} left
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                  Ready to save
+                </span>
+              )}
+            </p>
+            <button type="button" onClick={onClose} className={btnGhost}>Cancel</button>
+            <button type="submit" disabled={loading} className={btnPrimary}>
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {loading ? 'Saving…' : isEdit ? 'Save changes' : 'Add customer'}
             </button>
           </div>
         </form>
