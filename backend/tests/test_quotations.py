@@ -146,6 +146,10 @@ class _Cursor:
         self.cur = self.cur.limit(n)
         return self
 
+    def skip(self, n):
+        self.cur = self.cur.skip(n)
+        return self
+
     def __aiter__(self):
         self.it = iter(self.cur)
         return self
@@ -166,6 +170,9 @@ class _Coll:
 
     async def find_one(self, q, projection=None):
         return self.c.find_one(q, projection)
+
+    async def count_documents(self, q):
+        return self.c.count_documents(q)
 
     async def insert_one(self, d):
         return self.c.insert_one(d)
@@ -206,6 +213,19 @@ class RouterTest(unittest.TestCase):
 
         run(quotations.delete_quotation(made["id"], self.admin))
         self.assertEqual(len(run(quotations.list_quotations("", "", self.admin))["data"]), 1)
+
+    def test_list_is_paged_newest_first(self):
+        for i in range(12):
+            run(quotations.create_quotation(body(customer_name=f"Lead {i:02d}", mobile=f"90000000{i:02d}"), self.admin))
+        first = run(quotations.list_quotations("", "", self.admin))
+        self.assertEqual(first["total"], 12)
+        self.assertEqual(len(first["data"]), quotations.PAGE_SIZE)
+        second = run(quotations.list_quotations("", "", self.admin, page=2, limit=10))
+        self.assertEqual([r["customer_name"] for r in second["data"]], ["Lead 01", "Lead 00"])
+        self.assertEqual(second["page"], 2)
+        # A search counts only its matches.
+        found = run(quotations.list_quotations("Lead 05", "", self.admin))
+        self.assertEqual(found["total"], 1)
 
     def test_unknown_id_is_404(self):
         for call in (lambda: quotations.update_quotation("bad", body(), self.admin),

@@ -19,7 +19,16 @@ from ..services.fuzzy_search import search_filter
 
 router = APIRouter(prefix="/quotations", tags=["quotations"])
 
+# The page shows 10 a page; a caller may ask for up to LIST_LIMIT.
+PAGE_SIZE = 10
 LIST_LIMIT = 50
+
+
+def _page_args(page, limit) -> tuple[int, int]:
+    """page / limit as given (a direct call passes ints; FastAPI checks the query)."""
+    page = page if isinstance(page, int) and page >= 1 else 1
+    limit = limit if isinstance(limit, int) and 1 <= limit <= LIST_LIMIT else PAGE_SIZE
+    return page, limit
 
 
 @router.get("")
@@ -27,9 +36,13 @@ async def list_quotations(
     search: str = Query("", max_length=100),
     created_by: str = Query("", max_length=40),
     user=Depends(require(P.QUOTATIONS_MANAGE)),
+    page: int = Query(1, ge=1),
+    limit: int = Query(PAGE_SIZE, ge=1, le=LIST_LIMIT),
 ):
-    """The latest quotations, newest first; `search` matches name (fuzzy) or mobile.
-    Your own only, unless you may see all (`created_by` then narrows to one maker)."""
+    """The latest quotations, newest first, one page at a time (`total` = how many
+    match); `search` matches name (fuzzy) or mobile. Your own only, unless you may
+    see all (`created_by` then narrows to one maker)."""
+    page, limit = _page_args(page, limit)
     me = str(user["_id"])
     query: dict = {}
     if not has_perm(user, P.QUOTATIONS_ALL):
@@ -40,10 +53,12 @@ async def list_quotations(
         db_quotations(), search, scope=dict(query),
         fields=("customer_name", "mobile"), name_field="customer_name",
     ))
+    total = await db_quotations().count_documents(query)
     rows = []
-    async for doc in db_quotations().find(query).sort("created_at", -1).limit(LIST_LIMIT):
+    cursor = db_quotations().find(query).sort([("created_at", -1), ("_id", -1)]).skip((page - 1) * limit).limit(limit)
+    async for doc in cursor:
         rows.append(quotation_out(doc, me))
-    return {"success": True, "data": rows, "message": ""}
+    return {"success": True, "data": rows, "total": total, "page": page, "limit": limit, "message": ""}
 
 
 @router.get("/makers")
