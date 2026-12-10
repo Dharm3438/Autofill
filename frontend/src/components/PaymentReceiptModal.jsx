@@ -29,7 +29,7 @@ function receiptLabel(lp) {
   if (!lp) return { text: 'No payment yet', cls: 'text-gray-400 dark:text-gray-500' }
   if (lp.sent_at) return { text: `✓ Sent ${fmtLocalDay(lp.sent_at)}`, cls: 'text-emerald-600 dark:text-emerald-400' }
   if (lp.printed_at) return { text: `✓ Printed ${fmtLocalDay(lp.printed_at)}`, cls: 'text-emerald-600 dark:text-emerald-400' }
-  return { text: 'Receipt not sent', cls: 'text-amber-600 dark:text-amber-400 font-semibold' }
+  return { text: 'Receipt not sent', cls: 'px-1.5 py-px rounded bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300 font-semibold' }
 }
 
 // The Dashboard's Payment Receipt window (admin only — payments:manage): find a
@@ -139,34 +139,38 @@ export default function PaymentReceiptModal({ onClose }) {
     loadList()
   }
 
+  const paidPct = total ? Math.min(100, Math.round((received / total) * 100)) : null
+  const selBadge = sel && GROUP_BADGE[sel.group]
+
   return (
     <>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-0 sm:p-4" onClick={close}>
       <div
         role="dialog"
+        aria-modal="true"
         aria-label="Payment receipts"
-        className="bg-white dark:bg-[#16201b] sm:rounded-2xl shadow-xl w-full max-w-5xl h-full sm:h-[88vh] flex flex-col overflow-hidden"
+        className="bg-gray-50 dark:bg-[#121a16] sm:rounded-2xl shadow-2xl w-full max-w-6xl h-full sm:h-[min(92vh,880px)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center gap-3 px-5 py-4 bg-[#1a3a2a] text-white flex-shrink-0">
-          <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
-            <Receipt className="w-4 h-4" />
+        <div className="flex items-center gap-3 px-4 sm:px-5 h-16 flex-shrink-0 bg-white dark:bg-[#16201b] border-b border-gray-200 dark:border-white/10">
+          <div className="w-9 h-9 rounded-xl bg-[#1a3a2a]/10 dark:bg-emerald-500/15 flex items-center justify-center flex-shrink-0">
+            <Receipt className="w-[18px] h-[18px] text-[#1a3a2a] dark:text-emerald-400" />
           </div>
           <div className="flex-1 min-w-0">
-            <h2 className="font-semibold">Payment Receipts</h2>
-            <p className="text-xs text-white/70 truncate">New customers only · search looks at everyone</p>
+            <h2 className="text-base font-semibold leading-tight text-gray-900 dark:text-gray-100">Payment receipts</h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400 truncate">Add a payment, then send or print its receipt · new customers; a search looks at everyone</p>
           </div>
-          <button onClick={close} aria-label="Close" className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors">
-            <X className="w-4 h-4" />
+          <button onClick={close} aria-label="Close" className="p-2 -mr-2 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:text-gray-500 dark:hover:bg-white/10 dark:hover:text-gray-300 transition-colors">
+            <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="flex-1 flex min-h-0">
           {/* Left: find the customer (hidden on a phone while one is open) */}
-          <div className={`${sel ? 'hidden md:flex' : 'flex'} w-full md:w-[400px] flex-shrink-0 flex-col min-h-0 border-r border-gray-100 dark:border-white/10`}>
-            <div className="p-4 space-y-3 border-b border-gray-100 dark:border-white/10">
-              <label className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0e1512] focus-within:ring-2 focus-within:ring-[#1a3a2a]/30">
+          <div className={`${sel ? 'hidden md:flex' : 'flex'} w-full md:w-[360px] flex-shrink-0 flex-col min-h-0 bg-white dark:bg-[#16201b] border-r border-gray-200 dark:border-white/10`}>
+            <div className="p-3 space-y-2.5 border-b border-gray-100 dark:border-white/5">
+              <label className="flex items-center gap-2 h-9 px-3 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1713] focus-within:ring-2 focus-within:ring-[#1a3a2a]/20 dark:focus-within:ring-emerald-500/30 focus-within:border-[#1a3a2a] dark:focus-within:border-emerald-500/50">
                 <Search className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 <input
                   autoFocus
@@ -174,25 +178,31 @@ export default function PaymentReceiptModal({ onClose }) {
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search name, phone, consumer no…"
                   aria-label="Search customers"
-                  className="w-full bg-transparent text-sm text-gray-800 dark:text-gray-100 placeholder-gray-400 focus:outline-none"
+                  className="w-full bg-transparent text-[13px] text-gray-800 dark:text-gray-100 placeholder-gray-400 focus:outline-none"
                 />
+                {loading && list.customers.length > 0 && <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400 flex-shrink-0" />}
                 {search && (
-                  <button onClick={() => setSearch('')} aria-label="Clear search" className="p-0.5 text-gray-400 hover:text-gray-600">
+                  <button onClick={() => setSearch('')} aria-label="Clear search" className="p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
                     <X className="w-3.5 h-3.5" />
                   </button>
                 )}
               </label>
-              <div className="flex flex-wrap gap-1.5">
+              <div role="tablist" aria-label="Show" className="grid grid-cols-2 gap-1.5">
                 {FILTERS.map((f) => {
                   const on = filter === f.value
                   const n = list.counts?.[f.value]
                   return (
                     <button
                       key={f.value}
+                      role="tab"
+                      aria-selected={on}
                       onClick={() => setFilter(f.value)}
-                      className={`px-3 py-1 rounded-full border text-xs font-medium transition-colors ${on ? 'border-[#1a3a2a] bg-[#1a3a2a] text-white dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-200' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-white/10 dark:bg-transparent dark:text-gray-300 dark:hover:bg-white/5'}`}
+                      className={`flex items-center justify-between gap-2 h-8 px-2.5 rounded-lg text-[12px] font-medium transition-colors ${on
+                        ? 'bg-[#1a3a2a] text-white dark:bg-emerald-500/20 dark:text-emerald-200 dark:ring-1 dark:ring-emerald-500/40'
+                        : 'bg-gray-100/80 text-gray-600 hover:bg-gray-100 dark:bg-white/5 dark:text-gray-300 dark:hover:bg-white/10'}`}
                     >
-                      {f.label}{n != null && <span className={on ? 'text-white/70' : 'text-gray-400'}> {n}</span>}
+                      <span className="truncate">{f.label}</span>
+                      {n != null && <span className={`tabular-nums text-[11px] ${on ? 'text-white/75 dark:text-emerald-300/80' : 'text-gray-400'}`}>{n}</span>}
                     </button>
                   )
                 })}
@@ -207,7 +217,7 @@ export default function PaymentReceiptModal({ onClose }) {
                   {debounced ? 'No customer matches this search.' : 'No customers here.'}
                 </p>
               ) : (
-                <ul>
+                <ul className="divide-y divide-gray-100 dark:divide-white/5">
                   {list.customers.map((c) => {
                     const lp = c.last_payment
                     const rl = receiptLabel(lp)
@@ -217,24 +227,27 @@ export default function PaymentReceiptModal({ onClose }) {
                       <li key={c.id}>
                         <button
                           onClick={() => pick(c)}
-                          className={`w-full text-left px-4 py-3 border-b border-gray-100 dark:border-white/5 transition-colors ${active ? 'bg-[#1a3a2a]/10 dark:bg-emerald-500/10 shadow-[inset_3px_0_0_#1a3a2a]' : 'hover:bg-gray-50 dark:hover:bg-white/5'}`}
+                          aria-current={active ? 'true' : undefined}
+                          className={`w-full text-left px-4 py-3 transition-colors ${active ? 'bg-[#1a3a2a]/[0.06] dark:bg-emerald-500/10 shadow-[inset_3px_0_0_#1a3a2a] dark:shadow-[inset_3px_0_0_#34d399]' : 'hover:bg-gray-50 dark:hover:bg-white/5'}`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <span className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
-                              {c.name || '—'}
-                              {badge && <span className={`ml-1.5 align-middle text-[10px] font-semibold px-1.5 py-0.5 rounded ${badge.cls}`}>{badge.label}</span>}
+                            <span className="min-w-0 flex items-center gap-1.5">
+                              <span className="text-[13px] font-semibold text-gray-900 dark:text-gray-100 truncate">{c.name || '—'}</span>
+                              {badge && <span className={`flex-shrink-0 text-[10px] font-semibold px-1.5 py-px rounded ${badge.cls}`}>{badge.label}</span>}
                             </span>
-                            <span className={`text-xs font-semibold flex-shrink-0 ${c.balance == null ? 'text-gray-400' : c.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                            <span className={`flex-shrink-0 text-[12px] font-semibold tabular-nums ${c.balance == null ? 'text-gray-400' : c.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                               {c.balance == null ? 'No cost set' : c.balance > 0 ? `${fmtINR(c.balance)} due` : 'Fully paid'}
                             </span>
                           </div>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
+                          <p className="text-[12px] text-gray-500 dark:text-gray-400 truncate mt-0.5 tabular-nums">
                             {[c.phone, c.dealer, c.kw != null && `${c.kw} kW`].filter(Boolean).join(' · ')}
                           </p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
-                            {lp && <>Last: {fmtINR(lp.amount)}{lp.date && ` · ${fmtDate(lp.date)}`} · </>}
-                            <span className={rl.cls}>{rl.text}</span>
-                          </p>
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11.5px]">
+                            <span className="text-gray-500 dark:text-gray-400 truncate tabular-nums">
+                              {lp ? <>Last {fmtINR(lp.amount)}{lp.date && ` · ${fmtDate(lp.date)}`}</> : ''}
+                            </span>
+                            <span className={`flex-shrink-0 ${rl.cls}`}>{rl.text}</span>
+                          </div>
                         </button>
                       </li>
                     )
@@ -242,7 +255,7 @@ export default function PaymentReceiptModal({ onClose }) {
                 </ul>
               )}
               {list.total > list.customers.length && (
-                <p className="px-4 py-3 text-xs text-center text-gray-400">
+                <p className="px-4 py-3 text-[11.5px] text-center text-gray-400 border-t border-gray-100 dark:border-white/5">
                   Showing {list.customers.length} of {list.total} — search to find others.
                 </p>
               )}
@@ -252,44 +265,63 @@ export default function PaymentReceiptModal({ onClose }) {
           {/* Right: the selected customer's payments */}
           <div className={`${sel ? 'flex' : 'hidden md:flex'} flex-1 min-w-0 flex-col overflow-y-auto`}>
             {!sel ? (
-              <div className="m-auto text-center px-6">
-                <Receipt className="w-8 h-8 mx-auto text-gray-300 dark:text-gray-600" />
-                <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">Pick a customer to add a payment or send a receipt.</p>
+              <div className="m-auto text-center px-6 max-w-xs">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 flex items-center justify-center">
+                  <Receipt className="w-5 h-5 text-gray-400 dark:text-gray-500" />
+                </div>
+                <p className="mt-3 text-sm font-medium text-gray-700 dark:text-gray-200">Pick a customer</p>
+                <p className="mt-1 text-[12.5px] text-gray-500 dark:text-gray-400">Add a payment, then send its receipt on WhatsApp or print it.</p>
               </div>
             ) : (
-              <div className="p-4 sm:p-6 space-y-4">
-                <div className="flex items-start gap-3">
-                  <button onClick={async () => { if (await mayLeave()) setSelected(null) }} aria-label="Back to the list" className="md:hidden p-1.5 -ml-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10">
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 truncate">{sel.name}</h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {[sel.phone, sel.consumer_no && `Consumer no ${sel.consumer_no}`, sel.dealer].filter(Boolean).join(' · ')}
-                    </p>
-                  </div>
-                  {can(PERM.INSTALLATIONS_READ) && (
-                    <button
-                      onClick={() => setShowInstallation(true)}
-                      className="inline-flex items-center gap-1 text-sm font-medium text-[#1a3a2a] dark:text-emerald-400 hover:underline flex-shrink-0"
-                    >
-                      Open installation <ExternalLink className="w-3.5 h-3.5" />
+              <div className="p-3 sm:p-5 space-y-3 sm:space-y-4">
+                {/* Who, and where their money stands */}
+                <div className="rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b]">
+                  <div className="flex items-start gap-3 p-4">
+                    <button onClick={async () => { if (await mayLeave()) setSelected(null) }} aria-label="Back to the list" className="md:hidden p-1.5 -ml-1.5 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10">
+                      <ArrowLeft className="w-4 h-4" />
                     </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    ['Total (System Cost)', total == null ? '—' : fmtINR(total), 'text-gray-900 dark:text-gray-100'],
-                    ['Received', fmtINR(received), 'text-emerald-700 dark:text-emerald-400'],
-                    ['Balance', balance == null ? '—' : balance > 0 ? fmtINR(balance) : 'Fully paid',
-                      balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'],
-                  ].map(([label, value, cls]) => (
-                    <div key={label} className="rounded-xl border border-gray-200 dark:border-white/10 px-3 py-2.5">
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400">{label}</p>
-                      <p className={`text-base sm:text-lg font-bold tabular-nums ${cls}`}>{value}</p>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-[17px] font-bold tracking-tight text-gray-900 dark:text-gray-100 truncate">{sel.name}</h3>
+                        {selBadge && <span className={`flex-shrink-0 text-[10px] font-semibold px-1.5 py-px rounded ${selBadge.cls}`}>{selBadge.label}</span>}
+                      </div>
+                      <p className="mt-0.5 text-[12.5px] text-gray-500 dark:text-gray-400 tabular-nums">
+                        {[sel.phone, sel.consumer_no && `Consumer no ${sel.consumer_no}`, sel.dealer].filter(Boolean).join(' · ')}
+                      </p>
                     </div>
-                  ))}
+                    {can(PERM.INSTALLATIONS_READ) && (
+                      <button
+                        onClick={() => setShowInstallation(true)}
+                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-gray-200 dark:border-white/10 text-[12.5px] font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/10 flex-shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Open installation</span>
+                        <span className="sm:hidden">Open</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 border-t border-gray-100 dark:border-white/5 divide-x divide-gray-100 dark:divide-white/5">
+                    {[
+                      ['Total', total == null ? '—' : fmtINR(total), 'text-gray-900 dark:text-gray-100'],
+                      ['Received', fmtINR(received), 'text-emerald-700 dark:text-emerald-400'],
+                      ['Balance', balance == null ? '—' : balance > 0 ? fmtINR(balance) : 'Fully paid',
+                        balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'],
+                    ].map(([label, value, cls]) => (
+                      <div key={label} className="px-4 py-3">
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400 dark:text-gray-500">{label}</p>
+                        <p className={`mt-0.5 text-[15px] sm:text-lg font-bold tabular-nums truncate ${cls}`}>{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  {paidPct != null && (
+                    <div className="px-4 pb-3.5 flex items-center gap-3">
+                      <div className="flex-1 h-1.5 rounded-full bg-gray-100 dark:bg-white/10 overflow-hidden">
+                        <div className="h-full rounded-full bg-emerald-500 transition-[width] duration-500" style={{ width: `${paidPct}%` }} />
+                      </div>
+                      <span className="text-[11.5px] font-medium tabular-nums text-gray-500 dark:text-gray-400">{paidPct}% paid</span>
+                    </div>
+                  )}
                 </div>
 
                 {loadingDetail || !detail ? (
