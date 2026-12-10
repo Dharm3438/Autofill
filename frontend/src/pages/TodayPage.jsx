@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ListChecks, Search, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown, ArrowUpDown } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Search, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown,
+  ArrowUpDown, Info, CheckCircle2, ExternalLink, Check, UserCheck,
+} from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker } from '../api/today'
 import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
@@ -11,7 +14,7 @@ import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import InstallationModal from '../components/InstallationModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
-  card, muted, select, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
+  card, muted, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
   dateLine, copyText,
 } from '../components/today/shared'
 
@@ -54,6 +57,12 @@ const TEAMS = [
     rule: 'Work started but no step ticked in {stuck} days, and the net meter is not in yet. Goal: structure to net meter in {target} days.',
     since: 'since last step' },
 ]
+// Filter-bar controls (same look as the Customers / Installations bars); a
+// filter in use gets an amber tint.
+const control = 'h-9 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg text-[13px] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50'
+const activeTint = '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 dark:bg-amber-500/10'
+const iconBtn = 'w-8 h-8 inline-flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-gray-100'
+
 const OFFICE_LABEL = { document_upload: 'Documents', dcr_ready: 'DCR', rts_upload: 'RTS' }
 
 // Does this action save the assigned worker as "Done by" (and wait for one)?
@@ -257,6 +266,15 @@ export default function TodayPage() {
   const dealers = useMemo(() => [...new Set(Object.values(people).map((p) => p.dealer).filter(Boolean))].sort(), [people])
 
   const current = TEAMS.find((t) => t.id === team) || TEAMS[0]
+  // Phones: keep the chosen list's pill in view in the sideways strip (moves
+  // only the strip, never the page).
+  const stripRef = useRef(null)
+  useEffect(() => {
+    const strip = stripRef.current
+    const pill = strip?.querySelector('[aria-current="true"]')
+    if (!strip || !pill || !strip.clientWidth) return
+    strip.scrollLeft = pill.offsetLeft - (strip.clientWidth - pill.offsetWidth) / 2
+  }, [current.id, data])
   // Money amounts reach the page only for payments:manage, so only they get that sort.
   const canMoney = can(PERM.PAYMENTS_MANAGE)
   const [savedSort, setSavedSort] = useState(() => saved('today.sort', 'default'))
@@ -418,260 +436,303 @@ export default function TodayPage() {
     </ul>
   )
 
+  const sections = [...new Set(TEAMS.map((t) => t.section))]
+
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#0e1512]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
-        {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-              <ListChecks className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-400" /> Today
-            </h1>
-            <p className={`text-xs mt-0.5 ${muted}`}>
-              {data ? `${dateLine(data.today)} · what each team can do, and who does it` : 'Loading…'}
-            </p>
-          </div>
-          {tab === 'today' && <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-72">
+    <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center gap-3 mb-3">
+        <div className="flex items-baseline gap-3 flex-1 min-w-[200px]">
+          <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Today</h1>
+          <p className={`text-[13px] ${muted} truncate`}>
+            {data ? `${dateLine(data.today)} · what each team can do now` : 'Loading…'}
+          </p>
+        </div>
+        {tab === 'today' && (
+          <button
+            onClick={load}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors"
+            title="Fetch the latest"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        )}
+      </div>
+
+      {canInventory && (
+        <div role="tablist" aria-label="Today" className="flex items-center gap-1 mb-4 border-b border-gray-200 dark:border-white/10 overflow-x-auto [scrollbar-width:none]">
+          {[['today', 'Today'], ['inventory', 'Inventory & Orders']].map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => pickView(id)}
+              className={`h-10 px-3 -mb-px border-b-2 text-[13px] font-semibold whitespace-nowrap transition-colors ${tab === id
+                ? 'border-[#1a3a2a] dark:border-emerald-400 text-[#1a3a2a] dark:text-emerald-300'
+                : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tab === 'inventory' ? (
+        <InventoryOrdersTab
+          reloadSignal={inventoryReload}
+          onOpen={(id, name) => setManageCustomer({ id, CONSUMER_NAME: name })}
+        />
+      ) : loading && !data ? (
+        <div className="flex justify-center py-16">
+          <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
+        </div>
+      ) : failed && !data ? (
+        <div className={`${card} p-10 text-center text-sm ${muted}`}>
+          <AlertCircle className="w-6 h-6 mx-auto mb-2" />
+          Couldn't load today's work.{' '}
+          <button onClick={load} className="font-semibold text-[#1a3a2a] dark:text-emerald-400 underline">Try again</button>
+        </div>
+      ) : (
+        <>
+          {/* Filters: search, district, dealer, sort — one bar */}
+          <div className={`${card} flex flex-wrap items-center gap-2 px-3 py-2.5 mb-4`}>
+            <label className="relative flex-1 min-w-[220px] lg:max-w-md">
+              <span className="sr-only">Search in {current.name}</span>
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500 pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Escape') { setSearch(''); setQuery('') } }}
-                placeholder={`Search in ${current.name}: name, phone, consumer no…`}
-                aria-label={`Search in ${current.name}`}
-                className={`${select} w-full pl-9 pr-8 ${searching ? 'ring-2 ring-[#1a3a2a]/25 dark:ring-emerald-500/30' : ''}`}
+                placeholder="Search name, phone, consumer no…"
+                className={`${control} w-full pl-9 pr-8 ${searching ? '!border-[#1a3a2a] ring-2 ring-[#1a3a2a]/15 dark:!border-emerald-500/60 dark:ring-emerald-500/20' : ''}`}
               />
               {search && (
                 <button
                   onClick={() => { setSearch(''); setQuery('') }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                   aria-label="Clear search" title="Clear search"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
-            </div>
-            <>
-                <select className={select} value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">
-                  <option value="">All districts</option>
-                  {districts.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
-                <select className={select} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
-                  <option value="">All dealers</option>
-                  {dealers.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
-            </>
-            <button onClick={load} className={`${select} inline-flex items-center gap-1.5`} title="Fetch the latest">
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
-            </button>
-          </div>}
-        </div>
-
-        {canInventory && (
-          <div className="flex gap-1 overflow-x-auto border-b border-gray-200 dark:border-white/10" role="tablist">
-            {[['today', 'Today'], ['inventory', 'Inventory & Orders']].map(([id, label]) => (
-              <button
-                key={id}
-                role="tab"
-                aria-selected={tab === id}
-                onClick={() => pickView(id)}
-                className={`px-4 py-2.5 -mb-px border-b-2 text-sm font-semibold whitespace-nowrap ${
-                  tab === id
-                    ? 'border-[#1a3a2a] dark:border-emerald-400 text-[#1a3a2a] dark:text-emerald-400'
-                    : `border-transparent ${muted} hover:text-gray-800 dark:hover:text-gray-200`
-                }`}
+            </label>
+            <select className={`${control} pl-2.5 pr-7 ${district ? activeTint : ''}`} value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">
+              <option value="">All districts</option>
+              {districts.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+            <select className={`${control} pl-2.5 pr-7 max-w-[13rem] ${dealer ? activeTint : ''}`} value={dealer} onChange={(e) => setDealer(e.target.value)} aria-label="Dealer">
+              <option value="">All dealers</option>
+              {dealers.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+            {/* Sort by: applies inside every table of the list; remembered on this device */}
+            <label className="relative">
+              <span className="sr-only">Sort customers</span>
+              <ArrowUpDown className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
+              <select
+                className={`${control} pl-8 pr-7 ${sortBy !== 'default' ? activeTint : ''}`}
+                value={sortBy}
+                onChange={(e) => pickSort(e.target.value)}
+                title={sortHint || "The list's own order"}
               >
-                {label}
+                {SORTS.filter(([v]) => canMoney || v !== 'money').map(([v, label]) => (
+                  <option key={v} value={v}>{v === 'default' ? 'Sort: Default' : `Sort: ${label}`}</option>
+                ))}
+              </select>
+            </label>
+            {(district || dealer || search || sortBy !== 'default') && (
+              <button
+                onClick={() => { setDistrict(''); setDealer(''); setSearch(''); setQuery(''); pickSort('default') }}
+                className={`text-[13px] font-semibold ${muted} hover:text-gray-900 dark:hover:text-gray-100 px-1`}
+              >
+                Clear
               </button>
-            ))}
+            )}
           </div>
-        )}
 
-        {tab === 'inventory' ? (
-          <InventoryOrdersTab
-            reloadSignal={inventoryReload}
-            onOpen={(id, name) => setManageCustomer({ id, CONSUMER_NAME: name })}
-          />
-        ) : loading && !data ? (
-          <div className="flex justify-center py-16">
-            <RefreshCw className="w-6 h-6 text-[#1a3a2a] dark:text-emerald-400 animate-spin" />
-          </div>
-        ) : failed && !data ? (
-          <div className={`${card} p-10 text-center text-sm ${muted}`}>
-            <AlertCircle className="w-6 h-6 mx-auto mb-2" />
-            Couldn't load today's work.{' '}
-            <button onClick={load} className="font-semibold text-[#1a3a2a] dark:text-emerald-400 underline">Try again</button>
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)] gap-4 items-start">
-              {/* Team list */}
-              <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-2 lg:sticky lg:top-20" aria-label="Teams">
-                {TEAMS.map((t, i) => {
+          <div className="grid grid-cols-1 lg:grid-cols-[15rem_minmax(0,1fr)] gap-4 items-start">
+            {/* Lists: a strip on phones, a side list on wide screens */}
+            <nav aria-label="Lists" className="min-w-0 lg:sticky lg:top-4">
+              <div ref={stripRef} className="relative flex lg:hidden gap-1.5 overflow-x-auto [scrollbar-width:none] -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
+                {TEAMS.map((t) => {
                   const n = counts(t)
                   const active = t.id === current.id
+                  const num = t.stuck ? n.all : n.ready
                   return (
-                    <div key={t.id} className="contents">
-                      {(i === 0 || TEAMS[i - 1].section !== t.section) && (
-                        <p className={`col-span-full text-[11px] font-semibold uppercase tracking-wider ${muted} px-1 pt-2`}>{t.section}</p>
-                      )}
-                      <button
-                        onClick={() => pickTeam(t.id)}
-                        aria-current={active}
-                        className={`text-left rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
-                          active
-                            ? 'border-[#1a3a2a] dark:border-emerald-500 ring-1 ring-[#1a3a2a] dark:ring-emerald-500 bg-emerald-50/60 dark:bg-emerald-500/10'
-                            : 'border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] hover:border-gray-300 dark:hover:border-white/20'
-                        }`}
-                      >
-                        <span className="min-w-0">
-                          <span className="block text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">{t.name}</span>
-                          <span className={`block text-[11px] ${muted}`}>
-                            {t.stuck ? 'customers' : 'ready'}
-                            {!t.stuck && n.notReady > 0 && <span className="text-amber-600 dark:text-amber-400"> · {n.notReady} not ready</span>}
-                          </span>
-                        </span>
-                        <span className={`text-2xl font-bold tabular-nums ${t.stuck && n.all ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>
-                          {t.stuck ? n.all : n.ready}
-                        </span>
-                      </button>
-                    </div>
+                    <button
+                      key={t.id}
+                      onClick={() => pickTeam(t.id)}
+                      aria-current={active}
+                      className={`shrink-0 inline-flex items-center gap-1.5 h-9 px-3 rounded-full border text-[13px] font-semibold whitespace-nowrap transition-colors ${active
+                        ? 'bg-[#1a3a2a] border-[#1a3a2a] text-white dark:bg-emerald-500 dark:border-emerald-500 dark:text-[#0f2419]'
+                        : 'bg-white dark:bg-[#16201b] border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200'}`}
+                    >
+                      {t.name}
+                      <span className={`tabular-nums ${active ? 'opacity-90' : t.stuck && num ? 'text-red-600 dark:text-red-400' : muted}`}>{num}</span>
+                    </button>
                   )
                 })}
-              </nav>
+              </div>
 
-              {/* Chosen team */}
-              <section className={`${card} min-w-0`}>
-                <div className="p-4 sm:p-5 border-b border-gray-100 dark:border-white/10 flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">{current.name}</h2>
-                    <p className={`text-xs ${muted}`}>{current.who}</p>
-                    <p className={`mt-2 text-xs ${muted} bg-gray-50 dark:bg-white/5 rounded-lg px-2.5 py-1.5 inline-block`}>{fill(current.rule)}</p>
-                  </div>
-                  {!current.stuck && !workers && (
-                    <button onClick={() => setShowMessage((v) => !v)} className={`${btnPlain} inline-flex items-center gap-1.5`}>
-                      {showMessage ? <X className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      {showMessage ? 'Close' : 'List for WhatsApp'}
-                    </button>
-                  )}
-                </div>
-
-                {workers && byWorker.size > 0 && (
-                  <div className="mx-4 sm:mx-5 mt-4 p-3 rounded-xl bg-gray-50 dark:bg-white/5 space-y-2">
-                    <p className={`text-xs font-semibold ${muted}`}>Send each worker their customers on WhatsApp</p>
-                    <div className="flex flex-wrap gap-2">
-                      {[...byWorker.entries()].map(([w, ids]) => (
-                        <button key={w} onClick={() => sendToWorker(w, ids)} className={`${btnPlain} inline-flex items-center gap-1.5`}>
-                          <MessageCircle className="w-3.5 h-3.5" /> {w} · {ids.length}
-                          {!data.worker_phones?.[w] && <span className="text-amber-600 dark:text-amber-400" title="No mobile saved">!</span>}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {showMessage && !current.stuck && !workers && (
-                  <div className="mx-4 sm:mx-5 mt-4 p-3 rounded-xl border border-dashed border-gray-300 dark:border-white/15 bg-gray-50 dark:bg-white/5 space-y-2">
-                    <textarea
-                      readOnly value={message} aria-label="WhatsApp message"
-                      className="w-full h-44 text-xs font-mono p-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-800 dark:text-gray-100"
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button onClick={() => copyText(message, toast)} className={`${btnPrimary} inline-flex items-center gap-1.5`}>
-                        <Copy className="w-3.5 h-3.5" /> Copy
-                      </button>
-                      <span className={`text-xs ${muted}`}>Only jobs that are ready are listed.</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Sort by: applies inside every table of this list; remembered on this device */}
-                <div role="radiogroup" aria-label="Sort customers" className="mx-4 sm:mx-5 mt-4 flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 mr-1">
-                    <ArrowUpDown className="w-3.5 h-3.5" /> Sort by
-                  </span>
-                  {SORTS.filter(([v]) => canMoney || v !== 'money').map(([v, label, hint]) => {
-                    const active = sortBy === v
-                    return (
-                      <button
-                        key={v}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        title={hint || "The list's own order"}
-                        onClick={() => pickSort(v)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                          active
-                            ? 'bg-[#1a3a2a] text-white border-[#1a3a2a] dark:bg-emerald-600 dark:border-emerald-600'
-                            : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200 dark:border-white/10 dark:hover:bg-white/10'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                <div className="px-4 sm:px-5 pb-4">
-                  {rows.length === 0 ? (
-                    searching ? (
-                      <div className={`py-8 text-center text-sm ${muted} space-y-2`}>
-                        <p>No match in {current.name}.</p>
-                        {elsewhere.length > 0 && (
-                          <p className="flex flex-wrap justify-center items-center gap-2">
-                            Found in:
-                            {elsewhere.map(({ t, n }) => (
-                              <button key={t.id} onClick={() => pickTeam(t.id)} className={`${btnPlain} font-semibold`}>
-                                {t.name} ({n})
-                              </button>
-                            ))}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <p className={`py-8 text-center text-sm ${muted}`}>Nothing here right now.</p>
-                    )
-                  ) : split ? (
-                    [
-                      ['assigned', 'Assigned', sortHint ? `By worker · ${sortHint.toLowerCase()}` : 'By worker', split.assigned],
-                      ['paid', 'Payment received', sortHint || 'Most received first', split.paid],
-                      ['unpaid', 'No payment', sortHint || 'Newest registered first', split.unpaid],
-                    ].map(([kind, title, sub, list]) => {
-                      const key = `${current.id}|${kind}`
-                      // Assigned starts open (its key in openTables means folded);
-                      // the other two start folded. A search opens all three, so
-                      // no match hides in a folded one.
-                      const shownNow = searching || (kind === 'assigned' ? !openTables.has(key) : openTables.has(key))
+              <div className={`${card} hidden lg:block py-1.5`}>
+                {sections.map((section) => (
+                  <div key={section} className="py-1">
+                    <p className={`px-3.5 pt-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider ${muted}`}>{section}</p>
+                    {TEAMS.filter((t) => t.section === section).map((t) => {
+                      const n = counts(t)
+                      const active = t.id === current.id
+                      const num = t.stuck ? n.all : n.ready
                       return (
-                        <div key={kind} className="pt-3">
-                          <button
-                            onClick={searching ? undefined : () => toggleTable(key)}
-                            aria-expanded={shownNow}
-                            className="w-full flex items-center gap-1.5 py-2 px-2 -mx-2 rounded-lg text-left hover:bg-gray-50 dark:hover:bg-white/5"
+                        <button
+                          key={t.id}
+                          onClick={() => pickTeam(t.id)}
+                          aria-current={active}
+                          title={t.stuck ? `${n.all} customers` : `${n.ready} ready${n.notReady ? `, ${n.notReady} not ready` : ''}`}
+                          className={`relative w-full flex items-center gap-2 h-9 pl-3.5 pr-3 text-left text-[13px] transition-colors ${active
+                            ? 'bg-emerald-50 dark:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-200 font-semibold'
+                            : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/[0.04]'}`}
+                        >
+                          {active && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-[#1a3a2a] dark:bg-emerald-400" />}
+                          <span className="flex-1 min-w-0 truncate">{t.name}</span>
+                          {!t.stuck && n.notReady > 0 && (
+                            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 tabular-nums" title={`${n.notReady} not ready`}>+{n.notReady}</span>
+                          )}
+                          <span className={`min-w-[1.75rem] px-1.5 py-px rounded-full text-center text-[12px] font-bold tabular-nums ${t.stuck && num
+                            ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'
+                            : active
+                              ? 'bg-[#1a3a2a] text-white dark:bg-emerald-500 dark:text-[#0f2419]'
+                              : 'bg-gray-100 text-gray-700 dark:bg-white/10 dark:text-gray-200'}`}
                           >
-                            {shownNow ? <ChevronDown className="w-4 h-4 shrink-0 text-[#1a3a2a] dark:text-emerald-400" /> : <ChevronRight className="w-4 h-4 shrink-0 text-[#1a3a2a] dark:text-emerald-400" />}
-                            <span className="text-sm font-bold text-[#1a3a2a] dark:text-emerald-400">{title}</span>
-                            <span className={`text-xs ${muted}`}>· {list.length} · {sub}</span>
-                          </button>
-                          {shownNow && (list.length ? renderRows(list) : <p className={`py-4 text-sm ${muted}`}>None.</p>)}
-                        </div>
+                            {num}
+                          </span>
+                        </button>
                       )
-                    })
-                  ) : renderRows(rows)}
-                </div>
-              </section>
-            </div>
+                    })}
+                  </div>
+                ))}
+                <p className={`px-3.5 pt-2 pb-1.5 mt-1 border-t border-gray-100 dark:border-white/5 text-[11px] ${muted}`}>
+                  Number = ready now{TEAMS.some((t) => !t.stuck && counts(t).notReady) && <>, <span className="text-amber-600 dark:text-amber-400">+N</span> = not ready</>}
+                </p>
+              </div>
+            </nav>
 
-            {data.on_hold > 0 && (
-              <p className={`text-xs ${muted}`}>
-                {data.on_hold} customer{data.on_hold === 1 ? ' is' : 's are'} on hold and left out of this page.
-              </p>
-            )}
-          </>
-        )}
-      </div>
+            {/* Chosen list */}
+            <section className={`${card} min-w-0 overflow-hidden`}>
+              <div className="px-4 sm:px-5 py-3.5 border-b border-gray-200 dark:border-white/10 flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <h2 className="text-[17px] font-bold text-gray-900 dark:text-gray-100">{current.name}</h2>
+                    <span className={`text-[13px] ${muted}`}>{current.who}</span>
+                  </div>
+                  <p className={`mt-1 text-[12px] ${muted} flex items-start gap-1.5`}>
+                    <Info className="w-3.5 h-3.5 mt-px shrink-0" />
+                    <span>{fill(current.rule)}</span>
+                  </p>
+                </div>
+                {!current.stuck && !workers && (
+                  <button onClick={() => setShowMessage((v) => !v)} className={`${btnPlain} inline-flex items-center gap-1.5`}>
+                    {showMessage ? <X className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {showMessage ? 'Close' : 'List for WhatsApp'}
+                  </button>
+                )}
+              </div>
+
+              {workers && byWorker.size > 0 && (
+                <div className="px-4 sm:px-5 py-2.5 border-b border-gray-100 dark:border-white/5 bg-gray-50/70 dark:bg-white/[0.02] flex flex-wrap items-center gap-2">
+                  <span className={`text-[12px] font-semibold ${muted} inline-flex items-center gap-1.5 mr-1`}>
+                    <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" /> Send each worker their list
+                  </span>
+                  {[...byWorker.entries()].map(([w, ids]) => (
+                    <button
+                      key={w}
+                      onClick={() => sendToWorker(w, ids)}
+                      className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] font-semibold border border-[#25D366]/50 text-[#128C7E] dark:text-[#25D366] bg-white dark:bg-transparent hover:bg-[#25D366]/10"
+                      title={data.worker_phones?.[w] ? `WhatsApp ${w} their ${ids.length} customer${ids.length === 1 ? '' : 's'}` : `No mobile saved for ${w}`}
+                    >
+                      {w}
+                      <span className="tabular-nums opacity-80">{ids.length}</span>
+                      {!data.worker_phones?.[w] && <AlertCircle className="w-3.5 h-3.5 text-amber-500" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {showMessage && !current.stuck && !workers && (
+                <div className="mx-4 sm:mx-5 mt-4 p-3 rounded-xl border border-dashed border-gray-300 dark:border-white/15 bg-gray-50 dark:bg-white/5 space-y-2">
+                  <textarea
+                    readOnly value={message} aria-label="WhatsApp message"
+                    className="w-full h-44 text-xs font-mono p-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-800 dark:text-gray-100"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button onClick={() => copyText(message, toast)} className={`${btnPrimary} inline-flex items-center gap-1.5`}>
+                      <Copy className="w-3.5 h-3.5" /> Copy
+                    </button>
+                    <span className={`text-xs ${muted}`}>Only jobs that are ready are listed.</span>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                {rows.length === 0 ? (
+                  searching ? (
+                    <div className={`py-10 text-center text-sm ${muted} space-y-2`}>
+                      <p>No match in {current.name}.</p>
+                      {elsewhere.length > 0 && (
+                        <p className="flex flex-wrap justify-center items-center gap-2">
+                          Found in:
+                          {elsewhere.map(({ t, n }) => (
+                            <button key={t.id} onClick={() => pickTeam(t.id)} className={`${btnPlain} font-semibold`}>
+                              {t.name} ({n})
+                            </button>
+                          ))}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className={`py-12 text-center text-sm ${muted}`}>
+                      <CheckCircle2 className="w-7 h-7 mx-auto mb-2 text-emerald-500/70" />
+                      Nothing here right now.
+                    </div>
+                  )
+                ) : split ? (
+                  [
+                    ['assigned', 'Assigned', sortHint ? `By worker · ${sortHint.toLowerCase()}` : 'By worker', split.assigned],
+                    ['paid', 'Payment received', sortHint || 'Most received first', split.paid],
+                    ['unpaid', 'No payment', sortHint || 'Newest registered first', split.unpaid],
+                  ].map(([kind, title, sub, list]) => {
+                    const key = `${current.id}|${kind}`
+                    // Assigned starts open (its key in openTables means folded);
+                    // the other two start folded. A search opens all three, so
+                    // no match hides in a folded one.
+                    const shownNow = searching || (kind === 'assigned' ? !openTables.has(key) : openTables.has(key))
+                    return (
+                      <div key={kind} className="border-b border-gray-100 dark:border-white/5 last:border-b-0">
+                        <button
+                          onClick={searching ? undefined : () => toggleTable(key)}
+                          aria-expanded={shownNow}
+                          className="w-full flex items-center gap-2 px-4 sm:px-5 h-10 text-left bg-gray-50/70 dark:bg-white/[0.02] hover:bg-gray-100/70 dark:hover:bg-white/[0.05]"
+                        >
+                          {shownNow ? <ChevronDown className="w-4 h-4 shrink-0 text-gray-500" /> : <ChevronRight className="w-4 h-4 shrink-0 text-gray-500" />}
+                          <span className="text-[13px] font-semibold text-gray-900 dark:text-gray-100">{title}</span>
+                          <span className="px-1.5 py-px rounded-full text-[11px] font-bold tabular-nums bg-white dark:bg-white/10 border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200">{list.length}</span>
+                          <span className={`text-[12px] ${muted} truncate`}>{sub}</span>
+                        </button>
+                        {shownNow && (list.length ? renderRows(list) : <p className={`px-4 sm:px-5 py-3 text-[13px] ${muted}`}>None.</p>)}
+                      </div>
+                    )
+                  })
+                ) : renderRows(rows)}
+              </div>
+            </section>
+          </div>
+
+          {data.on_hold > 0 && (
+            <p className={`mt-3 text-xs ${muted}`}>
+              {data.on_hold} customer{data.on_hold === 1 ? ' is' : 's are'} on hold and left out of this page.
+            </p>
+          )}
+        </>
+      )}
 
       {manageCustomer && (
         <InstallationModal
@@ -686,6 +747,9 @@ export default function TodayPage() {
   )
 }
 
+// One customer on a list: who (name, size, dealer; phone, consumer no,
+// equipment), what's in the way (chips), how long they've waited, and the
+// actions (Mark done, Assign, Send, Hold, Open).
 function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
   const assigned = p.assigned?.[team.id] || ''
   const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
@@ -695,94 +759,115 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
   // Office papers: assigning only matters while Documents ready is pending.
   const canAssign = !!workers && (!team.workerAction || r.actions.includes(team.workerAction) || !!assigned)
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
+  const equipment = [p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')
+  const showLeft = p.left?.length > 0 && team.id !== 'structure'
+  const assignBox = canAssign && canWrite   // the Assign box already shows the worker
+  const chips = [
+    !r.ready && <span key="nr" className={`${chip} ${TONE.warn}`}>Not ready</span>,
+    workers && !team.noSplit && p.received > 0 && <span key="rc" className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>,
+    workers && !team.noSplit && p.balance != null && (
+      <span key="bal" className={`${chip} ${p.balance > 0 ? TONE.warn : TONE.ok}`}>
+        {p.balance > 0 ? `${fmtINR(p.balance)} balance` : 'Fully paid'}
+      </span>
+    ),
+    ...(r.office ? Object.entries(r.office).map(([k, done]) => (
+      <span key={`o-${k}`} className={`${chip} ${done ? `${TONE.ok} line-through` : TONE.plain}`}>{OFFICE_LABEL[k]}</span>
+    )) : []),
+    r.last_step && <span key="ls" className={`${chip} ${TONE.bad}`}>Last done: {r.last_step}</span>,
+    ...r.notes.map((n, i) => <span key={`n-${i}`} className={`${chip} ${TONE[n.tone] || TONE.plain}`}>{n.text}</span>),
+    dayTone && team.id !== 'subsidy' && <span key="day" className={`${chip} ${TONE[dayTone]}`}>Day {p.day} of {target}</span>,
+  ].filter(Boolean)
+
   return (
-    <li className="py-3 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_5.5rem_auto] gap-x-4 gap-y-2 items-center">
+    <li className="px-4 sm:px-5 py-2.5 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_4.75rem_auto] gap-x-4 gap-y-2 items-center hover:bg-gray-50/60 dark:hover:bg-white/[0.02]">
       <div className="min-w-0">
-        <p className={`text-sm font-semibold ${r.ready ? 'text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'}`}>
-          {p.name}
-          <span className={`ml-2 text-xs font-normal ${muted}`}>
+        <p className="flex items-baseline gap-2 min-w-0">
+          <button
+            onClick={onOpen}
+            className={`text-[14px] font-semibold truncate hover:underline underline-offset-2 text-left ${r.ready ? 'text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'}`}
+            title={`Open ${p.name} (Installations → Manage)`}
+          >
+            {p.name}
+          </button>
+          <span className={`text-[12px] ${muted} truncate shrink-0 max-w-[50%]`}>
             {[p.kw ? `${p.kw} kW` : null, p.dealer].filter(Boolean).join(' · ')}
           </span>
         </p>
-        <p className={`text-xs ${muted} flex flex-wrap items-center gap-x-2`}>
-          {[p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')}
+        <p className={`text-[12px] ${muted} flex flex-wrap items-center gap-x-2 gap-y-0.5`}>
           {p.phone && (
             <a href={`tel:${p.phone}`} className="inline-flex items-center gap-1 tabular-nums hover:text-[#1a3a2a] dark:hover:text-emerald-400">
               <Phone className="w-3 h-3" />{p.phone}
             </a>
           )}
-          {p.consumer_no && <span className="tabular-nums">Consumer no {p.consumer_no}</span>}
+          {p.consumer_no && <span className="tabular-nums">CN {p.consumer_no}</span>}
+          {equipment && <span className="truncate">{equipment}</span>}
         </p>
-        {p.left?.length > 0 && team.id !== 'structure' && (
-          <p className={`text-xs ${muted} mt-0.5`}>
-            <span className="font-medium">Left:</span> {p.left.join(' · ')}
-          </p>
+        {(chips.length > 0 || showLeft || (assigned && !assignBox)) && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+            {assigned && !assignBox && <span className={`${chip} ${TONE.acc} inline-flex items-center gap-1`}><UserCheck className="w-3 h-3" />{assigned}</span>}
+            {chips}
+            {showLeft && (
+              <span className={`text-[11px] ${muted}`}>
+                <span className="font-semibold">Left:</span> {p.left.join(' · ')}
+              </span>
+            )}
+          </div>
         )}
-        <div className="flex flex-wrap gap-1.5 mt-1.5">
-          {!r.ready && <span className={`${chip} ${TONE.warn}`}>Not ready</span>}
-          {workers && !team.noSplit && p.received > 0 && <span className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>}
-          {workers && !team.noSplit && p.balance != null && (
-            <span className={`${chip} ${p.balance > 0 ? TONE.warn : TONE.ok}`}>
-              {p.balance > 0 ? `${fmtINR(p.balance)} balance` : 'Fully paid'}
-            </span>
-          )}
-          {assigned && <span className={`${chip} ${TONE.acc}`}>Assigned: {assigned}</span>}
-          {r.office && Object.entries(r.office).map(([k, done]) => (
-            <span key={k} className={`${chip} ${done ? `${TONE.ok} line-through` : TONE.plain}`}>{OFFICE_LABEL[k]}</span>
-          ))}
-          {r.last_step && <span className={`${chip} ${TONE.bad}`}>Last done: {r.last_step}</span>}
-          {r.notes.map((n, i) => <span key={i} className={`${chip} ${TONE[n.tone] || TONE.plain}`}>{n.text}</span>)}
-          {dayTone && team.id !== 'subsidy' && (
-            <span className={`${chip} ${TONE[dayTone]}`}>Day {p.day} of {target}</span>
-          )}
-        </div>
       </div>
-      <div className="text-right leading-tight">
+
+      <div className="text-right leading-tight row-start-1 col-start-2 md:row-auto md:col-auto">
         {r.wait == null ? (
           <span className={`text-xs ${muted}`}>no date</span>
         ) : (
           <>
-            <span className={`text-lg font-bold tabular-nums ${r.late ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>{r.wait}</span>
-            <span className={`text-xs ${muted}`}> {r.wait === 1 ? 'day' : 'days'}</span>
-            <span className={`block text-[11px] ${muted}`}>{since}</span>
+            <span className={`text-[17px] font-bold tabular-nums ${r.late ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>{r.wait}</span>
+            <span className={`text-[11px] ${muted}`}> {r.wait === 1 ? 'day' : 'days'}</span>
+            <span className={`block text-[10.5px] ${muted}`}>{since}</span>
           </>
         )}
       </div>
-      <div className="col-span-full sm:col-span-1 flex flex-wrap gap-1.5 sm:justify-end">
-        {canWrite && r.actions.map((a) => (
-          <button
-            key={a}
-            disabled={!!busy || needsWorker(a)}
-            onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
-            className={btnPrimary}
-            title={needsWorker(a) ? 'Assign a worker first' : undefined}
-          >
-            {busy === `${r.id}:${a}` ? 'Saving…' : ACTION_LABEL[a]}
-          </button>
-        ))}
-        {canAssign && canWrite && (
+
+      <div className="col-span-full md:col-span-1 flex flex-wrap items-center gap-1.5 md:justify-end">
+        {assignBox && (
           <select
             value={assigned}
             disabled={!!busy}
             onChange={(e) => onAssign(r, e.target.value)}
             aria-label={`Assign ${p.name} to a worker`}
-            className="px-2 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 max-w-[11rem]"
+            className={`h-8 pl-2 pr-7 text-[12px] font-semibold rounded-lg border max-w-[10rem] ${assigned
+              ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-200'
+              : 'border-dashed border-gray-300 dark:border-white/20 bg-white dark:bg-[#16201b] text-gray-600 dark:text-gray-300'}`}
           >
             <option value="">{assigned ? 'Unassign' : 'Assign…'}</option>
             {[...new Set([...workers, ...(assigned ? [assigned] : [])])].map((w) => <option key={w} value={w}>{w}</option>)}
           </select>
         )}
-        {canAssign && assigned && (
-          <button onClick={() => onSend(r)} className={`${btnPlain} inline-flex items-center gap-1`} title={`Send ${p.name}'s details to ${assigned} on WhatsApp`}>
-            <MessageCircle className="w-3.5 h-3.5" /> Send
+        {canWrite && r.actions.map((a) => (
+          <button
+            key={a}
+            disabled={!!busy || needsWorker(a)}
+            onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
+            className={`${btnPrimary} h-8 inline-flex items-center gap-1`}
+            title={needsWorker(a) ? 'Assign a worker first' : undefined}
+          >
+            {busy === `${r.id}:${a}` ? 'Saving…' : <><Check className="w-3.5 h-3.5" />{ACTION_LABEL[a]}</>}
           </button>
-        )}
-        {workers && canHold && (
-          <button onClick={() => onHold(r)} className={`${btnPlain} inline-flex items-center gap-1`} title="Take off this page; find them under On hold on the Installations page">
-            <PauseCircle className="w-3.5 h-3.5" /> Hold
+        ))}
+        <span className="inline-flex items-center">
+          {canAssign && assigned && (
+            <button onClick={() => onSend(r)} className={`${iconBtn} text-[#128C7E] dark:text-[#25D366]`} title={`Send ${p.name}'s details to ${assigned} on WhatsApp`} aria-label={`Send ${p.name}'s details to ${assigned} on WhatsApp`}>
+              <MessageCircle className="w-4 h-4" />
+            </button>
+          )}
+          {workers && canHold && (
+            <button onClick={() => onHold(r)} className={iconBtn} title="Put on hold: takes them off this page (find them under On hold on the Installations page)" aria-label={`Put ${p.name} on hold`}>
+              <PauseCircle className="w-4 h-4" />
+            </button>
+          )}
+          <button onClick={onOpen} className={iconBtn} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
+            <ExternalLink className="w-4 h-4" />
           </button>
-        )}
-        <button onClick={onOpen} className={btnPlain}>Open</button>
+        </span>
       </div>
       {serial != null && (
         <div className="col-span-full flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 dark:bg-white/5 p-2">
@@ -793,16 +878,16 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
             onKeyDown={(e) => { if (e.key === 'Enter' && serial.trim()) { onDone(r, 'inverter', { serial: serial.trim() }); setSerial(null) } }}
             placeholder="Inverter serial number (e.g. A1, A2)"
             aria-label={`Inverter serial number for ${p.name}`}
-            className="flex-1 min-w-[12rem] px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200"
+            className="flex-1 min-w-[12rem] h-8 px-2.5 text-xs rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200"
           />
           <button
             disabled={!serial.trim() || !!busy}
             onClick={() => { onDone(r, 'inverter', { serial: serial.trim() }); setSerial(null) }}
-            className={btnPrimary}
+            className={`${btnPrimary} h-8`}
           >
             Save &amp; mark installed
           </button>
-          <button onClick={() => setSerial(null)} className={btnPlain}>Cancel</button>
+          <button onClick={() => setSerial(null)} className={`${btnPlain} h-8`}>Cancel</button>
         </div>
       )}
     </li>

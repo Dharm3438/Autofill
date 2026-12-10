@@ -1,6 +1,6 @@
 // Shared bits for the Today page (pages/TodayPage.jsx).
 
-export const card = 'bg-white dark:bg-[#16201b] rounded-2xl border border-gray-200 dark:border-white/10 shadow-sm'
+export const card = 'bg-white dark:bg-[#16201b] rounded-xl border border-gray-200 dark:border-white/10'
 export const muted = 'text-gray-500 dark:text-gray-400'
 export const select = 'px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25'
 export const chip = 'text-[11px] font-medium px-2 py-0.5 rounded-full'

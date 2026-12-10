@@ -497,7 +497,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   off), **Payment received** (any
   payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
   registered first; registered = the registered date, see above); the last two start folded (`splitByPayment` in `TodayPage.jsx`).
-  **Sort by** (above the tables, in the browser, `SORTS` / `sortRows`; remembered in `localStorage` `today.sort`):
+  Screen: one filter bar (search, District, Dealer, Sort select; a filter in use is tinted amber, Clear resets
+  them), the lists on the left (grouped Site work / After installation / Needs attention; number = ready now,
+  amber "+N" = not ready; a sideways strip of pills on phones, kept scrolled to the chosen one), the chosen list
+  on the right (rule line, a "Send each worker their list" strip, foldable tables). Rows: name (opens Manage) ·
+  kW · dealer, phone · consumer no · equipment, then chips and "Left:"; days waited; actions Assign box, Mark
+  done, and icon buttons Send (WhatsApp) / Hold / Open.
+  **Sort by** (the Sort select in the filter bar, in the browser, `SORTS` / `sortRows`; remembered in `localStorage` `today.sort`):
   Default (the orders above), Oldest → Latest / Latest → Oldest (the row's "N days", `wait`; no date last), Money
   received (most ₹ first, then most days; only with `payments:manage`, the only users sent `received`). A chosen
   sort applies inside every table (Assigned keeps its by-worker grouping) and the WhatsApp lists.
@@ -637,8 +643,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   message (no saved contact needed); 2 · Send PDF opens the share menu with the file (`navigator.canShare`:
   phones, laptops with the WhatsApp app; the customer is then at the top of recent chats), else downloads it.
   Both save alongside (the share menu must open within seconds of the tap), and a second save joins one
-  already running; saved ones
-  are listed (search name/mobile), reopened, edited or deleted. Standard PDF fonts: characters they
+  already running. The page has two tabs (remembered per device, `localStorage` `quotations.view`): **Make
+  quotation** (the form in three numbered parts — Customer with the printed mobile, Solar system, Price — and,
+  on wide screens, a sticky column with Download / Print / Save, the two WhatsApp steps and the preview) and
+  **My / All quotations**: the saved ones, **10 a page** (`GET /api/quotations?page=&limit=`, newest first,
+  answers `total`; `limit` at most 50), search name/mobile, Made by (admin), each row opens (edit, or view
+  for someone else's), downloads its PDF (nothing saved) or deletes (own only, `useConfirm`). Standard PDF fonts: characters they
   can't draw (Devanagari, ₹) are dropped. Print (saves first, like Download) draws the preview canvas at ~250 dpi
   (`printQuotation`). Tests: `backend/tests/test_quotations.py`.
 - **Bank documents** (`uploads:manage`): a Landmark button on the Customers row of every customer with a
