@@ -431,9 +431,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   to-order numbers; the old `inventory` collection and `PUT /inventory/stock` are gone/unused). It lists
   only what is **required**: panels / inverters for customers (not on hold) whose **structure is done**
   and whose panels / inverter step isn't — payments play no part. Marking the step done (Today or
-  Installations) takes the customer and their units off. Shows tiles (panels required, inverters
-  required, customers waiting), Required now per make/size, and Who needs what (longest waiting first,
-  filter by line, a name opens Manage). `DEMAND_QUERY` does that filtering in MongoDB (not on hold,
+  Installations) takes the customer and their units off. Shows figures (panels required, inverters
+  required, customers waiting, make not set), Required now per make/size in a side panel (tap a line to
+  filter; "Copy order list" copies it as text), and Who needs what (longest waiting first; search, line,
+  7+/14+ days and "Make not set" filters, all in the browser; a name opens Manage). `DEMAND_QUERY` does that filtering in MongoDB (not on hold,
   structure done, panels or inverter not done), so only the waiting customers are read (~35, not ~780);
   `build_orders` still makes the final call. Tests: `backend/tests/test_inventory_orders.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
