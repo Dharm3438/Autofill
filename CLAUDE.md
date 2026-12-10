@@ -350,11 +350,24 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   a "Fill in" button that opens the customer form. Sales, Request payments and the Dashboard look
   only at "new" customers not on hold (the Dashboard asks the overview for `category=new`) (`NEW_NOT_ON_HOLD` in `models/customer.py`): every "old" one, imported
   or turned old by finishing the work, is left out.
+- **Installations page layout** (`pages/InstallationsPage.jsx`): New / Old / On hold / All tabs, search, a
+  **Filters** menu (dealer, step still pending, payment, missing details, portal dates; its button shows how many
+  are in use) and Sort on one bar; under it a status strip (All / Not started / In progress / Completed with
+  counts) and the menu's filters as removable chips. One short row per customer, in columns that line up
+  (fixed widths for the step chips and Manage): name + Old/On hold + "N missing" (opens the customer form),
+  phone · consumer no; Dealer · site (city, portal date; from xl, below that on the name's second line); the
+  step chips + "done/total · Next: <first pending step>"; payment (received / total, bar, due) for
+  `payments:manage`. Rows per page 10/20/50, 20 by default (`installations.limit`). On phones each row is a card.
+- **Manage window** (`components/InstallationModal.jsx`, opened from Installations, Today, Request payments,
+  Activity and the Payment Receipt window): fixed height; header = progress ring, name, call link, consumer no,
+  city, dealer, equipment (from the row that opened it, else `receipt_customer`), installation date. Left: the
+  checklist in stages (`STAGES`: Site work, Office, Net meter & subsidy; an unknown step lands in Other), one
+  compact row per step with date / Done by / Save on the same line; right: the Payment card and On hold. Each
+  side scrolls on its own; on phones they are two tabs. The footer names the steps not saved yet.
 - `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
   Print's `all=true` rows run separately to stay under the 16 MB document limit). The summary counts
-  follow every filter except `status` (the cards split the filtered list by status; clicking a card
-  sets the status filter); a row under the filters lists each filter applied (removable) and how many
-  customers match. `summary=false` /
+  follow every filter except `status` (the status strip splits the filtered list by status; clicking one
+  sets the status filter). `summary=false` /
   `meta=false` leave out the counts / the step list + missing-field options: the page asks for the
   counts only when a filter other than status changes or a change was saved, and for the step
   list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). Row `steps` carry only key/status/date/who —

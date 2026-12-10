@@ -30,7 +30,7 @@ export default function HoldSection({ customerId, hold, onHold, onSaved }) {
   const since = hold?.since ? fmtDate(hold.since.slice(0, 10)) : ''
 
   return (
-    <div className="px-6 pb-6">
+    <div>
       <div className={`rounded-xl border p-4 ${onHold
         ? 'border-sky-200 bg-sky-50/70 dark:border-sky-500/20 dark:bg-sky-500/10'
         : 'border-gray-200 bg-gray-50/60 dark:border-white/10 dark:bg-white/5'}`}
