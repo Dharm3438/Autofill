@@ -40,7 +40,7 @@ A full-stack web application to manage solar installation customers, auto-genera
 ├── frontend/               # React + Vite app
 │   ├── src/
 │   │   ├── pages/          # Login, Dashboard, CustomerList, SigningPage
-│   │   ├── components/     # Navbar, CustomerModal, CustomerTable, etc.
+│   │   ├── components/     # Layout + Sidebar, CustomerModal, CustomerTable, etc.
 │   │   ├── api/            # Axios client and API calls
 │   │   ├── context/        # Auth context
 │   │   └── utils/
@@ -170,8 +170,24 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 - **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Dashboard Payment Receipt window, ₹ circle, payment line/filter and "money ahead" sort on Installations, payment fields in customer answers, and **removing** a saved payment; the server refuses the payment filter / money sort for everyone else, and a payment save that drops a saved entry with a 403) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`) + the Activity page (`activity:view`) + tax invoices (`invoices:manage`, see Tax invoices). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: only the Quotations page (lands there; `/api/catalog` gives it just the inverter/panel lists, no dealers/phones/banks). **data_entry**: create customers, list/view/edit only ones they created (`created_by`), and print their Customer Details sheet (the one Customers-page print button they get; `GET /api/customers/{id}/details-sheet` needs only customer read access and follows `customer_scope`; Generate / NP Agreement print / uploads / signing stay with **documents**); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`). **installation**: installations page, steps + serials, and the Payment card in Installations → Manage (`payments:record`: see / add / edit payments, send / print receipts; never remove a saved payment — the bin shows only on unsaved rows; no ₹ on the list, no Request payments, no inventory, no Print). `payments:record` gates `GET /api/installations/{id}`'s payment fields + `receipt_customer` and the payment / receipt endpoints; admin has it too. **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()`; out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
-- Dashboard quick actions: Add Customer (`/customers?add=1` opens the add form), Installations, Payment
-  Receipt — each shown only with that page's permission. **Payment Receipt** (`payments:manage`) opens
+- **App layout** (`components/Layout.jsx` + `components/Sidebar.jsx`): a side menu instead of a top bar, its
+  links grouped (Overview / Customers / Money / Admin) and each shown only with that page's permission. On a
+  computer it shows **icons only by default**; the Expand / Collapse button at its foot is remembered per device
+  (`localStorage` `sidebar.expanded`). Phones get a thin top bar whose menu button slides the sidebar in.
+  Pages use the full width (no `max-w-7xl` box) and carry their own header; the sidebar is `z-40`, so popups
+  (`z-50`) cover it. Add a new page to `GROUPS` in `Sidebar.jsx`.
+- **Dashboard** (`pages/DashboardPage.jsx`, admin): header buttons Payment receipt / New quotation / Add customer
+  (`/customers?add=1` opens the add form), each shown only with that permission; a This month / Quarter / This FY
+  switch; tiles (registered, sale value, collected — `GET /api/sales/summary`; in progress, completed — the
+  installations overview with `rows=false`); progress by step (`per_step_pending`); Needs attention (counts from
+  `rows=false, meta=false` overview calls: `missing=any`, `payment=no_cost`, `category=on_hold`, plus not started
+  and balance due); registrations by month (the FY summary); money and work stage for the period; today's
+  activity (`GET /api/activity`, sign-ins left out). Only small aggregations: never fetch customer rows here.
+- **Customers page**: New / Old / On hold / All are tabs with counts (one `limit=1` list request per tab, again
+  after an add or delete); search, portal dates and sort sit beside them; rows per page 10/20/50
+  (`localStorage` `customers.limit`). The table never scrolls sideways: `table-fixed`, System and Dealer drop out
+  below `xl`, phones/tablets (< `lg`) get cards. Clicking a row (or its name) opens the details panel on the
+  right (every field + the same actions); Esc closes it. **Payment Receipt** (`payments:manage`) opens
   `components/PaymentReceiptModal.jsx` on the Dashboard: search + filters (All / Balance due / Receipt not
   sent / Fully paid, with counts) over `GET /api/payments/receipts?search=&filter=` (`routers/payments.py`:
   new customers not on hold, latest payment first, no payment last, max 100; a search looks at everyone and
@@ -183,7 +199,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   with a call link from the dealer list's mobile ("Not set" in amber when blank); admins (`payments:manage`)
   get Edit / Set: a dealer pick-box (`ComboBox`, active dealers only), old → new confirmation, saved with
   `PUT /api/customers/{id}` `{DEALER_NAME}`.
-- Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/Navbar.
+- Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/sidebar.
 - **The browser calls the backend on Render directly** (`VITE_API_URL`, required for production
   builds — `vite.config.js` fails the build without it; in dev it's unset and Vite proxies `/api`).
   There is no proxy: an earlier Cloudflare Pages Function proxy broke waking — Render's edge
