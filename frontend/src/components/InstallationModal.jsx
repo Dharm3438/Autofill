@@ -68,7 +68,7 @@ function toStages(items) {
 // Small inputs for a done step's date and "Done by". `workers` = the names
 // offered for this task (from the server, sorted A–Z: every active worker in
 // the Workers list for site work and the net meter, Ayush for Documents Ready,
-// Indresh for DCR / RTS); null = the task has no "Done by" (subsidy), so only
+// Dharmesh for DCR / RTS); null = the task has no "Done by" (subsidy), so only
 // the date shows. A
 // name saved before the lists stays selectable so editing the date doesn't
 // lose it.

@@ -225,6 +225,23 @@ class UsageAndDeleteTest(_Base):
         run(catalog.add_catalog_item(CatalogItemCreate(type="worker", value=name), user=self.admin))
         self.assertEqual(self.raw.app_meta.find_one({"_id": "deleted_workers"})["keys"], [])
 
+    def test_office_worker_gets_mobile_and_retired_one_is_hidden(self):
+        # An earlier version seeded Indresh for DCR / RTS; Dharmesh does them now.
+        self.raw.catalog_items.insert_one({"type": "worker", "value": "Indresh", "key": "indresh",
+                                           "active": True, "created_by": None})
+        self.raw.customers.insert_one({"CONSUMER_NAME": "Asha", "today_assign": {
+            "dcr_rts": {"name": "Indresh"}, "office": {"name": "Ayush"}}})
+        run(database.seed_workers(self.db))
+        self.assertEqual(self.raw.customers.find_one({"CONSUMER_NAME": "Asha"})["today_assign"],
+                         {"office": {"name": "Ayush"}})
+        dharmesh = self.raw.catalog_items.find_one({"type": "worker", "key": "dharmesh"})
+        self.assertEqual((dharmesh["active"], dharmesh["phone"]), (True, "7588647905"))
+        self.assertFalse(self.raw.catalog_items.find_one({"key": "indresh"})["active"])
+        # A mobile the admin changed is kept.
+        self.raw.catalog_items.update_one({"key": "dharmesh"}, {"$set": {"phone": "9000000000"}})
+        run(database.seed_workers(self.db))
+        self.assertEqual(self.raw.catalog_items.find_one({"key": "dharmesh"})["phone"], "9000000000")
+
 
 class WarrantyTest(_Base):
     def test_warranty_change_updates_guarantees(self):

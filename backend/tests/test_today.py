@@ -391,13 +391,13 @@ class EndpointTest(unittest.TestCase):
                     assign(job, name)
         self.assertEqual(self.call("admin")["workers"]["wiring"], ["Anil Bachav", "Firoz Bhai"])
         self.assertEqual(self.call("admin")["workers"]["office"], ["Ayush"])
-        self.assertEqual(self.call("admin")["workers"]["dcr_rts"], ["Indresh"])
+        self.assertEqual(self.call("admin")["workers"]["dcr_rts"], ["Dharmesh"])
         self.assertEqual(self.call("admin")["workers"]["net_meter"], ["Anil Bachav", "Firoz Bhai"])
         assign("office", "Ayush")      # Documents ready
-        assign("dcr_rts", "Indresh")   # DCR ready + RTS upload
+        assign("dcr_rts", "Dharmesh")   # DCR ready + RTS upload
         assign("net_meter", worker)    # any worker
         p = next(iter(self.call("admin")["customers"].values()))
-        self.assertEqual(p["assigned"], {"structure": worker, "office": "Ayush", "dcr_rts": "Indresh",
+        self.assertEqual(p["assigned"], {"structure": worker, "office": "Ayush", "dcr_rts": "Dharmesh",
                                          "net_meter": worker})
         for job in ("office", "dcr_rts", "net_meter"):
             assign(job, None)

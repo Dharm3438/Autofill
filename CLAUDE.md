@@ -399,7 +399,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Electrical group, inverter, panels, net meter) offers every active worker in the Workers dropdown list, A–Z
   (`services/workers.site_worker_names` → `site_workers_from`). Office work has a fixed list
   (`OFFICE_WORKERS`: Documents Ready (`document_upload`, before DCR and RTS in the checklist) = Ayush; DCR Ready
-  and RTS Upload = Indresh), and those names stay off the site lists. Steps carry `workers` (`merge_steps(stored, site_workers)`; only the
+  and RTS Upload = Dharmesh; `OFFICE_WORKER_PHONES` gives a seeded office worker their mobile, and
+  `RETIRED_OFFICE_WORKERS` (Indresh) are hidden by `seed_workers`), and those names stay off the site lists. Steps carry `workers` (`merge_steps(stored, site_workers)`; only the
   answers that show the checklist pass the list). A step in neither (Subsidy Received) has no "Done by" — the
   form hides it and sends none. The server answers 422 for a name not on
   the list (`check_performed_by`), except the name already saved (kept from before).
@@ -502,7 +503,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
   structure, grouting, colour, wiring, inverter, panels, net meter (every worker), and two on Office papers:
-  `office` = Documents ready (Ayush) and `dcr_rts` = DCR ready + RTS upload together (Indresh). An Office papers
+  `office` = Documents ready (Ayush) and `dcr_rts` = DCR ready + RTS upload together (Dharmesh). An Office papers
   row has an Assign box + Send for each part next to its buttons (`ASSIGN_JOBS` in `TodayPage.jsx`; each Mark done
   waits for its part's worker and saves them as "Done by") and stays one flat list with no Hold) — the site jobs
   (and net meter) are split into **Assigned** (on top, open at first: rows with a worker assigned for that
@@ -528,7 +529,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Default (the orders above), Oldest → Latest / Latest → Oldest (the row's "N days", `wait`; no date last), Money
   received (most ₹ first, then most days; only with `payments:manage`, the only users sent `received`). A chosen
   sort applies inside every table (Assigned keeps its by-worker grouping) and the WhatsApp lists.
-  Not-ready rows stay in their table. Each row: Assign (every active worker for site jobs and net meter, Ayush for Documents ready, Indresh for
+  Not-ready rows stay in their table. Each row: Assign (every active worker for site jobs and net meter, Ayush for Documents ready, Dharmesh for
   DCR & RTS — `job_workers`; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
   assigned worker; mobile from the Workers dropdown list), Mark done (off until a worker is assigned),

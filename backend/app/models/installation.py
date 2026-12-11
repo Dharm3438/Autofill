@@ -51,15 +51,21 @@ GROUP_LABELS = {g["key"]: g["label"] for g in INSTALLATION_STEP_GROUPS}
 # Wiring & Electrical group, inverter, panels, net meter) offers every active
 # worker in the Workers dropdown list (catalog type "worker"), A–Z: anyone may
 # do any site job. Office work has its own fixed list (Documents Ready: Ayush;
-# DCR Ready and RTS Upload: Indresh), and those names stay off the site lists.
+# DCR Ready and RTS Upload: Dharmesh), and those names stay off the site lists.
 # A step in neither (subsidy received) has no "Done by" at all. A customer may
 # keep a name saved before (see check_performed_by).
 SITE_WORK_STEPS = {"structure", "painting", "cement_grouting", "wiring", "inverter", "panels", "net_meter"}
 OFFICE_WORKERS = {
     "document_upload": ["Ayush"],   # Documents Ready
-    "dcr_ready": ["Indresh"],       # DCR Ready
-    "rts_upload": ["Indresh"],      # RTS Upload
+    "dcr_ready": ["Dharmesh"],      # DCR Ready
+    "rts_upload": ["Dharmesh"],     # RTS Upload
 }
+# Mobiles for office workers, set by seed_workers when their Workers list item
+# has none (the admin can still change it on the Dropdown Lists screen).
+OFFICE_WORKER_PHONES = {"Dharmesh": "7588647905"}
+# Office workers no longer used: seed_workers hides the item it once added
+# (created_by None), so they don't turn up on the site lists instead.
+RETIRED_OFFICE_WORKERS = ["Indresh"]
 # Put into the Workers list on startup (seed_workers) so the admin only adds
 # mobiles; after that the Workers list alone decides who is offered.
 DEFAULT_SITE_WORKERS = [

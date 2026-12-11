@@ -13,7 +13,7 @@ installation checklist and (for panels) the money received. No stock is kept:
                  paid (wiring / inverter not needed first, only a warning)
                                                             — wiring & fitting team
   office         panels done, documents ready / DCR / RTS pending — documents
-                 assigned to Ayush; DCR and RTS together to Indresh.
+                 assigned to Ayush; DCR and RTS together to Dharmesh.
                  One button per pending step; the row stays until all three are done.
   net_meter      all three office steps done, net meter pending — any worker (assigned)
   subsidy        net meter installed, subsidy not received  — follow up with dealer / customer
@@ -100,7 +100,7 @@ JOB_WORKER_STEP = {
     "structure": "structure", "grouting": "cement_grouting", "painting": "painting",
     "wiring": WIRING_KEYS[0], "inverter": "inverter", "panels": "panels",
     # Office papers has two assignments: Documents Ready ("office", Ayush) and
-    # DCR Ready + RTS Upload together ("dcr_rts", Indresh).
+    # DCR Ready + RTS Upload together ("dcr_rts", Dharmesh).
     "office": "document_upload", "dcr_rts": "dcr_ready",
     "net_meter": "net_meter",
 }

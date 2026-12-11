@@ -127,7 +127,7 @@ class StepDoneByTest(unittest.TestCase):
 
 class StepWorkersTest(unittest.TestCase):
     """"Done by": every worker for site work and the net meter, Ayush only for
-    Documents Ready, Indresh only for DCR Ready and RTS Upload."""
+    Documents Ready, Dharmesh only for DCR Ready and RTS Upload."""
 
     SITE = ["Zoya", "Abrar Bhai", "anil Bachav", "Ayush", "Abrar Bhai", " ", None]
 
@@ -142,8 +142,8 @@ class StepWorkersTest(unittest.TestCase):
         for k in ("structure", "painting", "cement_grouting", "inverter", "panels", "net_meter", *WIRING):
             self.assertEqual(by[k]["workers"], site, k)
         self.assertEqual(by["document_upload"]["workers"], ["Ayush"])
-        self.assertEqual(by["dcr_ready"]["workers"], ["Indresh"])
-        self.assertEqual(by["rts_upload"]["workers"], ["Indresh"])
+        self.assertEqual(by["dcr_ready"]["workers"], ["Dharmesh"])
+        self.assertEqual(by["rts_upload"]["workers"], ["Dharmesh"])
 
     def test_documents_ready_is_ayush(self):
         from app.models.installation import check_performed_by, workers_for
@@ -158,12 +158,12 @@ class StepWorkersTest(unittest.TestCase):
     def test_dcr_and_rts_are_indresh(self):
         from app.models.installation import check_performed_by, site_workers_from, workers_for
         for k in ("dcr_ready", "rts_upload"):
-            self.assertEqual(workers_for(k, ["Pranav"]), ["Indresh"])
-            check_performed_by(k, "Indresh", None, ["Pranav"])
+            self.assertEqual(workers_for(k, ["Pranav"]), ["Dharmesh"])
+            check_performed_by(k, "Dharmesh", None, ["Pranav"])
             for name in ("Pranav", "Ayush"):
                 with self.assertRaises(ValueError):
                     check_performed_by(k, name, None, ["Pranav"])
-        self.assertEqual(site_workers_from(["Indresh", "Pranav"]), ["Pranav"])   # office only
+        self.assertEqual(site_workers_from(["Dharmesh", "Pranav"]), ["Pranav"])   # office only
 
     def test_any_worker_may_do_any_site_job(self):
         from app.models.installation import check_performed_by
