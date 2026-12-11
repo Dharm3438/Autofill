@@ -13,7 +13,8 @@ installation checklist and (for panels) the money received. No stock is kept:
                  paid (wiring / inverter not needed first, only a warning)
                                                             — wiring & fitting team
   office         panels done, documents ready / DCR / RTS pending — documents
-                 assigned to Ayush; DCR and RTS together to Dharmesh.
+                 assigned to whoever does Documents ready; DCR and RTS
+                 together to whoever does DCR & RTS (Dropdown Lists → Workers).
                  One button per pending step; the row stays until all three are done.
   net_meter      all three office steps done, net meter pending — any worker (assigned)
   subsidy        net meter installed, subsidy not received  — follow up with dealer / customer
@@ -59,7 +60,7 @@ from ..models.customer import registered_date
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
 from ..services.fuzzy_search import search_filter
-from ..services.workers import site_worker_names
+from ..services.workers import worker_roster
 from .inventory import _demand_lines
 
 router = APIRouter(prefix="/today", tags=["today"])
@@ -99,18 +100,26 @@ LEFT_LABEL = {
 JOB_WORKER_STEP = {
     "structure": "structure", "grouting": "cement_grouting", "painting": "painting",
     "wiring": WIRING_KEYS[0], "inverter": "inverter", "panels": "panels",
-    # Office papers has two assignments: Documents Ready ("office", Ayush) and
-    # DCR Ready + RTS Upload together ("dcr_rts", Dharmesh).
+    # Office papers has two assignments: Documents Ready ("office") and DCR
+    # Ready + RTS Upload together ("dcr_rts"), each offering the workers set
+    # to do that task in Dropdown Lists → Workers.
     "office": "document_upload", "dcr_rts": "dcr_ready",
     "net_meter": "net_meter",
 }
 
 
-def job_workers(site_workers=()) -> dict:
-    """job → the workers it can be assigned to (sorted): every site job offers
-    `site_workers` (the Workers list, services/workers), the net meter too;
-    office = Documents Ready's list, dcr_rts = DCR / RTS's list."""
-    return {job: workers_for(step, site_workers) or [] for job, step in JOB_WORKER_STEP.items()}
+def job_workers(workers=None) -> dict:
+    """job → the workers it can be assigned to (A–Z), from `workers` (a Roster,
+    services/workers): every site job and the net meter offer the site
+    workers; office = whoever does Documents ready, dcr_rts = whoever does DCR
+    & RTS. A job nobody is set to do is left out (no assigning, no worker
+    needed to mark it done)."""
+    out = {}
+    for job, step in JOB_WORKER_STEP.items():
+        names = workers_for(step, workers)
+        if names is not None:
+            out[job] = names
+    return out
 
 
 def work_left(done) -> list:
@@ -267,7 +276,7 @@ def _equipment(c: dict) -> dict:
     return {"panel": lines.get("panel"), "inverter": lines.get("inverter")}
 
 
-def build_today(customers: list, today: date, show_money: bool, site_workers=()) -> dict:
+def build_today(customers: list, today: date, show_money: bool, workers=None) -> dict:
     """The whole Today answer from customer documents. Pure, so tests call it directly."""
     people = {}
     rows = {job: [] for job in JOBS}
@@ -406,7 +415,7 @@ def build_today(customers: list, today: date, show_money: bool, site_workers=())
         "target_days": TARGET_DAYS,
         "late_days": LATE_DAYS,
         "wiring_keys": list(WIRING_KEYS),
-        "workers": job_workers(site_workers),
+        "workers": job_workers(workers),
         "customers": people,
         "jobs": rows,
     }
@@ -419,7 +428,7 @@ async def _board(db, user) -> dict:
     data = build_today(
         customers, local_today(),
         show_money=has_perm(user, P.PAYMENTS_MANAGE),
-        site_workers=await site_worker_names(db),
+        workers=await worker_roster(db),
     )
     data["worker_phones"] = {
         doc["value"]: doc.get("phone")
@@ -500,7 +509,7 @@ async def assign_worker(body: AssignBody, user=Depends(require(P.TODAY_VIEW, P.I
         raise HTTPException(status_code=400, detail="This job has no workers to assign")
     worker = (body.worker or "").strip() or None
     db = get_db()
-    if worker and worker not in job_workers(await site_worker_names(db))[body.job]:
+    if worker and worker not in job_workers(await worker_roster(db)).get(body.job, []):
         raise HTTPException(status_code=422, detail=f"{worker} isn't on the Workers list for this job")
     oid = parse_object_id(body.customer_id)
     c = await db.customers.find_one({"_id": oid}, {"_id": 1, "CONSUMER_NAME": 1, "today_assign": 1})

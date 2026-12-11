@@ -126,22 +126,22 @@ class WorkersCacheTest(unittest.TestCase):
         workers.forget_workers()
 
     def test_read_once_then_from_memory(self):
-        self.assertIn("Anil", run(workers.site_worker_names(self.db)))
-        run(workers.site_worker_names(self.db))
+        self.assertIn("Anil", run(workers.worker_roster(self.db)).site)
+        run(workers.worker_roster(self.db))
         self.assertEqual(self.reads, 1)
 
     def test_forget_reads_again(self):
-        run(workers.site_worker_names(self.db))
+        run(workers.worker_roster(self.db))
         self.raw.catalog_items.insert_one({"type": "worker", "value": "Babu", "active": True})
         workers.forget_workers()
-        self.assertIn("Babu", run(workers.site_worker_names(self.db)))
+        self.assertIn("Babu", run(workers.worker_roster(self.db)).site)
         self.assertEqual(self.reads, 2)
 
     def test_another_database_never_sees_it(self):
-        run(workers.site_worker_names(self.db))
+        run(workers.worker_roster(self.db))
         other = mongomock.MongoClient().db
         other_db = type("DB", (), {"catalog_items": _Coll(other.catalog_items)})()
-        self.assertNotIn("Anil", run(workers.site_worker_names(other_db)))
+        self.assertNotIn("Anil", run(workers.worker_roster(other_db)).site)
 
 
 if __name__ == "__main__":

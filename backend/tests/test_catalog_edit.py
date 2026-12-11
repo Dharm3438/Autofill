@@ -213,34 +213,33 @@ class UsageAndDeleteTest(_Base):
         with self.assertRaises(HTTPException):
             self.delete(firoz)
 
-    def test_deleted_starting_worker_is_not_seeded_back(self):
-        from app.models.installation import DEFAULT_SITE_WORKERS
-        name = DEFAULT_SITE_WORKERS[0]
-        run(database.seed_workers(self.db))
-        item = self.raw.catalog_items.find_one({"type": "worker", "value": name})
-        self.delete(str(item["_id"]))
-        run(database.seed_workers(self.db))
-        self.assertIsNone(self.raw.catalog_items.find_one({"type": "worker", "value": name}))
-        # Added again by the admin: forgotten as deleted.
-        run(catalog.add_catalog_item(CatalogItemCreate(type="worker", value=name), user=self.admin))
-        self.assertEqual(self.raw.app_meta.find_one({"_id": "deleted_workers"})["keys"], [])
+    def test_worker_tasks_are_saved_and_offered(self):
+        from app.services.workers import worker_roster
+        res = run(catalog.add_catalog_item(
+            CatalogItemCreate(type="worker", value="Asha", phone="9000000001", tasks=["dcr_rts"]), user=self.admin))
+        item = res["data"]
+        self.assertEqual((item["tasks"], item["phone"]), (["dcr_rts"], "9000000001"))
+        roster = run(worker_roster(self.db))
+        self.assertEqual(roster.office, {"dcr_ready": ["Asha"], "rts_upload": ["Asha"]})
+        self.assertNotIn("Asha", roster.site)
+        # Back to site work: offered for every site job again, at once.
+        res = run(catalog.update_catalog_item(item["id"], CatalogItemUpdate(tasks=[]), user=self.admin))
+        self.assertEqual(res["data"]["tasks"], [])
+        roster = run(worker_roster(self.db))
+        self.assertIn("Asha", roster.site)
+        self.assertEqual(roster.office, {})
+        log = self.raw.activity_log.find_one({"action": "catalog_changed"})
+        self.assertEqual(log["detail"]["changes"]["tasks"], {"from": ["dcr_rts"], "to": None})
 
-    def test_office_worker_gets_mobile_and_retired_one_is_hidden(self):
-        # An earlier version seeded Indresh for DCR / RTS; Dharmesh does them now.
-        self.raw.catalog_items.insert_one({"type": "worker", "value": "Indresh", "key": "indresh",
-                                           "active": True, "created_by": None})
-        self.raw.customers.insert_one({"CONSUMER_NAME": "Asha", "today_assign": {
-            "dcr_rts": {"name": "Indresh"}, "office": {"name": "Ayush"}}})
-        run(database.seed_workers(self.db))
-        self.assertEqual(self.raw.customers.find_one({"CONSUMER_NAME": "Asha"})["today_assign"],
-                         {"office": {"name": "Ayush"}})
-        dharmesh = self.raw.catalog_items.find_one({"type": "worker", "key": "dharmesh"})
-        self.assertEqual((dharmesh["active"], dharmesh["phone"]), (True, "7588647905"))
-        self.assertFalse(self.raw.catalog_items.find_one({"key": "indresh"})["active"])
-        # A mobile the admin changed is kept.
-        self.raw.catalog_items.update_one({"key": "dharmesh"}, {"$set": {"phone": "9000000000"}})
-        run(database.seed_workers(self.db))
-        self.assertEqual(self.raw.catalog_items.find_one({"key": "dharmesh"})["phone"], "9000000000")
+    def test_bad_task_and_tasks_on_other_lists_are_refused(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            run(catalog.add_catalog_item(CatalogItemCreate(type="worker", value="Asha", tasks=["cooking"]),
+                                         user=self.admin))
+        dealer = self.item("dealer", "Sai Solar")
+        with self.assertRaises(HTTPException) as ctx:
+            run(catalog.update_catalog_item(dealer, CatalogItemUpdate(tasks=["documents"]), user=self.admin))
+        self.assertEqual(ctx.exception.status_code, 400)
 
 
 class WarrantyTest(_Base):

@@ -18,6 +18,9 @@ option:
   • `phone` exists only on dealers and workers: a 10-digit mobile number, used
     by the Request payments page to WhatsApp the dealer and by the Today page
     to WhatsApp a worker their assigned customers.
+  • `tasks` exists only on workers: the office tasks they do (WORKER_TASKS keys).
+    None / empty = a site worker (every site job and the net meter); a worker
+    with tasks is offered only for those office steps.
   • `parent` exists only on cities: the district (its text) the city is in, so
     the form can offer just that district's cities.
   • Only an admin adds options (the Dropdown Lists screen). The customer form
@@ -29,7 +32,7 @@ groups stock by the exact text — "7kw" and "7 kW" would otherwise split into
 two stock lines.
 """
 import re
-from typing import Literal, Optional
+from typing import Literal, Optional, List
 
 from pydantic import BaseModel
 
@@ -58,12 +61,20 @@ CATALOG_TYPES: dict[str, dict] = {
     "inverter_capacity": {"label": "Inverter Capacities", "format": "kw",   "warranty": False},
     "panel_company":     {"label": "Panel Companies",     "format": "text", "warranty": True},
     "panel_watt":        {"label": "Panel Watts",         "format": "watt", "warranty": False},
-    # The task workers: every active one is offered as "Done by" / Assign for
-    # every site job (services/workers); office names (OFFICE_WORKERS in
-    # models/installation) only for their office step. The Today page WhatsApps
-    # a worker the customers assigned to them. Hide one to take them off the lists.
+    # The task workers: every active one without `tasks` is offered as "Done
+    # by" / Assign for every site job and the net meter (services/workers); one
+    # with `tasks` only for those office steps. The Today page WhatsApps a worker
+    # the customers assigned to them. Hide one to take them off the lists.
     "worker":            {"label": "Workers",             "format": "text", "warranty": False,
-                          "phone": True},
+                          "phone": True, "tasks": True},
+}
+
+# Office tasks a worker can be set to do (Dropdown Lists → Workers → Does):
+# key → label and the checklist steps it covers. Who does them is data (the
+# worker's `tasks`), never code.
+WORKER_TASKS: dict[str, dict] = {
+    "documents": {"label": "Documents ready", "steps": ["document_upload"]},
+    "dcr_rts":   {"label": "DCR & RTS", "steps": ["dcr_ready", "rts_upload"]},
 }
 
 # Districts and their cities (talukas), from the company's list of the five
@@ -236,6 +247,20 @@ def normalize_phone(raw) -> Optional[str]:
     return digits
 
 
+def normalize_tasks(raw) -> Optional[List[str]]:
+    """A worker's office tasks: known WORKER_TASKS keys, in that order, no
+    repeats. Empty → None (a site worker)."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        raw = [raw]
+    keys = {str(k).strip() for k in raw if str(k or "").strip()}
+    bad = keys - set(WORKER_TASKS)
+    if bad:
+        raise ValueError(f"Unknown task: {', '.join(sorted(bad))}")
+    return [k for k in WORKER_TASKS if k in keys] or None
+
+
 def value_key(value: str) -> str:
     return value.lower()
 
@@ -261,6 +286,8 @@ def item_to_out(doc: dict) -> dict:
         out["parent"] = doc.get("parent")
     if CATALOG_TYPES.get(doc["type"], {}).get("phone"):
         out["phone"] = doc.get("phone")
+    if CATALOG_TYPES.get(doc["type"], {}).get("tasks"):
+        out["tasks"] = doc.get("tasks") or []
     return out
 
 
@@ -270,6 +297,7 @@ class CatalogItemCreate(BaseModel):
     warranty: Optional[str] = None
     parent: Optional[str] = None  # cities: the district
     phone: Optional[str] = None   # dealers: 10-digit mobile
+    tasks: Optional[List[str]] = None  # workers: office tasks (WORKER_TASKS keys)
 
 
 class CatalogItemUpdate(BaseModel):
@@ -278,3 +306,4 @@ class CatalogItemUpdate(BaseModel):
     active: Optional[bool] = None
     parent: Optional[str] = None  # cities: the district ("" clears it)
     phone: Optional[str] = None   # dealers: 10-digit mobile ("" clears it)
+    tasks: Optional[List[str]] = None  # workers: office tasks ([] = site worker)

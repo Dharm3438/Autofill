@@ -121,7 +121,7 @@ class PlacementTest(unittest.TestCase):
         self.assertEqual(jobs_of(d, "Docs only"), ["office"])   # net meter waits for all three
         self.assertEqual(jobs_of(d, "DCR + RTS"), ["office"])
         self.assertEqual(jobs_of(d, "All three"), ["net_meter"])
-        self.assertEqual(d["workers"]["office"], ["Ayush"])
+        self.assertNotIn("office", d["workers"])   # nobody set to do Documents ready: no assigning
 
     def test_wait_and_late(self):
         d = board([customer("A", on("2026-11-20", "structure")), customer("B", on("2026-11-27", "structure"))])
@@ -345,8 +345,9 @@ class EndpointTest(unittest.TestCase):
         self.assertFalse(by_name["Unpaid"]["paid"])
         self.assertEqual(by_name["Unpaid"]["registered"], "2026-11-25")
         self.assertIn("Sonu Jadhav", d["workers"]["grouting"])
+        # Nobody is set to do an office task: those jobs aren't offered.
         self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "inverter", "panels",
-                                             "office", "dcr_rts", "net_meter"})
+                                             "net_meter"})
         self.assertEqual(d["worker_phones"], {"Sonu Jadhav": "9000000001"})
 
     def test_search_fields_are_sent(self):
@@ -369,7 +370,12 @@ class EndpointTest(unittest.TestCase):
         cid = str(self.raw.customers.insert_one(customer("Asha")).inserted_id)
         admin = self.make_user("admin")
         self.raw.catalog_items.insert_many([
-            {"type": "worker", "value": w, "active": True} for w in ("Anil Bachav", "Ayush", "Firoz Bhai")])
+            {"type": "worker", "value": w, "active": True} for w in ("Anil Bachav", "Firoz Bhai")])
+        # Office workers: set on the Workers list (Dropdown Lists → Workers → Does).
+        self.raw.catalog_items.insert_many([
+            {"type": "worker", "value": "Ayush", "active": True, "tasks": ["documents"]},
+            {"type": "worker", "value": "Dharmesh", "active": True, "tasks": ["dcr_rts"]},
+        ])
         self.raw.catalog_items.insert_one({"type": "worker", "value": "Gone", "active": False})
         worker = "Anil Bachav"   # the painter: any worker may take any site job
 
@@ -381,12 +387,13 @@ class EndpointTest(unittest.TestCase):
         p = next(iter(self.call("admin")["customers"].values()))
         self.assertEqual(p["assigned"], {"structure": worker})
         for job, name, code in (("structure", "Nobody", 422), ("office", worker, 422), ("dcr_rts", worker, 422),
-                                ("dcr_rts", "Ayush", 422), ("subsidy", worker, 400)):
+                                ("dcr_rts", "Ayush", 422), ("office", "Dharmesh", 422),
+                                ("subsidy", worker, 400)):
             with self.assertRaises(HTTPException) as ctx:
                 assign(job, name)
             self.assertEqual(ctx.exception.status_code, code)
         for job in ("structure", "panels"):
-            for name in ("Ayush", "Gone"):    # office only / hidden
+            for name in ("Ayush", "Dharmesh", "Gone"):    # office only / hidden
                 with self.assertRaises(HTTPException):
                     assign(job, name)
         self.assertEqual(self.call("admin")["workers"]["wiring"], ["Anil Bachav", "Firoz Bhai"])
