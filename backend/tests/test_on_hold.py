@@ -176,7 +176,7 @@ class OnHoldTest(unittest.TestCase):
         self.raw.customers.update_many({}, {"$set": {"installation_steps": steps(["structure"])}})
 
         def required():
-            lines = run(inventory.inventory_orders(_=None))["data"]["lines"]
+            lines = run(inventory.inventory_orders(user={"roles": ["admin"]}))["data"]["lines"]
             return sum(r["need"] for r in lines if r["category"] == "inverter")
         self.assertEqual(required(), 3)
         self.hold("Amit")

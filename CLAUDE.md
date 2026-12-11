@@ -440,7 +440,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Installations) takes the customer and their units off. Shows figures (panels required, inverters
   required, customers waiting, make not set), Required now per make/size in a side panel (tap a line to
   filter; "Copy order list" copies it as text), and Who needs what (longest waiting first; search, line,
-  7+/14+ days and "Make not set" filters, all in the browser; a name opens Manage). `DEMAND_QUERY` does that filtering in MongoDB (not on hold,
+  7+/14+ days and "Make not set" filters, all in the browser; a name opens Manage). For `payments:manage` users
+  (`show_money`) each customer also carries `pay` (`money()`: total, received, balance, subsidy, `own_due` = own
+  share − received) shown as a Payment column, with an "Own share due" filter; it never changes who is listed. `DEMAND_QUERY` does that filtering in MongoDB (not on hold,
   structure done, panels or inverter not done), so only the waiting customers are read (~35, not ~780);
   `build_orders` still makes the final call. Tests: `backend/tests/test_inventory_orders.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,

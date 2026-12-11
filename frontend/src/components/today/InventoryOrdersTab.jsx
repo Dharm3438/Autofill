@@ -8,8 +8,11 @@ import { card, muted, chip, TONE } from './shared'
 // Today page → Inventory & Orders tab (admin: inventory:manage).
 // GET /api/inventory/orders. No stock is kept: Required = panels / inverters
 // for customers whose structure is done and whose panels / inverter aren't
-// installed yet; payments play no part. Marking the step done (Today or
-// Installations) takes the customer, and their units, off this list.
+// installed yet; payments play no part in who is listed. Marking the step done
+// (Today or Installations) takes the customer, and their units, off this list.
+// Payments users (data.show_money) also see each customer's money: received of
+// the total, and what is still owed of their own share (total − subsidy) — the
+// part to collect before the panels go up — else the balance left.
 
 const control = 'h-9 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg text-[13px] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50'
 const activeTint = '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 dark:bg-amber-500/10'
@@ -33,6 +36,36 @@ function dmy(iso) {
   if (!iso) return '—'
   const [y, m, d] = iso.split('-')
   return `${d}-${m}-${y}`
+}
+
+const rupees = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+
+// One customer's money (only sent to payments users).
+function Pay({ p }) {
+  if (!p) return null
+  if (p.total == null) {
+    return (
+      <span className="inline-flex flex-col items-start gap-0.5">
+        <span className={`${chip} ${TONE.warn}`}>Cost not set</span>
+        {p.received !== 0 && <span className={`text-[11.5px] tabular-nums ${muted}`}>{rupees(p.received)} received</span>}
+      </span>
+    )
+  }
+  const tone = p.own_due > 0 ? TONE.bad : p.balance > 0 ? TONE.ok : TONE.acc
+  const text = p.own_due > 0 ? `${rupees(p.own_due)} own share due`
+    : p.balance > 0 ? 'Own share paid' : 'Fully paid'
+  return (
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <span className="tabular-nums whitespace-nowrap">
+        <b className="font-semibold">{rupees(p.received)}</b><span className={muted}> of {rupees(p.total)}</span>
+      </span>
+      <span className={`${chip} ${tone} whitespace-nowrap tabular-nums`}>{text}</span>
+      {p.balance > 0 && (
+        <span className={`text-[11.5px] tabular-nums whitespace-nowrap ${muted}`}
+          title={`Subsidy counted: ${rupees(p.subsidy)}`}>{rupees(p.balance)} balance</span>
+      )}
+    </span>
+  )
 }
 
 function Kpi({ label, value, sub, warn }) {
@@ -110,6 +143,7 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
   const [query, setQuery] = useState('')
   const [minWait, setMinWait] = useState('')
   const [unsetOnly, setUnsetOnly] = useState(false)
+  const [dueOnly, setDueOnly] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -137,6 +171,7 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
       unset: all.filter((c) => c.missing.length).length,
       longest: all.reduce((m, c) => Math.max(m, c.wait ?? 0), 0),
       late: all.filter((c) => c.wait > 14).length,
+      due: all.filter((c) => c.pay?.own_due > 0).length,
     }
   }, [lines, all])
 
@@ -145,11 +180,13 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
     if (line) list = list.filter((c) => c[line.category]?.label === line.label)
     if (minWait) list = list.filter((c) => (c.wait ?? 0) >= Number(minWait))
     if (unsetOnly) list = list.filter((c) => c.missing.length)
+    if (dueOnly) list = list.filter((c) => c.pay?.own_due > 0)
     return filterBySearch(list, query, (c) => [c.name, c.town, c.dealer])
-  }, [all, line, minWait, unsetOnly, query])
+  }, [all, line, minWait, unsetOnly, dueOnly, query])
 
-  const filtered = !!(line || minWait || unsetOnly || query.trim())
-  function reset() { setLineKey(''); setMinWait(''); setUnsetOnly(false); setQuery('') }
+  const money = !!data?.show_money
+  const filtered = !!(line || minWait || unsetOnly || dueOnly || query.trim())
+  function reset() { setLineKey(''); setMinWait(''); setUnsetOnly(false); setDueOnly(false); setQuery('') }
   const pickLine = (l) => setLineKey((k) => (k === keyOf(l) ? '' : keyOf(l)))
 
   async function copyOrder() {
@@ -275,6 +312,13 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
                   Make not set <span className={`${chip} ${TONE.warn}`}>{stats.unset}</span>
                 </button>
               )}
+              {money && stats.due > 0 && (
+                <button onClick={() => setDueOnly((v) => !v)} aria-pressed={dueOnly}
+                  title="Own share (total − subsidy) not fully received yet"
+                  className={`${control} inline-flex items-center gap-1.5 px-3 font-medium ${dueOnly ? activeTint : 'text-gray-600 dark:text-gray-300'}`}>
+                  Own share due <span className={`${chip} ${TONE.bad}`}>{stats.due}</span>
+                </button>
+              )}
               {filtered && (
                 <button onClick={reset} className="h-9 px-2 text-[13px] font-semibold text-[#1a3a2a] dark:text-emerald-400 hover:underline">Reset</button>
               )}
@@ -291,7 +335,7 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
               {/* Desktop: table */}
               <table className="hidden md:table w-full border-t border-gray-100 dark:border-white/5">
                 <thead className="bg-gray-50/70 dark:bg-white/[0.03]">
-                  <tr><th className={th}>Customer</th><th className={th}>Panels</th><th className={th}>Inverter</th><th className={`${th} !text-right`}>Structure up</th></tr>
+                  <tr><th className={th}>Customer</th><th className={th}>Panels</th><th className={th}>Inverter</th>{money && <th className={th}>Payment</th>}<th className={`${th} !text-right`}>Structure up</th></tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-white/5">
                   {people.map((c) => (
@@ -302,6 +346,7 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
                       </td>
                       <td className={td}><Part c={c} category="panel" line={line} /></td>
                       <td className={td}><Part c={c} category="inverter" line={line} /></td>
+                      {money && <td className={td}><Pay p={c.pay} /></td>}
                       <td className={`${td} text-right whitespace-nowrap`}>
                         <WaitPill days={c.wait} />
                         <p className={`text-[11.5px] mt-0.5 tabular-nums ${muted}`}>{dmy(c.structure_on)}</p>
@@ -325,6 +370,7 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
                     <dl className="mt-2 grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-2 gap-y-1 text-[12.5px] text-gray-800 dark:text-gray-200">
                       <dt className={muted}>Panels</dt><dd><Part c={c} category="panel" line={line} /></dd>
                       <dt className={muted}>Inverter</dt><dd><Part c={c} category="inverter" line={line} /></dd>
+                      {money && <><dt className={muted}>Payment</dt><dd><Pay p={c.pay} /></dd></>}
                       <dt className={muted}>Structure</dt><dd className="tabular-nums">{dmy(c.structure_on)}</dd>
                     </dl>
                   </li>
