@@ -30,7 +30,7 @@ import {
 // search ignores the District / Dealer filters. Every list but Stuck ends with
 // a Done table (the last DONE_DAYS days; a search shows every match, any date),
 // and a search also asks /today/lookup for customers on no list (on hold,
-// imported as installed, subsidy received), shown with the reason.
+// imported as installed, subsidy received), shown in the Done tables with the reason.
 
 const TEAMS = [
   { id: 'structure', name: 'Structure', who: 'Structure team', section: 'Site work',
@@ -104,7 +104,6 @@ function offText(off) {
   if (off.kind === 'imported') return 'Added by the portal import as already installed'
   return ''
 }
-const OFF_SHORT = { finished: 'Finished', on_hold: 'On hold', imported: 'Portal import' }
 const OFF_TONE = { finished: 'ok', on_hold: 'warn', imported: 'plain' }
 
 // Does this action save the assigned worker as "Done by" (and wait for one)?
@@ -346,9 +345,11 @@ export default function TodayPage() {
     return out.sort((a, b) => (b.date || '').localeCompare(a.date || '')
       || (everyone[a.id].name || '').localeCompare(everyone[b.id].name || ''))
   }, [searching, everyone, people, data, matchesSearch, inFilters])
-  // While searching: matches on no job list, with the reason.
-  const offMatches = searching
-    ? Object.entries(everyone).filter(([id, p]) => p.off && matchesSearch(id, p))
+  // While searching: matches on no job list that are in no Done table either
+  // (on hold before any step was done). Everyone else on no list shows in the
+  // Done tables, with the reason on their row.
+  const offNowhere = searching
+    ? Object.entries(everyone).filter(([id, p]) => p.off && !Object.keys(p.done || {}).length && matchesSearch(id, p))
       .sort(([, a], [, b]) => (a.name || '').localeCompare(b.name || ''))
     : []
   // Which lists each customer is on ("Now on" in the Done tables).
@@ -652,43 +653,6 @@ export default function TodayPage() {
             )}
           </div>
 
-          {offMatches.length > 0 && (
-            <div className={`${card} mb-4 overflow-hidden`}>
-              <p className="px-4 sm:px-5 py-2.5 border-b border-gray-100 dark:border-white/5 text-[13px] font-semibold text-gray-900 dark:text-gray-100">
-                Not on the Today lists
-                <span className={`ml-2 font-normal ${muted}`}>{offMatches.length}{lookup.more ? '+' : ''} matching · open one to see every step</span>
-              </p>
-              <ul className="divide-y divide-gray-100 dark:divide-white/5">
-                {offMatches.map(([id, p]) => (
-                  <li key={id} className="px-4 sm:px-5 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <button
-                      onClick={() => open(id)}
-                      className="text-[14px] font-semibold text-gray-900 dark:text-gray-100 hover:underline underline-offset-2 text-left"
-                      title={`Open ${p.name} (Installations → Manage)`}
-                    >
-                      {p.name}
-                    </button>
-                    <span className={`text-[12px] ${muted}`}>
-                      {[p.kw ? `${p.kw} kW` : null, p.dealer, p.phone, p.consumer_no ? `CN ${p.consumer_no}` : null].filter(Boolean).join(' · ')}
-                    </span>
-                    <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`}>{offText(p.off)}</span>
-                    {p.left?.length > 0 && (
-                      <span className={`text-[11px] ${muted}`}><span className="font-semibold">Left:</span> {p.left.join(' · ')}</span>
-                    )}
-                    <button onClick={() => open(id)} className={`${iconBtn} ml-auto`} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
-                      <ExternalLink className="w-4 h-4" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {lookup.more && (
-                <p className={`px-4 sm:px-5 py-2 border-t border-gray-100 dark:border-white/5 text-[12px] ${muted}`}>
-                  More customers match: type more of the name or number.
-                </p>
-              )}
-            </div>
-          )}
-
           <div className="grid grid-cols-1 lg:grid-cols-[15rem_minmax(0,1fr)] gap-4 items-start">
             {/* Lists: a strip on phones, a side list on wide screens */}
             <nav aria-label="Lists" className="min-w-0 lg:sticky lg:top-4">
@@ -818,7 +782,7 @@ export default function TodayPage() {
                       <p>
                         {done.length
                           ? `Nothing left to do in ${current.name} for this search – it's already done (see Done below).`
-                          : elsewhere.length || offMatches.length ? `No match in ${current.name}.` : 'No customer matches this search.'}
+                          : elsewhere.length || offNowhere.length ? `No match in ${current.name}.` : 'No customer matches this search.'}
                       </p>
                       {elsewhere.length > 0 && (
                         <p className="flex flex-wrap justify-center items-center gap-2">
@@ -894,6 +858,19 @@ export default function TodayPage() {
                     ))}
                   </div>
                 )}
+                {offNowhere.length > 0 && (
+                  <div className={`border-t border-gray-200 dark:border-white/10 px-4 sm:px-5 py-2.5 text-[12px] ${muted} space-y-1`}>
+                    {offNowhere.map(([id, p]) => (
+                      <p key={id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <button onClick={() => open(id)} className="font-semibold text-gray-900 dark:text-gray-100 hover:underline underline-offset-2">
+                          {p.name}
+                        </button>
+                        <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`}>{offText(p.off)}</span>
+                        <span>No step done yet.</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
           </div>
@@ -957,7 +934,7 @@ function DoneRow({ d, p, lists, onOpen }) {
           {d.parts
             ? d.parts.map((x) => doneChip(x.key, DONE_PART_LABEL[x.key], x.date, x.by))
             : doneChip('done', 'Done', d.date, d.by)}
-          {p.off && <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`} title={offText(p.off)}>{OFF_SHORT[p.off.kind] || 'Not on Today'}</span>}
+          {p.off && <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`}>{offText(p.off)}</span>}
           {lists?.length > 0 && (
             <span className={`text-[11px] ${muted}`}><span className="font-semibold">Now on:</span> {lists.join(' · ')}</span>
           )}

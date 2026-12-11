@@ -538,8 +538,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   rows and `off` (Subsidy's Done table). **Customers on no list** (on hold, imported as installed, subsidy
   received): while searching the page also calls `GET /api/today/lookup?search=` (`OFF_TODAY_QUERY` +
   `search_filter`, fuzzy like Installations, at most `LOOKUP_LIMIT` = 20, `more`), same record + `off`
-  {kind: on_hold|imported|finished, …}; shown in a "Not on the Today lists" card with the reason
-  (`offText`) and merged into the Done tables.
+  {kind: on_hold|imported|finished, …}, merged into the Done tables, where their row shows the reason
+  (`offText`). No separate card: only a match with no step done at all (in no Done table) gets a one-line
+  note under the Done table (`offNowhere`).
 - **Saving at the same time** (two people, two tabs): no save may silently undo someone else's. Rule for any new
   write: change one field directly (`$set` / positional `$`), or read → change → write back **only if what was read
   is unchanged** (the read value in the update's filter), else re-read / refuse. Tests:
