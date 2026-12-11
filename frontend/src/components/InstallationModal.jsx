@@ -67,8 +67,9 @@ function toStages(items) {
 
 // Small inputs for a done step's date and "Done by". `workers` = the names
 // offered for this task (from the server, sorted A–Z: every active worker in
-// the Workers list for site work, Ayush for Documents Ready); null = the task
-// has no "Done by" (DCR, RTS, net meter, subsidy), so only the date shows. A
+// the Workers list for site work and the net meter, Ayush for Documents Ready,
+// Indresh for DCR / RTS); null = the task has no "Done by" (subsidy), so only
+// the date shows. A
 // name saved before the lists stays selectable so editing the date doesn't
 // lose it.
 const smallField = 'h-8 flex items-center gap-1.5 px-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] focus-within:ring-2 focus-within:ring-[#1a3a2a]/20 dark:focus-within:ring-emerald-500/30'

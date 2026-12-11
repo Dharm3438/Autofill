@@ -101,7 +101,8 @@ UPLOAD_KINDS = {"installation": "Installation photo", "np_stamp": "Stamped NP pa
 PAYMENT_MODES = {"cash": "Cash", "online": "Online", "cheque": "Cheque"}
 JOB_LABELS = {"structure": "Solar Structure", "grouting": "Cement Grouting", "colour": "Painting / Coating",
               "wiring": "Wiring & Electrical", "inverter": "Inverter", "panels": "Solar Panels",
-              "office": "Documents Ready"}
+              "painting": "Painting / Coating", "office": "Documents Ready", "dcr_rts": "DCR Ready & RTS Upload",
+              "net_meter": "Net Meter Installation"}
 OTHER_LABELS = {"roles": "Roles", "is_active": "Active", "email": "Email", "username": "Username",
                 "name": "Name", "kw": "System kW", "total": "Total pay", "warranty": "Warranty",
                 "active": "Shown in lists", "parent": "District", "phone": "Mobile",

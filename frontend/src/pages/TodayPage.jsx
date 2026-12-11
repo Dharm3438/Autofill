@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown,
   ArrowUpDown, Info, CheckCircle2, ExternalLink, Check, UserCheck, Pencil,
@@ -23,7 +23,7 @@ import {
 
 // Today page: the server (GET /api/today) decides which list each customer is
 // on, what blocks them and how long they've waited. Jobs with workers
-// (data.workers: structure … panels) are split into Assigned (a worker is
+// (data.workers: structure … panels, net meter) are split into Assigned (a worker is
 // assigned for this job; on top, open), Payment received (most received first)
 // and No payment (newest registered first); each row can be
 // assigned to one of that task's workers, sent to them on WhatsApp, or put on
@@ -51,12 +51,12 @@ const TEAMS = [
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
     rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be marked done. Wiring and inverter can come before or after.',
     since: 'since structure' },
-  // Office papers: only Documents ready is assigned (workerAction); DCR and
-  // RTS are the admin's. One flat list (no payment split, no Hold).
-  { id: 'office', name: 'Office papers', who: 'Documents: assigned worker · DCR & RTS: admin', section: 'After installation',
-    rule: 'Panels installed. Documents ready (assign a worker), DCR ready and RTS upload. Leaves this list once all three are done.',
-    since: 'since last step', workerAction: 'document_upload', noSplit: true },
-  { id: 'net_meter', name: 'Net meter', who: 'Wiring team or anyone free', section: 'After installation',
+  // Office papers: two assignments (ASSIGN_JOBS): Documents ready, and DCR
+  // ready + RTS upload. One flat list (no payment split, no Hold).
+  { id: 'office', name: 'Office papers', who: 'Documents: Ayush · DCR & RTS: Indresh', section: 'After installation',
+    rule: 'Panels installed. Documents ready, DCR ready and RTS upload (assign each part). Leaves this list once all three are done.',
+    since: 'since last step', noSplit: true },
+  { id: 'net_meter', name: 'Net meter', who: 'Any worker (assign one)', section: 'After installation',
     rule: 'Documents ready, DCR ready and RTS uploaded; net meter not installed yet. Red after 14 days.', since: 'since office papers' },
   { id: 'subsidy', name: 'Subsidy follow-up', who: 'Ask the dealer or customer', section: 'After installation',
     rule: 'Net meter installed, subsidy not received yet. Red after 60 days.', since: 'since net meter' },
@@ -109,31 +109,54 @@ function offText(off) {
 }
 const OFF_TONE = { finished: 'ok', on_hold: 'warn', imported: 'plain' }
 
-// Does this action save the assigned worker as "Done by" (and wait for one)?
-const usesWorker = (team, workers, action) => !!workers && (!team.workerAction || action === team.workerAction)
+// A list's assignments (`today_assign.<job>` on the customer): one per list
+// (job = the list's id, covering every action), except Office papers, which
+// has two: Documents ready, and DCR ready + RTS upload (routers/today.JOB_WORKER_STEP).
+const ASSIGN_JOBS = {
+  office: [
+    { job: 'office', actions: ['document_upload'], label: 'Docs' },
+    { job: 'dcr_rts', actions: ['dcr_ready', 'rts_upload'], label: 'DCR/RTS' },
+  ],
+}
+// The list's assignments that have workers: [{job, actions, label, workers}].
+function jobsOf(team, allWorkers) {
+  return (ASSIGN_JOBS[team.id] || [{ job: team.id, actions: null, label: null }])
+    .map((j) => ({ ...j, workers: allWorkers?.[j.job] || null }))
+    .filter((j) => j.workers)
+}
+// The assignment an action belongs to: its assigned worker is saved as
+// "Done by", and Mark done waits for one.
+const jobFor = (jobs, action) => jobs.find((j) => !j.actions || j.actions.includes(action)) || null
 
 // Row layout: every row of a list (and of its Done table) has the same
 // fixed-width action slots, empty where that row has nothing, so the days,
 // the Assign box, the buttons and the icons sit in one straight column
 // whatever each row holds. From xl the actions get their own column; below
 // that (and always on Office papers, which has three buttons) their own line.
-const OFFICE_ACTIONS = ['document_upload', 'dcr_ready', 'rts_upload']
 const SHORT_LABEL = { document_upload: 'Docs ready' }   // Office papers' buttons are narrower
-const SLOT_W = { assign: 'md:w-40', button: 'md:w-[9.75rem]', office: 'md:w-[7.5rem]', icon: 'md:w-8' }
-function rowSlots(team, workers, canWrite, canHold, canEdit) {
+const SLOT_W = { assign: 'md:w-40', assignOffice: 'md:w-36', button: 'md:w-[9.75rem]', office: 'md:w-[7.5rem]', icon: 'md:w-8' }
+// Slots in order: per assignment (Office papers: Documents, then DCR & RTS)
+// its Assign box, its Mark done button(s) and its Send; then Hold, Edit, Open.
+function rowSlots(team, jobs, canWrite, canHold, canEdit) {
   const office = team.id === 'office'
+  const act = canWrite && !team.stuck
+  const groups = office
+    ? ASSIGN_JOBS.office.map((j) => {
+      const has = jobs.some((x) => x.job === j.job)
+      return { job: j.job, assign: has && canWrite, buttons: act ? j.actions : [], send: has }
+    })
+    : [{ job: jobs[0]?.job || null, assign: jobs.length > 0 && canWrite, buttons: act ? ['main'] : [], send: jobs.length > 0 }]
   return {
     edit: canEdit,   // Edit customer details (the customer form), on every row
     below: office,
-    assign: !!workers && canWrite,
-    buttons: !canWrite || team.stuck ? [] : office ? OFFICE_ACTIONS : ['main'],
-    send: !!workers,
-    hold: !!workers && !team.noSplit && canHold,
+    assignW: office ? SLOT_W.assignOffice : SLOT_W.assign,
+    groups,
+    hold: jobs.length > 0 && !team.noSplit && canHold,
   }
 }
 const rowGrid = (slots) => `px-4 sm:px-5 py-2.5 grid grid-cols-[minmax(0,1fr)_auto] ${slots.below ? '' : 'xl:grid-cols-[minmax(0,1fr)_5.5rem_auto]'} gap-x-4 gap-y-2 items-center hover:bg-gray-50/60 dark:hover:bg-white/[0.02]`
 const daysCell = (slots) => `w-[5.5rem] text-right leading-tight row-start-1 col-start-2 ${slots.below ? '' : 'xl:row-auto xl:col-auto'}`
-const actionsCell = (slots) => `col-span-full ${slots.below ? '' : 'xl:col-span-1'} flex flex-wrap md:flex-nowrap items-center gap-1.5 md:justify-end`
+const actionsCell = (slots) => `col-span-full ${slots.below ? 'lg:flex-nowrap' : 'xl:col-span-1 md:flex-nowrap'} flex flex-wrap items-center gap-1.5 md:justify-end`
 // One slot: its content, or (from md) an empty box of the same width.
 function Slot({ w, children }) {
   return children
@@ -152,9 +175,13 @@ function EditButton({ name, opening, onEdit }) {
 function EmptySlots({ slots }) {
   return (
     <>
-      {slots.assign && <Slot w={SLOT_W.assign} />}
-      {slots.buttons.map((k) => <Slot key={k} w={k === 'main' ? SLOT_W.button : SLOT_W.office} />)}
-      {slots.send && <Slot w={SLOT_W.icon} />}
+      {slots.groups.map((g) => (
+        <Fragment key={g.job || 'main'}>
+          {g.assign && <Slot w={slots.assignW} />}
+          {g.buttons.map((k) => <Slot key={k} w={k === 'main' ? SLOT_W.button : SLOT_W.office} />)}
+          {g.send && <Slot w={SLOT_W.icon} />}
+        </Fragment>
+      ))}
       {slots.hold && <Slot w={SLOT_W.icon} />}
     </>
   )
@@ -465,7 +492,8 @@ export default function TodayPage() {
   async function markDone(row, action, { serial } = {}) {
     const p = people[row.id]
     const name = p?.name
-    const worker = (usesWorker(current, data?.workers?.[current.id], action) && p?.assigned?.[current.id]) || null
+    const job = jobFor(jobs, action)
+    const worker = (job && p?.assigned?.[job.job]) || null
     setBusy(`${row.id}:${action}`)
     let undo
     try {
@@ -514,21 +542,21 @@ export default function TodayPage() {
     : []
   const fill = (s) => s.replace('{stuck}', `${(data?.stuck_days ?? 10) + 1}+`).replace('{target}', data?.target_days ?? 30)
   const message = data ? whatsappText(current, rows, people, data.today) : ''
-  const workers = data?.workers?.[current.id] || null   // null = no workers for this job
-  const split = workers && !current.noSplit ? splitByPayment(rows, people, current.id, sortBy !== 'default') : null
-  // Assigned customers per worker on this list, in the order shown.
+  const jobs = jobsOf(current, data?.workers)   // this list's assignments (with workers)
+  const workers = jobs.length > 0 ? jobs : null   // null = no workers for this list
+  const split = workers && !current.noSplit ? splitByPayment(rows, people, jobs[0].job, sortBy !== 'default') : null
+  // Assigned customers per worker on this list (any of its assignments), in the order shown.
   const byWorker = new Map()
-  if (workers) {
-    for (const r of split ? [...split.assigned, ...split.paid, ...split.unpaid] : rows) {
-      const w = people[r.id]?.assigned?.[current.id]
+  for (const r of split ? [...split.assigned, ...split.paid, ...split.unpaid] : rows) {
+    for (const j of jobs) {
+      const w = people[r.id]?.assigned?.[j.job]
       if (!w) continue
       if (!byWorker.has(w)) byWorker.set(w, [])
-      byWorker.get(w).push(r.id)
+      if (!byWorker.get(w).includes(r.id)) byWorker.get(w).push(r.id)
     }
   }
 
-  async function assign(row, worker) {
-    const job = current.id
+  async function assign(row, job, worker) {
     setBusy(`${row.id}:assign`)
     try {
       await assignWorker({ customer_id: row.id, job, worker: worker || null })
@@ -610,12 +638,12 @@ export default function TodayPage() {
     })
   }
 
-  const slots = rowSlots(current, workers, canWrite, can(PERM.CUSTOMERS_HOLD) && !!split, canEditCustomers)
+  const slots = rowSlots(current, jobs, canWrite, can(PERM.CUSTOMERS_HOLD) && !!split, canEditCustomers)
   const rowProps = {
-    since: current.since, team: current, target: data?.target_days, canWrite, busy, workers, slots,
+    since: current.since, team: current, target: data?.target_days, canWrite, busy, jobs, slots,
     canHold: can(PERM.CUSTOMERS_HOLD), canSkipSerial: can(PERM.INVERTER_NO_SERIAL),
     onDone: markDone, onAssign: assign, onHold: hold,
-    onSend: (r) => sendToWorker(people[r.id].assigned[current.id], [r.id]),
+    onSend: (r, worker) => sendToWorker(worker, [r.id]),
     openingEdit,
   }
   // Hold only for customers with no payment (on any table).
@@ -1071,22 +1099,23 @@ function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
 // One customer on a list: who (name, size, dealer; phone, consumer no,
 // equipment), what's in the way (chips), how long they've waited, and the
 // actions (Mark done, Assign, Send, Hold, Open).
-function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHold, canSkipSerial, openingEdit, onDone, onAssign, onHold, onSend, onOpen, onEdit }) {
-  const assigned = p.assigned?.[team.id] || ''
+function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, canSkipSerial, openingEdit, onDone, onAssign, onHold, onSend, onOpen, onEdit }) {
+  const assignedTo = (job) => p.assigned?.[job] || ''
   const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
-  // On lists with workers, Done stays off until someone is assigned (on Office
-  // papers only Documents ready needs one; DCR and RTS are the admin's).
-  const needsWorker = (a) => usesWorker(team, workers, a) && !assigned
-  // Office papers: assigning only matters while Documents ready is pending.
-  const canAssign = !!workers && (!team.workerAction || r.actions.includes(team.workerAction) || !!assigned)
+  // On lists with workers, Done stays off until someone is assigned for that
+  // part (Office papers: Documents ready, and DCR ready + RTS upload, each).
+  const needsWorker = (a) => { const j = jobFor(jobs, a); return !!j && !assignedTo(j.job) }
+  // Office papers: assigning a part only matters while it is pending.
+  const canAssign = (j) => !j.actions || j.actions.some((a) => r.actions.includes(a)) || !!assignedTo(j.job)
+  // Assigned workers not shown in an Assign box (no box for this user / part): chips.
+  const assignedChips = jobs.filter((j) => assignedTo(j.job) && !(canAssign(j) && canWrite))
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
   const equipment = [p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')
   const showLeft = p.left?.length > 0 && team.id !== 'structure'
-  const assignBox = canAssign && canWrite   // the Assign box already shows the worker
   const chips = [
     !r.ready && <span key="nr" className={`${chip} ${TONE.warn}`}>Not ready</span>,
-    workers && !team.noSplit && p.received > 0 && <span key="rc" className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>,
-    workers && !team.noSplit && p.balance != null && (
+    jobs.length > 0 && !team.noSplit && p.received > 0 && <span key="rc" className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>,
+    jobs.length > 0 && !team.noSplit && p.balance != null && (
       <span key="bal" className={`${chip} ${p.balance > 0 ? TONE.warn : TONE.ok}`}>
         {p.balance > 0 ? `${fmtINR(p.balance)} balance` : 'Fully paid'}
       </span>
@@ -1123,9 +1152,13 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHol
           {p.consumer_no && <span className="tabular-nums">CN {p.consumer_no}</span>}
           {equipment && <span className="truncate">{equipment}</span>}
         </p>
-        {(chips.length > 0 || showLeft || (assigned && !assignBox)) && (
+        {(chips.length > 0 || showLeft || assignedChips.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-            {assigned && !assignBox && <span className={`${chip} ${TONE.acc} inline-flex items-center gap-1`}><UserCheck className="w-3 h-3" />{assigned}</span>}
+            {assignedChips.map((j) => (
+              <span key={`a-${j.job}`} className={`${chip} ${TONE.acc} inline-flex items-center gap-1`}>
+                <UserCheck className="w-3 h-3" />{j.label ? `${j.label}: ` : ''}{assignedTo(j.job)}
+              </span>
+            ))}
             {chips}
             {showLeft && (
               <span className={`text-[11px] ${muted}`}>
@@ -1149,52 +1182,63 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHol
       </div>
 
       <div className={actionsCell(slots)}>
-        {slots.assign && (
-          <Slot w={SLOT_W.assign}>
-            {assignBox && (
-              <select
-                value={assigned}
-                disabled={!!busy}
-                onChange={(e) => onAssign(r, e.target.value)}
-                aria-label={`Assign ${p.name} to a worker`}
-                className={`h-8 w-full max-w-[10rem] md:max-w-none pl-2 pr-7 text-[12px] font-semibold rounded-lg border truncate ${assigned
-                  ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-200'
-                  : 'border-dashed border-gray-300 dark:border-white/20 bg-white dark:bg-[#16201b] text-gray-600 dark:text-gray-300'}`}
-              >
-                <option value="">{assigned ? 'Unassign' : 'Assign…'}</option>
-                {[...new Set([...workers, ...(assigned ? [assigned] : [])])].map((w) => <option key={w} value={w}>{w}</option>)}
-              </select>
-            )}
-          </Slot>
-        )}
-        {slots.buttons.map((key) => {
-          // Office papers: each button keeps its own place (Documents, DCR, RTS).
-          const a = key === 'main' ? r.actions[0] : (r.actions.includes(key) ? key : null)
-          const office = key !== 'main'
+        {slots.groups.map((g) => {
+          const j = jobs.find((x) => x.job === g.job)
+          const who = j ? assignedTo(j.job) : ''
+          const open = !!j && canAssign(j)
+          const what = j?.label ? ` (${j.label})` : ''
           return (
-            <Slot key={key} w={office ? SLOT_W.office : SLOT_W.button}>
-              {a && (
-                <button
-                  disabled={!!busy || needsWorker(a)}
-                  onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
-                  className={`${btnPrimary} ${office ? '!px-2' : ''} h-8 w-full inline-flex items-center justify-center gap-1`}
-                  title={needsWorker(a) ? 'Assign a worker first' : ACTION_LABEL[a]}
-                >
-                  {busy === `${r.id}:${a}` ? 'Saving…' : <><Check className="w-3.5 h-3.5 shrink-0" />{(office && SHORT_LABEL[a]) || ACTION_LABEL[a]}</>}
-                </button>
+            <Fragment key={g.job || 'main'}>
+              {g.assign && (
+                <Slot w={slots.assignW}>
+                  {open && canWrite && (
+                    <select
+                      value={who}
+                      disabled={!!busy}
+                      onChange={(e) => onAssign(r, j.job, e.target.value)}
+                      aria-label={`Assign ${p.name} to a worker${what}`}
+                      title={j.label ? `${j.label}: ${who || 'not assigned'}` : undefined}
+                      className={`h-8 w-full max-w-[10rem] md:max-w-none pl-2 pr-7 text-[12px] font-semibold rounded-lg border truncate ${who
+                        ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-200'
+                        : 'border-dashed border-gray-300 dark:border-white/20 bg-white dark:bg-[#16201b] text-gray-600 dark:text-gray-300'}`}
+                    >
+                      <option value="">{who ? 'Unassign' : 'Assign…'}</option>
+                      {[...new Set([...j.workers, ...(who ? [who] : [])])].map((w) => <option key={w} value={w}>{w}</option>)}
+                    </select>
+                  )}
+                </Slot>
               )}
-            </Slot>
+              {g.buttons.map((key) => {
+                // Office papers: each button keeps its own place (Documents, DCR, RTS).
+                const a = key === 'main' ? r.actions[0] : (r.actions.includes(key) ? key : null)
+                const office = key !== 'main'
+                return (
+                  <Slot key={key} w={office ? SLOT_W.office : SLOT_W.button}>
+                    {a && (
+                      <button
+                        disabled={!!busy || needsWorker(a)}
+                        onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
+                        className={`${btnPrimary} ${office ? '!px-2' : ''} h-8 w-full inline-flex items-center justify-center gap-1`}
+                        title={needsWorker(a) ? 'Assign a worker first' : ACTION_LABEL[a]}
+                      >
+                        {busy === `${r.id}:${a}` ? 'Saving…' : <><Check className="w-3.5 h-3.5 shrink-0" />{(office && SHORT_LABEL[a]) || ACTION_LABEL[a]}</>}
+                      </button>
+                    )}
+                  </Slot>
+                )
+              })}
+              {g.send && (
+                <Slot w={SLOT_W.icon}>
+                  {open && who && (
+                    <button onClick={() => onSend(r, who)} className={`${iconBtn} text-[#128C7E] dark:text-[#25D366]`} title={`Send ${p.name}'s details to ${who} on WhatsApp`} aria-label={`Send ${p.name}'s details to ${who} on WhatsApp`}>
+                      <MessageCircle className="w-4 h-4" />
+                    </button>
+                  )}
+                </Slot>
+              )}
+            </Fragment>
           )
         })}
-        {slots.send && (
-          <Slot w={SLOT_W.icon}>
-            {canAssign && assigned && (
-              <button onClick={() => onSend(r)} className={`${iconBtn} text-[#128C7E] dark:text-[#25D366]`} title={`Send ${p.name}'s details to ${assigned} on WhatsApp`} aria-label={`Send ${p.name}'s details to ${assigned} on WhatsApp`}>
-                <MessageCircle className="w-4 h-4" />
-              </button>
-            )}
-          </Slot>
-        )}
         {slots.hold && (
           <Slot w={SLOT_W.icon}>
             {canHold && (
