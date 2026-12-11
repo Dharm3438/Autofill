@@ -28,7 +28,7 @@ from ..models.installation import (
     SerialsUpdate,
 )
 from ..services.formatting import fmt_inr
-from ..services.workers import site_worker_names
+from ..services.workers import worker_roster
 from ..services.receipts import (
     attach_tally, bad_payment_date, is_tally, missing_dates, negative_payment, number_receipts, payments_changed,
     removed_payments,
@@ -446,7 +446,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
     c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _DETAIL_READ)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
-    steps = merge_steps(c.get("installation_steps"), await site_worker_names(db))
+    steps = merge_steps(c.get("installation_steps"), await worker_roster(db))
     return {
         "success": True,
         "data": {
@@ -728,7 +728,7 @@ async def _check_done_by(db, step_key: str, name, current) -> None:
     if not name or name == current:
         return
     try:
-        check_performed_by(step_key, name, current, await site_worker_names(db))
+        check_performed_by(step_key, name, current, await worker_roster(db))
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
@@ -869,7 +869,7 @@ async def _steps_answer(db, customer_id: str, steps: list,
     save) the ticked / un-ticked steps go to the activity log."""
     installation_date = compute_installation_date(steps)
     # The answer shows the checklist again, with its "Done by" names.
-    steps = merge_steps(steps, await site_worker_names(db))
+    steps = merge_steps(steps, await worker_roster(db))
     if customer is not None:
         diff = activity.step_changes(merge_steps(customer.get("installation_steps")), steps)
         if diff["steps"]:

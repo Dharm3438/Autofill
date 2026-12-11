@@ -14,10 +14,12 @@ from ..core.database import get_db
 from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.catalog import (
     CATALOG_TYPES,
+    WORKER_TASKS,
     CatalogItemCreate,
     CatalogItemUpdate,
     item_to_out,
     normalize_phone,
+    normalize_tasks,
     normalize_value,
     normalize_warranty,
     sort_key,
@@ -53,19 +55,6 @@ async def _parent_value(db, type_: str, raw) -> str | None:
     return existing["value"] if existing else value
 
 
-async def _forget_deleted_worker(db, key: str, deleted: bool) -> None:
-    """seed_workers adds the starting workers back on startup unless the admin
-    deleted them: remember deleted worker names (app_meta "deleted_workers")."""
-    try:
-        meta = getattr(db, "app_meta", None)
-        if meta is None:
-            return
-        op = "$addToSet" if deleted else "$pull"
-        await meta.update_one({"_id": "deleted_workers"}, {op: {"keys": key}}, upsert=True)
-    except Exception as e:  # best effort: the worst case is a name coming back
-        print(f"deleted_workers note failed: {e}")
-
-
 async def _item_or_404(db, item_id: str) -> dict:
     doc = await db.catalog_items.find_one({"_id": parse_object_id(item_id)})
     if not doc:
@@ -92,6 +81,8 @@ async def list_catalog(user=Depends(require(*_READERS, any_of=True))):
             "key": k, "label": v["label"], "format": v["format"], "has_warranty": v["warranty"],
             "parent": v.get("parent"), "has_phone": bool(v.get("phone")),
             "renamable": k in catalog_usage.RENAME_FIELDS,
+            **({"tasks": [{"key": t, "label": d["label"]} for t, d in WORKER_TASKS.items()]}
+               if v.get("tasks") else {}),
         }
         for k, v in shown.items()
     ]
@@ -106,6 +97,7 @@ async def add_catalog_item(body: CatalogItemCreate, user=Depends(require(P.CATAL
         warranty = normalize_warranty(body.warranty) if CATALOG_TYPES[body.type]["warranty"] else None
         parent = await _parent_value(db, body.type, body.parent)
         phone = normalize_phone(body.phone) if CATALOG_TYPES[body.type].get("phone") else None
+        tasks = normalize_tasks(body.tasks) if CATALOG_TYPES[body.type].get("tasks") else None
     except ValueError as e:
         raise _bad(e)
 
@@ -135,16 +127,17 @@ async def add_catalog_item(body: CatalogItemCreate, user=Depends(require(P.CATAL
         doc["parent"] = parent
     if phone:
         doc["phone"] = phone
+    if tasks:
+        doc["tasks"] = tasks
     try:
         res = await db.catalog_items.insert_one(doc)
     except DuplicateKeyError:  # lost a race with an identical add
         raise HTTPException(status_code=409, detail=f"“{value}” is already in {label}")
     doc["_id"] = res.inserted_id
-    if body.type == "worker":
-        await _forget_deleted_worker(db, doc["key"], deleted=False)
     forget_workers()  # a new worker is offered for "Done by" at once
     await activity.record("catalog_added", user, detail={"type": body.type, "value": value,
-                                                         "warranty": warranty, "parent": parent, "phone": phone})
+                                                         "warranty": warranty, "parent": parent, "phone": phone,
+                                                         **({"tasks": tasks} if tasks else {})})
     return {"success": True, "data": item_to_out(doc), "message": f"Added {value}"}
 
 
@@ -215,6 +208,14 @@ async def update_catalog_item(
         except ValueError as e:
             raise _bad(e)
 
+    if body.tasks is not None:
+        if not CATALOG_TYPES.get(type_, {}).get("tasks"):
+            raise HTTPException(status_code=400, detail="This list has no tasks")
+        try:
+            update["tasks"] = normalize_tasks(body.tasks)
+        except ValueError as e:
+            raise _bad(e)
+
     changes = activity.field_changes(doc, update) if update else {}
     renamed_ids = None
     old_value = doc["value"]
@@ -281,8 +282,6 @@ async def delete_catalog_item(item_id: str, user=Depends(require(P.CATALOG_MANAG
     res = await db.catalog_items.delete_one({"_id": doc["_id"]})
     if not getattr(res, "deleted_count", 1):
         raise HTTPException(status_code=404, detail="Not found")
-    if doc["type"] == "worker":
-        await _forget_deleted_worker(db, doc.get("key") or value_key(doc["value"]), deleted=True)
     forget_workers()
     record = {k: v for k, v in doc.items() if k != "_id"}
     await activity.record("catalog_deleted", user, detail={"type": doc["type"], "value": doc["value"],

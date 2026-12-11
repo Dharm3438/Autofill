@@ -27,7 +27,7 @@ const PLACEHOLDERS = {
   inverter_capacity: 'Capacity, e.g. 7 or 3.3',
   panel_company: 'Panel company, e.g. Vikram',
   panel_watt: 'Watt, e.g. 550',
-  worker: 'Worker name (offered for every site task)',
+  worker: 'Worker name',
 }
 
 // What a list's mobile number is for.
@@ -44,6 +44,18 @@ const SINGULAR = {
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+// Workers' "Does" choices from the server's office tasks (type.tasks, catalog
+// WORKER_TASKS): Site work (no tasks: every site job and the net meter), each
+// office task alone, and all of them together. value = the task keys joined by ",".
+function taskChoices(tasks) {
+  if (!tasks?.length) return []
+  const out = [{ value: '', label: 'Site work' }, ...tasks.map((t) => ({ value: t.key, label: t.label }))]
+  if (tasks.length > 1) out.push({ value: tasks.map((t) => t.key).join(','), label: tasks.map((t) => t.label).join(' + ') })
+  return out
+}
+const tasksValue = (keys) => (keys || []).join(',')
+const tasksLabel = (choices, keys) => choices.find((c) => c.value === tasksValue(keys))?.label || tasksValue(keys) || 'Site work'
 
 // "Used by 3 customers (Amit, Ravi, Sunita…)" etc., for the popups.
 function UsageNote({ usage, docsNote }) {
@@ -86,6 +98,7 @@ export default function CatalogModal({ onClose }) {
   const [warranty, setWarranty] = useState('')
   const [parent, setParent] = useState('')
   const [phone, setPhone] = useState('')
+  const [tasks, setTasks] = useState('')   // new worker's "Does" (task keys joined by ",")
   const [phoneDrafts, setPhoneDrafts] = useState({})
   const [adding, setAdding] = useState(false)
   const [busyId, setBusyId] = useState(null)
@@ -99,6 +112,7 @@ export default function CatalogModal({ onClose }) {
   const active = list.filter((i) => i.active)
   const hidden = list.filter((i) => !i.active)
   const unit = type.format === 'watt' ? ' W' : ''
+  const choices = taskChoices(type.tasks)
   const parents = type.parent
     ? (items[type.parent] || []).filter((i) => i.active).map((i) => i.value)
     : []
@@ -110,6 +124,7 @@ export default function CatalogModal({ onClose }) {
     setWarranty('')
     setParent('')
     setPhone('')
+    setTasks('')
   }
 
   async function submit(e) {
@@ -127,12 +142,14 @@ export default function CatalogModal({ onClose }) {
         ...(type.has_warranty ? { warranty } : {}),
         ...(type.parent ? { parent } : {}),
         ...(type.has_phone && phone.trim() ? { phone } : {}),
+        ...(choices.length && tasks ? { tasks: tasks.split(',') } : {}),
       })
       upsertItem(res.data.data)
       toast.success(`Added ${res.data.data.value}${unit}`)
       setValue('')
       setWarranty('')
       setPhone('')
+      setTasks('')
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Could not add')
     } finally {
@@ -347,6 +364,26 @@ export default function CatalogModal({ onClose }) {
     if (await update(item, { phone: draft.trim() }, msg)) clear()
   }
 
+  // A worker's "Does": site work, or the office tasks they do (offered only for those).
+  async function changeTasks(item, next) {
+    if (tasksValue(item.tasks) === next) return
+    const ok = await confirm({
+      title: `Change what ${item.value} does?`,
+      confirmLabel: 'Save',
+      body: (
+        <>
+          <Change label="Does" from={tasksLabel(choices, item.tasks)} to={tasksLabel(choices, next ? next.split(',') : [])} />
+          <p className="mt-3 text-gray-500 dark:text-gray-400">
+            {next
+              ? `${item.value} will be offered only for ${tasksLabel(choices, next.split(','))} (Today's Assign and "Done by"), not for site work.`
+              : `${item.value} will be offered for every site job and the net meter.`}
+          </p>
+        </>
+      ),
+    })
+    if (ok) await update(item, { tasks: next ? next.split(',') : [] }, `${item.value} now does ${tasksLabel(choices, next ? next.split(',') : [])}`)
+  }
+
   const inputCls = 'h-9 w-full px-3 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 text-[13px] text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50 transition-colors'
   const cellInput = 'h-8 px-2 text-xs rounded-md border border-transparent hover:border-gray-200 dark:hover:border-white/10 bg-transparent text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none focus:border-[#1a3a2a]/40 focus:bg-white dark:focus:bg-white/5 focus:ring-2 focus:ring-[#1a3a2a]/15 transition-colors'
 
@@ -354,6 +391,7 @@ export default function CatalogModal({ onClose }) {
   const columns = [
     type.parent && { key: 'parent', label: 'District', width: 'w-52' },
     type.has_phone && { key: 'phone', label: 'Mobile', width: 'w-28 sm:w-32' },
+    choices.length > 0 && { key: 'tasks', label: 'Does', width: 'w-36 sm:w-44' },
     type.has_warranty && { key: 'warranty', label: 'Warranty', width: 'w-24' },
   ].filter(Boolean)
 
@@ -418,6 +456,19 @@ export default function CatalogModal({ onClose }) {
             title={`Mobile — used ${PHONE_USE[type.key] || 'for WhatsApp'}`}
             className={`${cellInput} w-28 sm:w-32 tabular-nums`}
           />
+        )}
+        {choices.length > 0 && (
+          <select
+            value={tasksValue(item.tasks)}
+            onChange={(e) => changeTasks(item, e.target.value)}
+            disabled={busy}
+            aria-label={`What ${item.value} does`}
+            title="Site work = every site job and the net meter; an office task = only that task"
+            className={`${cellInput} w-36 sm:w-44 cursor-pointer`}
+          >
+            {[...choices, ...(choices.some((c) => c.value === tasksValue(item.tasks)) ? [] : [{ value: tasksValue(item.tasks), label: tasksValue(item.tasks) }])]
+              .map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
         )}
         {type.has_warranty && (
           <input
@@ -575,6 +626,16 @@ export default function CatalogModal({ onClose }) {
                     className={`${inputCls} !w-40`}
                   />
                 )}
+                {choices.length > 0 && (
+                  <select
+                    value={tasks}
+                    onChange={(e) => setTasks(e.target.value)}
+                    aria-label="What the new worker does"
+                    className={`${inputCls} !w-44 cursor-pointer`}
+                  >
+                    {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                  </select>
+                )}
                 {type.has_warranty && (
                   <input
                     value={warranty}
@@ -596,6 +657,7 @@ export default function CatalogModal({ onClose }) {
                 {HELP[type.format] || ''}
                 {type.has_warranty && 'The warranty is the guarantee of every customer with this make. '}
                 {type.has_phone && `The mobile number is used ${PHONE_USE[type.key] || 'for WhatsApp'}. `}
+                {choices.length > 0 && 'Does: Site work = offered for every site job and the net meter; an office task = offered only for that task. '}
                 {type.renamable
                   ? 'Renaming an option renames it on every customer too. '
                   : 'These can’t be renamed: add the right one and hide this one. '}

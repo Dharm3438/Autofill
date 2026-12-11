@@ -121,10 +121,8 @@ STARTUP_JOBS_ID = "startup_jobs"
 
 def startup_jobs_fingerprint() -> str:
     import hashlib
-    from ..models.installation import DEFAULT_SITE_WORKERS, OFFICE_WORKERS
     data = repr((STARTUP_JOBS_VERSION, NEW_FROM, sorted(RENAMED_VALUES.items()),
-                 sorted(CATALOG_DEFAULTS.items()), sorted(DEFAULT_SITE_WORKERS),
-                 sorted(OFFICE_WORKERS.items()), INDEXES, DROPPED_INDEXES, DROPPED_COLLECTIONS))
+                 sorted(CATALOG_DEFAULTS.items()), INDEXES, DROPPED_INDEXES, DROPPED_COLLECTIONS))
     return hashlib.sha256(data.encode()).hexdigest()[:16]
 
 
@@ -154,7 +152,6 @@ async def run_startup_jobs(database, force: bool = False) -> bool:
         print(f"User email migration warning: {e}")
     await rename_catalog_values(database)
     await seed_catalog(database)
-    await seed_workers(database)
     await sync_registered_dates(database)
     await sync_new_from_date(database)
     failed = await ensure_indexes(database)
@@ -247,38 +244,6 @@ async def seed_catalog(database):
                 print(f"Seeded {n} {type_} catalog items")
     except Exception as e:
         print(f"Catalog seed warning: {e}")
-
-
-async def seed_workers(database):
-    """Make sure the starting workers (DEFAULT_SITE_WORKERS + the office list)
-    are in the Workers list, so the admin only adds their mobiles on the
-    Dropdown Lists screen. Existing items (phones, hidden ones) are never
-    touched, so a worker the admin hid stays hidden, and one the admin deleted
-    (app_meta "deleted_workers", routers/catalog.py) isn't added back."""
-    from ..models.installation import DEFAULT_SITE_WORKERS, OFFICE_WORKERS
-    try:
-        now = datetime.now(timezone.utc).isoformat()
-        names = {*DEFAULT_SITE_WORKERS, *(n for names in OFFICE_WORKERS.values() for n in names)}
-        deleted = set()
-        meta = getattr(database, "app_meta", None)
-        if meta is not None:
-            deleted = set(((await meta.find_one({"_id": "deleted_workers"})) or {}).get("keys") or [])
-        n = 0
-        for name in sorted(names):
-            value = normalize_catalog_value("worker", name)
-            if value_key(value) in deleted:
-                continue
-            if await database.catalog_items.find_one({"type": "worker", "key": value_key(value)}):
-                continue
-            await database.catalog_items.insert_one({
-                "type": "worker", "value": value, "key": value_key(value), "active": True,
-                "created_by": None, "created_at": now, "updated_at": now,
-            })
-            n += 1
-        if n:
-            print(f"Added {n} workers to the Workers list")
-    except Exception as e:
-        print(f"Worker seed warning: {e}")
 
 
 # Customer fields that hold an open list's text (as in services/catalog_rules).

@@ -222,12 +222,14 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 _id, type (dealer/district/city/bank/inverter_make/inverter_capacity/panel_company/panel_watt/worker), value,
 key (lower-cased value; unique per type), warranty (makes only, e.g. "10 YEAR"),
 phone (dealers and workers: 10-digit mobile; Request payments WhatsApps the dealer, Today WhatsApps the worker),
-parent (cities only: the district's text), active, added_from_customer_form?, created_by, created_at, updated_at
+parent (cities only: the district's text), tasks (workers only: office tasks they do, `WORKER_TASKS` keys
+documents / dcr_rts; none = site worker), active, added_from_customer_form?, created_by, created_at, updated_at
 ```
-- `worker` = the task workers: every active one is offered for every site task ("Done by" and Today's
-  Assign; see "Done by" below), and their mobile is used to WhatsApp them. Adding one makes them pickable
-  at once; hiding one takes them off the lists. `seed_workers` adds `DEFAULT_SITE_WORKERS` + the office
-  names on startup (never touching existing items) so the admin only types the mobiles.
+- `worker` = the task workers. **Who does what is data, never code** (no worker names or mobiles in the code):
+  the Workers list's **Does** column (`tasks`): Site work (none) = offered for every site job and the net meter;
+  Documents ready / DCR & RTS (`WORKER_TASKS` in `models/catalog.py`) = offered only for that office task ("Done by"
+  and Today's Assign; see "Done by" below). Their mobile is used to WhatsApp them. Adding, hiding or changing one
+  takes effect at once. Nothing is seeded: the admin adds every worker.
 - Seeded on startup when a list is empty (`seed_catalog` in `core/database.py`; defaults in `models/catalog.py`:
   the 5 districts and their talukas as cities, ~67 banks).
 - To change a seeded spelling, add old → new to `RENAMED_VALUES` (`models/catalog.py`): on startup
@@ -252,8 +254,7 @@ parent (cities only: the district's text), active, added_from_customer_form?, cr
     customer ids. Already-made documents show the old text until made again (the popup says how many).
   - **Delete** (`DELETE /api/catalog/{id}`; bin on the row): only while nothing uses it — no customer (workers:
     no step "Done by" and no Today assignment), no city under a district, not the last option of a list;
-    otherwise 409 and the popup offers Hide instead. Activity `catalog_deleted` keeps the record. A deleted
-    starting worker is remembered in `app_meta` `deleted_workers` so `seed_workers` doesn't add it back.
+    otherwise 409 and the popup offers Hide instead. Activity `catalog_deleted` keeps the record.
   - **Warranty**: a new warranty is copied onto every customer with that make as INVERTER_/PANEL_GUARANTEE.
   - **Hide / Show, district, mobile** also confirm first. The form always keeps a customer's current value as an option.
 - The server checks every choice field against active items (`services/catalog_rules.py`); a customer may keep its current value unchanged — one later hidden, or one that was never in the list (old data) — since the edit form sends every field back.
@@ -401,12 +402,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   On hold is admin-only, All/search show them with an "On hold" badge; list rows carry `on_hold` (bool) and,
   for admins, `hold`). Sales and Request payments leave on-hold customers out. `PUT /api/installations/{id}/hold` `{on_hold, reason?}`. Tests: `backend/tests/test_on_hold.py`.
 - **"Done by" per task** (Installations → Manage): no worker categories — anyone may do any site job.
-  Site work (`SITE_WORK_STEPS` in `models/installation.py`: structure, colour, grouting, the Wiring &
-  Electrical group, inverter, panels, net meter) offers every active worker in the Workers dropdown list, A–Z
-  (`services/workers.site_worker_names` → `site_workers_from`). Office work has a fixed list
-  (`OFFICE_WORKERS`: Documents Ready (`document_upload`, before DCR and RTS in the checklist) = Ayush; DCR Ready
-  and RTS Upload = Indresh), and those names stay off the site lists. Steps carry `workers` (`merge_steps(stored, site_workers)`; only the
-  answers that show the checklist pass the list). A step in neither (Subsidy Received) has no "Done by" — the
+  Everything comes from the Workers dropdown list (`services/workers.worker_roster` → `roster_from` → a
+  `Roster`: `site` names + `office` step → names, A–Z). Site work (`SITE_WORK_STEPS` in `models/installation.py`:
+  structure, colour, grouting, the Wiring & Electrical group, inverter, panels, net meter) offers every active
+  worker without office tasks. An office step (Documents Ready (`document_upload`, before DCR and RTS in the
+  checklist); DCR Ready and RTS Upload) offers only the workers whose `tasks` cover it, and those workers stay off
+  the site lists. Steps carry `workers` (`merge_steps(stored, roster)`; only the answers that show the checklist
+  pass it). A step with nobody (Subsidy Received, or an office step no worker is set to do) has no "Done by": the
   form hides it and sends none. The server answers 422 for a name not on
   the list (`check_performed_by`), except the name already saved (kept from before).
   Tests: `backend/tests/test_installation_groups.py`.
@@ -508,7 +510,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
   structure, grouting, colour, wiring, inverter, panels, net meter (every worker), and two on Office papers:
-  `office` = Documents ready (Ayush) and `dcr_rts` = DCR ready + RTS upload together (Indresh). An Office papers
+  `office` = Documents ready and `dcr_rts` = DCR ready + RTS upload together, each offered to the workers set to do
+  that task (a task nobody does is left out of `workers`: no Assign box, Mark done needs no worker). An Office papers
   row has an Assign box + Send for each part next to its buttons (`ASSIGN_JOBS` in `TodayPage.jsx`; each Mark done
   waits for its part's worker and saves them as "Done by") and stays one flat list with no Hold) — the site jobs
   (and net meter) are split into **Assigned** (on top, open at first: rows with a worker assigned for that
@@ -534,8 +537,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Default (the orders above), Oldest → Latest / Latest → Oldest (the row's "N days", `wait`; no date last), Money
   received (most ₹ first, then most days; only with `payments:manage`, the only users sent `received`). A chosen
   sort applies inside every table (Assigned keeps its by-worker grouping) and the WhatsApp lists.
-  Not-ready rows stay in their table. Each row: Assign (every active worker for site jobs and net meter, Ayush for Documents ready, Indresh for
-  DCR & RTS — `job_workers`; `PUT /api/today/assign` `{customer_id, job, worker}`
+  Not-ready rows stay in their table. Each row: Assign (site workers for site jobs and net meter, the workers set to do Documents ready / DCR & RTS
+  for those — `job_workers`; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
   assigned worker; mobile from the Workers dropdown list), Mark done (off until a worker is assigned),
   Hold (customers with no payment only, so the No payment table and those rows in Assigned; a `useConfirm` popup asks first (danger tone, Cancel focused), no reason asked; once confirmed the row leaves every list at once
@@ -946,10 +949,10 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   compressing, DCR reading, the Customer Details sheet) goes through `run_pdf(fn, ...)`: a worker thread holding one
   app-wide lock, because PyMuPDF isn't thread-safe. New PyMuPDF code called from a request uses `run_pdf`, never `asyncio.to_thread`.
 - **Startup** (`core/database.py`): a normal wake-up is **one database read** (the `app_meta._id="startup_jobs"`
-  marker; no ping). The one-off data jobs (user role/email migrations, catalog renames + seed, workers seed,
+  marker; no ping). The one-off data jobs (user role/email migrations, catalog renames + seed,
   `sync_registered_dates`, `sync_new_from_date`) and index work run only when `startup_jobs_fingerprint()` differs
   from the marker — it changes with `INDEXES`, `DROPPED_INDEXES`, `DROPPED_COLLECTIONS`, `RENAMED_VALUES`, the
-  default lists, workers, `NEW_FROM`, or a bump of `STARTUP_JOBS_VERSION` (bump it when you change or add a job).
+  default lists, `NEW_FROM`, or a bump of `STARTUP_JOBS_VERSION` (bump it when you change or add a job).
   **Every index lives in the `INDEXES` list** (collection, keys, options) — add a new one there, never as a
   `create_index` call elsewhere; retired ones go in `DROPPED_INDEXES`, removed features' collections in
   `DROPPED_COLLECTIONS` (dropped only while empty). An index lives in Atlas until dropped, so creating it once per

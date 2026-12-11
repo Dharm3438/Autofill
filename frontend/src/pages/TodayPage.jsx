@@ -53,7 +53,7 @@ const TEAMS = [
     since: 'since structure' },
   // Office papers: two assignments (ASSIGN_JOBS): Documents ready, and DCR
   // ready + RTS upload. One flat list (no payment split, no Hold).
-  { id: 'office', name: 'Office papers', who: 'Documents: Ayush · DCR & RTS: Indresh', section: 'After installation',
+  { id: 'office', name: 'Office papers', who: 'Documents ready · DCR & RTS (assign each)', section: 'After installation',
     rule: 'Panels installed. Documents ready, DCR ready and RTS upload (assign each part). Leaves this list once all three are done.',
     since: 'since last step', noSplit: true },
   { id: 'net_meter', name: 'Net meter', who: 'Any worker (assign one)', section: 'After installation',

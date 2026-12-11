@@ -213,17 +213,33 @@ class UsageAndDeleteTest(_Base):
         with self.assertRaises(HTTPException):
             self.delete(firoz)
 
-    def test_deleted_starting_worker_is_not_seeded_back(self):
-        from app.models.installation import DEFAULT_SITE_WORKERS
-        name = DEFAULT_SITE_WORKERS[0]
-        run(database.seed_workers(self.db))
-        item = self.raw.catalog_items.find_one({"type": "worker", "value": name})
-        self.delete(str(item["_id"]))
-        run(database.seed_workers(self.db))
-        self.assertIsNone(self.raw.catalog_items.find_one({"type": "worker", "value": name}))
-        # Added again by the admin: forgotten as deleted.
-        run(catalog.add_catalog_item(CatalogItemCreate(type="worker", value=name), user=self.admin))
-        self.assertEqual(self.raw.app_meta.find_one({"_id": "deleted_workers"})["keys"], [])
+    def test_worker_tasks_are_saved_and_offered(self):
+        from app.services.workers import worker_roster
+        res = run(catalog.add_catalog_item(
+            CatalogItemCreate(type="worker", value="Asha", phone="9000000001", tasks=["dcr_rts"]), user=self.admin))
+        item = res["data"]
+        self.assertEqual((item["tasks"], item["phone"]), (["dcr_rts"], "9000000001"))
+        roster = run(worker_roster(self.db))
+        self.assertEqual(roster.office, {"dcr_ready": ["Asha"], "rts_upload": ["Asha"]})
+        self.assertNotIn("Asha", roster.site)
+        # Back to site work: offered for every site job again, at once.
+        res = run(catalog.update_catalog_item(item["id"], CatalogItemUpdate(tasks=[]), user=self.admin))
+        self.assertEqual(res["data"]["tasks"], [])
+        roster = run(worker_roster(self.db))
+        self.assertIn("Asha", roster.site)
+        self.assertEqual(roster.office, {})
+        log = self.raw.activity_log.find_one({"action": "catalog_changed"})
+        self.assertEqual(log["detail"]["changes"]["tasks"], {"from": ["dcr_rts"], "to": None})
+
+    def test_bad_task_and_tasks_on_other_lists_are_refused(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            run(catalog.add_catalog_item(CatalogItemCreate(type="worker", value="Asha", tasks=["cooking"]),
+                                         user=self.admin))
+        dealer = self.item("dealer", "Sai Solar")
+        with self.assertRaises(HTTPException) as ctx:
+            run(catalog.update_catalog_item(dealer, CatalogItemUpdate(tasks=["documents"]), user=self.admin))
+        self.assertEqual(ctx.exception.status_code, 400)
 
 
 class WarrantyTest(_Base):

@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field, model_validator
 from datetime import date
 from typing import Optional, List, Literal
 
+from .catalog import WORKER_TASKS
 from .customer import IsoDay, Serials, Text
 from ..core.localtime import local_today
 
@@ -47,62 +48,78 @@ GROUP_KEYS = {g["key"] for g in INSTALLATION_STEP_GROUPS}
 GROUP_LABELS = {g["key"]: g["label"] for g in INSTALLATION_STEP_GROUPS}
 
 
-# Who can be picked as "Done by". Site work (structure, colour, grouting, the
-# Wiring & Electrical group, inverter, panels, net meter) offers every active
-# worker in the Workers dropdown list (catalog type "worker"), A–Z: anyone may
-# do any site job. Office work has its own fixed list (Documents Ready: Ayush;
-# DCR Ready and RTS Upload: Indresh), and those names stay off the site lists.
-# A step in neither (subsidy received) has no "Done by" at all. A customer may
-# keep a name saved before (see check_performed_by).
+# Who can be picked as "Done by" comes from the Workers dropdown list (catalog
+# type "worker", services/workers.worker_roster), never from code. A worker
+# without office tasks is a site worker: offered, A–Z, for every site job
+# (structure, colour, grouting, the Wiring & Electrical group, inverter,
+# panels, net meter). A worker with office tasks (WORKER_TASKS: Documents
+# ready; DCR & RTS) is offered only for those steps. An office step nobody is
+# set to do, and subsidy received, have no "Done by". A customer may keep a
+# name saved before (see check_performed_by).
 SITE_WORK_STEPS = {"structure", "painting", "cement_grouting", "wiring", "inverter", "panels", "net_meter"}
-OFFICE_WORKERS = {
-    "document_upload": ["Ayush"],   # Documents Ready
-    "dcr_ready": ["Indresh"],       # DCR Ready
-    "rts_upload": ["Indresh"],      # RTS Upload
-}
-# Put into the Workers list on startup (seed_workers) so the admin only adds
-# mobiles; after that the Workers list alone decides who is offered.
-DEFAULT_SITE_WORKERS = [
-    "Firoz Bhai", "Swapnil Jane", "Satish Khairnar", "Vaibhav Gaikwad", "Anil Bachav",
-    "Sonu Jadhav", "Aavesh Bhai", "Hussein Bhai", "Abrar Bhai",
-    "Siddhesh Patil & Kalpesh Ahire", "Manoj Agone", "Pranav", "Yogesh Agone",
-]
-_OFFICE_NAMES = {n.lower() for names in OFFICE_WORKERS.values() for n in names}
+OFFICE_STEPS = {step for task in WORKER_TASKS.values() for step in task["steps"]}
 _STEP_BY_KEY = {s["key"]: s for s in INSTALLATION_STEPS}
 
 
-def site_workers_from(names) -> List[str]:
-    """The site "Done by" list from the Workers list's names: office names left
-    out, duplicates dropped, sorted A–Z."""
-    seen, out = set(), []
-    for n in names or []:
-        n = (n or "").strip()
-        if n and n.lower() not in _OFFICE_NAMES and n.lower() not in seen:
-            seen.add(n.lower())
-            out.append(n)
-    return sorted(out, key=str.lower)
+class Roster:
+    """Who may be picked: `site` (names, A–Z) and `office` (step key → names, A–Z)."""
+
+    def __init__(self, site=(), office=None):
+        self.site = list(site or [])
+        self.office = {k: list(v) for k, v in (office or {}).items() if v}
+
+    def __eq__(self, other):
+        return isinstance(other, Roster) and (self.site, self.office) == (other.site, other.office)
+
+    def __repr__(self):
+        return f"Roster(site={self.site!r}, office={self.office!r})"
 
 
-def workers_for(step_key: str, site_workers=()) -> Optional[List[str]]:
-    """The "Done by" names for a step: `site_workers` (site_workers_from) for
-    site work, the fixed list for office work; None when the step has no
-    "Done by"."""
+def roster_from(items) -> Roster:
+    """The Roster from active Workers list items ({value, tasks}): duplicates
+    dropped (case ignored), each list A–Z."""
+    seen, site, office = set(), [], {}
+    for item in items or []:
+        name = (item.get("value") or "").strip()
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        tasks = [t for t in (item.get("tasks") or []) if t in WORKER_TASKS]
+        if not tasks:
+            site.append(name)
+        for t in tasks:
+            for step in WORKER_TASKS[t]["steps"]:
+                office.setdefault(step, []).append(name)
+    by_name = lambda names: sorted(names, key=str.lower)  # noqa: E731
+    return Roster(by_name(site), {k: by_name(v) for k, v in office.items()})
+
+
+def _as_roster(workers) -> Roster:
+    """A Roster, or a plain list of names (= site workers only)."""
+    return workers if isinstance(workers, Roster) else Roster(site=workers or [])
+
+
+def workers_for(step_key: str, workers=None) -> Optional[List[str]]:
+    """The "Done by" names for a step from `workers` (a Roster): every site
+    worker for site work, the workers set to do an office step for it; None
+    when the step has no "Done by" (subsidy, or an office step nobody does)."""
+    roster = _as_roster(workers)
     step = _STEP_BY_KEY.get(step_key) or {}
     key = step.get("group") or step_key
     if key in SITE_WORK_STEPS:
-        return list(site_workers or [])
-    names = OFFICE_WORKERS.get(key)
-    return sorted(names, key=str.lower) if names else None
+        return list(roster.site)
+    names = roster.office.get(key)
+    return list(names) if names else None
 
 
 def check_performed_by(step_key: str, name: Optional[str], current: Optional[str],
-                       site_workers=()) -> None:
+                       workers=None) -> None:
     """Raise ValueError unless `name` may be saved as this step's "Done by":
     blank, the name already saved (kept from before), or one of the step's
     workers."""
     if not name or name == current:
         return
-    workers = workers_for(step_key, site_workers)
+    workers = workers_for(step_key, workers)
     label = GROUP_LABELS.get(_STEP_BY_KEY[step_key].get("group")) or STEP_LABELS[step_key]
     if workers is None:
         raise ValueError(f"{label} has no \"Done by\".")
@@ -128,7 +145,7 @@ def default_installation_steps() -> List[dict]:
     ]
 
 
-def merge_steps(stored: Optional[list], site_workers=()) -> List[dict]:
+def merge_steps(stored: Optional[list], workers=None) -> List[dict]:
     """
     Reconcile a customer's stored steps against the current INSTALLATION_STEPS:
       • keep existing data (status/date/person) keyed by step key
@@ -137,7 +154,7 @@ def merge_steps(stored: Optional[list], site_workers=()) -> List[dict]:
       • preserve canonical order
     Tolerates customers created before this feature (stored is None) and future
     edits to the step list — no migration needed.
-    `site_workers` (site_workers_from) fills site steps' "Done by" names; only
+    `workers` (a Roster, services/workers.worker_roster) fills each step's "Done by" names; only
     answers that show the checklist need it.
     """
     by_key = {s.get("key"): s for s in (stored or []) if isinstance(s, dict)}
@@ -154,7 +171,7 @@ def merge_steps(stored: Optional[list], site_workers=()) -> List[dict]:
                 "status": existing.get("status", "pending"),
                 "completed_date": existing.get("completed_date"),
                 "performed_by": existing.get("performed_by"),
-                "workers": workers_for(s["key"], site_workers),
+                "workers": workers_for(s["key"], workers),
             }
         )
     return merged

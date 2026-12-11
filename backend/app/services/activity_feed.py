@@ -105,7 +105,7 @@ JOB_LABELS = {"structure": "Solar Structure", "grouting": "Cement Grouting", "co
               "net_meter": "Net Meter Installation"}
 OTHER_LABELS = {"roles": "Roles", "is_active": "Active", "email": "Email", "username": "Username",
                 "name": "Name", "kw": "System kW", "total": "Total pay", "warranty": "Warranty",
-                "active": "Shown in lists", "parent": "District", "phone": "Mobile",
+                "active": "Shown in lists", "parent": "District", "phone": "Mobile", "tasks": "Does",
                 "customer_name": "Customer name", "customer_phone": "Customer mobile",
                 "system_kw": "System kW", "total_pay": "Total pay", "subsidy": "Subsidy"}
 
@@ -131,8 +131,13 @@ def _iso(at) -> str | None:
 
 def show_value(field: str, v) -> str:
     """One logged value as the page prints it."""
-    if v is None or v == "" or v == []:
+    if (v is None or v == "" or v == []) and field != "tasks":
         return DASH
+    if field == "tasks":  # a worker's office tasks (catalog WORKER_TASKS)
+        from ..models.catalog import WORKER_TASKS
+        if not v:
+            return "Site work"
+        return ", ".join(WORKER_TASKS.get(t, {}).get("label", str(t)) for t in v)
     if field == "CONSUMER_AADHAR":  # never the whole number on a monitoring page
         digits = "".join(ch for ch in str(v) if ch.isdigit())
         return "xxxx xxxx " + digits[-4:] if len(digits) >= 4 else "xxxx"
