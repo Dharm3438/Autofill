@@ -6,8 +6,10 @@ customer_details_template.pdf) with a customer's data so the admin can print
 it. Values are written straight onto the original PDF, so the letterhead and
 table layout stay exactly as designed (no DOCX round-trip, no LibreOffice).
 
-Filled: "Attended By:" (dealer), the first table (customer details, incl.
-pin code, bank loan and a tick when the name changed) and the "Total System
+Filled: "Attended By:" (dealer) top left, the system type ("Residential -
+Single Phase") top right, the first table (customer details, incl. pin code,
+the consumer no's zone in a "Zone:" half drawn onto that row, bank loan and a
+tick when the name changed) and the "Total System
 Cost" row of the amount table. The installation checklist and payment rows are
 left blank for writing by hand. Any blank field leaves its cell blank.
 """
@@ -50,9 +52,19 @@ _ROWS = {
     "bank":    (364.1, 386.6),          # row 12: Bank Loan / Name Change
 }
 
-# "Attended By:" line above the table: the dealer name goes after the label.
-_ATTENDED_BY_X = (104.7, 558.0)
+# "Attended By:" line above the table: the dealer name goes after the label,
+# and the system type ("Residential - Single Phase") at the right end.
+_ATTENDED_BY_X = (104.7, 360.0)
 _ATTENDED_BY_ROW = (64.0, 82.0)
+_SYSTEM_TYPE_X = (360.0, 558.0 + PAD)   # ends on the table's right edge
+
+# The template's consumer no row has one cell; the sheet splits it like the
+# Mobile No / Pincode row (same divider and label style) for the zone.
+_DIVIDER_X = 393.5
+_DIVIDER_COLOR = (0.6, 0.6, 0.6)
+_LABEL_X = 398.25
+_LABEL_FONT = "helv"
+_ZONE_LABEL = "Zone:"
 
 # Right-half cells that already carry a printed label ("Pincode:", "Date:");
 # the value is written just after where the label ends.
@@ -111,6 +123,34 @@ def _panel_capacity(customer: dict) -> str:
     return spec
 
 
+def _system_type(customer: dict) -> str:
+    """'Residential - Single Phase' (whichever part is set)."""
+    return " - ".join(v for v in (_s(customer, "INSTALLATION_TYPE"), _s(customer, "PHASE")) if v)
+
+
+def _write_right(page: fitz.Page, x0: float, x1: float, row: tuple, text: str) -> None:
+    """One line ending at x1 - PAD (shrunk down to MIN_FONT_SIZE to fit)."""
+    if not text:
+        return
+    size = FONT_SIZE
+    while size > MIN_FONT_SIZE and fitz.get_text_length(text, FONT, size) > (x1 - x0) - 2 * PAD:
+        size -= 0.5
+    y0, y1 = row
+    width = fitz.get_text_length(text, FONT, size)
+    page.insert_text((x1 - PAD - width, (y0 + y1) / 2 + size * 0.35), text,
+                     fontname=FONT, fontsize=size, color=TEXT_COLOR)
+
+
+def _split_zone_cell(page: fitz.Page, row: tuple) -> float:
+    """Divide the consumer no cell in two and print the "Zone:" label in the
+    right half. Returns where the zone value starts."""
+    y0, y1 = row
+    page.draw_line((_DIVIDER_X, y0), (_DIVIDER_X, y1), color=_DIVIDER_COLOR, width=1)
+    page.insert_text((_LABEL_X, (y0 + y1) / 2 + FONT_SIZE * 0.35), _ZONE_LABEL,
+                     fontname=_LABEL_FONT, fontsize=FONT_SIZE, color=TEXT_COLOR)
+    return _LABEL_X + fitz.get_text_length(_ZONE_LABEL, _LABEL_FONT, FONT_SIZE)
+
+
 def _write(page: fitz.Page, x0: float, x1: float, row: tuple, text: str) -> None:
     """
     Write `text` vertically centred in the cell spanning x0..x1 / row.
@@ -162,6 +202,7 @@ def build_customer_details_pdf(customer: dict) -> bytes:
         R = _ROWS
 
         _write(page, *_ATTENDED_BY_X, _ATTENDED_BY_ROW, _s(customer, "DEALER_NAME"))
+        _write_right(page, *_SYSTEM_TYPE_X, _ATTENDED_BY_ROW, _system_type(customer))
         _write(page, *_FULL, R["name"], _s(customer, "CONSUMER_NAME"))
         _write(page, *_FULL, R["address"], _s(customer, "CONSUMER_ADDRESS"))
         _write(page, *_LEFT, R["mobile"], _s(customer, "CONSUMER_PHONE"))
@@ -169,7 +210,9 @@ def build_customer_details_pdf(customer: dict) -> bytes:
                _s(customer, "PIN_CODE"))
         _write(page, *_FULL, R["email"], _s(customer, "CONSUMER_EMAIL"))
         _write(page, *_FULL, R["aadhar"], _aadhaar(customer))
-        _write(page, *_FULL, R["consumer_no"], _s(customer, "CONSUMER_NO"))
+        _write(page, *_LEFT, R["consumer_no"], _s(customer, "CONSUMER_NO"))
+        zone_x = _split_zone_cell(page, R["consumer_no"])
+        _write(page, zone_x - PAD + 3, _RIGHT[1], R["consumer_no"], _s(customer, "ZONE"))
         _write(page, *_FULL, R["load"], _required_load(customer))
         _write(page, *_LEFT, R["inverter"], _s(customer, "INVERTER_MAKE"))
         _write(page, *_RIGHT, R["inverter"], _inverter_capacity(customer))

@@ -16,6 +16,8 @@ import { User2, Zap, MapPin, FileText, StickyNote } from 'lucide-react'
 //   type 'select' + `options` — a fixed list (no catalog), e.g. Residential / Commercial
 //   type 'combo'   long lists (dealer, district, city, bank) — search and pick;
 //                  only an admin adds options (Dropdown Lists)
+//   type 'suggest' free text with suggestions (Zone: the zones already in use,
+//                  from /customers/zones); a new value is offered from then on
 // `derived` fields are calculated by the server on save; the form only shows a
 // preview and never sends them.
 export const SECTIONS = [
@@ -26,8 +28,10 @@ export const SECTIONS = [
     bg: 'bg-blue-50',
     // Two per row, in this order.
     fields: [
-      { key: 'CONSUMER_NAME',    label: 'Consumer Name',    required: true },
+      { key: 'CONSUMER_NAME',    label: 'Consumer Name',    required: true, span: 2 },
       { key: 'CONSUMER_NO',      label: 'Consumer No',      required: true, hint: '12 digits' },
+      // The consumer no's DISCOM zone, printed beside it on the Customer Details sheet.
+      { key: 'ZONE', label: 'Zone', type: 'suggest', hint: 'U, R1, R2… (optional)', input: { maxLength: 20 } },
       { key: 'CONSUMER_ADDRESS', label: 'Address',          required: true, span: 2 },
       { key: 'PIN_CODE', label: 'Pin Code', required: true, hint: '6 digits' },
       { key: 'SANCTIONED_CAPACITY', label: 'Sanctioned Capacity (kW)', kind: 'kw' },
@@ -70,8 +74,8 @@ export const SECTIONS = [
       { key: 'SOLAR_CAPACITY', label: 'Solar Capacity (kW)', kind: 'kw', required: true },
       { key: 'INVERTER_SR_NO', label: 'Inverter Serial No', hint: 'Optional · comma-separated if more than one' },
       // Fixed lists (the server accepts only these). New customers start on the first one.
-      { key: 'INSTALLATION_TYPE', label: 'Residential / Commercial', type: 'select', options: ['Residential', 'Commercial'] },
-      { key: 'PHASE', label: 'Phase', type: 'select', options: ['Single Phase', 'Three Phase'] },
+      { key: 'INSTALLATION_TYPE', label: 'Residential / Commercial', type: 'select', required: true, options: ['Residential', 'Commercial'] },
+      { key: 'PHASE', label: 'Phase', type: 'select', required: true, options: ['Single Phase', 'Three Phase'] },
     ],
   },
   {
@@ -80,10 +84,10 @@ export const SECTIONS = [
     color: 'text-emerald-600',
     bg: 'bg-emerald-50',
     fields: [
-      { key: 'INSTALLATION_DISTRICT',    label: 'District', type: 'combo', catalog: 'district' },
+      { key: 'INSTALLATION_DISTRICT',    label: 'District', type: 'combo', required: true, catalog: 'district' },
       // Offers the chosen district's cities (all cities when no district).
-      { key: 'INSTALLATION_CITY',        label: 'City', type: 'combo', catalog: 'city' },
-      { key: 'DISCOM_REGISTERED_OFFICE', label: 'DISCOM Registered Office', span: 2 },
+      { key: 'INSTALLATION_CITY',        label: 'City', type: 'combo', required: true, catalog: 'city' },
+      { key: 'DISCOM_REGISTERED_OFFICE', label: 'DISCOM Registered Office', required: true, span: 2 },
       { key: 'SYSTEM_COST',              label: 'System Cost (₹)', kind: 'money', required: true },
     ],
   },
@@ -138,6 +142,7 @@ export const FIELD_RULES = {
   CONSUMER_AADHAR: { digits: 12, groups: true, unique: 'aadhaar', name: 'Aadhaar number' },
   CONSUMER_APP_NO: { digits: 8, unique: 'app_no', name: 'application number' },
   SUBSIDY_APP_NO:  { upper: true, unique: 'subsidy_app_no', name: 'subsidy portal application number' },
+  ZONE:            { upper: true },
   CONSUMER_EMAIL:  { email: true },
 }
 

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import AmountInput from './AmountInput'
 import { X, UserPlus, Pencil, Check, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react'
-import { createCustomer, updateCustomer, checkUnique } from '../api/customers'
+import { createCustomer, updateCustomer, checkUnique, getZones } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
@@ -52,6 +52,14 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   const scrollRef = useRef(null)
   const sectionRefs = useRef([])
   const [activeSection, setActiveSection] = useState(0)
+  // Suggestions for the Zone box (U, R1, R2 + zones already saved). Typing
+  // anything else is fine; once saved it is suggested from then on.
+  const [zones, setZones] = useState(['U', 'R1', 'R2'])
+  useEffect(() => {
+    let alive = true
+    getZones().then(res => { if (alive && Array.isArray(res.data?.data)) setZones(res.data.data) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
 
   useEffect(() => {
     if (customer) {
@@ -474,7 +482,9 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                               ) : (
                                 <input
                                   id={`field-${field.key}`}
-                                  type={field.kind === 'date' ? 'date' : NUMERIC[field.kind] ? 'number' : field.type || 'text'}
+                                  type={field.kind === 'date' ? 'date' : NUMERIC[field.kind] ? 'number' : field.type === 'suggest' ? 'text' : field.type || 'text'}
+                                  list={field.type === 'suggest' ? `options-${field.key}` : undefined}
+                                  autoComplete={field.type === 'suggest' ? 'off' : undefined}
                                   {...(NUMBER_INPUT[field.kind] || {})}
                                   {...inputAttrs(field.key)}
                                   {...(field.input || {})}
@@ -486,6 +496,11 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
                                   aria-invalid={Boolean(errors[field.key])}
                                   className={errors[field.key] ? `${inputCls} ${errorCls}` : inputCls}
                                 />
+                              )}
+                              {field.type === 'suggest' && (
+                                <datalist id={`options-${field.key}`}>
+                                  {zones.map(z => <option key={z} value={z} />)}
+                                </datalist>
                               )}
                               {errors[field.key] && (
                                 <p className="mt-1 text-[11px] text-red-500 dark:text-red-400">{errors[field.key]}</p>

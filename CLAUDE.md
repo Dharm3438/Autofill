@@ -276,6 +276,10 @@ UNIQUE across customers: CONSUMER_NO, CONSUMER_PHONE, CONSUMER_AADHAR, CONSUMER_
   `core/database.py` catch simultaneous saves). The form checks formats locally, asks
   `GET /api/customers/check-unique?field=&value=` on blur only for a new value (cached; skipped for
   the customer's own saved value), and saves with a single request, marking the 409's `fields`.
+ZONE (optional) — the consumer no's DISCOM zone ("U", "R1", "R2", …): free text beside Consumer No on the
+  form, stored upper-case (≤ 20 chars, `_zone`). The box suggests `GET /api/customers/zones` = U, R1, R2 + every
+  zone already saved on a customer (`distinct`, indexed), so a newly typed zone is offered from then on.
+  The Customer Details sheet splits the Consumer No row: number on the left, "Zone: R1" on the right.
 INVERTER_MAKE, PANEL_COMPANY                   — active catalog item (exact text)
 DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — active catalog items (only an admin
   adds options). BANK_LOAN = the bank the solar loan is from; null = no bank loan
@@ -283,9 +287,11 @@ DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — active cata
 NAME_CHANGE (bool, false by default)           — tick box: the consumer's name has changed
 INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
   wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),
-  any other text is a 422. Optional (older customers have null); the Add form starts on Residential + Single
-  Phase (`NEW_DEFAULTS` in `utils/customerFields.js`). Shown in the form's Solar System section and the
-  customer detail view; not printed on documents.
+  any other text is a 422. **Required** (REQUIRED_CUSTOMER_FIELDS; older customers may have null until edited);
+  the Add form starts on Residential + Single Phase (`NEW_DEFAULTS` in `utils/customerFields.js`). Shown in the
+  form's Solar System section and the customer detail view; printed only on the Customer Details sheet, top
+  right ("Residential - Single Phase", opposite "Attended By:"); not on documents.
+INSTALLATION_DISTRICT, INSTALLATION_CITY, DISCOM_REGISTERED_OFFICE — **required** too (form + server).
 SYSTEM_COST, AGREEMENT_SYSTEM_COST             — whole rupees (int)
 SOLAR_CAPACITY, SANCTIONED_CAPACITY, INVERTER_CAPACITY — kW (float); inverter capacity must be in the catalog
 PANEL_WATT (int, must be in the catalog), NO_OF_PANEL (int)
@@ -293,7 +299,7 @@ CONSUMER_APP_DATE, SUBSIDY_APP_DATE            — "YYYY-MM-DD", validated
 CONSUMER_APP_NO (the DISCOM's application no: 8 digits), SUBSIDY_APP_NO (subsidy portal application,
   "NP-MHSED26-…", stored upper-case; only on the Customer
   Details sheet — documents use CONSUMER_APP_NO/DATE), DISCOM_REGISTERED_OFFICE — text
-PIN_CODE, BANK_LOAN and NAME_CHANGE print only on the Customer Details sheet (a tick for NAME_CHANGE);
+PIN_CODE, ZONE, BANK_LOAN and NAME_CHANGE print only on the Customer Details sheet (a tick for NAME_CHANGE);
   DEALER_NAME prints there as "Attended By:".
 INVERTER_SR_NO                                 — comma-separated text ("A1, A2, A3"); set on the customer
   form (Solar System), the Installations page (a box under the ticked Inverter Installation step) or the

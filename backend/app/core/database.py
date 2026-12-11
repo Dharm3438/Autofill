@@ -35,6 +35,7 @@ INDEXES = [
     ("customers", "created_at", {}),
     ("customers", "created_by", {}),                       # data_entry scope
     ("customers", "SUBSIDY_APP_DATE", {}),                 # portal date filter + sort
+    ("customers", "ZONE", {}),                             # zone suggestions (distinct)
     ("customers", [("REGISTERED_DATE", -1), ("created_at", -1)], {}),  # default list sort
     # No two customers share these (only when filled in, except CONSUMER_NO),
     # even when saved at the same moment.

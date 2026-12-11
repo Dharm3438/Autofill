@@ -242,6 +242,20 @@ async def check_unique(
     return {"success": True, "exists": bool(existing)}
 
 
+# Offered in the Zone box even before any customer uses them.
+DEFAULT_ZONES = ("U", "R1", "R2")
+
+
+@router.get("/zones")
+async def zone_suggestions(_=Depends(require(P.CUSTOMERS_CREATE, P.CUSTOMERS_UPDATE, any_of=True))):
+    """Zones to suggest in the customer form: the usual ones plus every zone
+    already saved on a customer (a newly typed zone is offered from then on).
+    Global (not scoped): it is a list of short codes, not customer data."""
+    used = [z for z in await get_db().customers.distinct("ZONE") if isinstance(z, str) and z.strip()]
+    rest = sorted(set(used) - set(DEFAULT_ZONES), key=lambda z: (len(z), z))
+    return {"success": True, "data": [*DEFAULT_ZONES, *rest]}
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS_CREATE))):
     data = _strip_document_fields(body.to_store(), user)

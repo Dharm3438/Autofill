@@ -14,8 +14,10 @@ calculate on it directly:
                                             and subsidy app no are unique (customers router + indexes).
   • yes / no   — bool:                      NAME_CHANGE (false when not sent)
   • fixed lists — INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" /
-                 "Three Phase"); typed case is tidied, anything else is refused. Optional
-                 (customers from before these existed have null).
+                 "Three Phase"); typed case is tidied, anything else is refused. Required
+                 (customers from before these existed may have null until edited).
+  • zone       — ZONE: the DISCOM zone of the consumer no ("U", "R1", "R2", ...): free
+                 text, stored upper-case, optional; the form suggests the zones in use.
   • choices    — from the catalog (catalog_items), checked by services/catalog_rules.py:
                  inverter make/capacity, panel company/watt must be active items;
                  dealer, district, city, bank (BANK_LOAN, null = no loan) take any
@@ -50,6 +52,7 @@ FIELD_LABELS = {
     "CONSUMER_EMAIL":           "Email",
     "CONSUMER_AADHAR":          "Aadhaar Number",
     "CONSUMER_NO":              "Consumer No",
+    "ZONE":                     "Zone",
     "DEALER_NAME":              "Dealer Name",
     "CONSUMER_APP_NO":          "Application No",
     "CONSUMER_APP_DATE":        "Application Date",
@@ -92,8 +95,9 @@ def field_label(key: str) -> str:
 REQUIRED_CUSTOMER_FIELDS = (
     "CONSUMER_NAME", "CONSUMER_ADDRESS", "PIN_CODE", "CONSUMER_PHONE", "CONSUMER_AADHAR",
     "CONSUMER_NO", "DEALER_NAME",
-    "SOLAR_CAPACITY", "INVERTER_MAKE", "INVERTER_CAPACITY", "PANEL_COMPANY",
-    "PANEL_WATT", "NO_OF_PANEL", "SYSTEM_COST",
+    "SOLAR_CAPACITY", "INSTALLATION_TYPE", "PHASE", "INVERTER_MAKE", "INVERTER_CAPACITY", "PANEL_COMPANY",
+    "PANEL_WATT", "NO_OF_PANEL",
+    "INSTALLATION_DISTRICT", "INSTALLATION_CITY", "DISCOM_REGISTERED_OFFICE", "SYSTEM_COST",
 )
 
 
@@ -107,7 +111,7 @@ EXPECTED_CUSTOMER_FIELDS = (
     "CONSUMER_PHONE", "CONSUMER_AADHAR", "DEALER_NAME",
     "CONSUMER_APP_NO", "CONSUMER_APP_DATE", "SUBSIDY_APP_NO", "SUBSIDY_APP_DATE",
     "INVERTER_MAKE", "INVERTER_CAPACITY", "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
-    "SOLAR_CAPACITY",
+    "SOLAR_CAPACITY", "INSTALLATION_TYPE", "PHASE",
     "INSTALLATION_DISTRICT", "INSTALLATION_CITY", "DISCOM_REGISTERED_OFFICE", "SYSTEM_COST",
 )
 
@@ -289,6 +293,19 @@ def _pin_code(v: Optional[str]) -> Optional[str]:
     return v
 
 
+ZONE_MAX = 20
+
+
+def _zone(v: Optional[str]) -> Optional[str]:
+    """'  r1 ' -> 'R1': one spelling per zone, so the suggestions don't repeat."""
+    if v is None:
+        return None
+    v = " ".join(v.split()).upper()
+    if len(v) > ZONE_MAX:
+        raise ValueError(f"must be at most {ZONE_MAX} characters")
+    return v or None
+
+
 def _yes_no(v):
     """Tick box: a blank / missing answer is "no"."""
     return False if v is None or v == "" else v
@@ -343,6 +360,9 @@ class CustomerCreate(BaseModel):
     CONSUMER_EMAIL: Annotated[Optional[EmailStr], Blank] = None
     CONSUMER_AADHAR: Annotated[Text, AfterValidator(_aadhaar)] = None
     CONSUMER_NO: Annotated[Text, AfterValidator(_consumer_no)] = None
+    # DISCOM zone of the consumer no ("U", "R1", "R2"...). Optional; printed next
+    # to the consumer no on the Customer Details sheet.
+    ZONE: Annotated[Text, AfterValidator(_zone)] = None
     DEALER_NAME: Text = None
     SANCTIONED_CAPACITY: Kw = None
     CONSUMER_APP_NO: Annotated[Text, AfterValidator(_app_no)] = None
