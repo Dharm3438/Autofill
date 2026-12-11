@@ -107,6 +107,13 @@ class FakeCollection:
     async def count_documents(self, flt):
         return sum(1 for d in self.docs if _match(d, flt))
 
+    async def distinct(self, key, flt=None):
+        out = []
+        for d in self.docs:
+            if _match(d, flt or {}) and d.get(key) is not None and d[key] not in out:
+                out.append(d[key])
+        return out
+
     async def insert_one(self, doc):
         doc = dict(doc)
         doc.setdefault("_id", ObjectId())
@@ -307,8 +314,11 @@ class RoleMatrixTest(unittest.TestCase):
 VALID_CUSTOMER = {
     "CONSUMER_ADDRESS": "1 Main Road", "PIN_CODE": "425001", "DEALER_NAME": "Office",
     "CONSUMER_APP_DATE": "2026-01-01",
-    "SOLAR_CAPACITY": 3, "INVERTER_MAKE": "UTL", "INVERTER_CAPACITY": 3,
+    "SOLAR_CAPACITY": 3, "INSTALLATION_TYPE": "Residential", "PHASE": "Single Phase",
+    "INVERTER_MAKE": "UTL", "INVERTER_CAPACITY": 3,
     "PANEL_COMPANY": "WAAREE", "PANEL_WATT": 540, "NO_OF_PANEL": 6,
+    "INSTALLATION_DISTRICT": "Jalgaon", "INSTALLATION_CITY": "Chalisgaon",
+    "DISCOM_REGISTERED_OFFICE": "Chalisgaon",
     "SYSTEM_COST": 1, "AGREEMENT_SYSTEM_COST": 99000,
 }
 

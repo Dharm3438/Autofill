@@ -410,6 +410,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
       ['Pin Code', c.PIN_CODE],
       ['Aadhar', formatAadhaar(c.CONSUMER_AADHAR)],
       ['Consumer No', c.CONSUMER_NO],
+      ['Zone', c.ZONE],
       ['Application No', c.CONSUMER_APP_NO],
       ['Application Date', fmtDate(c.CONSUMER_APP_DATE)],
       ['Subsidy Portal App No', c.SUBSIDY_APP_NO],
@@ -425,6 +426,7 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
       ['No of Panels', c.NO_OF_PANEL],
       ['Installation City', c.INSTALLATION_CITY],
       ['Installation District', c.INSTALLATION_DISTRICT],
+      ['DISCOM Registered Office', c.DISCOM_REGISTERED_OFFICE],
       ['Installation Date', fmtDate(c.INSTALLATION_DATE)],
       ['System Cost', fmtINR(c.SYSTEM_COST)],
       // Only returned by the API to document users.

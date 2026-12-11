@@ -22,6 +22,9 @@ export const checkUnique = (field, value, exclude_id = null) =>
     params: { field, value, ...(exclude_id && { exclude_id }) },
   })
 
+// Zones for the customer form's Zone box: U, R1, R2 + every zone already saved.
+export const getZones = () => api.get('/customers/zones')
+
 // Filled one-page Customer Details PDF, for printing.
 export const getCustomerDetailsSheet = (id) =>
   api.get(`/customers/${id}/details-sheet`, { responseType: 'blob' })
