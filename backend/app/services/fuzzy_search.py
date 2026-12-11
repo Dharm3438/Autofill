@@ -6,7 +6,8 @@ change both together. Both are checked against `tests/fuzzy_search_cases.json`.
 How a typed word is matched:
   1. Exact first. A word that is found as typed (the normal "contains" search)
      is used as typed, so "Patil" shows the Patils and not every Patel too.
-  2. Only a word that finds nothing is matched fuzzily, and only against names:
+  2. Only a word that finds nothing is matched fuzzily, and only against names
+     and places (city, district, DISCOM office — "Chalisgav" finds Chalisgaon):
        • both sides are spelt the same way first (`normalize`): the ways one
          Marathi name gets written in English — "aa"/"a", "ee"/"i", "oo"/"u",
          "sh"/"s", "th"/"t", "dh"/"d", "bh"/"b", "kh"/"k", "gh"/"g", "ph"/"f",
@@ -21,7 +22,7 @@ How a typed word is matched:
 """
 import re
 
-from ..models.customer import SEARCH_FIELDS, search_words
+from ..models.customer import FUZZY_FIELDS, SEARCH_FIELDS, search_words
 
 # Rewrites applied in order, after lower-casing and dropping everything that
 # isn't a letter. Long vowels first, then the aspirated consonants.
@@ -116,20 +117,24 @@ def _and(*parts: dict) -> dict:
 
 
 async def search_filter(collection, text: str, *, scope: dict | None = None,
-                        fields=SEARCH_FIELDS, name_field: str = "CONSUMER_NAME") -> dict:
+                        fields=SEARCH_FIELDS, name_field: str = "CONSUMER_NAME",
+                        fuzzy_fields=None) -> dict:
     """Mongo filter for a search box, with fuzzy names ("" = no filter).
 
     Every word must match, in any order (same as `search_query`). A word that
     matches nothing among the documents in `scope` (the caller's visibility,
     e.g. `customer_scope(user)`) and can be fuzzy is matched against
-    `name_field` in Python instead, and becomes an `_id $in` list — so every
-    other filter, sort, page and count keeps working unchanged."""
+    `fuzzy_fields` (default: names and places for the customer search,
+    else just `name_field`) in Python instead, and becomes an `_id $in` list —
+    so every other filter, sort, page and count keeps working unchanged."""
     words = search_words(text)
     if not words:
         return {}
     scope = scope or {}
+    if fuzzy_fields is None:
+        fuzzy_fields = FUZZY_FIELDS if fields == SEARCH_FIELDS else (name_field,)
     clauses = []
-    names = None   # (_id, name) of everyone in scope, read once when first needed
+    names = None   # (_id, [texts]) of everyone in scope, read once when first needed
     for word in words:
         exact = _exact(word, fields)
         if not can_be_fuzzy(word) or await collection.find_one(_and(scope, exact), {"_id": 1}):
@@ -137,8 +142,8 @@ async def search_filter(collection, text: str, *, scope: dict | None = None,
             continue
         if names is None:
             names = []
-            async for doc in collection.find(scope, {name_field: 1}).limit(FUZZY_SCAN_LIMIT):
-                names.append((doc["_id"], doc.get(name_field)))
-        ids = [_id for _id, name in names if fuzzy_matches(word, name)]
+            async for doc in collection.find(scope, {f: 1 for f in fuzzy_fields}).limit(FUZZY_SCAN_LIMIT):
+                names.append((doc["_id"], [doc.get(f) for f in fuzzy_fields if doc.get(f)]))
+        ids = [_id for _id, texts in names if any(fuzzy_matches(word, t) for t in texts)]
         clauses.append({"_id": {"$in": ids}})
     return {"$and": clauses}

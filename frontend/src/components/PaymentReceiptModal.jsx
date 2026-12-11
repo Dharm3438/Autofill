@@ -176,7 +176,7 @@ export default function PaymentReceiptModal({ onClose }) {
                   autoFocus
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search name, phone, consumer no…"
+                  placeholder="Search name, phone, consumer no, city, DISCOM office…"
                   aria-label="Search customers"
                   className="w-full bg-transparent text-[13px] text-gray-800 dark:text-gray-100 placeholder-gray-400 focus:outline-none"
                 />

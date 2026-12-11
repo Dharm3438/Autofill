@@ -112,21 +112,6 @@ const control = 'h-9 bg-white dark:bg-[#16201b] border border-gray-200 dark:bord
 // A filter in use gets a tinted border so it's easy to spot in the menu.
 const filterControl = (active) => `${control} w-full pl-2.5 pr-7 ${active ? '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 dark:bg-amber-500/10' : ''}`
 
-// Order the status chips are shown in on each row. Independent of the
-// checklist order — this is purely the at-a-glance row. A step not listed
-// (e.g. a future addition) is appended at the end so nothing is lost.
-const CIRCLE_ORDER = [
-  'structure', 'painting', 'cement_grouting', 'wiring', 'earthing_la',
-  'acdb', 'dcdb', 'inverter', 'panels', 'generation_meter',
-  'net_meter', 'document_upload', 'dcr_ready', 'rts_upload', 'subsidy_received',
-]
-function orderedCircleSteps(steps) {
-  const byKey = new Map((steps || []).map((s) => [s.key, s]))
-  const ordered = CIRCLE_ORDER.map((k) => byKey.get(k)).filter(Boolean)
-  const extras = (steps || []).filter((s) => !CIRCLE_ORDER.includes(s.key))
-  return [...ordered, ...extras]
-}
-
 // Panel watt and count are stored as bare numbers ("540", "10").
 function panelText(c) {
   const watt = c.PANEL_WATT != null && c.PANEL_WATT !== '' && /^\d+(\.\d+)?$/.test(String(c.PANEL_WATT).trim())
@@ -185,53 +170,20 @@ function MissingBadge({ customer: c, labelOf, onFill }) {
   )
 }
 
-// The steps as small chips — green = done, red = pending — in one tight row.
-function StepChips({ customer: c, stepByKey, canPayments }) {
+// Work progress as one thin bar (green when every step is done); the step
+// names are in the tooltip, so the row stays calm.
+function StepProgress({ customer: c, stepByKey }) {
+  const pct = c.total ? Math.round((c.done_count / c.total) * 100) : 0
+  const pending = (c.steps || []).filter((s) => s.status !== 'done')
+    .map((s) => stepByKey.get(s.key)?.label || s.key)
+  const tip = pending.length ? `Pending: ${pending.join(', ')}` : 'All steps done'
   return (
-    <div className="flex flex-wrap items-center gap-[3px]">
-      {orderedCircleSteps(c.steps.map((s) => ({ ...stepByKey.get(s.key), ...s }))).map((s) => {
-        const done = s.status === 'done'
-        const who = [s.completed_date && fmtDate(s.completed_date), s.performed_by].filter(Boolean).join(' · ')
-        return (
-          <span
-            key={s.key}
-            title={done ? `${s.label} — Done${who ? ` (${who})` : ''}` : `${s.label} — Pending`}
-            className={`inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[9.5px] font-bold leading-none cursor-default select-none ${
-              done
-                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                : 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25'
-            }`}
-          >
-            {s.short || s.label?.slice(0, 2)}
-          </span>
-        )
-      })}
-      {canPayments && <PaymentChip customer={c} />}
+    <div title={tip} className="h-1.5 rounded-full bg-gray-100 dark:bg-white/10 overflow-hidden">
+      <div
+        className={`h-full rounded-full ${pct === 100 ? 'bg-emerald-500' : 'bg-[#1a3a2a] dark:bg-emerald-400/80'}`}
+        style={{ width: `${pct}%` }}
+      />
     </div>
-  )
-}
-
-// The ₹ chip after the steps: derived from the payment ledger (received vs
-// system cost), never ticked by hand. Gray when no cost is set.
-const PAYMENT_CHIP = {
-  paid: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
-  due: 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25',
-  no_cost: 'bg-gray-100 text-gray-400 dark:bg-white/5 dark:text-gray-500',
-}
-function PaymentChip({ customer: c }) {
-  const status = c.payment_status || 'no_cost'
-  const tip = status === 'paid'
-    ? `Full payment received (${fmtINR(c.received_payment)})`
-    : status === 'due'
-      ? `Balance due — ${fmtINR(c.remaining_payment)} of ${fmtINR(c.total_payment)} remaining`
-      : 'Payment — system cost not set'
-  return (
-    <span
-      title={tip}
-      className={`ml-1 inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[10px] font-bold leading-none cursor-default select-none ${PAYMENT_CHIP[status]}`}
-    >
-      ₹
-    </span>
   )
 }
 
@@ -281,12 +233,12 @@ function PaymentCell({ customer: c, showGap }) {
   )
 }
 
-// The list's columns (fixed widths for the step chips and the button, so
+// The list's columns (fixed widths for the progress and the button, so
 // every row lines up with the titles). Static strings so Tailwind sees them. Dealer & site gets
 // its own column from xl; below that it rides on the customer's second line.
 // On phones each row is a small card (no grid).
-const GRID_PAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_404px_minmax(140px,0.7fr)_92px] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_404px_minmax(150px,0.75fr)_92px]'
-const GRID_NOPAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_380px_92px] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_380px_92px]'
+const GRID_PAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_260px_minmax(140px,0.7fr)_92px] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_260px_minmax(150px,0.75fr)_92px]'
+const GRID_NOPAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_260px_92px] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_260px_92px]'
 
 export default function InstallationsPage() {
   const [rows, setRows] = useState([])
@@ -610,7 +562,7 @@ export default function InstallationsPage() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search name, phone, consumer no, subsidy no…"
+                placeholder="Search name, phone, consumer no, city, DISCOM office…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className={`${control} w-full pl-9 pr-8 placeholder-gray-400 dark:placeholder-gray-500`}
@@ -875,8 +827,8 @@ export default function InstallationsPage() {
 
                   {/* Progress */}
                   <div className="min-w-0">
-                    <StepChips customer={c} stepByKey={stepByKey} canPayments={canPayments} />
-                    <p className="mt-1 text-[11.5px] text-gray-500 dark:text-gray-400 truncate tabular-nums">
+                    <StepProgress customer={c} stepByKey={stepByKey} />
+                    <p className="mt-1.5 text-[11.5px] text-gray-500 dark:text-gray-400 truncate tabular-nums">
                       <span className={`font-semibold ${c.done_count === c.total
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : 'text-gray-700 dark:text-gray-200'}`}

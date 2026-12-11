@@ -321,7 +321,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `sync_new_from_date` (`core/database.py`) turns any "old" customer registered from 1 April 2026 "new"; a
   customer edit and the portal import do the same. Customers and Installations take `?category=new|old|on_hold` and both pages
   default to New (not on hold); a search ignores the category and looks at everyone (`search_query`: name, phone,
-  consumer no, subsidy portal no, app no; split into words, each word must appear in one of those
+  consumer no, subsidy portal no, app no, and the site's city, district and DISCOM office (`PLACE_FIELDS`:
+  "Chalisgaon" lists everyone whose city or DISCOM office carries it); split into words, each word must appear in one of those
   fields in any order — "Ravindra Chavan" finds "Ravindra Govind Chavan"; a number typed with
   spaces/dashes is joined into one run of digits, `search_words`; **fuzzy names**, see below). Both also take `date_from`/`date_to` on the portal
   application date (SUBSIDY_APP_DATE, indexed) and sort `registered_desc|asc` (and the older
@@ -331,7 +332,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `services/fuzzy_search.py` (Customers, Installations, Payment Receipt window, Quotations); browser: `searchPlan` /
   `matchesWords` / `filterBySearch` in `utils/search.js` (Today, Request payments, Activity, Users, Dropdown Lists,
   pick-box suggestions) — a copy: change both. A word found as typed stays exact ("Patil" never adds the Patels);
-  only a word that finds nothing (within the user's `customer_scope`) is matched against names after `normalize`
+  only a word that finds nothing (within the user's `customer_scope`) is matched against names and places
+  (city, district, DISCOM office — `FUZZY_FIELDS`; "Chalisgav" finds Chalisgaon) after `normalize`
   (aa/a, ee/i, oo/u, sh/s, th/t, dh/d, bh/b, kh/k, gh/g, ph/f, w/v, z/j, doubled letters) with `allowed_edits` wrong
   letters (0 for 1-3 letters, 1 for 4-6, 2 for 7+; a swap is 1), and becomes an `_id $in` list so filters, sorts,
   paging and counts are unchanged. Words with digits are never fuzzy. Shared cases: `backend/tests/fuzzy_search_cases.json`
@@ -356,9 +358,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   **Filters** menu (dealer, step still pending, payment, missing details, portal dates; its button shows how many
   are in use) and Sort on one bar; under it a status strip (All / Not started / In progress / Completed with
   counts) and the menu's filters as removable chips. One short row per customer, in columns that line up
-  (fixed widths for the step chips and Manage): name + Old/On hold + "N missing" (opens the customer form),
-  phone · consumer no; Dealer · site (city, portal date; from xl, below that on the name's second line); the
-  step chips + "done/total · Next: <first pending step>"; payment (received / total, bar, due) for
+  (fixed widths for the progress and Manage): name + Old/On hold + "N missing" (opens the customer form),
+  phone · consumer no; Dealer · site (city, portal date; from xl, below that on the name's second line); a thin
+  progress bar (pending steps in its tooltip; no per-step chips) + "done/total · Next: <first pending step>"; payment (received / total, bar, due) for
   `payments:manage`. Rows per page 10/20/50, 20 by default (`installations.limit`). On phones each row is a card.
 - **Manage window** (`components/InstallationModal.jsx`, opened from Installations, Today, Request payments,
   Activity and the Payment Receipt window): fixed height; header = progress ring, name, call link, consumer no,

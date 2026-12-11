@@ -70,7 +70,8 @@ class QueryHelpersTest(unittest.TestCase):
         self.assertEqual(len(q["$and"]), 1)
         ors = q["$and"][0]["$or"]
         self.assertEqual([list(c)[0] for c in ors],
-                         ["CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "SUBSIDY_APP_NO", "CONSUMER_APP_NO"])
+                         ["CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "SUBSIDY_APP_NO", "CONSUMER_APP_NO",
+                          "INSTALLATION_CITY", "INSTALLATION_DISTRICT", "DISCOM_REGISTERED_OFFICE"])
         self.assertEqual(ors[0]["CONSUMER_NAME"], {"$regex": "1197", "$options": "i"})
         self.assertEqual(search_query("a.*")["$and"][0]["$or"][0]["CONSUMER_NAME"]["$regex"], r"a\.\*")
         self.assertEqual(search_query(" "), {})
