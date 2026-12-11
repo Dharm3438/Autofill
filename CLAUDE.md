@@ -345,7 +345,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   imported; imported customers always have the portal date (their created_at is only the import day).
   Stored (derived on every save, indexed with created_at) so MongoDB can sort on it — mongomock can't
   parse dates in a pipeline. Startup `sync_registered_dates` (`core/database.py`) fixes any that are
-  missing or stale after writes that bypass the API. Customers page default sort = `registered_desc`
+  missing or stale after writes that bypass the API. Installations default sort = `money_ahead` (`installations.sort.v2`; users without `payments:manage` get `progress`). Customers page default sort = `registered_desc`
   (`customers.sort.v2` in localStorage); Today's "registered", Sales' sale day
   (`SALE_DATE`) and Installations' `_date_sort` all use it. Tests: `backend/tests/test_registered_date.py`. Installations also takes `missing=any|<FIELD>` (customers with
   that customer detail blank) and sort `missing_desc` (most blank first); the fields checked are
