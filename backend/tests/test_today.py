@@ -345,7 +345,8 @@ class EndpointTest(unittest.TestCase):
         self.assertFalse(by_name["Unpaid"]["paid"])
         self.assertEqual(by_name["Unpaid"]["registered"], "2026-11-25")
         self.assertIn("Sonu Jadhav", d["workers"]["grouting"])
-        self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "inverter", "panels", "office"})
+        self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "inverter", "panels",
+                                             "office", "dcr_rts", "net_meter"})
         self.assertEqual(d["worker_phones"], {"Sonu Jadhav": "9000000001"})
 
     def test_search_fields_are_sent(self):
@@ -379,7 +380,8 @@ class EndpointTest(unittest.TestCase):
         assign("structure", worker)
         p = next(iter(self.call("admin")["customers"].values()))
         self.assertEqual(p["assigned"], {"structure": worker})
-        for job, name, code in (("structure", "Nobody", 422), ("office", worker, 422), ("net_meter", worker, 400)):
+        for job, name, code in (("structure", "Nobody", 422), ("office", worker, 422), ("dcr_rts", worker, 422),
+                                ("dcr_rts", "Ayush", 422), ("subsidy", worker, 400)):
             with self.assertRaises(HTTPException) as ctx:
                 assign(job, name)
             self.assertEqual(ctx.exception.status_code, code)
@@ -389,10 +391,16 @@ class EndpointTest(unittest.TestCase):
                     assign(job, name)
         self.assertEqual(self.call("admin")["workers"]["wiring"], ["Anil Bachav", "Firoz Bhai"])
         self.assertEqual(self.call("admin")["workers"]["office"], ["Ayush"])
-        assign("office", "Ayush")   # Documents ready
+        self.assertEqual(self.call("admin")["workers"]["dcr_rts"], ["Indresh"])
+        self.assertEqual(self.call("admin")["workers"]["net_meter"], ["Anil Bachav", "Firoz Bhai"])
+        assign("office", "Ayush")      # Documents ready
+        assign("dcr_rts", "Indresh")   # DCR ready + RTS upload
+        assign("net_meter", worker)    # any worker
         p = next(iter(self.call("admin")["customers"].values()))
-        self.assertEqual(p["assigned"], {"structure": worker, "office": "Ayush"})
-        assign("office", None)
+        self.assertEqual(p["assigned"], {"structure": worker, "office": "Ayush", "dcr_rts": "Indresh",
+                                         "net_meter": worker})
+        for job in ("office", "dcr_rts", "net_meter"):
+            assign(job, None)
         assign("structure", None)
         p = next(iter(self.call("admin")["customers"].values()))
         self.assertEqual(p["assigned"], {})

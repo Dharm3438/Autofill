@@ -13,9 +13,9 @@ installation checklist and (for panels) the money received. No stock is kept:
                  paid (wiring / inverter not needed first, only a warning)
                                                             — wiring & fitting team
   office         panels done, documents ready / DCR / RTS pending — documents
-                 assigned to a worker (Ayush); DCR and RTS done by the admin.
+                 assigned to Ayush; DCR and RTS together to Indresh.
                  One button per pending step; the row stays until all three are done.
-  net_meter      all three office steps done, net meter pending — wiring team or anyone
+  net_meter      all three office steps done, net meter pending — any worker (assigned)
   subsidy        net meter installed, subsidy not received  — follow up with dealer / customer
   stuck          work started, no step done in STUCK_DAYS days (before the net meter)
 
@@ -99,14 +99,17 @@ LEFT_LABEL = {
 JOB_WORKER_STEP = {
     "structure": "structure", "grouting": "cement_grouting", "painting": "painting",
     "wiring": WIRING_KEYS[0], "inverter": "inverter", "panels": "panels",
-    # Office papers: only Documents Ready has a worker; DCR / RTS have none.
-    "office": "document_upload",
+    # Office papers has two assignments: Documents Ready ("office", Ayush) and
+    # DCR Ready + RTS Upload together ("dcr_rts", Indresh).
+    "office": "document_upload", "dcr_rts": "dcr_ready",
+    "net_meter": "net_meter",
 }
 
 
 def job_workers(site_workers=()) -> dict:
     """job → the workers it can be assigned to (sorted): every site job offers
-    `site_workers` (the Workers list, services/workers); office = Documents Ready's list."""
+    `site_workers` (the Workers list, services/workers), the net meter too;
+    office = Documents Ready's list, dcr_rts = DCR / RTS's list."""
     return {job: workers_for(step, site_workers) or [] for job, step in JOB_WORKER_STEP.items()}
 
 

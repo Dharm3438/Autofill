@@ -48,15 +48,17 @@ GROUP_LABELS = {g["key"]: g["label"] for g in INSTALLATION_STEP_GROUPS}
 
 
 # Who can be picked as "Done by". Site work (structure, colour, grouting, the
-# Wiring & Electrical group, inverter, panels) offers every active worker in the
-# Workers dropdown list (catalog type "worker"), A–Z: anyone may do any site
-# job. Office work has its own fixed list (Documents Ready: Ayush), and those
-# names stay off the site lists. A step in neither has no "Done by" at all: DCR
-# and RTS (the admin does them), net meter and subsidy. A customer may keep a
-# name saved before (see check_performed_by).
-SITE_WORK_STEPS = {"structure", "painting", "cement_grouting", "wiring", "inverter", "panels"}
+# Wiring & Electrical group, inverter, panels, net meter) offers every active
+# worker in the Workers dropdown list (catalog type "worker"), A–Z: anyone may
+# do any site job. Office work has its own fixed list (Documents Ready: Ayush;
+# DCR Ready and RTS Upload: Indresh), and those names stay off the site lists.
+# A step in neither (subsidy received) has no "Done by" at all. A customer may
+# keep a name saved before (see check_performed_by).
+SITE_WORK_STEPS = {"structure", "painting", "cement_grouting", "wiring", "inverter", "panels", "net_meter"}
 OFFICE_WORKERS = {
     "document_upload": ["Ayush"],   # Documents Ready
+    "dcr_ready": ["Indresh"],       # DCR Ready
+    "rts_upload": ["Indresh"],      # RTS Upload
 }
 # Put into the Workers list on startup (seed_workers) so the admin only adds
 # mobiles; after that the Workers list alone decides who is offered.

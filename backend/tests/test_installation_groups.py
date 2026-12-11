@@ -126,7 +126,8 @@ class StepDoneByTest(unittest.TestCase):
 
 
 class StepWorkersTest(unittest.TestCase):
-    """"Done by": every worker for site work, Ayush only for Documents Ready."""
+    """"Done by": every worker for site work and the net meter, Ayush only for
+    Documents Ready, Indresh only for DCR Ready and RTS Upload."""
 
     SITE = ["Zoya", "Abrar Bhai", "anil Bachav", "Ayush", "Abrar Bhai", " ", None]
 
@@ -138,9 +139,11 @@ class StepWorkersTest(unittest.TestCase):
         from app.models.installation import site_workers_from
         site = site_workers_from(self.SITE)
         by = {s["key"]: s for s in merge_steps(None, site)}
-        for k in ("structure", "painting", "cement_grouting", "inverter", "panels", *WIRING):
+        for k in ("structure", "painting", "cement_grouting", "inverter", "panels", "net_meter", *WIRING):
             self.assertEqual(by[k]["workers"], site, k)
         self.assertEqual(by["document_upload"]["workers"], ["Ayush"])
+        self.assertEqual(by["dcr_ready"]["workers"], ["Indresh"])
+        self.assertEqual(by["rts_upload"]["workers"], ["Indresh"])
 
     def test_documents_ready_is_ayush(self):
         from app.models.installation import check_performed_by, workers_for
@@ -152,9 +155,19 @@ class StepWorkersTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_performed_by("document_upload", "Pranav", None, ["Pranav"])
 
+    def test_dcr_and_rts_are_indresh(self):
+        from app.models.installation import check_performed_by, site_workers_from, workers_for
+        for k in ("dcr_ready", "rts_upload"):
+            self.assertEqual(workers_for(k, ["Pranav"]), ["Indresh"])
+            check_performed_by(k, "Indresh", None, ["Pranav"])
+            for name in ("Pranav", "Ayush"):
+                with self.assertRaises(ValueError):
+                    check_performed_by(k, name, None, ["Pranav"])
+        self.assertEqual(site_workers_from(["Indresh", "Pranav"]), ["Pranav"])   # office only
+
     def test_any_worker_may_do_any_site_job(self):
         from app.models.installation import check_performed_by
-        for k in ("structure", "painting", "cement_grouting", "wiring", "inverter", "panels"):
+        for k in ("structure", "painting", "cement_grouting", "wiring", "inverter", "panels", "net_meter"):
             check_performed_by(k, "Anil Bachav", None, ["Anil Bachav", "Pranav"])
             with self.assertRaises(ValueError):
                 check_performed_by(k, "Nobody", None, ["Anil Bachav", "Pranav"])
@@ -162,10 +175,10 @@ class StepWorkersTest(unittest.TestCase):
                 check_performed_by(k, "Ayush", None, ["Anil Bachav"])   # office only
             check_performed_by(k, "Old Name", "Old Name", [])           # kept from before
 
-    def test_office_steps_have_no_done_by(self):
+    def test_subsidy_has_no_done_by(self):
         from app.models.installation import check_performed_by
         by = {s["key"]: s for s in merge_steps(None, ["Pranav"])}
-        for k in ("dcr_ready", "rts_upload", "net_meter", "subsidy_received"):
+        for k in ("subsidy_received",):
             self.assertIsNone(by[k]["workers"])
             with self.assertRaises(ValueError):
                 check_performed_by(k, "Pranav", None, ["Pranav"])
