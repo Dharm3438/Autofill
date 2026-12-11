@@ -73,15 +73,15 @@ const SORT_HINT = {
 
 // The chosen sort and rows per page are remembered per browser (storage can
 // be unavailable, e.g. in a private window — fall back to the default).
-const SORT_STORAGE_KEY = 'installations.sort'
+const SORT_STORAGE_KEY = 'installations.sort.v2'  // v2: default became money_ahead
 function loadSort() {
   try {
     const saved = localStorage.getItem(SORT_STORAGE_KEY)
     // The portal-date sorts were replaced by the registered date.
     const v = { portal_date_desc: 'registered_desc', portal_date_asc: 'registered_asc' }[saved] || saved
-    return v && SORT_LABEL[v] ? v : 'progress'
+    return v && SORT_LABEL[v] ? v : 'money_ahead'
   } catch {
-    return 'progress'
+    return 'money_ahead'
   }
 }
 function loadLimit() {
