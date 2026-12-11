@@ -12,6 +12,7 @@ import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
 import { openWhatsApp } from '../utils/share'
 import { searchWords, searchPlan, matchesWords } from '../utils/search'
+import { useConfirm } from '../utils/useConfirm'
 import InstallationModal from '../components/InstallationModal'
 import CustomerModal from '../components/CustomerModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
@@ -286,6 +287,7 @@ export default function TodayPage() {
   const { can } = useAuth()
   const canWrite = can(PERM.INSTALLATIONS_WRITE)
   const [data, setData] = useState(null)
+  const [confirm, confirmDialog] = useConfirm()
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [team, setTeam] = useState(() => saved('today.team', 'structure'))
@@ -553,9 +555,22 @@ export default function TodayPage() {
   // Put on hold: the customer leaves every list at once and the save runs
   // behind it. Nothing reloads, so the rest of the list stays where it was.
   // If the save fails they come back (their fresh rows from the server).
+  // Asks first: one stray tap would take the customer off every list.
   async function hold(row) {
     const id = row.id
     const name = people[id]?.name
+    const ok = await confirm({
+      title: `Put ${name || 'this customer'} on hold?`,
+      body: (
+        <div className="space-y-2">
+          <p>They will leave <b>every list</b> on the Today page and stop counting on Inventory &amp; Orders.</p>
+          <p>Find them later under <b>On hold</b> on the Installations page (Manage → Take off hold).</p>
+        </div>
+      ),
+      tone: 'danger',
+      confirmLabel: 'Put on hold',
+    })
+    if (!ok) return
     setData((prev) => (prev ? withoutCustomer(prev, id) : prev))
     try {
       await updateInstallationHold(id, { on_hold: true })
@@ -615,6 +630,7 @@ export default function TodayPage() {
 
   return (
     <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
+      {confirmDialog}
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3 mb-3">
         <div className="flex items-baseline gap-3 flex-1 min-w-[200px]">
