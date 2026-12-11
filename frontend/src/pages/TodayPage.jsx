@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown,
-  ArrowUpDown, Info, CheckCircle2, ExternalLink, Check, UserCheck,
+  ArrowUpDown, Info, CheckCircle2, ExternalLink, Check, UserCheck, Pencil,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker, lookupToday } from '../api/today'
+import { getCustomer } from '../api/customers'
 import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
@@ -12,6 +13,7 @@ import { fmtINR, fmtDate } from '../utils/format'
 import { openWhatsApp } from '../utils/share'
 import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import InstallationModal from '../components/InstallationModal'
+import CustomerModal from '../components/CustomerModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
   card, muted, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
@@ -117,9 +119,10 @@ const usesWorker = (team, workers, action) => !!workers && (!team.workerAction |
 const OFFICE_ACTIONS = ['document_upload', 'dcr_ready', 'rts_upload']
 const SHORT_LABEL = { document_upload: 'Docs ready' }   // Office papers' buttons are narrower
 const SLOT_W = { assign: 'md:w-40', button: 'md:w-[9.75rem]', office: 'md:w-[7.5rem]', icon: 'md:w-8' }
-function rowSlots(team, workers, canWrite, canHold) {
+function rowSlots(team, workers, canWrite, canHold, canEdit) {
   const office = team.id === 'office'
   return {
+    edit: canEdit,   // Edit customer details (the customer form), on every row
     below: office,
     assign: !!workers && canWrite,
     buttons: !canWrite || team.stuck ? [] : office ? OFFICE_ACTIONS : ['main'],
@@ -136,7 +139,15 @@ function Slot({ w, children }) {
     ? <div className={`${w} shrink-0 flex justify-center`}>{children}</div>
     : <div aria-hidden className={`hidden md:block ${w} shrink-0`} />
 }
-// The slots a row doesn't use, before its own Open button (Done rows).
+// Edit customer details (opens the customer form).
+function EditButton({ name, opening, onEdit }) {
+  return (
+    <button onClick={onEdit} disabled={opening} className={iconBtn} title="Edit customer details" aria-label={`Edit ${name}'s details`}>
+      {opening ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Pencil className="w-4 h-4" />}
+    </button>
+  )
+}
+// The slots a row doesn't use, before its own Edit / Open buttons (Done rows).
 function EmptySlots({ slots }) {
   return (
     <>
@@ -285,6 +296,9 @@ export default function TodayPage() {
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
   const [showMessage, setShowMessage] = useState(false)
   const [manageCustomer, setManageCustomer] = useState(null)
+  const [editCustomer, setEditCustomer] = useState(null)   // the full record, in the customer form
+  const [openingEdit, setOpeningEdit] = useState(null)     // id being loaded for the form
+  const canEditCustomers = can(PERM.CUSTOMERS_UPDATE)
   const [openTables, setOpenTables] = useState(() => new Set())   // `${job}|paid|unpaid|done` = shown (folded at first); `${job}|assigned` = folded (open at first)
   // /today/lookup's answer for `query`: customers on no list (on hold, imported, finished).
   const [lookup, setLookup] = useState({ query: '', customers: NO_CUSTOMERS, more: false })
@@ -419,6 +433,26 @@ export default function TodayPage() {
   const sortHint = SORTS.find(([v]) => v === sortBy)[2]
   const rows = sortRows(rowsFor(current.id), people, sortBy)
   const open = (id) => setManageCustomer({ id, CONSUMER_NAME: everyone[id]?.name })
+  // Edit customer details: load the full record, then open the same customer
+  // form as the Customers page. After a save only that customer is refreshed
+  // (a customer on no list: the whole board, so the search sees the change).
+  async function openEdit(id) {
+    if (openingEdit) return
+    setOpeningEdit(id)
+    try {
+      const res = await getCustomer(id)
+      setEditCustomer(res.data.data)
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Couldn't open this customer")
+    } finally {
+      setOpeningEdit(null)
+    }
+  }
+  function afterEdit(id) {
+    setEditCustomer(null)
+    if (people[id] && !people[id].off) refreshCustomer(id)
+    else load()
+  }
   const done = doneRows(current.id)
   const doneKey = `${current.id}|done`
   const doneOpen = searching || openTables.has(doneKey)
@@ -561,17 +595,18 @@ export default function TodayPage() {
     })
   }
 
-  const slots = rowSlots(current, workers, canWrite, can(PERM.CUSTOMERS_HOLD) && !!split)
+  const slots = rowSlots(current, workers, canWrite, can(PERM.CUSTOMERS_HOLD) && !!split, canEditCustomers)
   const rowProps = {
     since: current.since, team: current, target: data?.target_days, canWrite, busy, workers, slots,
     canHold: can(PERM.CUSTOMERS_HOLD), onDone: markDone, onAssign: assign, onHold: hold,
     onSend: (r) => sendToWorker(people[r.id].assigned[current.id], [r.id]),
+    openingEdit,
   }
   // Hold only for customers with no payment (on any table).
   const renderRows = (list) => (
     <ul className="divide-y divide-gray-100 dark:divide-white/5">
       {list.map((r) => (
-        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !!split && !people[r.id]?.paid} since={r.since_what || current.since} onOpen={() => open(r.id)} />
+        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !!split && !people[r.id]?.paid} since={r.since_what || current.since} onOpen={() => open(r.id)} onEdit={() => openEdit(r.id)} />
       ))}
     </ul>
   )
@@ -888,7 +923,7 @@ export default function TodayPage() {
                     {doneOpen && (done.length ? (
                       <ul className="divide-y divide-gray-100 dark:divide-white/5">
                         {done.map((d) => (
-                          <DoneRow key={d.id} d={d} p={everyone[d.id]} lists={listsOf[d.id]} slots={slots} onOpen={() => open(d.id)} />
+                          <DoneRow key={d.id} d={d} p={everyone[d.id]} lists={listsOf[d.id]} slots={slots} opening={openingEdit === d.id} onOpen={() => open(d.id)} onEdit={() => openEdit(d.id)} />
                         ))}
                       </ul>
                     ) : (
@@ -923,6 +958,14 @@ export default function TodayPage() {
         </>
       )}
 
+      {editCustomer && (
+        <CustomerModal
+          customer={editCustomer}
+          onClose={() => setEditCustomer(null)}
+          onSaved={() => afterEdit(editCustomer.id)}
+        />
+      )}
+
       {manageCustomer && (
         <InstallationModal
           customer={manageCustomer}
@@ -939,7 +982,7 @@ export default function TodayPage() {
 // One customer in a list's Done table: who, when it was done and by whom
 // (Office papers: each part), which lists they are on now, or why they are on
 // none. Only Open: undoing a step is done in Installations → Manage.
-function DoneRow({ d, p, lists, slots, onOpen }) {
+function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
   const equipment = [p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')
   const doneChip = (key, label, date, by) => (
     <span key={key} className={`${chip} ${TONE.ok} inline-flex items-center gap-1`}>
@@ -997,6 +1040,7 @@ function DoneRow({ d, p, lists, slots, onOpen }) {
 
       <div className={actionsCell(slots)}>
         <EmptySlots slots={slots} />
+        {slots.edit && <Slot w={SLOT_W.icon}><EditButton name={p.name} opening={opening} onEdit={onEdit} /></Slot>}
         <Slot w={SLOT_W.icon}>
           <button onClick={onOpen} className={iconBtn} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
             <ExternalLink className="w-4 h-4" />
@@ -1010,7 +1054,7 @@ function DoneRow({ d, p, lists, slots, onOpen }) {
 // One customer on a list: who (name, size, dealer; phone, consumer no,
 // equipment), what's in the way (chips), how long they've waited, and the
 // actions (Mark done, Assign, Send, Hold, Open).
-function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
+function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHold, openingEdit, onDone, onAssign, onHold, onSend, onOpen, onEdit }) {
   const assigned = p.assigned?.[team.id] || ''
   const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
   // On lists with workers, Done stays off until someone is assigned (on Office
@@ -1143,6 +1187,7 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHol
             )}
           </Slot>
         )}
+        {slots.edit && <Slot w={SLOT_W.icon}><EditButton name={p.name} opening={openingEdit === r.id} onEdit={onEdit} /></Slot>}
         <Slot w={SLOT_W.icon}>
           <button onClick={onOpen} className={iconBtn} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
             <ExternalLink className="w-4 h-4" />
