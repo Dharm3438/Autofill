@@ -170,6 +170,42 @@ function MissingBadge({ customer: c, labelOf, onFill }) {
   )
 }
 
+// The 15 steps as small boxes under the customer's name and phone — green =
+// done, red = pending — in checklist order (the step list from the server;
+// a row's steps carry only key / status / date / who). Hover for the step's
+// name, date and who did it.
+function StepChips({ customer: c, stepDefs }) {
+  const byKey = new Map((c.steps || []).map((s) => [s.key, s]))
+  const known = new Set(stepDefs.map((s) => s.key))
+  const steps = [
+    ...stepDefs.filter((d) => byKey.has(d.key)).map((d) => ({ ...d, ...byKey.get(d.key) })),
+    ...(c.steps || []).filter((s) => !known.has(s.key)),
+  ]
+  if (!steps.length) return null
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-[3px]">
+      {steps.map((s) => {
+        const done = s.status === 'done'
+        const label = s.label || s.key
+        const who = [s.completed_date && fmtDate(s.completed_date), s.performed_by].filter(Boolean).join(' · ')
+        return (
+          <span
+            key={s.key}
+            title={done ? `${label} — Done${who ? ` (${who})` : ''}` : `${label} — Pending`}
+            className={`inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[9.5px] font-bold leading-none cursor-default select-none ${
+              done
+                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                : 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25'
+            }`}
+          >
+            {s.short || label.slice(0, 2)}
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
 // Received of total with a thin bar; "₹80,000 due" / "Fully paid" under it.
 // With `showGap` (the "money ahead of work" sort) it also shows the numbers
 // that sort is based on, e.g. "50% paid · 0% done · +50".
@@ -794,6 +830,7 @@ export default function InstallationsPage() {
                       </span>
                       {[c.CONSUMER_PHONE, c.CONSUMER_NO].filter(Boolean).join(' · ') || (c.DEALER_NAME || c.INSTALLATION_CITY ? '' : '—')}
                     </p>
+                    <StepChips customer={c} stepDefs={stepDefs} />
                   </div>
 
                   {/* Dealer · site (xl and up) */}
