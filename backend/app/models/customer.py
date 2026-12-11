@@ -169,8 +169,14 @@ def category_query(category: str) -> dict:
 NEW_NOT_ON_HOLD = {**category_query("new"), "on_hold": None}
 
 
+# Where the site is: a search for a town ("Chalisgaon") lists every customer
+# whose city, district or DISCOM office carries it.
+PLACE_FIELDS = ("INSTALLATION_CITY", "INSTALLATION_DISTRICT", "DISCOM_REGISTERED_OFFICE")
 # What the Customers and Installations search box looks in.
-SEARCH_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "SUBSIDY_APP_NO", "CONSUMER_APP_NO")
+SEARCH_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "SUBSIDY_APP_NO", "CONSUMER_APP_NO",
+                 *PLACE_FIELDS)
+# The fields a misspelt word is matched against (names and places; never numbers).
+FUZZY_FIELDS = ("CONSUMER_NAME", *PLACE_FIELDS)
 
 
 # Separators people type inside a number ("98765 43210", "1234-5678-9012").
@@ -205,9 +211,10 @@ def search_words(text: str) -> list[str]:
 def search_query(text: str) -> dict:
     """Mongo filter for the search box ("" = no filter). The text is split into
     words and a customer matches when EVERY word appears somewhere in its name,
-    phone, consumer no, subsidy portal app no or application no — in any order,
-    ignoring case. So "Ravindra Chavan" finds "Ravindra Govind Chavan", and
-    "Chavan 9876" finds the Chavan whose phone has 9876. Words are literal text
+    phone, consumer no, subsidy portal app no, application no, city, district
+    or DISCOM office — in any order, ignoring case. So "Ravindra Chavan" finds
+    "Ravindra Govind Chavan", "Chavan 9876" finds the Chavan whose phone has
+    9876, and "Patil Chalisgaon" finds the Patils of Chalisgaon. Words are literal text
     (regex characters escaped)."""
     words = search_words(text)
     if not words:

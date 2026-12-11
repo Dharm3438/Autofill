@@ -61,14 +61,16 @@ class SearchFilterTest(unittest.TestCase):
         self.coll = _Coll(self.raw.customers)
         database.db = type("DB", (), {"customers": self.coll,
                                       "catalog_items": _Coll(self.raw.catalog_items)})()
-        for name, phone, by in [
-            ("Ravindra Govind Chavan", "9000000001", "u1"),
-            ("Sunil Patil", "9000000002", "u1"),
-            ("Ramesh Patel", "9000000003", "u2"),
-            ("Ganesh Shinde", "9000000004", "u2"),
+        for name, phone, by, city, district, office in [
+            ("Ravindra Govind Chavan", "9000000001", "u1", "Chalisgaon", "Jalgaon", "Chalisgaon S/DN"),
+            ("Sunil Patil", "9000000002", "u1", "Pachora", "Jalgaon", "Chalisgaon S/DN"),
+            ("Ramesh Patel", "9000000003", "u2", "Kannad", "Chhatrapati Sambhajinagar", "Kannad S/DN"),
+            ("Ganesh Shinde", "9000000004", "u2", None, None, None),
         ]:
             self.raw.customers.insert_one({
                 "CONSUMER_NAME": name, "CONSUMER_PHONE": phone, "created_by": by,
+                "INSTALLATION_CITY": city, "INSTALLATION_DISTRICT": district,
+                "DISCOM_REGISTERED_OFFICE": office,
                 "customer_category": "new", "installation_steps": steps([]),
                 "INVERTER_MAKE": "Growatt", "INVERTER_CAPACITY": 3.0,
             })
@@ -95,6 +97,18 @@ class SearchFilterTest(unittest.TestCase):
     def test_blank_and_nothing_close(self):
         self.assertEqual(run(search_filter(self.coll, "  ")), {})
         self.assertEqual(self.names("Kulkarni"), [])
+
+    def test_place_finds_city_district_and_discom_office(self):
+        # City Chalisgaon, plus Pachora whose DISCOM office is Chalisgaon.
+        self.assertEqual(self.names("Chalisgaon"), ["Ravindra Govind Chavan", "Sunil Patil"])
+        self.assertEqual(self.names("jalgaon"), ["Ravindra Govind Chavan", "Sunil Patil"])
+        self.assertEqual(self.names("Sambhajinagar"), ["Ramesh Patel"])
+        # A name and a place together narrow it down.
+        self.assertEqual(self.names("Patil Chalisgaon"), ["Sunil Patil"])
+
+    def test_misspelt_place(self):
+        self.assertEqual(self.names("Chalisgav"), ["Ravindra Govind Chavan", "Sunil Patil"])
+        self.assertEqual(self.names("Kanad"), ["Ramesh Patel"])
 
     def test_scope_limits_what_is_read(self):
         # Someone who sees only u2's customers: "Patil" isn't there, so it goes
