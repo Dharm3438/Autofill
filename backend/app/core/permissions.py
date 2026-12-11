@@ -32,6 +32,7 @@ class P:
     USERS_MANAGE = "users:manage"
     CATALOG_MANAGE = "catalog:manage"          # add dealers / equipment options
     INVENTORY_MANAGE = "inventory:manage"      # view inventory + set stock (admin only)
+    INVERTER_NO_SERIAL = "installations:inverter_no_serial"  # mark the Inverter step done without its serial number (admin only)
     INSTALLATIONS_PRINT = "installations:print"  # print the Installations report (admin only)
     SALES_VIEW = "sales:view"                  # Sales page: totals, dealers, outstanding (admin only)
     PAYMENTS_MANAGE = "payments:manage"        # payments everywhere: Request payments, list filters, removing payments (admin only)
