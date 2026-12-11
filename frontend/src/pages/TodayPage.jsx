@@ -4,11 +4,11 @@ import {
   ArrowUpDown, Info, CheckCircle2, ExternalLink, Check, UserCheck,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { getToday, getTodayCustomer, assignWorker } from '../api/today'
+import { getToday, getTodayCustomer, assignWorker, lookupToday } from '../api/today'
 import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
-import { fmtINR } from '../utils/format'
+import { fmtINR, fmtDate } from '../utils/format'
 import { openWhatsApp } from '../utils/share'
 import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import InstallationModal from '../components/InstallationModal'
@@ -26,7 +26,11 @@ import {
 // assigned to one of that task's workers, sent to them on WhatsApp, or put on
 // hold. Both tables start folded; the admin opens the one they want.
 // The search box filters the list on screen (and the counts on every list) in
-// the browser, with the same rules as the Customers / Installations search.
+// the browser, with the same rules as the Customers / Installations search; a
+// search ignores the District / Dealer filters. Every list but Stuck ends with
+// a Done table (the last DONE_DAYS days; a search shows every match, any date),
+// and a search also asks /today/lookup for customers on no list (on hold,
+// imported as installed, subsidy received), shown with the reason.
 
 const TEAMS = [
   { id: 'structure', name: 'Structure', who: 'Structure team', section: 'Site work',
@@ -64,6 +68,44 @@ const activeTint = '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 d
 const iconBtn = 'w-8 h-8 inline-flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-gray-100'
 
 const OFFICE_LABEL = { document_upload: 'Documents', dcr_ready: 'DCR', rts_upload: 'RTS' }
+
+// Done tables: which entries of a customer's `done` (routers/today.done_record)
+// make them done for a list. Office papers = all three parts.
+const JOB_DONE = {
+  structure: ['structure'], grouting: ['grouting'], painting: ['painting'], wiring: ['wiring'],
+  inverter: ['inverter'], panels: ['panels'], office: ['documents', 'dcr', 'rts'],
+  net_meter: ['net_meter'], subsidy: ['subsidy'],
+}
+const DONE_PART_LABEL = { documents: 'Documents', dcr: 'DCR', rts: 'RTS' }
+const DONE_DAYS = 30   // routers/today.DONE_DAYS: without a search, Done shows this many days back
+const NO_CUSTOMERS = {}
+
+// { date (latest), by, parts (office: each part) } when `p` is done for `job`, else null.
+function doneFor(p, job) {
+  const keys = JOB_DONE[job]
+  if (!keys || !p?.done || !keys.every((k) => p.done[k])) return null
+  const date = keys.map((k) => p.done[k][0]).filter(Boolean).sort().pop() || null
+  const by = keys.map((k) => p.done[k][1]).find(Boolean) || null
+  const parts = keys.length > 1 ? keys.map((k) => ({ key: k, date: p.done[k][0] || null, by: p.done[k][1] || null })) : null
+  return { date, by, parts }
+}
+function daysBetween(from, to) {
+  if (!from || !to) return null
+  const ms = Date.parse(`${to.slice(0, 10)}T00:00:00Z`) - Date.parse(`${from.slice(0, 10)}T00:00:00Z`)
+  return Number.isNaN(ms) ? null : Math.round(ms / 86400000)
+}
+// Why a customer is on no list (`off` from the server).
+function offText(off) {
+  if (!off) return ''
+  if (off.kind === 'finished') return `Subsidy received${off.date ? ` ${fmtDate(off.date)}` : ''} – all work finished`
+  if (off.kind === 'on_hold') {
+    return `On hold${off.since ? ` since ${fmtDate(off.since)}` : ''}${off.by ? ` by ${off.by}` : ''}${off.reason ? ` – ${off.reason}` : ''}`
+  }
+  if (off.kind === 'imported') return 'Added by the portal import as already installed'
+  return ''
+}
+const OFF_SHORT = { finished: 'Finished', on_hold: 'On hold', imported: 'Portal import' }
+const OFF_TONE = { finished: 'ok', on_hold: 'warn', imported: 'plain' }
 
 // Does this action save the assigned worker as "Done by" (and wait for one)?
 const usesWorker = (team, workers, action) => !!workers && (!team.workerAction || action === team.workerAction)
@@ -108,11 +150,13 @@ function customerLines(p, n) {
   return out
 }
 
-// Drop one customer's rows from every list (put on hold): no reload, so the
-// other rows keep their place.
+// Drop one customer from every list and Done table (put on hold): no reload,
+// so the other rows keep their place.
 function withoutCustomer(prev, id) {
   const jobs = Object.fromEntries(Object.entries(prev.jobs).map(([job, rows]) => [job, rows.filter((r) => r.id !== id)]))
-  const next = { ...prev, jobs, on_hold: (prev.on_hold || 0) + 1 }
+  const customers = { ...prev.customers }
+  delete customers[id]
+  const next = { ...prev, jobs, customers, on_hold: (prev.on_hold || 0) + 1 }
   return next
 }
 
@@ -203,7 +247,10 @@ export default function TodayPage() {
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
   const [showMessage, setShowMessage] = useState(false)
   const [manageCustomer, setManageCustomer] = useState(null)
-  const [openTables, setOpenTables] = useState(() => new Set())   // `${job}|paid|unpaid` = shown (folded at first); `${job}|assigned` = folded (open at first)
+  const [openTables, setOpenTables] = useState(() => new Set())   // `${job}|paid|unpaid|done` = shown (folded at first); `${job}|assigned` = folded (open at first)
+  // /today/lookup's answer for `query`: customers on no list (on hold, imported, finished).
+  const [lookup, setLookup] = useState({ query: '', customers: NO_CUSTOMERS, more: false })
+  const [boardVersion, setBoardVersion] = useState(0)   // bumped on each full load: the lookup asks again
   // Tabs: the day's work, and (admins with inventory:manage) Inventory & Orders.
   const canInventory = can(PERM.INVENTORY_MANAGE)
   const [view, setView] = useState(() => saved('today.view', 'today'))
@@ -217,6 +264,7 @@ export default function TodayPage() {
       const res = await getToday()
       setData(res.data.data)
       setFailed(false)
+      setBoardVersion((v) => v + 1)
     } catch {
       setFailed(true)
       toast.error("Couldn't load today's work")
@@ -255,12 +303,60 @@ export default function TodayPage() {
     [query, people],
   )
   const searching = words.length > 0
+  // A search looks at everyone: District / Dealer only narrow the lists without one.
+  const inFilters = useCallback((p) => (!district || p.district === district) && (!dealer || p.dealer === dealer), [district, dealer])
   const shown = useCallback((id) => {
     const p = people[id]
-    return p && (!district || p.district === district) && (!dealer || p.dealer === dealer)
-      && matchesWords(words, todaySearchable(p))
-  }, [people, district, dealer, words])
+    if (!p) return false
+    return searching ? matchesWords(words, todaySearchable(p)) : inFilters(p)
+  }, [people, searching, words, inFilters])
   const rowsFor = useCallback((job) => (data?.jobs?.[job] || []).filter((r) => shown(r.id)), [data, shown])
+
+  // Customers on no list who match the search (asked of the server: most of
+  // them aren't on the board at all), merged with the board's own records.
+  useEffect(() => {
+    if (!searchWords(query).length) return undefined
+    let live = true
+    const t = setTimeout(async () => {
+      try {
+        const res = await lookupToday(query)
+        if (live) setLookup({ query, customers: res.data.data.customers || NO_CUSTOMERS, more: !!res.data.data.more })
+      } catch { /* the lists still search the board */ }
+    }, 250)
+    return () => { live = false; clearTimeout(t) }
+  }, [query, boardVersion])
+  const extra = searching && lookup.query === query ? lookup.customers : NO_CUSTOMERS
+  const everyone = useMemo(() => ({ ...extra, ...people }), [extra, people])
+  const matchesSearch = useCallback(
+    (id, p) => !!extra[id] || matchesWords(words, todaySearchable(p)),
+    [extra, words],
+  )
+  // A list's Done table: latest first. Without a search, the last DONE_DAYS
+  // days within the filters; with one, every match whatever the date.
+  const doneRows = useCallback((job) => {
+    if (!JOB_DONE[job]) return []
+    const out = []
+    for (const [id, p] of Object.entries(searching ? everyone : people)) {
+      const d = doneFor(p, job)
+      if (!d) continue
+      const ago = daysBetween(d.date, data?.today)
+      if (searching ? !matchesSearch(id, p) : (!inFilters(p) || ago == null || ago > DONE_DAYS)) continue
+      out.push({ id, ...d, ago })
+    }
+    return out.sort((a, b) => (b.date || '').localeCompare(a.date || '')
+      || (everyone[a.id].name || '').localeCompare(everyone[b.id].name || ''))
+  }, [searching, everyone, people, data, matchesSearch, inFilters])
+  // While searching: matches on no job list, with the reason.
+  const offMatches = searching
+    ? Object.entries(everyone).filter(([id, p]) => p.off && matchesSearch(id, p))
+      .sort(([, a], [, b]) => (a.name || '').localeCompare(b.name || ''))
+    : []
+  // Which lists each customer is on ("Now on" in the Done tables).
+  const listsOf = useMemo(() => {
+    const m = {}
+    for (const t of TEAMS) for (const r of data?.jobs?.[t.id] || []) (m[r.id] ||= []).push(t.name)
+    return m
+  }, [data])
 
   const districts = useMemo(() => [...new Set(Object.values(people).map((p) => p.district).filter(Boolean))].sort(), [people])
   const dealers = useMemo(() => [...new Set(Object.values(people).map((p) => p.dealer).filter(Boolean))].sort(), [people])
@@ -282,7 +378,10 @@ export default function TodayPage() {
   function pickSort(v) { setSavedSort(v); save('today.sort', v) }
   const sortHint = SORTS.find(([v]) => v === sortBy)[2]
   const rows = sortRows(rowsFor(current.id), people, sortBy)
-  const open = (id) => setManageCustomer({ id, CONSUMER_NAME: people[id]?.name })
+  const open = (id) => setManageCustomer({ id, CONSUMER_NAME: everyone[id]?.name })
+  const done = doneRows(current.id)
+  const doneKey = `${current.id}|done`
+  const doneOpen = searching || openTables.has(doneKey)
 
   // Mark done saves exactly what Installations → Manage saves: today's date
   // (the server's default) and, on lists with workers, the assigned worker as
@@ -540,6 +639,9 @@ export default function TodayPage() {
                 ))}
               </select>
             </label>
+            {searching && (district || dealer) && (
+              <span className={`text-[12px] ${muted}`}>District / dealer filters are off while searching.</span>
+            )}
             {(district || dealer || search || sortBy !== 'default') && (
               <button
                 onClick={() => { setDistrict(''); setDealer(''); setSearch(''); setQuery(''); pickSort('default') }}
@@ -549,6 +651,43 @@ export default function TodayPage() {
               </button>
             )}
           </div>
+
+          {offMatches.length > 0 && (
+            <div className={`${card} mb-4 overflow-hidden`}>
+              <p className="px-4 sm:px-5 py-2.5 border-b border-gray-100 dark:border-white/5 text-[13px] font-semibold text-gray-900 dark:text-gray-100">
+                Not on the Today lists
+                <span className={`ml-2 font-normal ${muted}`}>{offMatches.length}{lookup.more ? '+' : ''} matching · open one to see every step</span>
+              </p>
+              <ul className="divide-y divide-gray-100 dark:divide-white/5">
+                {offMatches.map(([id, p]) => (
+                  <li key={id} className="px-4 sm:px-5 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <button
+                      onClick={() => open(id)}
+                      className="text-[14px] font-semibold text-gray-900 dark:text-gray-100 hover:underline underline-offset-2 text-left"
+                      title={`Open ${p.name} (Installations → Manage)`}
+                    >
+                      {p.name}
+                    </button>
+                    <span className={`text-[12px] ${muted}`}>
+                      {[p.kw ? `${p.kw} kW` : null, p.dealer, p.phone, p.consumer_no ? `CN ${p.consumer_no}` : null].filter(Boolean).join(' · ')}
+                    </span>
+                    <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`}>{offText(p.off)}</span>
+                    {p.left?.length > 0 && (
+                      <span className={`text-[11px] ${muted}`}><span className="font-semibold">Left:</span> {p.left.join(' · ')}</span>
+                    )}
+                    <button onClick={() => open(id)} className={`${iconBtn} ml-auto`} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
+                      <ExternalLink className="w-4 h-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {lookup.more && (
+                <p className={`px-4 sm:px-5 py-2 border-t border-gray-100 dark:border-white/5 text-[12px] ${muted}`}>
+                  More customers match: type more of the name or number.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-[15rem_minmax(0,1fr)] gap-4 items-start">
             {/* Lists: a strip on phones, a side list on wide screens */}
@@ -676,7 +815,11 @@ export default function TodayPage() {
                 {rows.length === 0 ? (
                   searching ? (
                     <div className={`py-10 text-center text-sm ${muted} space-y-2`}>
-                      <p>No match in {current.name}.</p>
+                      <p>
+                        {done.length
+                          ? `Nothing left to do in ${current.name} for this search – it's already done (see Done below).`
+                          : elsewhere.length || offMatches.length ? `No match in ${current.name}.` : 'No customer matches this search.'}
+                      </p>
                       {elsewhere.length > 0 && (
                         <p className="flex flex-wrap justify-center items-center gap-2">
                           Found in:
@@ -722,6 +865,35 @@ export default function TodayPage() {
                     )
                   })
                 ) : renderRows(rows)}
+
+                {JOB_DONE[current.id] && (
+                  <div className="border-t border-gray-200 dark:border-white/10">
+                    <button
+                      onClick={searching ? undefined : () => toggleTable(doneKey)}
+                      aria-expanded={doneOpen}
+                      className="w-full flex items-center gap-2 px-4 sm:px-5 h-10 text-left bg-emerald-50/50 dark:bg-emerald-500/[0.04] hover:bg-emerald-50 dark:hover:bg-emerald-500/[0.08]"
+                    >
+                      {doneOpen ? <ChevronDown className="w-4 h-4 shrink-0 text-gray-500" /> : <ChevronRight className="w-4 h-4 shrink-0 text-gray-500" />}
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span className="text-[13px] font-semibold text-gray-900 dark:text-gray-100">Done</span>
+                      <span className="px-1.5 py-px rounded-full text-[11px] font-bold tabular-nums bg-white dark:bg-white/10 border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200">{done.length}</span>
+                      <span className={`text-[12px] ${muted} truncate`}>
+                        {searching ? 'Every match, any date · latest first' : `Last ${DONE_DAYS} days · latest first`}
+                      </span>
+                    </button>
+                    {doneOpen && (done.length ? (
+                      <ul className="divide-y divide-gray-100 dark:divide-white/5">
+                        {done.map((d) => (
+                          <DoneRow key={d.id} d={d} p={everyone[d.id]} lists={listsOf[d.id]} onOpen={() => open(d.id)} />
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className={`px-4 sm:px-5 py-3 text-[13px] ${muted}`}>
+                        {searching ? 'None for this search.' : `None in the last ${DONE_DAYS} days.`}
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
           </div>
@@ -744,6 +916,74 @@ export default function TodayPage() {
         />
       )}
     </div>
+  )
+}
+
+// One customer in a list's Done table: who, when it was done and by whom
+// (Office papers: each part), which lists they are on now, or why they are on
+// none. Only Open: undoing a step is done in Installations → Manage.
+function DoneRow({ d, p, lists, onOpen }) {
+  const equipment = [p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')
+  const doneChip = (key, label, date, by) => (
+    <span key={key} className={`${chip} ${TONE.ok} inline-flex items-center gap-1`}>
+      <Check className="w-3 h-3" />{label} {date ? fmtDate(date) : '(no date)'}{by ? ` by ${by}` : ''}
+    </span>
+  )
+  return (
+    <li className="px-4 sm:px-5 py-2.5 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_4.75rem_auto] gap-x-4 gap-y-2 items-center hover:bg-gray-50/60 dark:hover:bg-white/[0.02]">
+      <div className="min-w-0">
+        <p className="flex items-baseline gap-2 min-w-0">
+          <button
+            onClick={onOpen}
+            className="text-[14px] font-semibold truncate hover:underline underline-offset-2 text-left text-gray-900 dark:text-gray-100"
+            title={`Open ${p.name} (Installations → Manage)`}
+          >
+            {p.name}
+          </button>
+          <span className={`text-[12px] ${muted} truncate shrink-0 max-w-[50%]`}>
+            {[p.kw ? `${p.kw} kW` : null, p.dealer].filter(Boolean).join(' · ')}
+          </span>
+        </p>
+        <p className={`text-[12px] ${muted} flex flex-wrap items-center gap-x-2 gap-y-0.5`}>
+          {p.phone && (
+            <a href={`tel:${p.phone}`} className="inline-flex items-center gap-1 tabular-nums hover:text-[#1a3a2a] dark:hover:text-emerald-400">
+              <Phone className="w-3 h-3" />{p.phone}
+            </a>
+          )}
+          {p.consumer_no && <span className="tabular-nums">CN {p.consumer_no}</span>}
+          {equipment && <span className="truncate">{equipment}</span>}
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+          {d.parts
+            ? d.parts.map((x) => doneChip(x.key, DONE_PART_LABEL[x.key], x.date, x.by))
+            : doneChip('done', 'Done', d.date, d.by)}
+          {p.off && <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`} title={offText(p.off)}>{OFF_SHORT[p.off.kind] || 'Not on Today'}</span>}
+          {lists?.length > 0 && (
+            <span className={`text-[11px] ${muted}`}><span className="font-semibold">Now on:</span> {lists.join(' · ')}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="text-right leading-tight row-start-1 col-start-2 md:row-auto md:col-auto">
+        {d.ago == null ? (
+          <span className={`text-xs ${muted}`}>no date</span>
+        ) : d.ago <= 0 ? (
+          <span className="text-[13px] font-semibold text-emerald-700 dark:text-emerald-300">today</span>
+        ) : (
+          <>
+            <span className="text-[17px] font-bold tabular-nums text-gray-900 dark:text-gray-100">{d.ago}</span>
+            <span className={`text-[11px] ${muted}`}> {d.ago === 1 ? 'day' : 'days'}</span>
+            <span className={`block text-[10.5px] ${muted}`}>ago</span>
+          </>
+        )}
+      </div>
+
+      <div className="col-span-full md:col-span-1 flex items-center md:justify-end">
+        <button onClick={onOpen} className={iconBtn} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
+          <ExternalLink className="w-4 h-4" />
+        </button>
+      </div>
+    </li>
   )
 }
 

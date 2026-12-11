@@ -527,7 +527,19 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   the same rules as the Customers/Installations search (`utils/search.js`, a copy of `search_words` /
   `search_query`: change both together) over name, phone, consumer no, `subsidy_app_no`, `app_no`
   (sent per customer for this). The counts on every list follow it, as they do District/Dealer; while
-  searching both folded tables open, and an empty list offers "Found in: <other lists>".
+  searching both folded tables open, and an empty list offers "Found in: <other lists>". **A search ignores
+  District / Dealer** (a note says so).
+  **Done table** (every list but Stuck, at the bottom, folded): customers who finished that list's step,
+  latest first, each "Done DD-MM-YYYY by <Done by>" (Office papers: Documents / DCR / RTS each, done once all
+  three are) + "Now on: <lists>"; only Open (undo stays in Manage). Each customer carries `done`
+  (`done_record` in `routers/today.py`: `DONE_STEPS` name → `[date]` / `[date, by]`, wiring group as one; JS
+  `JOB_DONE` maps lists to it). Without a search: the last `DONE_DAYS` = 30 days within the filters; with
+  one: every match, any date. Customers whose subsidy came in within 30 days stay in `customers` with no
+  rows and `off` (Subsidy's Done table). **Customers on no list** (on hold, imported as installed, subsidy
+  received): while searching the page also calls `GET /api/today/lookup?search=` (`OFF_TODAY_QUERY` +
+  `search_filter`, fuzzy like Installations, at most `LOOKUP_LIMIT` = 20, `more`), same record + `off`
+  {kind: on_hold|imported|finished, …}; shown in a "Not on the Today lists" card with the reason
+  (`offText`) and merged into the Done tables.
 - **Saving at the same time** (two people, two tabs): no save may silently undo someone else's. Rule for any new
   write: change one field directly (`$set` / positional `$`), or read → change → write back **only if what was read
   is unchanged** (the read value in the update's filter), else re-read / refuse. Tests:

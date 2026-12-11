@@ -100,7 +100,14 @@ class PlacementTest(unittest.TestCase):
         self.assertEqual(jobs_of(d, "Docs in"), ["net_meter"])
         self.assertEqual(jobs_of(d, "Meter in"), ["subsidy"])
         self.assertEqual(jobs_of(d, "Finished"), [])
-        self.assertNotIn("Finished", [p["name"] for p in d["customers"].values()])
+        # Subsidy received within DONE_DAYS: on no list, kept for the Subsidy Done table.
+        fin = next(p for p in d["customers"].values() if p["name"] == "Finished")
+        self.assertEqual(fin["off"], {"kind": "finished", "date": "2026-11-01"})
+
+    def test_finished_long_ago_is_left_out(self):
+        d = board([customer("Old finish", {s["key"]: "2026-10-29" for s in INSTALLATION_STEPS}),
+                   customer("Recent finish", {s["key"]: "2026-10-30" for s in INSTALLATION_STEPS})])
+        self.assertEqual([p["name"] for p in d["customers"].values()], ["Recent finish"])   # 30 days back
 
     def test_office_row_stays_until_all_three_are_done(self):
         installed = {**SITE_DONE, "panels": "2026-11-26"}
@@ -194,6 +201,32 @@ class PanelsGateTest(unittest.TestCase):
         self.assertEqual(left["Meter in"], [])
 
 
+class DoneRecordTest(unittest.TestCase):
+    def test_done_steps_with_date_and_worker(self):
+        c = customer("Asha", {**on("2026-11-20", "structure", "painting"), **on("2026-11-21", *WIRING[:-1]),
+                              "panels": None})
+        by = {"structure": "Sonu", "painting": "Anil"}
+        for s in c["installation_steps"]:
+            s["performed_by"] = by.get(s["key"])
+        d = board([c])
+        done = next(iter(d["customers"].values()))["done"]
+        # Wiring group: only once every member is done. A step ticked without a date keeps None.
+        self.assertEqual(done, {"structure": ["2026-11-20", "Sonu"], "painting": ["2026-11-20", "Anil"],
+                                "panels": [None]})
+        c["installation_steps"] = steps({**on("2026-11-20", "structure"), **on("2026-11-21", WIRING[0]),
+                                         **on("2026-11-23", *WIRING[1:])})
+        c["installation_steps"][[s["key"] for s in INSTALLATION_STEPS].index(WIRING[0])]["performed_by"] = "Firoz"
+        done = next(iter(board([c])["customers"].values()))["done"]
+        self.assertEqual(done["wiring"], ["2026-11-23", "Firoz"])   # latest date, first worker
+
+    def test_office_parts_are_separate(self):
+        d = board([customer("Dev", {**SITE_DONE, **on("2026-11-26", "panels", "dcr_ready")})])
+        done = next(iter(d["customers"].values()))["done"]
+        self.assertIn("dcr", done)
+        self.assertNotIn("documents", done)
+        self.assertNotIn("rts", done)
+
+
 class RoleTest(unittest.TestCase):
     def test_installation_team_sees_no_money(self):
         d = board([customer("Short", SITE_DONE, received=10_000),
@@ -251,6 +284,46 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual(d["on_hold"], 1)
         self.assertNotIn("collect", d)
         self.assertNotIn("order", d)
+
+    def lookup(self, search, *roles):
+        from test_permissions import run
+        return run(today_router.today_lookup(search=search, user=self.make_user(*(roles or ("admin",)))))["data"]
+
+    def test_lookup_finds_customers_on_no_list(self):
+        imported = customer("Kiran Imported", {s["key"]: "2026-01-01" for s in INSTALLATION_STEPS[:-1]},
+                            import_batch="b1")
+        for s in imported["installation_steps"]:
+            if s["status"] == "done":
+                s["performed_by"] = today_router.IMPORTED_BY
+        self.raw.customers.insert_many([
+            customer("Kiran Active", on("2026-11-20", "structure")),
+            customer("Kiran Held", on("2026-11-20", "structure"),
+                     on_hold={"since": "2026-11-25T08:00:00+00:00", "by_name": "Admin", "reason": "Roof issue"}),
+            imported,
+            customer("Kiran Finished", {s["key"]: "2026-06-01" for s in INSTALLATION_STEPS}),
+            customer("Ravi Finished", {s["key"]: "2026-06-01" for s in INSTALLATION_STEPS}),
+        ])
+        d = self.lookup("kiran")
+        off = {p["name"]: p["off"] for p in d["customers"].values()}
+        self.assertEqual(off, {
+            "Kiran Held": {"kind": "on_hold", "since": "2026-11-25", "by": "Admin", "reason": "Roof issue"},
+            "Kiran Imported": {"kind": "imported"},
+            "Kiran Finished": {"kind": "finished", "date": "2026-06-01"},
+        })   # Kiran Active is on the board already
+        self.assertFalse(d["more"])
+        held = next(p for p in d["customers"].values() if p["name"] == "Kiran Held")
+        self.assertEqual(held["done"], {"structure": ["2026-11-20"]})
+        self.assertIn("received", held)
+        # Misspelt names are found too (same rules as Installations).
+        self.assertEqual([p["name"] for p in self.lookup("Ravee Finishd")["customers"].values()], ["Ravi Finished"])
+        self.assertEqual(self.lookup("  ")["customers"], {})
+
+    def test_lookup_is_capped(self):
+        self.raw.customers.insert_many([customer(f"Same {i:02d}", on_hold={"reason": "x"})
+                                        for i in range(today_router.LOOKUP_LIMIT + 3)])
+        d = self.lookup("same")
+        self.assertEqual(len(d["customers"]), today_router.LOOKUP_LIMIT)
+        self.assertTrue(d["more"])
 
     def test_admin_only(self):
         from app.core.permissions import P, has_perm
