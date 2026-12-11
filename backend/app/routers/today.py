@@ -19,6 +19,13 @@ installation checklist and (for panels) the money received. No stock is kept:
   subsidy        net meter installed, subsidy not received  — follow up with dealer / customer
   stuck          work started, no step done in STUCK_DAYS days (before the net meter)
 
+Every list also has a Done table on the page: each customer carries `done`
+(what's finished, with its date and "Done by"; `done_record`). Customers whose
+subsidy came in within DONE_DAYS stay in `customers` with no rows (`off`), so
+the Subsidy list's Done table has them. Customers not on the page at all (on
+hold, imported as installed, subsidy received earlier) are found by the search
+box through GET /api/today/lookup, each with the reason (`off_reason`).
+
 Grouting, colour, wiring and the inverter never block panels (only a warning).
 Panels are "not ready" until the customer's own share (SYSTEM_COST − subsidy)
 is fully received (still markable).
@@ -33,7 +40,7 @@ customer documents, so it stays small however many customers there are.
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ..services import activity
@@ -51,6 +58,7 @@ from ..models.installation import (
 from ..models.customer import registered_date
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
+from ..services.fuzzy_search import search_filter
 from ..services.workers import site_worker_names
 from .inventory import _demand_lines
 
@@ -106,19 +114,49 @@ def work_left(done) -> list:
     """Labels of the work still to do before the subsidy (empty once the net meter is in)."""
     return [LEFT_LABEL[k] for k, keys in LEFT_STEPS if not all(s in done for s in keys)]
 
+
+# The page's Done tables: name → the checklist steps it stands for (the wiring
+# group counts as one). The page joins documents + DCR + RTS for Office papers.
+DONE_STEPS = (
+    ("structure", ("structure",)), ("grouting", ("cement_grouting",)), ("painting", ("painting",)),
+    ("wiring", WIRING_KEYS), ("inverter", ("inverter",)), ("panels", ("panels",)),
+    ("documents", ("document_upload",)), ("dcr", ("dcr_ready",)), ("rts", ("rts_upload",)),
+    ("net_meter", ("net_meter",)), ("subsidy", (SUBSIDY_STEP,)),
+)
+# Done tables show the last DONE_DAYS days; a search shows every one.
+DONE_DAYS = 30
+
+
+def done_record(by_key: dict, done: dict) -> dict:
+    """What's finished: name → [date] or [date, done by] (date None when the
+    step was ticked without one). Compact: it goes out for every customer."""
+    out = {}
+    for name, keys in DONE_STEPS:
+        if not all(k in done for k in keys):
+            continue
+        day = _latest(*(done[k] for k in keys))
+        by = next((by_key[k].get("performed_by") for k in keys if by_key[k].get("performed_by")), None)
+        out[name] = [day, by] if by else [day]
+    return out
+
 # Who can show up at all: not on hold, and not a customer the portal import
 # added as already installed (its steps were ticked by the import, so the
 # office only chases its subsidy on the portal, not here) — whether New
 # (registered from 1 April 2026) or Old. Subsidy-received customers are
 # dropped in Python (mongomock can't do $not + $elemMatch).
 IMPORTED_BY = "Portal import"   # scripts/import_portal.IMPORTED_BY
-TODAY_QUERY = {
-    "on_hold": None,
-    "$nor": [{
-        "import_batch": {"$exists": True},
-        "installation_steps": {"$elemMatch": {"key": "net_meter", "performed_by": IMPORTED_BY}},
-    }],
+IMPORTED_INSTALLED = {
+    "import_batch": {"$exists": True},
+    "installation_steps": {"$elemMatch": {"key": "net_meter", "performed_by": IMPORTED_BY}},
 }
+TODAY_QUERY = {"on_hold": None, "$nor": [IMPORTED_INSTALLED]}
+# Everyone the job lists leave out: what the search box asks /today/lookup for.
+OFF_TODAY_QUERY = {"$or": [
+    {"on_hold": {"$ne": None}},
+    IMPORTED_INSTALLED,
+    {"installation_steps": {"$elemMatch": {"key": SUBSIDY_STEP, "status": "done"}}},
+]}
+LOOKUP_LIMIT = 20
 TODAY_FIELDS = {
     "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "DEALER_NAME": 1,
     "SUBSIDY_APP_NO": 1, "CONSUMER_APP_NO": 1,   # the page's search box (with name/phone/consumer no)
@@ -156,6 +194,70 @@ def _latest(*dates) -> Optional[str]:
     return max(known) if known else None
 
 
+def _imported_installed(c: dict, by_key: dict) -> bool:
+    return bool(c.get("import_batch")) and (by_key.get("net_meter") or {}).get("performed_by") == IMPORTED_BY
+
+
+def off_reason(c: dict, by_key: dict, done: dict) -> Optional[dict]:
+    """Why a customer isn't on any job list (None = they are, or should be)."""
+    hold = c.get("on_hold")
+    if hold:
+        hold = hold if isinstance(hold, dict) else {}
+        return {"kind": "on_hold", "since": str(hold.get("since") or "")[:10] or None,
+                "by": hold.get("by_name") or None, "reason": hold.get("reason") or None}
+    if _imported_installed(c, by_key):
+        return {"kind": "imported"}
+    if SUBSIDY_STEP in done:
+        return {"kind": "finished", "date": done[SUBSIDY_STEP] or None}
+    return None
+
+
+def _checklist(c: dict):
+    """(steps, step by key, done: key → completed date or "")."""
+    steps = merge_steps(c.get("installation_steps"))
+    by_key = {s["key"]: s for s in steps}
+    done = {k: (s.get("completed_date") or "") for k, s in by_key.items() if s.get("status") == "done"}
+    return steps, by_key, done
+
+
+def person(c: dict, by_key: dict, done: dict, show_money: bool) -> dict:
+    """The page's small record for one customer (shared by the board and the lookup)."""
+    eq = _equipment(c)
+    received = payment_info(c)["received_payment"]
+    # Portal date, else application date, else the day added (same as every page).
+    registered = c.get("REGISTERED_DATE") or registered_date(c)
+    assigned = {job: a.get("name") for job, a in (c.get("today_assign") or {}).items()
+                if job in JOB_WORKER_STEP and isinstance(a, dict) and a.get("name")}
+    p = {
+        "name": c.get("CONSUMER_NAME") or "",
+        "phone": c.get("CONSUMER_PHONE") or None,
+        "consumer_no": c.get("CONSUMER_NO") or None,
+        "subsidy_app_no": c.get("SUBSIDY_APP_NO") or None,   # searched in the browser
+        "app_no": c.get("CONSUMER_APP_NO") or None,
+        "dealer": c.get("DEALER_NAME") or None,
+        "city": c.get("INSTALLATION_CITY") or None,
+        "district": c.get("INSTALLATION_DISTRICT") or None,
+        "kw": c.get("SOLAR_CAPACITY"),
+        "day": None,   # days since structure, until the net meter is in
+        "panels": (f"{c.get('NO_OF_PANEL')} × {line_label(*eq['panel'][:3])}" if eq["panel"] else None),
+        "inverter": (line_label(*eq["inverter"][:3]) if eq["inverter"] else None),
+        "left": work_left(done),
+        "done": done_record(by_key, done),   # the Done tables
+        "address": c.get("CONSUMER_ADDRESS") or None,
+        "pin": c.get("PIN_CODE") or None,
+        "registered": registered,   # newest first in both tables
+        "paid": received > 0,       # Payment received vs No payment table
+        "assigned": assigned,       # job → worker name
+        "inverter_sr": c.get("INVERTER_SR_NO") or None,   # prefilled when marking the inverter
+    }
+    if show_money:
+        p["received"] = received
+        # Balance as on the payment receipts: SYSTEM_COST − received (None without a cost).
+        cost_set = c.get("SYSTEM_COST") or 0
+        p["balance"] = max(cost_set - received, 0) if cost_set > 0 else None
+    return p
+
+
 def _equipment(c: dict) -> dict:
     """The customer's panel and inverter lines (or None)."""
     lines = {cat: (cat, co, sp, qty) for cat, co, sp, qty, _ in _demand_lines(c, {"panel": False, "inverter": False})}
@@ -169,45 +271,19 @@ def build_today(customers: list, today: date, show_money: bool, site_workers=())
     inverter_rows, panel_rows = [], []
 
     for c in customers:
-        steps = merge_steps(c.get("installation_steps"))
-        by_key = {s["key"]: s for s in steps}
-        done = {k: (s.get("completed_date") or "") for k, s in by_key.items() if s.get("status") == "done"}
-        if SUBSIDY_STEP in done:
-            continue
+        steps, by_key, done = _checklist(c)
         cid = str(c["_id"])
+        if SUBSIDY_STEP in done:
+            # Finished: no job list, but the Subsidy list's Done table shows the
+            # last DONE_DAYS days (older ones are found through /lookup).
+            ago = _days(done[SUBSIDY_STEP], today)
+            if ago is not None and ago <= DONE_DAYS:
+                people[cid] = {**person(c, by_key, done, show_money), "off": off_reason(c, by_key, done)}
+            continue
         eq = _equipment(c)
-        kw = c.get("SOLAR_CAPACITY")
         received = payment_info(c)["received_payment"]
-        # Portal date, else application date, else the day added (same as every page).
         registered = c.get("REGISTERED_DATE") or registered_date(c)
-        assigned = {job: a.get("name") for job, a in (c.get("today_assign") or {}).items()
-                    if job in JOB_WORKER_STEP and isinstance(a, dict) and a.get("name")}
-        people[cid] = {
-            "name": c.get("CONSUMER_NAME") or "",
-            "phone": c.get("CONSUMER_PHONE") or None,
-            "consumer_no": c.get("CONSUMER_NO") or None,
-            "subsidy_app_no": c.get("SUBSIDY_APP_NO") or None,   # searched in the browser
-            "app_no": c.get("CONSUMER_APP_NO") or None,
-            "dealer": c.get("DEALER_NAME") or None,
-            "city": c.get("INSTALLATION_CITY") or None,
-            "district": c.get("INSTALLATION_DISTRICT") or None,
-            "kw": kw,
-            "day": None,   # days since structure, until the net meter is in
-            "panels": (f"{c.get('NO_OF_PANEL')} × {line_label(*eq['panel'][:3])}" if eq["panel"] else None),
-            "inverter": (line_label(*eq["inverter"][:3]) if eq["inverter"] else None),
-            "left": work_left(done),
-            "address": c.get("CONSUMER_ADDRESS") or None,
-            "pin": c.get("PIN_CODE") or None,
-            "registered": registered,   # newest first in both tables
-            "paid": received > 0,       # Payment received vs No payment table
-            "assigned": assigned,       # job → worker name
-            "inverter_sr": c.get("INVERTER_SR_NO") or None,   # prefilled when marking the inverter
-        }
-        if show_money:
-            people[cid]["received"] = received
-            # Balance as on the payment receipts: SYSTEM_COST − received (None without a cost).
-            cost_set = c.get("SYSTEM_COST") or 0
-            people[cid]["balance"] = max(cost_set - received, 0) if cost_set > 0 else None
+        people[cid] = person(c, by_key, done, show_money)
 
         def row(job, since, **extra):
             wait = _days(since, today)
@@ -382,6 +458,28 @@ async def today_customer(customer_id: str, user=Depends(require(P.TODAY_VIEW))):
     parse_object_id(customer_id)
     data = await _board(get_db(), user)
     return {"success": True, "data": customer_slice(data, customer_id)}
+
+
+@router.get("/lookup")
+async def today_lookup(search: str = Query("", max_length=200), user=Depends(require(P.TODAY_VIEW))):
+    """The search box's answer for customers on no job list: on hold, added by
+    the portal import as already installed, or subsidy received. Same record
+    as the board (with `done`) plus `off` = why they aren't on a list. Same
+    search rules as Installations (fuzzy names); at most LOOKUP_LIMIT."""
+    if not search.strip():
+        return {"success": True, "data": {"customers": {}, "more": False}}
+    db = get_db()
+    query = {"$and": [await search_filter(db.customers, search), OFF_TODAY_QUERY]}
+    fields = {**TODAY_FIELDS, "on_hold": 1, "import_batch": 1}
+    show_money = has_perm(user, P.PAYMENTS_MANAGE)
+    found = [c async for c in db.customers.find(query, fields).sort([("CONSUMER_NAME", 1)]).limit(LOOKUP_LIMIT + 1)]
+    people = {}
+    for c in found[:LOOKUP_LIMIT]:
+        _, by_key, done = _checklist(c)
+        off = off_reason(c, by_key, done)
+        if off:
+            people[str(c["_id"])] = {**person(c, by_key, done, show_money), "off": off}
+    return {"success": True, "data": {"customers": people, "more": len(found) > LOOKUP_LIMIT}}
 
 
 class AssignBody(BaseModel):
