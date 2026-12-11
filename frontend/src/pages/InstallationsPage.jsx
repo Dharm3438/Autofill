@@ -170,23 +170,6 @@ function MissingBadge({ customer: c, labelOf, onFill }) {
   )
 }
 
-// Work progress as one thin bar (green when every step is done); the step
-// names are in the tooltip, so the row stays calm.
-function StepProgress({ customer: c, stepByKey }) {
-  const pct = c.total ? Math.round((c.done_count / c.total) * 100) : 0
-  const pending = (c.steps || []).filter((s) => s.status !== 'done')
-    .map((s) => stepByKey.get(s.key)?.label || s.key)
-  const tip = pending.length ? `Pending: ${pending.join(', ')}` : 'All steps done'
-  return (
-    <div title={tip} className="h-1.5 rounded-full bg-gray-100 dark:bg-white/10 overflow-hidden">
-      <div
-        className={`h-full rounded-full ${pct === 100 ? 'bg-emerald-500' : 'bg-[#1a3a2a] dark:bg-emerald-400/80'}`}
-        style={{ width: `${pct}%` }}
-      />
-    </div>
-  )
-}
-
 // Received of total with a thin bar; "₹80,000 due" / "Fully paid" under it.
 // With `showGap` (the "money ahead of work" sort) it also shows the numbers
 // that sort is based on, e.g. "50% paid · 0% done · +50".
@@ -233,12 +216,12 @@ function PaymentCell({ customer: c, showGap }) {
   )
 }
 
-// The list's columns (fixed widths for the progress and the button, so
+// The list's columns (narrow fixed widths for "7/15 done" and the button, so
 // every row lines up with the titles). Static strings so Tailwind sees them. Dealer & site gets
 // its own column from xl; below that it rides on the customer's second line.
 // On phones each row is a small card (no grid).
-const GRID_PAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_260px_minmax(140px,0.7fr)_92px] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_260px_minmax(150px,0.75fr)_92px]'
-const GRID_NOPAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_260px_92px] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_260px_92px]'
+const GRID_PAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_150px_minmax(140px,0.7fr)_92px] xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_150px_minmax(150px,0.75fr)_92px]'
+const GRID_NOPAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_150px_92px] xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_150px_92px]'
 
 export default function InstallationsPage() {
   const [rows, setRows] = useState([])
@@ -392,10 +375,6 @@ export default function InstallationsPage() {
   const totalPages = Math.max(1, Math.ceil(total / limit))
   const first = total === 0 ? 0 : (page - 1) * limit + 1
   const lastShown = Math.min(total, page * limit)
-
-  // Rows carry each step's key / status / date / who; the label and short code
-  // come from the step list (sent once).
-  const stepByKey = useMemo(() => new Map(stepDefs.map((s) => [s.key, s])), [stepDefs])
 
   const fieldLabel = useCallback(
     (key) => expectedFields.find((f) => f.key === key)?.label || key,
@@ -562,7 +541,7 @@ export default function InstallationsPage() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search name, phone, consumer no, city, DISCOM office…"
+                placeholder="Search name, phone, city, DISCOM…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className={`${control} w-full pl-9 pr-8 placeholder-gray-400 dark:placeholder-gray-500`}
@@ -795,12 +774,12 @@ export default function InstallationsPage() {
                 >
                   {/* Customer */}
                   <div className="min-w-0 pr-24 lg:pr-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
                       <button
                         type="button"
                         onClick={() => setManageCustomer(c)}
                         title={[c.CONSUMER_NAME, equipment].filter(Boolean).join(' — ') || undefined}
-                        className="text-[13.5px] font-semibold text-gray-900 dark:text-gray-100 truncate hover:text-[#1a3a2a] dark:hover:text-emerald-300 text-left"
+                        className="text-[13.5px] font-semibold text-gray-900 dark:text-gray-100 break-words hover:text-[#1a3a2a] dark:hover:text-emerald-300 text-left"
                       >
                         {c.CONSUMER_NAME || 'Unnamed'}
                       </button>
@@ -827,16 +806,17 @@ export default function InstallationsPage() {
 
                   {/* Progress */}
                   <div className="min-w-0">
-                    <StepProgress customer={c} stepByKey={stepByKey} />
-                    <p className="mt-1.5 text-[11.5px] text-gray-500 dark:text-gray-400 truncate tabular-nums">
-                      <span className={`font-semibold ${c.done_count === c.total
+                    <p
+                      title={next ? `Next: ${next}` : 'All steps done'}
+                      className={`text-[13px] font-semibold tabular-nums ${c.done_count === c.total
                         ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-gray-700 dark:text-gray-200'}`}
-                      >
-                        {c.done_count}/{c.total} done
-                      </span>
-                      {next && <> · Next: {next}</>}
+                        : 'text-gray-800 dark:text-gray-100'}`}
+                    >
+                      {c.done_count}/{c.total} <span className="font-normal text-[11.5px] text-gray-500 dark:text-gray-400">done</span>
                     </p>
+                    {next && (
+                      <p className="mt-0.5 text-[11.5px] text-gray-500 dark:text-gray-400 truncate">Next: {next}</p>
+                    )}
                   </div>
 
                   {/* Payment */}

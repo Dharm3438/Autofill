@@ -272,7 +272,7 @@ export default function CustomersPage() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search name, phone, consumer no, city, DISCOM office…"
+                placeholder="Search name, phone, city, DISCOM…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className={`${control} w-full pl-9 pr-8 placeholder-gray-400 dark:placeholder-gray-500`}

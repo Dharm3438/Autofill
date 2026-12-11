@@ -359,8 +359,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   are in use) and Sort on one bar; under it a status strip (All / Not started / In progress / Completed with
   counts) and the menu's filters as removable chips. One short row per customer, in columns that line up
   (fixed widths for the progress and Manage): name + Old/On hold + "N missing" (opens the customer form),
-  phone · consumer no; Dealer · site (city, portal date; from xl, below that on the name's second line); a thin
-  progress bar (pending steps in its tooltip; no per-step chips) + "done/total · Next: <first pending step>"; payment (received / total, bar, due) for
+  phone · consumer no; Dealer · site (city, portal date; from xl, below that on the name's second line; the
+  name wraps, never cut off); "done/total done" as text (no per-step chips, no bar) + "Next: <first pending step>"
+  under it (the column is 150 px); payment (received / total, bar, due) for
   `payments:manage`. Rows per page 10/20/50, 20 by default (`installations.limit`). On phones each row is a card.
 - **Manage window** (`components/InstallationModal.jsx`, opened from Installations, Today, Request payments,
   Activity and the Payment Receipt window): fixed height; header = progress ring, name, call link, consumer no,
