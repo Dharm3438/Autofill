@@ -135,9 +135,11 @@ class OnHoldTest(unittest.TestCase):
 
     def test_inverter_needs_its_serial_first(self):
         cid = self.cid("Chetan")
-        with self.assertRaises(HTTPException) as ctx:
-            run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(status="done"), user=None))
-        self.assertEqual(ctx.exception.status_code, 422)
+        for user in (None, self.installer):
+            with self.assertRaises(HTTPException) as ctx:
+                run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(status="done"),
+                                                           user=user))
+            self.assertEqual(ctx.exception.status_code, 422)
         self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"}, {"$set": {"INVERTER_SR_NO": "INV1"}})
         run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(
             status="done", performed_by="Pranav"), user=None))
@@ -145,6 +147,18 @@ class OnHoldTest(unittest.TestCase):
                     if s["key"] == "inverter")
         self.assertEqual((step["status"], step["performed_by"]), ("done", "Pranav"))
         self.assertTrue(step["completed_date"])
+
+    def test_admin_may_mark_the_inverter_without_a_serial(self):
+        self.assertTrue(has_perm(self.admin, P.INVERTER_NO_SERIAL))
+        for role in ("installation", "documents", "data_entry", "dealer"):
+            self.assertFalse(has_perm(make_user(role), P.INVERTER_NO_SERIAL), role)
+        cid = self.cid("Chetan")
+        run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(
+            status="done", performed_by="Pranav"), user=self.admin))
+        doc = self.raw.customers.find_one({"CONSUMER_NAME": "Chetan"})
+        step = next(s for s in doc["installation_steps"] if s["key"] == "inverter")
+        self.assertEqual(step["status"], "done")
+        self.assertFalse(doc.get("INVERTER_SR_NO"))
 
     def test_can_hold_after_work_has_started(self):
         self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"},

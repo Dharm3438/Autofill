@@ -613,7 +613,8 @@ export default function TodayPage() {
   const slots = rowSlots(current, workers, canWrite, can(PERM.CUSTOMERS_HOLD) && !!split, canEditCustomers)
   const rowProps = {
     since: current.since, team: current, target: data?.target_days, canWrite, busy, workers, slots,
-    canHold: can(PERM.CUSTOMERS_HOLD), onDone: markDone, onAssign: assign, onHold: hold,
+    canHold: can(PERM.CUSTOMERS_HOLD), canSkipSerial: can(PERM.INVERTER_NO_SERIAL),
+    onDone: markDone, onAssign: assign, onHold: hold,
     onSend: (r) => sendToWorker(people[r.id].assigned[current.id], [r.id]),
     openingEdit,
   }
@@ -1070,7 +1071,7 @@ function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
 // One customer on a list: who (name, size, dealer; phone, consumer no,
 // equipment), what's in the way (chips), how long they've waited, and the
 // actions (Mark done, Assign, Send, Hold, Open).
-function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHold, openingEdit, onDone, onAssign, onHold, onSend, onOpen, onEdit }) {
+function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHold, canSkipSerial, openingEdit, onDone, onAssign, onHold, onSend, onOpen, onEdit }) {
   const assigned = p.assigned?.[team.id] || ''
   const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
   // On lists with workers, Done stays off until someone is assigned (on Office
@@ -1228,6 +1229,17 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHol
           >
             Save &amp; mark installed
           </button>
+          {/* Admins may mark it installed now and add the serial later. */}
+          {canSkipSerial && (
+            <button
+              disabled={!!busy}
+              onClick={() => { onDone(r, 'inverter'); setSerial(null) }}
+              className={`${btnPlain} h-8`}
+              title="Mark the inverter installed now; add its serial number later"
+            >
+              Mark installed without serial
+            </button>
+          )}
           <button onClick={() => setSerial(null)} className={`${btnPlain} h-8`}>Cancel</button>
         </div>
       )}

@@ -759,8 +759,10 @@ async def update_installation_step(
         new_status = body.status if body.status is not None else target["status"]
         # The inverter is only marked installed once its serial number is saved
         # (PUT …/serials first), from Installations → Manage or the Today page.
+        # Admins (INVERTER_NO_SERIAL) may mark it without one; the serial can follow later.
         if (step_key == INVERTER_STEP and new_status == "done" and target["status"] != "done"
-                and not (c.get("INVERTER_SR_NO") or "").strip()):
+                and not (c.get("INVERTER_SR_NO") or "").strip()
+                and not (user and has_perm(user, P.INVERTER_NO_SERIAL))):
             raise HTTPException(status_code=422, detail="Enter the inverter serial number first")
         if new_status == "done":
             _check_step_day(body.completed_date, target["completed_date"])

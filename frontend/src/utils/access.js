@@ -16,6 +16,7 @@ export const PERM = {
   USERS_MANAGE: 'users:manage',
   CATALOG_MANAGE: 'catalog:manage',
   INVENTORY_MANAGE: 'inventory:manage',
+  INVERTER_NO_SERIAL: 'installations:inverter_no_serial', // admin: mark the Inverter step done without its serial
   INSTALLATIONS_PRINT: 'installations:print',
   SALES_VIEW: 'sales:view',
   PAYMENTS_MANAGE: 'payments:manage',

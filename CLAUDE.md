@@ -298,7 +298,9 @@ PIN_CODE, BANK_LOAN and NAME_CHANGE print only on the Customer Details sheet (a 
 INVERTER_SR_NO                                 — comma-separated text ("A1, A2, A3"); set on the customer
   form (Solar System), the Installations page (a box under the ticked Inverter Installation step) or the
   Today page (a box that opens on "Inverter done"). The server refuses to mark the Inverter step done
-  (pending → done) until a serial is saved (422), so the page saves `/serials` first, then the step. Panel serial numbers are no longer collected
+  (pending → done) until a serial is saved (422), so the page saves `/serials` first, then the step —
+  except for admins (`installations:inverter_no_serial`): Manage lets them save the step with the box empty
+  and Today's box has "Mark installed without serial"; the serial can be added later. Panel serial numbers are no longer collected
   (old customers may still carry PANEL_SR_NO; nothing reads it).
 Derived by the server on every save (never sent by the client):
   TOTAL_PANEL_CAPACITY (W = watt × panels), INVERTER_GUARANTEE / PANEL_GUARANTEE (years, from the make's catalog warranty),
