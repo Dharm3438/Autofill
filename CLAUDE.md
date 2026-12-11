@@ -524,7 +524,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Not-ready rows stay in their table. Each row: Assign (every active worker for site jobs, Ayush for Documents ready — `job_workers`; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
   assigned worker; mobile from the Workers dropdown list), Mark done (off until a worker is assigned),
-  Hold (customers with no payment only, so the No payment table and those rows in Assigned; one tap, no reason asked; the row leaves every list at once
+  Hold (customers with no payment only, so the No payment table and those rows in Assigned; a `useConfirm` popup asks first (danger tone, Cancel focused), no reason asked; once confirmed the row leaves every list at once
   and the save runs behind it — no reload, nothing reorders; Undo in the toast). The list header has
   one WhatsApp button per assigned worker with all their customers on that list. Messages carry
   name, phone, address, panels, inverter and dealer (no kW, map link or consumer no). `/api/today` adds
