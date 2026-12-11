@@ -109,6 +109,45 @@ const OFF_TONE = { finished: 'ok', on_hold: 'warn', imported: 'plain' }
 // Does this action save the assigned worker as "Done by" (and wait for one)?
 const usesWorker = (team, workers, action) => !!workers && (!team.workerAction || action === team.workerAction)
 
+// Row layout: every row of a list (and of its Done table) has the same
+// fixed-width action slots, empty where that row has nothing, so the days,
+// the Assign box, the buttons and the icons sit in one straight column
+// whatever each row holds. From xl the actions get their own column; below
+// that (and always on Office papers, which has three buttons) their own line.
+const OFFICE_ACTIONS = ['document_upload', 'dcr_ready', 'rts_upload']
+const SHORT_LABEL = { document_upload: 'Docs ready' }   // Office papers' buttons are narrower
+const SLOT_W = { assign: 'md:w-40', button: 'md:w-[9.75rem]', office: 'md:w-[7.5rem]', icon: 'md:w-8' }
+function rowSlots(team, workers, canWrite, canHold) {
+  const office = team.id === 'office'
+  return {
+    below: office,
+    assign: !!workers && canWrite,
+    buttons: !canWrite || team.stuck ? [] : office ? OFFICE_ACTIONS : ['main'],
+    send: !!workers,
+    hold: !!workers && !team.noSplit && canHold,
+  }
+}
+const rowGrid = (slots) => `px-4 sm:px-5 py-2.5 grid grid-cols-[minmax(0,1fr)_auto] ${slots.below ? '' : 'xl:grid-cols-[minmax(0,1fr)_5.5rem_auto]'} gap-x-4 gap-y-2 items-center hover:bg-gray-50/60 dark:hover:bg-white/[0.02]`
+const daysCell = (slots) => `w-[5.5rem] text-right leading-tight row-start-1 col-start-2 ${slots.below ? '' : 'xl:row-auto xl:col-auto'}`
+const actionsCell = (slots) => `col-span-full ${slots.below ? '' : 'xl:col-span-1'} flex flex-wrap md:flex-nowrap items-center gap-1.5 md:justify-end`
+// One slot: its content, or (from md) an empty box of the same width.
+function Slot({ w, children }) {
+  return children
+    ? <div className={`${w} shrink-0 flex justify-center`}>{children}</div>
+    : <div aria-hidden className={`hidden md:block ${w} shrink-0`} />
+}
+// The slots a row doesn't use, before its own Open button (Done rows).
+function EmptySlots({ slots }) {
+  return (
+    <>
+      {slots.assign && <Slot w={SLOT_W.assign} />}
+      {slots.buttons.map((k) => <Slot key={k} w={k === 'main' ? SLOT_W.button : SLOT_W.office} />)}
+      {slots.send && <Slot w={SLOT_W.icon} />}
+      {slots.hold && <Slot w={SLOT_W.icon} />}
+    </>
+  )
+}
+
 function saved(key, fallback) {
   try { return localStorage.getItem(key) || fallback } catch { return fallback }
 }
@@ -522,8 +561,9 @@ export default function TodayPage() {
     })
   }
 
+  const slots = rowSlots(current, workers, canWrite, can(PERM.CUSTOMERS_HOLD) && !!split)
   const rowProps = {
-    since: current.since, team: current, target: data?.target_days, canWrite, busy, workers,
+    since: current.since, team: current, target: data?.target_days, canWrite, busy, workers, slots,
     canHold: can(PERM.CUSTOMERS_HOLD), onDone: markDone, onAssign: assign, onHold: hold,
     onSend: (r) => sendToWorker(people[r.id].assigned[current.id], [r.id]),
   }
@@ -848,7 +888,7 @@ export default function TodayPage() {
                     {doneOpen && (done.length ? (
                       <ul className="divide-y divide-gray-100 dark:divide-white/5">
                         {done.map((d) => (
-                          <DoneRow key={d.id} d={d} p={everyone[d.id]} lists={listsOf[d.id]} onOpen={() => open(d.id)} />
+                          <DoneRow key={d.id} d={d} p={everyone[d.id]} lists={listsOf[d.id]} slots={slots} onOpen={() => open(d.id)} />
                         ))}
                       </ul>
                     ) : (
@@ -899,7 +939,7 @@ export default function TodayPage() {
 // One customer in a list's Done table: who, when it was done and by whom
 // (Office papers: each part), which lists they are on now, or why they are on
 // none. Only Open: undoing a step is done in Installations → Manage.
-function DoneRow({ d, p, lists, onOpen }) {
+function DoneRow({ d, p, lists, slots, onOpen }) {
   const equipment = [p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')
   const doneChip = (key, label, date, by) => (
     <span key={key} className={`${chip} ${TONE.ok} inline-flex items-center gap-1`}>
@@ -907,7 +947,7 @@ function DoneRow({ d, p, lists, onOpen }) {
     </span>
   )
   return (
-    <li className="px-4 sm:px-5 py-2.5 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_4.75rem_auto] gap-x-4 gap-y-2 items-center hover:bg-gray-50/60 dark:hover:bg-white/[0.02]">
+    <li className={rowGrid(slots)}>
       <div className="min-w-0">
         <p className="flex items-baseline gap-2 min-w-0">
           <button
@@ -941,7 +981,7 @@ function DoneRow({ d, p, lists, onOpen }) {
         </div>
       </div>
 
-      <div className="text-right leading-tight row-start-1 col-start-2 md:row-auto md:col-auto">
+      <div className={daysCell(slots)}>
         {d.ago == null ? (
           <span className={`text-xs ${muted}`}>no date</span>
         ) : d.ago <= 0 ? (
@@ -955,10 +995,13 @@ function DoneRow({ d, p, lists, onOpen }) {
         )}
       </div>
 
-      <div className="col-span-full md:col-span-1 flex items-center md:justify-end">
-        <button onClick={onOpen} className={iconBtn} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
-          <ExternalLink className="w-4 h-4" />
-        </button>
+      <div className={actionsCell(slots)}>
+        <EmptySlots slots={slots} />
+        <Slot w={SLOT_W.icon}>
+          <button onClick={onOpen} className={iconBtn} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
+            <ExternalLink className="w-4 h-4" />
+          </button>
+        </Slot>
       </div>
     </li>
   )
@@ -967,7 +1010,7 @@ function DoneRow({ d, p, lists, onOpen }) {
 // One customer on a list: who (name, size, dealer; phone, consumer no,
 // equipment), what's in the way (chips), how long they've waited, and the
 // actions (Mark done, Assign, Send, Hold, Open).
-function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
+function Row({ r, p, since, team, target, canWrite, busy, workers, slots, canHold, onDone, onAssign, onHold, onSend, onOpen }) {
   const assigned = p.assigned?.[team.id] || ''
   const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
   // On lists with workers, Done stays off until someone is assigned (on Office
@@ -996,7 +1039,7 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
   ].filter(Boolean)
 
   return (
-    <li className="px-4 sm:px-5 py-2.5 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_4.75rem_auto] gap-x-4 gap-y-2 items-center hover:bg-gray-50/60 dark:hover:bg-white/[0.02]">
+    <li className={rowGrid(slots)}>
       <div className="min-w-0">
         <p className="flex items-baseline gap-2 min-w-0">
           <button
@@ -1032,7 +1075,7 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
         )}
       </div>
 
-      <div className="text-right leading-tight row-start-1 col-start-2 md:row-auto md:col-auto">
+      <div className={daysCell(slots)}>
         {r.wait == null ? (
           <span className={`text-xs ${muted}`}>no date</span>
         ) : (
@@ -1044,47 +1087,67 @@ function Row({ r, p, since, team, target, canWrite, busy, workers, canHold, onDo
         )}
       </div>
 
-      <div className="col-span-full md:col-span-1 flex flex-wrap items-center gap-1.5 md:justify-end">
-        {assignBox && (
-          <select
-            value={assigned}
-            disabled={!!busy}
-            onChange={(e) => onAssign(r, e.target.value)}
-            aria-label={`Assign ${p.name} to a worker`}
-            className={`h-8 pl-2 pr-7 text-[12px] font-semibold rounded-lg border max-w-[10rem] ${assigned
-              ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-200'
-              : 'border-dashed border-gray-300 dark:border-white/20 bg-white dark:bg-[#16201b] text-gray-600 dark:text-gray-300'}`}
-          >
-            <option value="">{assigned ? 'Unassign' : 'Assign…'}</option>
-            {[...new Set([...workers, ...(assigned ? [assigned] : [])])].map((w) => <option key={w} value={w}>{w}</option>)}
-          </select>
+      <div className={actionsCell(slots)}>
+        {slots.assign && (
+          <Slot w={SLOT_W.assign}>
+            {assignBox && (
+              <select
+                value={assigned}
+                disabled={!!busy}
+                onChange={(e) => onAssign(r, e.target.value)}
+                aria-label={`Assign ${p.name} to a worker`}
+                className={`h-8 w-full max-w-[10rem] md:max-w-none pl-2 pr-7 text-[12px] font-semibold rounded-lg border truncate ${assigned
+                  ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-200'
+                  : 'border-dashed border-gray-300 dark:border-white/20 bg-white dark:bg-[#16201b] text-gray-600 dark:text-gray-300'}`}
+              >
+                <option value="">{assigned ? 'Unassign' : 'Assign…'}</option>
+                {[...new Set([...workers, ...(assigned ? [assigned] : [])])].map((w) => <option key={w} value={w}>{w}</option>)}
+              </select>
+            )}
+          </Slot>
         )}
-        {canWrite && r.actions.map((a) => (
-          <button
-            key={a}
-            disabled={!!busy || needsWorker(a)}
-            onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
-            className={`${btnPrimary} h-8 inline-flex items-center gap-1`}
-            title={needsWorker(a) ? 'Assign a worker first' : undefined}
-          >
-            {busy === `${r.id}:${a}` ? 'Saving…' : <><Check className="w-3.5 h-3.5" />{ACTION_LABEL[a]}</>}
-          </button>
-        ))}
-        <span className="inline-flex items-center">
-          {canAssign && assigned && (
-            <button onClick={() => onSend(r)} className={`${iconBtn} text-[#128C7E] dark:text-[#25D366]`} title={`Send ${p.name}'s details to ${assigned} on WhatsApp`} aria-label={`Send ${p.name}'s details to ${assigned} on WhatsApp`}>
-              <MessageCircle className="w-4 h-4" />
-            </button>
-          )}
-          {workers && canHold && (
-            <button onClick={() => onHold(r)} className={iconBtn} title="Put on hold: takes them off this page (find them under On hold on the Installations page)" aria-label={`Put ${p.name} on hold`}>
-              <PauseCircle className="w-4 h-4" />
-            </button>
-          )}
+        {slots.buttons.map((key) => {
+          // Office papers: each button keeps its own place (Documents, DCR, RTS).
+          const a = key === 'main' ? r.actions[0] : (r.actions.includes(key) ? key : null)
+          const office = key !== 'main'
+          return (
+            <Slot key={key} w={office ? SLOT_W.office : SLOT_W.button}>
+              {a && (
+                <button
+                  disabled={!!busy || needsWorker(a)}
+                  onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
+                  className={`${btnPrimary} ${office ? '!px-2' : ''} h-8 w-full inline-flex items-center justify-center gap-1`}
+                  title={needsWorker(a) ? 'Assign a worker first' : ACTION_LABEL[a]}
+                >
+                  {busy === `${r.id}:${a}` ? 'Saving…' : <><Check className="w-3.5 h-3.5 shrink-0" />{(office && SHORT_LABEL[a]) || ACTION_LABEL[a]}</>}
+                </button>
+              )}
+            </Slot>
+          )
+        })}
+        {slots.send && (
+          <Slot w={SLOT_W.icon}>
+            {canAssign && assigned && (
+              <button onClick={() => onSend(r)} className={`${iconBtn} text-[#128C7E] dark:text-[#25D366]`} title={`Send ${p.name}'s details to ${assigned} on WhatsApp`} aria-label={`Send ${p.name}'s details to ${assigned} on WhatsApp`}>
+                <MessageCircle className="w-4 h-4" />
+              </button>
+            )}
+          </Slot>
+        )}
+        {slots.hold && (
+          <Slot w={SLOT_W.icon}>
+            {canHold && (
+              <button onClick={() => onHold(r)} className={iconBtn} title="Put on hold: takes them off this page (find them under On hold on the Installations page)" aria-label={`Put ${p.name} on hold`}>
+                <PauseCircle className="w-4 h-4" />
+              </button>
+            )}
+          </Slot>
+        )}
+        <Slot w={SLOT_W.icon}>
           <button onClick={onOpen} className={iconBtn} title="Open in Installations → Manage" aria-label={`Open ${p.name}`}>
             <ExternalLink className="w-4 h-4" />
           </button>
-        </span>
+        </Slot>
       </div>
       {serial != null && (
         <div className="col-span-full flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 dark:bg-white/5 p-2">

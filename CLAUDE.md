@@ -508,7 +508,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   amber "+N" = not ready; a sideways strip of pills on phones, kept scrolled to the chosen one), the chosen list
   on the right (rule line, a "Send each worker their list" strip, foldable tables). Rows: name (opens Manage) ·
   kW · dealer, phone · consumer no · equipment, then chips and "Left:"; days waited; actions Assign box, Mark
-  done, and icon buttons Send (WhatsApp) / Hold / Open.
+  done, and icon buttons Send (WhatsApp) / Hold / Open. **Rows line up**: every row of a list (and of its Done
+  table) gets the same fixed-width action slots (`rowSlots` / `Slot` / `SLOT_W` in `TodayPage.jsx`), empty where
+  that row has nothing (no Hold for a paid customer, no Assign once Documents is done…), so the days column,
+  Assign box, buttons and icons stay in straight columns whatever the worker name or label. From `xl` the actions
+  are a third column; below that, and always on Office papers (three buttons, each in its own place: Docs ready /
+  DCR ready / RTS uploaded), they get their own line, right-aligned.
   **Sort by** (the Sort select in the filter bar, in the browser, `SORTS` / `sortRows`; remembered in `localStorage` `today.sort`):
   Default (the orders above), Oldest → Latest / Latest → Oldest (the row's "N days", `wait`; no date last), Money
   received (most ₹ first, then most days; only with `payments:manage`, the only users sent `received`). A chosen
