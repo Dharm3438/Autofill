@@ -4,8 +4,8 @@ from typing import Optional
 
 from ..core.database import get_db
 from ..core.localtime import local_today
-from ..core.permissions import P, require
-from ..models.installation import merge_steps
+from ..core.permissions import P, has_perm, require
+from ..models.installation import customer_subsidy, merge_steps
 from ..models.catalog import normalize_value as catalog_text
 from ..models.inventory import (
     CATEGORIES,
@@ -80,6 +80,28 @@ DEMAND_FIELDS = {
     "installation_steps": 1,
 }
 ORDER_FIELDS = {**DEMAND_FIELDS, "CONSUMER_NAME": 1, "DEALER_NAME": 1, "INSTALLATION_CITY": 1}
+# Read only for payments users (the money column).
+MONEY_FIELDS = {"SYSTEM_COST": 1, "SOLAR_CAPACITY": 1, "received_payments.amount": 1,
+                "portal.subsidy_amount": 1}
+
+
+def money(c: dict) -> dict:
+    """A customer's payment figures for the tab (payments users only).
+
+    total = SYSTEM_COST (None when not set), received = every payment (Tally
+    negatives included), balance = total − received, own_due = what is still
+    owed of their own share (total − subsidy) — the money the Today page wants
+    in before the panels go up. balance / own_due are None without a cost."""
+    total = c.get("SYSTEM_COST") or None
+    received = sum(e.get("amount") or 0 for e in c.get("received_payments") or [])
+    if not total:
+        return {"total": None, "received": received, "balance": None, "own_due": None, "subsidy": None}
+    subsidy = customer_subsidy(c)
+    return {
+        "total": total, "received": received, "subsidy": subsidy,
+        "balance": total - received,
+        "own_due": max(total - subsidy - received, 0),
+    }
 
 
 def _customer_demand(c: dict):
@@ -100,13 +122,15 @@ def _days(since: Optional[str], today: date) -> Optional[int]:
         return None
 
 
-def build_orders(customers: list, today: date) -> dict:
+def build_orders(customers: list, today: date, show_money: bool = False) -> dict:
     """The Inventory & Orders tab, from customer documents (on-hold ones already
     left out). Pure, so tests call it directly.
 
     No stock is kept. Required = panels / inverters for customers whose
     structure is done and whose panels / inverter step isn't; payments play no
-    part. Marking the step done takes the customer (and their units) off."""
+    part in what is required. Marking the step done takes the customer (and
+    their units) off. With show_money each customer also carries `pay` (see
+    money()), shown beside them; it never changes who is listed."""
     lines: dict = {}
     waiting = []
     for c in customers:
@@ -133,6 +157,8 @@ def build_orders(customers: list, today: date) -> dict:
         }
         for cat, co, sp, qty in open_lines:
             w[cat] = {"label": line_label(cat, co, sp), "qty": qty}
+        if show_money:
+            w["pay"] = money(c)
         waiting.append(w)
 
     # Longest waiting first (no date last), then by name.
@@ -146,13 +172,17 @@ def build_orders(customers: list, today: date) -> dict:
         "customers": waiting,
         "totals": {cat: sum(r["need"] for r in out_lines if r["category"] == cat) for cat in CATEGORIES},
         "waiting": len(waiting),
+        "show_money": show_money,
     }
 
 
 @router.get("/orders")
-async def inventory_orders(_=Depends(require(P.INVENTORY_MANAGE))):
+async def inventory_orders(user=Depends(require(P.INVENTORY_MANAGE))):
     """The Today page's Inventory & Orders tab (admin): panels / inverters
-    required by customers whose structure is done, and who needs what."""
+    required by customers whose structure is done, and who needs what (with
+    each one's payments for payments:manage users)."""
     db = get_db()
-    customers = [c async for c in db.customers.find(DEMAND_QUERY, ORDER_FIELDS)]
-    return {"success": True, "data": build_orders(customers, local_today())}
+    show_money = has_perm(user, P.PAYMENTS_MANAGE)
+    fields = {**ORDER_FIELDS, **MONEY_FIELDS} if show_money else ORDER_FIELDS
+    customers = [c async for c in db.customers.find(DEMAND_QUERY, fields)]
+    return {"success": True, "data": build_orders(customers, local_today(), show_money=show_money)}

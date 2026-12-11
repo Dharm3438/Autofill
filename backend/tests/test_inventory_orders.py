@@ -90,6 +90,33 @@ class BuildOrdersTest(unittest.TestCase):
         self.assertEqual([r["category"] for r in d["lines"]], ["inverter"])
 
 
+class MoneyTest(unittest.TestCase):
+    def test_figures(self):
+        c = customer("Paid some", {"structure": "2026-11-20"}, SYSTEM_COST=200000, SOLAR_CAPACITY=3,
+                     received_payments=[{"amount": 100000}, {"amount": -10000}])
+        d = build_orders([c], TODAY, show_money=True)
+        # 3 kW → ₹78,000 subsidy; own share 1,22,000; received 90,000 (refund counted).
+        self.assertEqual(person(d, "Paid some")["pay"], {
+            "total": 200000, "received": 90000, "subsidy": 78000, "balance": 110000, "own_due": 32000})
+
+    def test_portal_subsidy_and_own_share_paid(self):
+        c = customer("Portal", {"structure": "2026-11-20"}, SYSTEM_COST=150000, SOLAR_CAPACITY=2,
+                     portal={"subsidy_amount": 50000}, received_payments=[{"amount": 120000}])
+        pay = person(build_orders([c], TODAY, show_money=True), "Portal")["pay"]
+        self.assertEqual((pay["subsidy"], pay["own_due"], pay["balance"]), (50000, 0, 30000))
+
+    def test_no_cost(self):
+        c = customer("No cost", {"structure": "2026-11-20"}, received_payments=[{"amount": 5000}])
+        pay = person(build_orders([c], TODAY, show_money=True), "No cost")["pay"]
+        self.assertEqual((pay["total"], pay["received"], pay["balance"], pay["own_due"]), (None, 5000, None, None))
+
+    def test_hidden_without_flag(self):
+        c = customer("Up", {"structure": "2026-11-20"}, SYSTEM_COST=100000)
+        d = build_orders([c], TODAY)
+        self.assertNotIn("pay", person(d, "Up"))
+        self.assertFalse(d["show_money"])
+
+
 @unittest.skipIf(mongomock is None, "pip install mongomock")
 class EndpointTest(unittest.TestCase):
     def test_leaves_out_on_hold(self):
@@ -99,9 +126,24 @@ class EndpointTest(unittest.TestCase):
         database.db = type("DB", (), {"customers": _Coll(raw.customers)})()
         raw.customers.insert_many([customer("Up", {"structure": "2026-11-20"}),
                                    customer("Held", {"structure": "2026-11-20"}, on_hold={"reason": "x"})])
-        d = run(inventory.inventory_orders(_=None))["data"]
+        d = run(inventory.inventory_orders(user={"roles": ["installation"]}))["data"]
         self.assertEqual([c["name"] for c in d["customers"]], ["Up"])
         self.assertEqual(line(d, PANEL)["need"], 6)
+        self.assertNotIn("pay", d["customers"][0])
+
+    def test_payments_only_for_payments_users(self):
+        from test_new_customer_focus import _Coll
+        from test_permissions import run
+        raw = mongomock.MongoClient().db
+        database.db = type("DB", (), {"customers": _Coll(raw.customers)})()
+        raw.customers.insert_one(customer("Up", {"structure": "2026-11-20"}, SYSTEM_COST=200000,
+                                          SOLAR_CAPACITY=3, received_payments=[{"amount": 50000}]))
+        d = run(inventory.inventory_orders(user={"roles": ["admin"]}))["data"]
+        self.assertTrue(d["show_money"])
+        self.assertEqual(d["customers"][0]["pay"]["own_due"], 72000)
+        d = run(inventory.inventory_orders(user={"roles": ["installation"]}))["data"]
+        self.assertFalse(d["show_money"])
+        self.assertNotIn("pay", d["customers"][0])
 
     def test_reads_only_customers_still_waiting(self):
         """The query itself leaves out customers with nothing required, so
