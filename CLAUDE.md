@@ -428,6 +428,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `bad_payment_date` in `services/receipts.py`; 422 otherwise). A date unchanged from the saved one may
   stay, so old records can be re-saved. The browser uses the same rule (`utils/workDay.js`: min/max on the
   date boxes, checked before Save). Tests: `backend/tests/test_work_dates.py`.
+- Portal application numbers (`backend/scripts/fill_portal_app_no.py --file <portal list> --as <admin> [--dry-run]`):
+  matches customers to the portal list by consumer number and sets SUBSIDY_APP_NO to the portal's number
+  (fills blanks, replaces different ones; nothing else changes, no customer is created). Skips and reports clashes
+  (the number already on another customer), a consumer no on several customers / portal rows; reports name/mobile
+  differences and customers still without a number. Backs up first, guarded writes, Activity log as customer edits.
+  Tests: `backend/tests/test_fill_portal_app_no.py`.
 - Portal import (`backend/scripts/import_portal.py run --file ... --as <admin> [--dry-run]`, `undo --batch`):
   reads either portal file, told apart by its columns: the application list (`My_Applications_List.xlsx`,
   real mobiles) or the MIS export (`Vendor_My_Applications_List_*.csv`, `scripts/portal_mis.py`; mobile/email
