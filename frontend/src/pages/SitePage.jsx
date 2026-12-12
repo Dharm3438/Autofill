@@ -342,7 +342,9 @@ function wiPlan(info, drafts) {
   const ready = []
   const waiting = []
   for (const p of WI_PARTS) {
+    const sent = info.parts[p]
     if (info.locked?.[p]) continue                          // done / someone else's: look only
+    if (sent && !sent.mine && !sent.owner_cleared) continue   // someone else's: read-only
     const d = drafts[p]
     if (!d?.changed || !hasContent(p, d)) continue
     const need = missing(p, d, 0)
@@ -515,7 +517,9 @@ export default function SitePage() {
     const timer = setTimeout(async () => {
       let failed = false
       for (const p of info.scope || OLD_SCOPE) {
+        const sent = info.parts[p]
         if (info.locked?.[p]) continue                             // look only
+        if (sent && !sent.mine && !sent.owner_cleared) continue   // someone else's
         const d = draftsRef.current[p]
         if (!d?.changed || d.pending) continue                     // Send is on it
         if (p === 'panels') await restamp()
@@ -621,7 +625,7 @@ export default function SitePage() {
   const scope = PARTS.filter((p) => (info.scope || OLD_SCOPE).includes(p))
   const has = (p) => scope.includes(p)
   const STEP_LABEL = { structure: 'Structure', grouting: 'Grouting', painting: 'Colour', panels: 'Panels', inverter: 'Inverter', wiring: 'Wiring' }
-  const steps = scope.map((p) => ({ key: p, label: STEP_LABEL[p], sent: !!info.locked?.[p] && info.locked[p].why !== 'given' || !!info.parts[p]?.mine }))
+  const steps = scope.map((p) => ({ key: p, label: STEP_LABEL[p], sent: !!info.parts[p] || info.locked?.[p]?.why === 'done' }))
   const wiParts = WI_PARTS.filter(has)
 
   const locked = info.locked || {}
@@ -629,6 +633,7 @@ export default function SitePage() {
   const section = (p, bar = true) => {
     const sent = info.parts[p]
     if (locked[p]) return <LockedPart part={p} sent={sent} lock={locked[p]} worker={worker} />
+    if (sent && !sent.mine && !sent.owner_cleared) return <ReadOnlyPart part={p} sent={sent} />
     return (
       <PartEditor part={p} info={info} draft={drafts[p] || emptyDraft(p)} slots={slots(drafts[p])} bar={bar}
         update={(fn) => updateDraft(p, fn)} status={sending[p]} onSend={() => trySend(p)} />
@@ -848,8 +853,9 @@ function partState(sent, draft, status, lock, worker) {
   if (lock && sent) {
     return <Pill tone="done" icon={CheckCircle2}>{sent.worker && sent.worker !== worker ? `Sent by ${sent.worker}` : `Sent ${shortDay(sent.sent_at)}`}</Pill>
   }
-  // Sent before by someone else and now given to this worker (a redo): theirs to send.
-  if (sent && !sent.mine) return <Pill>Not sent</Pill>
+  if (sent && !sent.mine && !sent.owner_cleared) {
+    return <Pill tone="locked" icon={Lock}>Sent by {sent.worker}</Pill>
+  }
   if (sent) {
     return <Pill tone="done" icon={CheckCircle2}>Sent {new Date(sent.sent_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</Pill>
   }

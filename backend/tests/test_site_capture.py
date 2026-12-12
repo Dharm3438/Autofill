@@ -364,22 +364,6 @@ class TodayLinkTest(_SiteBase):
         self.send_photos(token, "structure", ["photo_1", "photo_2"])
         self.assertIn("structure", self.steps_done())
 
-    def test_office_can_have_another_worker_redo_a_part_without_unlocking(self):
-        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
-        self.assign("grouting", "Ramesh")
-        ramesh = self.token_of(self.send_links("Ramesh")[self.id])
-        self.send_photos(ramesh, "grouting", ["photo_1"])
-        # The office wants it redone by Sunil: untick in Manage, assign him. Nothing else.
-        run(work_steps.set_step(self.db, self.id, "cement_grouting", status="pending", completed_date=None,
-                                user=self.admin))
-        self.assign("grouting", "Sunil")
-        sunil = self.token_of(self.send_links("Sunil")[self.id])
-        self.assertEqual((self.scope(sunil), self.locked(sunil)), (["grouting"], {}))
-        self.send_photos(sunil, "grouting", ["photo_1"], device=PHONE_B)
-        self.assertEqual(self.stored()["site"]["grouting"]["worker"], "Sunil")
-        self.assertEqual(self.steps_done()["cement_grouting"]["performed_by"], "Sunil")
-        self.assertEqual(self.scope(ramesh), [])                       # no longer his
-
     def test_inverter_worker_sees_the_wiring_done(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
         self.assign("wiring", "Sunil")                                  # inverter not in stock: wiring only
@@ -473,8 +457,10 @@ class SiteLinkTest(_SiteBase):
         with self.assertRaises(HTTPException) as e:
             run(site.site_send("shared-1", "panels", site.SendIn(device_key=PHONE_A, **body)))
         self.assertEqual(e.exception.status_code, 410)
-        # A part sent before is its worker's: another worker's old link can't change it.
+        # A part sent from a shared link before (no `owner`, a device) belongs to
+        # its worker: their own link may change it, nobody else's.
         self.send_panels(worker="Sunil", device=PHONE_B)
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site.panels.owner": ""}})
         with self.assertRaises(HTTPException):
             self.send_panels()
         self.send_panels(worker="Sunil", device=PHONE_A)
@@ -519,18 +505,21 @@ class SiteLinkTest(_SiteBase):
                       photos={"installation": True})
         self.assertIn("too large", e.exception.detail)
 
-    def test_old_links_cannot_change_another_workers_part(self):
+    def test_only_the_sender_may_change_a_part(self):
         self.send_panels()
-        with self.assertRaises(HTTPException) as e:          # another worker's old all-parts link
+        with self.assertRaises(HTTPException) as e:          # another worker
             self.send_panels(worker="Sunil", device=PHONE_B)
         self.assertEqual(e.exception.status_code, 403)
         self.assertIn("Ramesh", e.exception.detail)
         self.assertTrue(run(site.open_site_link(self.token))["data"]["parts"]["panels"]["mine"])
-        sunil = run(site.open_site_link(self.token_for("Sunil")))["data"]
-        self.assertEqual(sunil["locked"]["panels"], {"why": "sent", "by": "Ramesh"})
+        self.assertFalse(run(site.open_site_link(self.token_for("Sunil")))["data"]["parts"]["panels"]["mine"])
         self.send_panels(serials=("41434022", "41446001"), device=PHONE_B)   # the sender, from any phone
         self.assertEqual(self.stored()["site_panel_serials"], ["41434022", "41446001"])
         self.assertEqual(self.stored()["site"]["panels"]["send_count"], 2)
+        # The admin lets someone else send it.
+        run(site.clear_part_owner(self.id, "panels", user=self.admin))
+        self.send_panels(worker="Sunil", device=PHONE_B)
+        self.assertEqual(self.stored()["site"]["panels"]["worker"], "Sunil")
 
     def test_a_panel_on_another_customer_is_refused(self):
         self.raw.customers.insert_one({"CONSUMER_NAME": "Other", "site_panel_serials": ["41434319"]})
