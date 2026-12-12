@@ -13,10 +13,11 @@ export const sendSitePart = (token, part, body) =>
   api.post(`/site/${encodeURIComponent(token)}/send/${part}`, body)
 
 // Admin (site:review)
-export const siteLinkInfo = (customerId) => api.get(`/site-link/${customerId}`)
-// One link per worker: the page opened from it shows their name.
-export const makeSiteLink = (customerId, worker, renew = false) =>
-  api.post(`/site-link/${customerId}`, { worker, renew })
+// The Today page's Send: the worker's own link for each customer, made (or
+// renewed) now. data.links = {customer id: {url, sent_at, opened_at, …} | null}
+// (null = no site work of that customer is assigned to them).
+export const sendSiteLinks = (worker, customerIds) =>
+  api.post('/site-links', { worker, customer_ids: customerIds })
 // worker = cancel that worker's link; none = every link of the customer.
 export const cancelSiteLink = (customerId, worker) =>
   api.delete(`/site-link/${customerId}`, { params: worker ? { worker } : {} })

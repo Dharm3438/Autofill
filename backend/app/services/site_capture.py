@@ -2,7 +2,10 @@
 Site work: what workers send from the site link (routers/site.py), checked
 here without touching the database so it can be tested on its own.
 
-A customer's work has three parts, each sent (and then owned) by one worker:
+A customer's work has six parts, each sent (and then owned) by one worker:
+  structure the structure: 2 photos (+ up to 2 more); no geo-tag
+  grouting  the cement grouting: 1 photo (+ up to 2 more)
+  painting  the colour / coating: 1 photo (+ up to 2 more)
   panels    one serial per panel (scanned, or a photo of the label when it won't
             scan; a scan also sends the camera frame it read, as label_<n>, so
             the office can check every serial) + the customer installation photo (required, geo-tagged:
@@ -10,8 +13,9 @@ A customer's work has three parts, each sent (and then owned) by one worker:
   inverter  the inverter serial (scanned, or a label photo) + the inverter
             photo (both required)
   wiring    optional photos (generation meter, ACDB + DCDB, earthing, 2 other)
-The worker's page shows two cards: Panels, and "Wiring & inverter" (the
-inverter section first, sent on its own when the inverter is up).
+Each worker's link shows only the parts given to them on the Today page
+(routers/site.link_scope); "Wiring & inverter" is one card holding whichever
+of the two sections are theirs.
 
 Panel serials are what the office copies into the portal for the DCR, which
 can't be changed once filled, so every serial is checked: its shape, no
@@ -21,8 +25,14 @@ import hashlib
 import re
 from collections import Counter
 
-PARTS = ("panels", "wiring", "inverter")
-PART_LABELS = {"panels": "Panel installation", "wiring": "Wiring", "inverter": "Inverter"}
+PARTS = ("structure", "grouting", "painting", "panels", "wiring", "inverter")
+PART_LABELS = {"structure": "Structure", "grouting": "Cement grouting", "painting": "Colour",
+               "panels": "Panel installation", "wiring": "Wiring", "inverter": "Inverter"}
+
+# Photo-only parts: how many photos are required (photo_1 … photo_n), plus
+# EXTRA_SLOTS optional ones. Nothing is stamped on them (no geo-tag).
+PHOTO_PARTS = {"structure": 2, "grouting": 1, "painting": 1}
+EXTRA_SLOTS = ("extra_1", "extra_2")
 
 # Photo slots per part (fixed file names, so a retried upload overwrites).
 # Panel label photos are "label_<n>" (slot n = 1..panel count).
@@ -39,6 +49,7 @@ SLOT_LABELS = {
     "dcdb": "DCDB",
     "earthing": "Earthing",
     "other_1": "Other 1", "other_2": "Other 2", "other_3": "Other 3",
+    "photo_1": "Photo 1", "photo_2": "Photo 2", "extra_1": "Extra photo 1", "extra_2": "Extra photo 2",
 }
 MAX_PANELS = 60
 MAX_PHOTO_BYTES = 400 * 1024   # the page shrinks photos to ~150-280 KB
@@ -73,7 +84,14 @@ def photo_key(customer_id: str, part: str, slot: str) -> str:
     return f"customers/{customer_id}/site/{part}/{slot}.jpg"
 
 
+def photo_slots(part: str) -> tuple:
+    """A photo-only part's slots: the required ones, then the optional ones."""
+    return tuple(f"photo_{i}" for i in range(1, PHOTO_PARTS[part] + 1)) + EXTRA_SLOTS
+
+
 def slot_allowed(part: str, slot: str, panel_count: int = MAX_PANELS) -> bool:
+    if part in PHOTO_PARTS:
+        return slot in photo_slots(part)
     if part == "panels":
         if slot == "installation":
             return True
@@ -278,7 +296,18 @@ def clean_inverter(body: dict) -> dict:
     return {"serial": entry, "photos": photos}
 
 
+def clean_photo_part(part: str, body: dict) -> dict:
+    """Structure, grouting, colour: the required photos, and any extra ones."""
+    photos = _photos(part, body.get("photos"), 0)
+    need = [s for s in photo_slots(part)[:PHOTO_PARTS[part]] if s not in photos]
+    if need:
+        n = PHOTO_PARTS[part]
+        raise SiteError(f"Add {'both photos' if n == 2 else 'the photo'} of the {PART_LABELS[part].lower()}")
+    return {"photos": photos}
+
+
 CLEANERS = {
+    **{p: (lambda body, c, p=p: clean_photo_part(p, body)) for p in PHOTO_PARTS},
     "panels": lambda body, c: clean_panels(body, c.get("NO_OF_PANEL")),
     "wiring": lambda body, c: clean_wiring(body),
     "inverter": lambda body, c: clean_inverter(body),

@@ -60,6 +60,8 @@ from ..models.work_rules import OFFICE_KEYS, WIRING_KEYS, Work, label as step_la
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
 from ..services.fuzzy_search import search_filter
+from ..services import site_capture as sc
+from .site import live_links
 from ..services.workers import worker_roster
 from .inventory import _demand_lines
 
@@ -177,7 +179,11 @@ TODAY_FIELDS = {
     "installation_steps": 1, "SUBSIDY_APP_DATE": 1, "CONSUMER_APP_DATE": 1, "created_at": 1,
     "REGISTERED_DATE": 1,
     "portal.subsidy_amount": 1,
-    "CONSUMER_ADDRESS": 1, "PIN_CODE": 1, "today_assign": 1, "INVERTER_SR_NO": 1,
+    "CONSUMER_ADDRESS": 1, "PIN_CODE": 1, "today_assign": 1,
+    # Site links (one per worker) and what each part's link sent: the rows'
+    # "Link sent · opened" / "Photos sent" status.
+    "site.links": 1,
+    **{f"site.{part}.{k}": 1 for part in sc.PARTS for k in ("sent_at", "worker")},
 }
 
 
@@ -258,8 +264,17 @@ def person(c: dict, by_key: dict, done: dict, show_money: bool) -> dict:
         "registered": registered,   # newest first in both tables
         "paid": received > 0,       # Payment received vs No payment table
         "assigned": assigned,       # job → worker name
-        "inverter_sr": c.get("INVERTER_SR_NO") or None,   # prefilled when marking the inverter
     }
+    site = c.get("site") or {}
+    # worker → their open site link (made only when the admin tapped Send).
+    links = {x["worker"]: {k: x[k] for k in ("url", "sent_at", "opened_at", "expires_at")}
+             for x in live_links(c) if x["scoped"]}
+    if links:
+        p["links"] = links
+    sent = {part: [site[part].get("sent_at"), site[part].get("worker")]
+            for part in sc.PARTS if isinstance(site.get(part), dict) and site[part].get("sent_at")}
+    if sent:
+        p["site_sent"] = sent   # part → [when, by whom]
     if show_money:
         p["received"] = received
         # Balance as on the payment receipts: SYSTEM_COST − received (None without a cost).

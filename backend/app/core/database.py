@@ -53,6 +53,8 @@ INDEXES = [
     ("customers", "site.links.token", {"unique": True, **_PARTIAL_STR("site.links.token")}),
     ("customers", "site_panel_serials", {"unique": True, **_PARTIAL_STR("site_panel_serials")}),
     ("customers", "site.last_sent_at", {"sparse": True}),
+    # Site work list: customers with a site link still open.
+    ("customers", "site.links.expires_at", {"sparse": True}),
     # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
     ("catalog_items", [("type", 1), ("key", 1)], {"unique": True}),
     ("quotations", "created_at", {}),                      # admin: everyone's, newest first

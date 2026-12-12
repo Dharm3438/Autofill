@@ -1,34 +1,48 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle, Camera, CheckCircle2, ClipboardCopy, HardHat, Link2, Loader2, MapPin, RefreshCw, ScanText, Search,
-  Trash2, Unlock, Wrench, X,
+  AlertTriangle, Camera, Check, CheckCircle2, ChevronRight, ClipboardCopy, HardHat, Link2, Loader2, MapPin, RefreshCw,
+  ScanText, Search, Trash2, Unlock, Wrench, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
-  applySitePhoto, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, listSiteWork,
+  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, listSiteWork,
 } from '../api/site'
 import InstallationModal from '../components/InstallationModal'
 import PhotoViewer from '../components/site/PhotoViewer'
 import ResetSiteModal from '../components/site/ResetSiteModal'
-import SiteLinkModal from '../components/site/SiteLinkModal'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { filterBySearch } from '../utils/search'
 import { RESET_SCOPES } from '../utils/siteReset'
 import { useConfirm } from '../utils/useConfirm'
 
-// Site work (admin, `site:review`): what workers sent from the site link,
-// grouped by worker. Sends are saved at once; here the office checks them,
-// reads serials sent as a label photo, corrects anything, copies the panel
-// serials for the portal (DCR) and sorts out conflicts. Backend: routers/site.py.
+// Site work (admin, `site:review`): one row per customer with a site link
+// open or something sent from one, and under it a line per job (structure,
+// grouting, colour, panels, inverter, wiring): who has it, how far it got
+// (assigned → link sent → opened → photos sent) and the step's tick. Links are
+// made by Send on the Today page; here the office checks what was sent, reads
+// serials sent as a label photo, corrects anything, copies the panel serials
+// for the portal (DCR), and copies / cancels links. Backend: routers/site.py.
 
-const PARTS = { panels: 'Panels', wiring: 'Wiring', inverter: 'Inverter' }
+const PARTS = {
+  structure: 'Structure', grouting: 'Cement grouting', painting: 'Colour', panels: 'Panels', inverter: 'Inverter', wiring: 'Wiring',
+}
+const PHOTO_PARTS = ['structure', 'grouting', 'painting']
 const SLOT_NAMES = {
+  photo_1: 'Photo 1', photo_2: 'Photo 2', extra_1: 'Extra 1', extra_2: 'Extra 2',
   installation: 'Installation photo', inverter: 'Inverter', label: 'Inverter label', gen_meter: 'Generation meter',
   acdb_dcdb: 'ACDB + DCDB', acdb: 'ACDB', dcdb: 'DCDB', earthing: 'Earthing', other_1: 'Other 1', other_2: 'Other 2', other_3: 'Other 3',
 }
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '')
+
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '')
+const STATUS = {
+  sent: ['Photos sent', 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300'],
+  opened: ['Link opened', 'bg-sky-50 text-sky-800 dark:bg-sky-500/10 dark:text-sky-300'],
+  link_sent: ['Link sent, not opened', 'bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300'],
+  assigned: ['Assigned, link not sent', 'bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-300'],
+}
 
 export default function SiteWorkPage() {
   const { can } = useAuth()
@@ -47,41 +61,33 @@ export default function SiteWorkPage() {
   useEffect(() => { load() }, [load])
 
   const workers = useMemo(() => [...new Set((rows || []).flatMap((r) => r.workers))].sort(), [rows])
+  const counts = useMemo(() => ({
+    attention: (rows || []).filter((r) => r.attention.length).length,
+    waiting: (rows || []).filter((r) => r.waiting.length).length,
+    all: rows?.length || 0,
+  }), [rows])
   const shown = useMemo(() => {
     let list = rows || []
     if (filter === 'attention') list = list.filter((r) => r.attention.length)
+    if (filter === 'waiting') list = list.filter((r) => r.waiting.length)
     if (worker) list = list.filter((r) => r.workers.includes(worker))
     return filterBySearch(list, search, (r) => [r.name, r.phone, r.city, ...r.workers])
   }, [rows, filter, worker, search])
-
-  // Grouped by worker (a customer two workers sent for is under both).
-  const groups = useMemo(() => {
-    const g = new Map()
-    for (const r of shown) {
-      for (const w of (worker ? [worker] : r.workers.length ? r.workers : ['—'])) {
-        if (!g.has(w)) g.set(w, [])
-        g.get(w).push(r)
-      }
-    }
-    return [...g.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  }, [shown, worker])
-
-  const attentionCount = (rows || []).filter((r) => r.attention.length).length
 
   return (
     <div className="p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2"><HardHat className="w-5 h-5" /> Site work</h1>
-          <p className="text-sm text-gray-500">What workers sent from the site link. Saved into the customer at once; check and correct here.</p>
+          <p className="text-sm text-gray-500">Every customer with a site link, and each job under it. Sends are saved at once; check and correct here.</p>
         </div>
         <button type="button" onClick={load} className="flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm"><RefreshCw className="w-4 h-4" /> Refresh</button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        {[['attention', `Needs a look (${attentionCount})`], ['all', `All (${rows?.length || 0})`]].map(([k, label]) => (
+        {[['attention', 'Needs a look'], ['waiting', 'Waiting for photos'], ['all', 'All']].map(([k, label]) => (
           <button key={k} type="button" onClick={() => setFilter(k)}
-            className={`px-3 py-1.5 rounded-lg text-sm border ${filter === k ? 'bg-[#1a3a2a] text-white border-[#1a3a2a]' : 'bg-white dark:bg-transparent'}`}>{label}</button>
+            className={`px-3 py-1.5 rounded-lg text-sm border ${filter === k ? 'bg-[#1a3a2a] text-white border-[#1a3a2a]' : 'bg-white dark:bg-transparent'}`}>{label} ({counts[k]})</button>
         ))}
         <select value={worker} onChange={(e) => setWorker(e.target.value)} className="px-3 py-1.5 rounded-lg border text-sm dark:bg-transparent">
           <option value="">Every worker</option>
@@ -96,42 +102,14 @@ export default function SiteWorkPage() {
 
       {rows === null ? (
         <div className="flex items-center gap-2 text-gray-500"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
-      ) : !groups.length ? (
+      ) : !shown.length ? (
         <div className="text-gray-500 text-sm py-10 text-center">
-          {filter === 'attention' ? 'Nothing needs a look.' : 'Nothing sent from site yet. Send a worker the link from Installations → Manage → Site link.'}
+          {filter === 'attention' ? 'Nothing needs a look.' : filter === 'waiting' ? 'No link is waiting for photos.'
+            : 'No site links yet. Assign a worker on the Today page and tap Send.'}
         </div>
       ) : (
-        <div className="space-y-5">
-          {groups.map(([name, list]) => (
-            <section key={name}>
-              <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">{name} <span className="text-gray-400 font-normal">· {list.length}</span></h2>
-              <div className="bg-white dark:bg-[#16201b] rounded-xl border divide-y dark:divide-white/10 dark:border-white/10">
-                {list.map((r) => (
-                  <button key={r.id} type="button" onClick={() => setOpenId(r.id)}
-                    className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/5 flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <div className="min-w-[180px] flex-1">
-                      <div className="font-medium text-gray-900 dark:text-gray-100">{r.name}</div>
-                      <div className="text-xs text-gray-500">{[r.city, r.phone].filter(Boolean).join(' · ')}</div>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 text-xs">
-                      {Object.entries(PARTS).map(([p, label]) => {
-                        const s = r.parts[p]
-                        if (!s) return <span key={p} className="px-2 py-0.5 rounded bg-gray-100 dark:bg-white/5 text-gray-400">{label} —</span>
-                        const extra = p === 'panels' ? ` ${s.read}/${s.serials}` : p === 'inverter' ? (s.serial ? ' ✓' : ' photo') : ` ${s.photos} photos`
-                        return <span key={p} className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300" title={`${s.worker} · ${when(s.sent_at)}`}>{label}{extra}</span>
-                      })}
-                    </div>
-                    <div className="text-xs text-gray-500 w-28 text-right">{when(r.last_sent_at)}</div>
-                    {r.attention.length > 0 && (
-                      <div className="basis-full text-xs text-amber-700 dark:text-amber-400 flex items-start gap-1">
-                        <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" /> {r.attention.join(' · ')}
-                      </div>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </section>
-          ))}
+        <div className="space-y-3">
+          {shown.map((r) => <CustomerRow key={r.id} r={r} worker={worker} onOpen={() => setOpenId(r.id)} />)}
         </div>
       )}
 
@@ -139,6 +117,71 @@ export default function SiteWorkPage() {
         onClose={() => setOpenId(null)} onChanged={load} />}
     </div>
   )
+}
+
+// One customer: a header (name, how many jobs sent, what needs a look) and a
+// line per job that has a worker or a tick; the jobs nobody has yet on one line.
+function CustomerRow({ r, worker, onOpen }) {
+  const lines = r.jobs.filter((j) => j.status !== 'none' || j.step)
+  const idle = r.jobs.filter((j) => j.status === 'none' && !j.step).map((j) => PARTS[j.part])
+  return (
+    <div className="bg-white dark:bg-[#16201b] rounded-xl border dark:border-white/10 overflow-hidden">
+      <button type="button" onClick={onOpen}
+        className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/5 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="min-w-[180px] flex-1">
+          <div className="font-semibold text-gray-900 dark:text-gray-100">{r.name}</div>
+          <div className="text-xs text-gray-500">{[r.city, r.phone].filter(Boolean).join(' · ')}</div>
+        </div>
+        <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">{r.sent} of {r.jobs.length} sent</span>
+        {r.attention.length > 0 && (
+          <span className="text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+            {r.attention.length} need{r.attention.length === 1 ? 's' : ''} a look
+          </span>
+        )}
+        <span className="text-xs text-gray-500 w-20 text-right">{day(r.latest)}</span>
+        <ChevronRight className="w-4 h-4 text-gray-400" />
+      </button>
+      {r.attention.length > 0 && (
+        <div className="px-4 pb-2 -mt-1 text-xs text-amber-700 dark:text-amber-400 flex items-start gap-1">
+          <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" /> {r.attention.join(' · ')}
+        </div>
+      )}
+      <ul className="border-t dark:border-white/10 divide-y dark:divide-white/5 text-[13px]">
+        {lines.map((j) => {
+          const [label, tone] = STATUS[j.status] || [null, '']
+          const dim = worker && j.worker !== worker
+          return (
+            <li key={j.part} className={`pl-8 pr-4 py-2 grid grid-cols-[8rem_minmax(0,1fr)] sm:grid-cols-[9rem_8rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 items-center ${dim ? 'opacity-50' : ''}`}>
+              <span className="font-medium text-gray-800 dark:text-gray-200">{PARTS[j.part]}</span>
+              <span className="text-gray-600 dark:text-gray-300 truncate">{j.worker || <span className="text-gray-400">No worker</span>}</span>
+              <span className="col-span-2 sm:col-span-1 flex flex-wrap items-center gap-1.5">
+                {label && (
+                  <span className={`px-2 py-0.5 rounded text-xs ${tone}`}>
+                    {label}{j.status === 'sent' ? ` ${day(j.sent?.sent_at)}` : j.link_sent_at && j.status !== 'assigned' ? ` · ${day(j.link_sent_at)}` : ''}
+                  </span>
+                )}
+                {j.sent && <span className="text-xs text-gray-500">{sentText(j.part, j.sent)}</span>}
+              </span>
+              <span className="col-span-2 sm:col-span-1 text-xs sm:text-right">
+                {j.step ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                    <Check className="w-3.5 h-3.5" />Done {j.step.date ? j.step.date.split('-').reverse().join('-') : ''}{j.step.by ? ` by ${j.step.by}` : ''}{!j.step.all ? ' (part)' : ''}
+                  </span>
+                ) : <span className="text-gray-400">Step not ticked</span>}
+              </span>
+            </li>
+          )
+        })}
+        {idle.length > 0 && <li className="pl-8 pr-4 py-1.5 text-xs text-gray-400">Nobody yet: {idle.join(', ')}</li>}
+      </ul>
+    </div>
+  )
+}
+
+function sentText(part, s) {
+  if (part === 'panels') return `${s.read}/${s.serials} serials · ${s.photos} photos`
+  if (part === 'inverter') return s.serial ? `serial ${s.serial}` : 'photo only'
+  return `${s.photos} photo${s.photos === 1 ? '' : 's'}`
 }
 
 const slotName = (slot, labels = {}) => labels[slot] || SLOT_NAMES[slot] || slot.replace('label_', 'Panel label ')
@@ -187,7 +230,6 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
   const [panelEdits, setPanelEdits] = useState(null)   // [value per slot]
   const [inv, setInv] = useState('')
   const [busy, setBusy] = useState(false)
-  const [linkOpen, setLinkOpen] = useState(false)
   const [manage, setManage] = useState(false)
   const [viewer, setViewer] = useState(null)   // {items, index, kind: 'panels' | 'inverter' | null}
   const [resetScope, setResetScope] = useState(null)   // RESET_SCOPES key
@@ -268,6 +310,35 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
       toast.success(`${values.length} serials copied`)
     } catch {
       toast.error('Could not copy')
+    }
+  }
+
+  async function copyUrl(url) {
+    try {
+      await navigator.clipboard.writeText(url)
+      toast.success('Link copied')
+    } catch {
+      toast.error(url, { duration: 10000 })
+    }
+  }
+
+  async function cancelLink(name) {
+    const ok = await confirm({
+      title: `Cancel ${name}'s link?`,
+      body: `It stops opening at once. What ${name} already sent stays. Tap Send on the Today page to give them a new link.`,
+      confirmLabel: 'Cancel link', tone: 'danger',
+    })
+    if (!ok) return
+    setBusy(true)
+    try {
+      await cancelSiteLink(customerId, name)
+      toast.success('Link cancelled')
+      onChanged()
+      await load()
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Could not cancel')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -355,11 +426,9 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
         <div>
           <div className="text-lg font-bold text-gray-900 dark:text-gray-100">{c.name}</div>
           <div className="text-xs text-gray-500">{[c.city, c.phone, c.panels && `${c.panels} panels`, c.panel_company, c.inverter_make].filter(Boolean).join(' · ')}</div>
-          {d.links?.length > 0 && <div className="text-xs text-gray-500 mt-0.5">Links open: {d.links.map((l) => l.worker).join(', ')}</div>}
         </div>
         <div className="flex items-center gap-1">
           {canManage && <button type="button" onClick={() => setManage(true)} title="Open Manage" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><Wrench className="w-4 h-4" /></button>}
-          <button type="button" onClick={() => setLinkOpen(true)} title="Site link" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><Link2 className="w-4 h-4" /></button>
           <button type="button" onClick={onClose} aria-label="Close" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><X className="w-5 h-5" /></button>
         </div>
       </div>
@@ -370,6 +439,36 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
             {d.attention.map((a) => <div key={a} className="flex gap-1.5"><AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />{a}</div>)}
           </div>
         )}
+
+        <section>
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Links</h3>
+          {!d.links?.length ? (
+            <div className="text-sm text-gray-400">No link open. Assign a worker on the Today page and tap Send.</div>
+          ) : (
+            <ul className="text-sm divide-y dark:divide-white/10 border rounded-lg dark:border-white/10">
+              {d.links.map((l) => (
+                <li key={l.url} className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Link2 className="w-4 h-4 text-gray-400" />
+                  <span className="font-medium text-gray-900 dark:text-gray-100">{l.worker}</span>
+                  <span className="text-xs text-gray-500 flex-1">
+                    {l.scoped ? (l.jobs.map((k) => PARTS[k] || k).join(', ') || 'no jobs') : 'every job (old link)'}
+                    {' · '}sent {day(l.sent_at)} · {l.opened_at ? `opened ${day(l.opened_at)}` : 'not opened'} · open until {day(l.expires_at)}
+                  </span>
+                  <button type="button" onClick={() => copyUrl(l.url)} className="px-2 py-1 rounded border text-xs">Copy</button>
+                  <button type="button" disabled={busy} onClick={() => cancelLink(l.worker)} className="px-2 py-1 rounded border text-xs text-red-700 border-red-200">Cancel</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {PHOTO_PARTS.filter((k) => parts[k]).map((k) => (
+          <section key={k}>
+            <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">{PARTS[k]}</h3>
+            {partHead(k)}
+            <PhotoGrid photos={parts[k].photos} onOpen={(items, index) => setViewer({ items, index, kind: null })} />
+          </section>
+        ))}
 
         <section>
           <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Panels</h3>
@@ -465,7 +564,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
           <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Something went wrong?</h3>
           <p className="text-xs text-gray-500 mb-2">Delete what was sent from site and untick the steps it ticked, so it can be sent again from blank.</p>
           <div className="flex flex-wrap gap-2">
-            {[parts.panels && 'panels', (parts.wiring || parts.inverter) && 'wiring_inverter', 'all'].filter(Boolean).map((k) => (
+            {[PHOTO_PARTS.some((k) => parts[k]) && 'structure_work', parts.panels && 'panels', (parts.wiring || parts.inverter) && 'wiring_inverter', 'all'].filter(Boolean).map((k) => (
               <button key={k} type="button" disabled={busy} onClick={() => setResetScope(k)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm ${k === 'all' ? 'border-red-300 text-red-700 hover:bg-red-50 dark:hover:bg-red-500/10' : 'hover:bg-gray-50 dark:hover:bg-white/5'}`}>
                 <Trash2 className="w-4 h-4" /> {RESET_SCOPES[k].label}
@@ -489,7 +588,6 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
         <PhotoViewer items={viewer.items} index={viewer.index} onClose={() => setViewer(null)}
           field={viewer.kind ? viewerField : null} footer={viewerFooter || null} />
       )}
-      {linkOpen && <SiteLinkModal customerId={customerId} onClose={() => { setLinkOpen(false); load() }} />}
       {manage && (
         <InstallationModal customer={{ id: customerId, CONSUMER_NAME: c.name, CONSUMER_PHONE: c.phone, INSTALLATION_CITY: c.city }}
           onClose={() => setManage(false)} onChanged={() => { load(); onChanged() }} />

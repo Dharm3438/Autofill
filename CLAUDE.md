@@ -562,7 +562,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Not-ready rows stay in their table. Each row: Assign (site workers for site jobs and net meter, the workers set to do Documents ready / DCR & RTS
   for those — `job_workers`; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
-  assigned worker; mobile from the Workers dropdown list),
+  assigned worker; mobile from the Workers dropdown list; for a site job — structure, grouting, colour, wiring, inverter,
+  panels — the tap also makes or renews that worker's **site link** for the customer (`POST /api/site-links`, see Site
+  work) and puts it in the message; the blank WhatsApp window is opened on the tap so no popup blocker stops it,
+  `openWhatsAppWhenReady` in `utils/share.js`). Each site row shows the link's status chip ("Link not sent" / "Link sent
+  12 Dec · opened | not opened yet" / "Photos sent"; tap copies the link; `links` + `site_sent` per customer). Changing
+  the worker after their link went out asks first; the part moves to the new worker's link at once,
   Hold (customers with no payment only, so the No payment table and those rows in Assigned; a `useConfirm` popup asks first (danger tone, Cancel focused), no reason asked; once confirmed the row leaves every list at once
   and the save runs behind it — no reload, nothing reorders; Undo in the toast). The list header has
   one WhatsApp button per assigned worker with all their customers on that list. Messages carry
@@ -657,12 +662,20 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   whose app payments changed since the plan is skipped; each write is guarded on the list as read; activity
   `payments_imported` (left out of the digest's "payments entered"); `undo --report` takes a batch back out.
   Tests: `backend/tests/test_tally_payments.py`.
-- **Site work** (`docs/site-capture-architecture.md`): **one link per worker** per customer, `/site/<token>` (7 days, no
-  login, `pages/SitePage.jsx`, `routers/site.py`, checks in `services/site_capture.py`), made by an admin (`site:review`)
-  from Installations → Manage → **Site link** (`components/site/SiteLinkModal.jsx`: pick a worker — assigned ones first —
-  → their link is made (or their open one reused, `site.links[]` {token, worker, issued_at, expires_at, cancelled_at})
-  → WhatsApp it to them / copy; New link and Cancel per worker, "Cancel every link"). The page shows that worker's name,
-  fixed (no picking, no Change). The page has the signing page's look (green header with Panels / Inverter / Wiring progress dots, serif titles, cards, pills; always light, even in night mode). The first version's shared link (`site.link`, the worker picked a name) no longer opens (410 "ask the
+- **Site work** (`docs/site-capture-architecture.md`): **one link per worker** per customer, `/site/<token>` (30 days,
+  renewed on every Send, no login, `pages/SitePage.jsx`, `routers/site.py`, checks in `services/site_capture.py`). A link is
+  made **only when an admin taps Send on the Today page** for a site job (`issue_link`; `POST /api/site-links` `{worker,
+  customer_ids}`): one per worker and customer (`site.links[]` {token, worker, scoped: true, jobs, issued_at, sent_at, sends,
+  opened_at, expires_at, cancelled_at}); Send again reuses and renews it; a worker's older unscoped link (made from the
+  retired Manage → Site link window) is cancelled then. Nothing is made for a worker with no site job assigned there.
+  **The page shows only that worker's parts** (`link_scope`: the parts assigned to them on Today now, + the parts they sent,
+  + parts on the link whose job is finished and nobody else holds), with their name fixed; another worker's part is a
+  403 ("X was given to Y. Ask the office."). Reassigning on Today moves the part to the new worker's link; an empty scope
+  shows "Nothing to send here right now". Six parts in page order: **Structure** (2 required photos: whole structure,
+  base / legs), **Cement grouting** (1), **Colour** (1) — each + up to 2 optional photos (`PHOTO_PARTS`, slots
+  `photo_<n>` / `extra_<n>`, no geo-tag, `clean_photo_part`), sending ticks the step (structure / cement_grouting /
+  painting) — then Panels, Wiring, Inverter as below. Installations → Manage has no Site link button any more (it stays
+  the override for every step). The page has the signing page's look (green header with progress dots for the parts in scope, serif titles, cards, pills; always light, even in night mode). The first version's shared link (`site.link`, the worker picked a name) no longer opens (410 "ask the
   office for your own link"); parts sent from it stay and belong to their worker. Two cards: **Panels** (one serial per `NO_OF_PANEL` slot, scanned — QR or
   barcode — or a photo of the label when it won't scan; **every scan also keeps the camera frame it read** (`snap()` from
   `BarcodeScanner.jsx`, the label around the guide frame, ~20-100 KB) as that panel's `label_<n>` photo, stored on the serial as
@@ -699,7 +712,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   https://<frontend>`), the send is JSON and the server checks each photo is in R2 and ≤ 400 KB. Scanning:
   `BarcodeDetector` (Android) or zxing-wasm (iPhone, loaded on demand, `utils/barcodeScan.js`); an inverter QR code is
   refused unless it fits the make's learned shape (UTL's QR codes are the WiFi codes). No per-make rules yet:
-  `serial_shape` learns length + leading letters from earlier customers of the make (warnings only). Review: `/site-work`
+  `serial_shape` learns length + leading letters from earlier customers of the make (warnings only). Review: `/site-work` (one row per customer with a line per job: worker, link sent / opened / photos sent, step done by whom; filters Needs a look / Waiting for photos / All; the review panel lists each worker's link with Copy / Cancel)
   (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look" (`needs_attention`); a photo opens big on the page
   (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →) with the serial box under every panel photo ("Check panel
   photos": label photos to type, scanned ones to check / correct; Enter = next, Save serials). The confirm popup
@@ -919,8 +932,9 @@ submitted_at, ip_address
 ### Site work
 - `GET  /api/site/{token}` · `POST /api/site/{token}/upload-urls` · `POST /api/site/{token}/send/{part}` — the worker's
   link (public, token-authorised; `X-Site-Device` / `device_key` = the phone)
-- `GET /api/site-link/{customer_id}` (workers, live links) · `POST /api/site-link/{customer_id}` `{worker, renew}` (that
-  worker's link) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` · `GET /api/site-work/{id}` ·
+- `POST /api/site-links` `{worker, customer_ids}` (Today's Send: that worker's link per customer, null where nothing is
+  assigned to them; + `worker_phone`) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` (one row per
+  customer, `jobs` = a line per part: worker, status sent / opened / link_sent / assigned / none, step done) · `GET /api/site-work/{id}` ·
   `PUT /api/site-work/{id}/panels` `{serials, base}` · `PUT /api/site-work/{id}/inverter` `{value, base}` ·
   `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` ·
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
