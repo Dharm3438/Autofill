@@ -638,7 +638,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   from Installations → Manage → **Site link** (`components/site/SiteLinkModal.jsx`: pick a worker — assigned ones first —
   → their link is made (or their open one reused, `site.links[]` {token, worker, issued_at, expires_at, cancelled_at})
   → WhatsApp it to them / copy; New link and Cancel per worker, "Cancel every link"). The page shows that worker's name,
-  fixed (no picking, no Change). Links made before this (`site.link`, shared, the worker picks a name; ownership = name +
+  fixed (no picking, no Change). The page has the signing page's look (green header with Panels / Inverter / Wiring progress dots, serif titles, cards, pills; always light, even in night mode). Links made before this (`site.link`, shared, the worker picks a name; ownership = name +
   phone `device`) keep working until they expire. Two cards: **Panels** (one serial per `NO_OF_PANEL` slot, scanned — QR or
   barcode — or a photo of the label when it won't scan, + the required **geo-tagged** customer installation photo) and
   **Wiring & inverter**: section 1 **Inverter** (serial scanned or label photo + the inverter photo, both required; filled

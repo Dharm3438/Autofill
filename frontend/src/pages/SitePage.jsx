@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
-  AlertTriangle, Camera, CheckCircle2, ChevronLeft, CloudOff, Image as ImageIcon, Loader2, Lock, MapPin, Phone,
-  ScanLine, Send, Trash2, UploadCloud, User,
+  AlertTriangle, Camera, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, Image as ImageIcon, Loader2, Lock,
+  MapPin, Navigation, Phone, RotateCcw, ScanLine, Send, SolarPanel, Trash2, UploadCloud, Zap,
 } from 'lucide-react'
 import { openSite, sendSitePart, siteUploadUrls } from '../api/site'
 import BarcodeScanner from '../components/site/BarcodeScanner'
@@ -38,30 +38,90 @@ const WIRING_SLOTS = [
 const RETRY_MS = 15000
 const cacheKey = (token) => `site.cache.${token}`
 
-// ── small pieces ─────────────────────────────────────────────────────────────
+// ── look ─────────────────────────────────────────────────────────────────────
+// The same look as the customer's signing page (public/signing.html): green
+// header, serif titles, soft cards, pills. Always light, whatever night mode
+// the admin app (or the phone) is in.
+
+const CARD = 'bg-white rounded-xl border border-[#dddbd8] shadow-[0_2px_12px_rgba(0,0,0,0.07),0_1px_3px_rgba(0,0,0,0.05)]'
+const BTN = 'flex items-center justify-center gap-2 rounded-xl font-semibold transition-colors active:scale-[0.99]'
+const BTN_PRIMARY = `${BTN} bg-[#1a3a2a] hover:bg-[#2d6647] text-white shadow-[0_2px_8px_rgba(26,58,42,0.25)]`
+const BTN_SECONDARY = `${BTN} bg-white border border-[#dddbd8] text-[#0f1117] hover:border-[#2d6647]`
+const BTN_DANGER = `${BTN} text-[#c0392b] hover:bg-[#fde8e6]`
+const EYEBROW = 'text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-[#2d6647]'
+const SERIF = { fontFamily: "'DM Serif Display', Georgia, serif" }
+const FONTS_URL = 'https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:wght@400;500;600;700&display=swap'
+
+function useSiteFonts() {
+  useEffect(() => {
+    if (document.querySelector(`link[href="${FONTS_URL}"]`)) return
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = FONTS_URL
+    document.head.appendChild(link)
+  }, [])
+}
+
+const PILL_TONES = {
+  idle: 'bg-[#eeecea] text-[#5a5f72]',
+  done: 'bg-[#e6f4ed] text-[#2d6647]',
+  busy: 'bg-amber-100 text-amber-800',
+  locked: 'bg-[#eeecea] text-[#5a5f72]',
+  error: 'bg-[#fde8e6] text-[#c0392b]',
+}
+
+function Pill({ tone = 'idle', icon: Icon, children }) {
+  return (
+    <span className={`inline-flex items-center gap-1 shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.06em] ${PILL_TONES[tone]}`}>
+      {Icon && <Icon className={`w-3 h-3 ${tone === 'busy' ? 'animate-pulse' : ''}`} />}{children}
+    </span>
+  )
+}
+
+function IconTile({ icon, tone = 'dark', className = '' }) {
+  const Glyph = icon
+  const look = tone === 'dark' ? 'bg-[#1a3a2a] text-white' : 'bg-[#eeecea] text-[#5a5f72]'
+  return (
+    <div className={`w-10 h-10 rounded-[10px] flex items-center justify-center shrink-0 ${look} ${className}`}>
+      <Glyph className="w-5 h-5" strokeWidth={2} />
+    </div>
+  )
+}
+
+function Heading({ eyebrow, title, sub }) {
+  return (
+    <div className="mb-5">
+      {eyebrow && <div className={`${EYEBROW} mb-1.5`}>{eyebrow}</div>}
+      <h1 style={SERIF} className="text-[1.75rem] leading-tight text-[#0f1117] break-words">{title}</h1>
+      {sub && <p className="text-[0.92rem] text-[#5a5f72] leading-relaxed mt-1.5">{sub}</p>}
+    </div>
+  )
+}
+
+function Required() {
+  return <span className="text-[#c0392b]">*</span>
+}
 
 function Thumb({ photo, className = '', whole = false }) {
   const blobUrl = useMemo(() => (photo?.blob ? URL.createObjectURL(photo.blob) : null), [photo])
   useEffect(() => () => { if (blobUrl) URL.revokeObjectURL(blobUrl) }, [blobUrl])
   const url = blobUrl || photo?.url || null
   if (!url) return null
-  return <img src={url} alt="" className={`${whole ? 'object-contain' : 'object-cover'} rounded-lg bg-gray-100 ${className}`} />
+  return <img src={url} alt="" className={`${whole ? 'object-contain' : 'object-cover'} rounded-lg bg-[#eeecea] ${className}`} />
 }
 
-function PhotoButtons({ onPhoto, camera = true, title }) {
+function PhotoButtons({ onPhoto, camera = true, title, again = false }) {
   const fileRef = useRef(null)
   const [open, setOpen] = useState(false)
   return (
     <>
       <div className="flex gap-2">
         {camera && (
-          <button type="button" onClick={() => setOpen(true)}
-            className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[#1a3a2a] text-white text-sm font-medium">
-            <Camera className="w-4 h-4" /> Camera
+          <button type="button" onClick={() => setOpen(true)} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm`}>
+            {again ? <RotateCcw className="w-4 h-4" /> : <Camera className="w-4 h-4" />} {again ? 'Retake' : 'Camera'}
           </button>
         )}
-        <button type="button" onClick={() => fileRef.current?.click()}
-          className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg border border-gray-300 text-sm font-medium">
+        <button type="button" onClick={() => fileRef.current?.click()} className={`${BTN_SECONDARY} flex-1 py-2.5 text-sm`}>
           <ImageIcon className="w-4 h-4" /> Gallery
         </button>
         <input ref={fileRef} type="file" accept="image/*" className="hidden"
@@ -75,41 +135,57 @@ function PhotoButtons({ onPhoto, camera = true, title }) {
   )
 }
 
-function PhotoSlot({ label, required, photo, onPhoto, onRemove, readOnly, children }) {
+// A dashed "add a photo" area, like the signing page's upload boxes.
+function EmptyPhoto({ text, children }) {
   return (
-    <div className="border border-gray-200 rounded-xl p-3 bg-white">
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="font-medium text-sm">
-          {label} {required && <span className="text-red-600">*</span>}
-        </div>
+    <div className="rounded-xl border-2 border-dashed border-[#dddbd8] bg-[#fbfbfa] px-4 py-5 text-center">
+      <div className="w-11 h-11 rounded-xl bg-[#eeecea] flex items-center justify-center mx-auto mb-2">
+        <Camera className="w-5 h-5 text-[#5a5f72]" />
+      </div>
+      <div className="text-xs text-[#9399aa] mb-3">{text}</div>
+      {children}
+    </div>
+  )
+}
+
+function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, children }) {
+  return (
+    <div className={`${CARD} p-4`}>
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <div className="font-semibold text-[0.95rem] text-[#0f1117]">{label} {required && <Required />}</div>
         {photo && <UploadMark photo={photo} />}
       </div>
+      {hint && <div className="text-xs text-[#5a5f72] mb-3">{hint}</div>}
+      {!hint && <div className="mb-2" />}
       {children}
       {photo ? (
-        <div className="flex items-end gap-2">
-          <Thumb photo={photo} className="w-28 h-28" />
+        <>
+          <Thumb photo={photo} className="w-full aspect-[4/3] mb-3" />
           {!readOnly && (
-            <div className="flex flex-col gap-2 flex-1">
-              <PhotoButtons onPhoto={onPhoto} title={label} />
-              <button type="button" onClick={onRemove}
-                className="flex items-center justify-center gap-1 py-2 text-sm text-red-700">
-                <Trash2 className="w-4 h-4" /> Remove
+            <div className="flex gap-2">
+              <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} again /></div>
+              <button type="button" onClick={onRemove} className={`${BTN_DANGER} px-3 text-sm`} aria-label="Remove photo">
+                <Trash2 className="w-4 h-4" />
               </button>
             </div>
           )}
-        </div>
+        </>
       ) : readOnly ? (
-        <div className="text-sm text-gray-400">No photo</div>
-      ) : (
+        <div className="text-sm text-[#9399aa]">No photo</div>
+      ) : compact ? (
         <PhotoButtons onPhoto={onPhoto} title={label} />
+      ) : (
+        <EmptyPhoto text="Take it with the camera, or pick one from the gallery">
+          <PhotoButtons onPhoto={onPhoto} title={label} />
+        </EmptyPhoto>
       )}
     </div>
   )
 }
 
 function UploadMark({ photo }) {
-  if (photo.uploaded) return <span className="text-xs text-green-700 flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Uploaded</span>
-  return <span className="text-xs text-amber-700 flex items-center gap-1"><UploadCloud className="w-3.5 h-3.5" /> Waiting to upload</span>
+  if (photo.uploaded) return <Pill tone="done" icon={CheckCircle2}>Uploaded</Pill>
+  return <Pill tone="busy" icon={UploadCloud}>On phone</Pill>
 }
 
 // ── drafts ───────────────────────────────────────────────────────────────────
@@ -236,6 +312,7 @@ export default function SitePage() {
   }, [token, device])
 
   useEffect(() => { load() }, [load])
+  useEffect(() => { window.scrollTo(0, 0) }, [part])
 
   // Drafts saved on this phone (by customer, so a new link from the office
   // carries on with the same work).
@@ -359,45 +436,50 @@ export default function SitePage() {
   if (loadError) {
     return (
       <Shell>
-        <div className="bg-white rounded-xl p-6 text-center mt-10 border">
-          <CloudOff className="w-10 h-10 mx-auto text-gray-400 mb-3" />
-          <div className="font-semibold mb-1">{loadError.status === 410 ? 'Link closed' : 'Cannot open this link'}</div>
-          <div className="text-sm text-gray-600 mb-4">{loadError.message}</div>
-          {!loadError.status && <button className="px-4 py-2 rounded-lg bg-[#1a3a2a] text-white" onClick={load}>Try again</button>}
+        <div className={`${CARD} p-7 text-center mt-6`}>
+          <div className="w-14 h-14 rounded-2xl bg-[#eeecea] flex items-center justify-center mx-auto mb-4">
+            {loadError.status === 410 ? <Lock className="w-6 h-6 text-[#5a5f72]" /> : <CloudOff className="w-6 h-6 text-[#5a5f72]" />}
+          </div>
+          <div style={SERIF} className="text-2xl text-[#0f1117] mb-1.5">{loadError.status === 410 ? 'Link closed' : 'Cannot open this link'}</div>
+          <div className="text-sm text-[#5a5f72] mb-5 leading-relaxed">{loadError.message}</div>
+          {!loadError.status && <button type="button" className={`${BTN_PRIMARY} w-full py-3`} onClick={load}><RotateCcw className="w-4 h-4" /> Try again</button>}
         </div>
       </Shell>
     )
   }
   if (!info) {
-    return <Shell><div className="flex items-center justify-center gap-2 mt-16 text-gray-600"><Loader2 className="w-5 h-5 animate-spin" /> Opening… (the server may take up to a minute to wake)</div></Shell>
+    return (
+      <Shell>
+        <div className={`${CARD} p-7 text-center mt-6`}>
+          <Loader2 className="w-8 h-8 animate-spin text-[#2d6647] mx-auto mb-4" />
+          <div style={SERIF} className="text-2xl text-[#0f1117] mb-1.5">Opening your job…</div>
+          <div className="text-sm text-[#5a5f72]">The server may take up to a minute to wake up.</div>
+        </div>
+      </Shell>
+    )
   }
 
   const c = info.customer
-  const head = (
-    <div className="bg-[#1a3a2a] text-white rounded-xl p-4">
-      <div className="text-lg font-semibold">{c.name}</div>
-      <div className="text-sm text-white/80 flex items-start gap-1 mt-1"><MapPin className="w-4 h-4 mt-0.5 shrink-0" />{[c.address, c.city].filter(Boolean).join(', ') || '—'}</div>
-      {c.phone && <a href={`tel:${c.phone}`} className="text-sm text-white/90 flex items-center gap-1 mt-1"><Phone className="w-4 h-4" />{c.phone}</a>}
-      <div className="text-sm text-white/80 mt-2">
-        {[c.kw && `${c.kw} kW`, c.panels && `${c.panels} panels`, c.panel_company, c.panel_watt && `${c.panel_watt} W`].filter(Boolean).join(' · ')}
-      </div>
-      <div className="text-sm text-white/80">{[c.inverter_make, c.inverter_capacity && `${c.inverter_capacity} kW inverter`].filter(Boolean).join(' · ')}</div>
-    </div>
-  )
+  const steps = [
+    { key: 'panels', label: 'Panels', sent: !!info.parts.panels },
+    { key: 'inverter', label: 'Inverter', sent: !!info.parts.inverter },
+    { key: 'wiring', label: 'Wiring', sent: !!info.parts.wiring },
+  ]
 
   if (!worker) {
     return (
-      <Shell offline={offline}>
-        {head}
-        <div className="bg-white rounded-xl p-4 border mt-3">
-          <div className="font-semibold mb-2 flex items-center gap-2"><User className="w-4 h-4" /> Who are you?</div>
+      <Shell offline={offline} steps={steps}>
+        <Heading eyebrow="Site work" title="Who are you?" sub={`Pick your name to start on ${c.name}'s site.`} />
+        <div className={`${CARD} p-4`}>
           <div className="grid grid-cols-2 gap-2">
             {info.workers.map((w) => (
               <button key={w} type="button" onClick={() => { setPicked(w); rememberWorker(w) }}
-                className="py-3 rounded-lg border border-gray-300 font-medium">{w}</button>
+                className="flex items-center gap-2 px-3 py-3 rounded-xl border border-[#dddbd8] bg-[#f7f7f5] hover:border-[#2d6647] font-medium text-left">
+                <Avatar name={w} small /> <span className="truncate">{w}</span>
+              </button>
             ))}
           </div>
-          {!info.workers.length && <div className="text-sm text-gray-500">No workers in the list yet. Ask the office.</div>}
+          {!info.workers.length && <div className="text-sm text-[#5a5f72]">No workers in the list yet. Ask the office.</div>}
         </div>
       </Shell>
     )
@@ -413,63 +495,174 @@ export default function SitePage() {
   }
 
   if (part) {
-    const back = (
-      <button type="button" onClick={() => setPart(null)} className="flex items-center gap-1 text-sm text-gray-700 mb-2">
-        <ChevronLeft className="w-4 h-4" /> Back
-      </button>
-    )
+    const back = () => setPart(null)
     if (part === WI) {
       return (
-        <Shell offline={offline}>
-          {back}
-          <div className="font-semibold text-lg">Wiring &amp; inverter</div>
-          <div className="text-sm text-gray-600 mb-3">{c.name}</div>
-          <h2 className="font-semibold mt-2 mb-1">1 · Inverter</h2>
-          <div className="text-sm text-gray-600 mb-2">Fill this when the inverter is installed. Sent on its own.</div>
+        <Shell offline={offline} onBack={back} steps={steps} active={['inverter', 'wiring']}>
+          <Heading eyebrow="Wiring & inverter" title={c.name}
+            sub="Two sections, each sent on its own: the inverter when it is up, the wiring photos when the wiring is done." />
+          <SectionTitle n={1} title="Inverter" sub="Fill this when the inverter is installed." state={partState(info.parts.inverter, drafts.inverter, sending.inverter)} />
           {section('inverter', true)}
-          <h2 className="font-semibold mt-6 mb-1">2 · Wiring</h2>
+          <div className="h-8" />
+          <SectionTitle n={2} title="Wiring" sub="Photos are optional for now. Sending marks the wiring work done." state={partState(info.parts.wiring, drafts.wiring, sending.wiring)} />
           {section('wiring', true)}
         </Shell>
       )
     }
     return (
-      <Shell offline={offline}>
-        {back}
-        <div className="font-semibold text-lg">{PART_INFO[part].title}</div>
-        <div className="text-sm text-gray-600 mb-3">{c.name}</div>
+      <Shell offline={offline} onBack={back} steps={steps} active={[part]}>
+        <Heading eyebrow={PART_INFO[part].title} title={c.name} sub={PART_INFO[part].sub} />
         {section(part, false)}
       </Shell>
     )
   }
 
+  const place = [c.address, c.city].filter(Boolean).join(', ')
+  const doneCount = steps.filter((s) => s.sent).length
   return (
-    <Shell offline={offline}>
-      {head}
-      <div className="flex items-center justify-between mt-3 mb-2 text-sm">
-        <div className="flex items-center gap-1.5"><User className="w-4 h-4" /> You: <b>{worker}</b></div>
-        {!info.worker && <button type="button" className="text-[#1a3a2a] underline" onClick={() => setPicked('')}>Change</button>}
+    <Shell offline={offline} steps={steps}>
+      <Heading eyebrow={`Site work · ${doneCount} of 3 sent`} title={c.name}
+        sub="Send the panel serials, the inverter and the wiring photos from here. Everything stays on this phone until the office has it." />
+
+      <div className={`${CARD} p-4 mb-4`}>
+        <div className="grid grid-cols-2 gap-2.5">
+          <InfoField label="Site address" wide>
+            <div className="flex items-start justify-between gap-3">
+              <span>{place || '—'}</span>
+              {place && (
+                <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`} target="_blank" rel="noreferrer"
+                  className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-[#2d6647]">
+                  <Navigation className="w-3.5 h-3.5" /> Map
+                </a>
+              )}
+            </div>
+          </InfoField>
+          <InfoField label="Phone">
+            {c.phone ? <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1.5 text-[#2d6647]"><Phone className="w-3.5 h-3.5" />{c.phone}</a> : '—'}
+          </InfoField>
+          <InfoField label="System">{c.kw ? `${c.kw} kW` : '—'}</InfoField>
+          <InfoField label="Panels">
+            {[c.panels && `${c.panels} ×`, c.panel_company, c.panel_watt && `${c.panel_watt} W`].filter(Boolean).join(' ') || '—'}
+          </InfoField>
+          <InfoField label="Inverter">
+            {[c.inverter_make, c.inverter_capacity && `${c.inverter_capacity} kW`].filter(Boolean).join(' · ') || '—'}
+          </InfoField>
+        </div>
       </div>
-      <div className="space-y-2">
-        <PartCard title={PART_INFO.panels.title} sub={PART_INFO.panels.sub} onOpen={() => setPart('panels')}
+
+      <div className={`${CARD} px-4 py-3 mb-6 flex items-center gap-3`}>
+        <Avatar name={worker} />
+        <div className="flex-1 min-w-0">
+          <div className="text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-[#9399aa]">Working as</div>
+          <div className="font-semibold text-[#0f1117] truncate">{worker}</div>
+        </div>
+        {!info.worker && <button type="button" className={`${BTN_SECONDARY} px-3 py-1.5 text-sm`} onClick={() => setPicked('')}>Change</button>}
+      </div>
+
+      <div className={`${EYEBROW} mb-2.5`}>Work to send</div>
+      <div className="space-y-3">
+        <PartCard icon={SolarPanel} title={PART_INFO.panels.title} sub={PART_INFO.panels.sub} onOpen={() => setPart('panels')}
           rows={[[null, partState(info.parts.panels, drafts.panels, sending.panels)]]} />
-        <PartCard title="Wiring & inverter" sub="Inverter serial + photo when installed, and the wiring photos" onOpen={() => setPart(WI)}
+        <PartCard icon={Zap} title="Wiring & inverter" sub="Inverter serial + photo when installed, and the wiring photos" onOpen={() => setPart(WI)}
           rows={[['Inverter', partState(info.parts.inverter, drafts.inverter, sending.inverter)],
             ['Wiring', partState(info.parts.wiring, drafts.wiring, sending.wiring)]]} />
       </div>
-      <div className="text-xs text-gray-500 text-center mt-4">
-        Link open until {new Date(info.expires_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+
+      <div className="text-xs text-[#9399aa] text-center mt-8 flex items-center justify-center gap-1.5">
+        <Lock className="w-3.5 h-3.5" />
+        Your own link · open until {new Date(info.expires_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
       </div>
     </Shell>
   )
 }
 
-function Shell({ children, offline }) {
+function Shell({ children, offline, onBack, steps, active = [] }) {
+  useSiteFonts()
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900">
-      <div className="max-w-lg mx-auto p-3 pb-44">
-        <div className="text-xs font-semibold text-[#1a3a2a] tracking-wide mb-2">RAJLAXMI AGENCY · SITE WORK</div>
-        {offline && <div className="mb-2 rounded-lg bg-amber-100 text-amber-900 text-sm px-3 py-2">No signal — working from this phone. Everything is saved and will be sent.</div>}
+    <div className="min-h-screen bg-[#f7f7f5] text-[#0f1117] [color-scheme:light]" style={{ fontFamily: "'DM Sans', system-ui, sans-serif" }}>
+      <header className="sticky top-0 z-30 bg-[#1a3a2a] shadow-[0_2px_16px_rgba(0,0,0,0.18)]">
+        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+          {onBack ? (
+            <button type="button" onClick={onBack} className="flex items-center gap-1 -ml-1.5 pl-1 pr-2.5 py-1.5 rounded-lg text-white/90 hover:bg-white/10 text-sm font-medium">
+              <ChevronLeft className="w-5 h-5" /> Back
+            </button>
+          ) : (
+            <div style={SERIF} className="text-white text-xl tracking-[0.01em]">Rajlaxmi Agency</div>
+          )}
+          <span className="rounded-full border border-white/20 bg-white/15 px-3 py-1 text-[0.7rem] font-medium uppercase tracking-[0.08em] text-white/85">
+            Site work
+          </span>
+        </div>
+        {steps && <Steps steps={steps} active={active} />}
+      </header>
+      <div className="max-w-xl mx-auto px-4 pt-6 pb-48">
+        {offline && (
+          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-sm px-3.5 py-2.5 flex items-start gap-2">
+            <CloudOff className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>No signal — working from this phone. Everything is saved and will be sent.</span>
+          </div>
+        )}
         {children}
+      </div>
+    </div>
+  )
+}
+
+// The signing page's progress dots: green = sent, white = the screen you are on.
+function Steps({ steps, active }) {
+  return (
+    <div className="max-w-xl mx-auto px-6 pb-4">
+      <div className="flex items-start">
+        {steps.map((s, i) => {
+          const on = active.includes(s.key)
+          const dot = s.sent
+            ? 'bg-[#4CAF7D] border-[#4CAF7D] text-white'
+            : on ? 'bg-white border-white text-[#1a3a2a]' : 'bg-white/15 border-white/30 text-white/60'
+          return (
+            <div key={s.key} className="flex-1 flex flex-col items-center relative">
+              {i < steps.length - 1 && (
+                <div className={`absolute top-[13px] left-1/2 w-full h-0.5 ${s.sent ? 'bg-[#4CAF7D]' : 'bg-white/20'}`} />
+              )}
+              <div className={`relative z-[1] w-7 h-7 rounded-full border-2 flex items-center justify-center text-[0.7rem] font-semibold ${dot}`}>
+                {s.sent ? <CheckCircle2 className="w-4 h-4" /> : i + 1}
+              </div>
+              <div className={`mt-1.5 text-[0.65rem] font-medium uppercase tracking-[0.05em] ${s.sent || on ? 'text-white/90' : 'text-white/50'}`}>{s.label}</div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function Avatar({ name, small = false }) {
+  const letter = (name || '?').trim().charAt(0).toUpperCase()
+  return (
+    <div className={`${small ? 'w-7 h-7 text-xs' : 'w-10 h-10 text-base'} rounded-full bg-[#1a3a2a] text-white font-semibold flex items-center justify-center shrink-0`}>
+      {letter}
+    </div>
+  )
+}
+
+function InfoField({ label, wide = false, children }) {
+  return (
+    <div className={`rounded-lg border border-[#dddbd8] bg-[#f7f7f5] px-3 py-2.5 ${wide ? 'col-span-2' : ''}`}>
+      <div className="text-[0.66rem] font-semibold uppercase tracking-[0.08em] text-[#9399aa] mb-0.5">{label}</div>
+      <div className="text-[0.88rem] font-medium text-[#0f1117] break-words">{children}</div>
+    </div>
+  )
+}
+
+function SectionTitle({ n, title, sub, state }) {
+  return (
+    <div className="flex items-start gap-3 mb-3">
+      <div className="w-7 h-7 rounded-full bg-[#1a3a2a] text-white text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">{n}</div>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <h2 style={SERIF} className="text-xl text-[#0f1117]">{title}</h2>
+          {state}
+        </div>
+        {sub && <div className="text-sm text-[#5a5f72]">{sub}</div>}
       </div>
     </div>
   )
@@ -477,34 +670,41 @@ function Shell({ children, offline }) {
 
 function partState(sent, draft, status) {
   if (status?.state === 'waiting' || status?.state === 'uploading' || status?.state === 'sending' || draft?.pending) {
-    return <span className="text-amber-700 text-xs flex items-center gap-1"><UploadCloud className="w-3.5 h-3.5" /> Sending…</span>
+    return <Pill tone="busy" icon={UploadCloud}>Sending</Pill>
   }
   if (sent && !sent.mine && !sent.owner_cleared) {
-    return <span className="text-gray-600 text-xs flex items-center gap-1"><Lock className="w-3.5 h-3.5" /> Sent by {sent.worker}</span>
+    return <Pill tone="locked" icon={Lock}>Sent by {sent.worker}</Pill>
   }
   if (sent) {
-    return <span className="text-green-700 text-xs flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Sent {new Date(sent.sent_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+    return <Pill tone="done" icon={CheckCircle2}>Sent {new Date(sent.sent_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</Pill>
   }
-  return <span className="text-gray-500 text-xs">Not sent</span>
+  return <Pill>Not sent</Pill>
 }
 
 // rows: [[label or null, state]]; a single unlabeled row sits beside the title.
-function PartCard({ title, sub, rows, onOpen }) {
+function PartCard({ icon, title, sub, rows, onOpen }) {
   const single = rows.length === 1 && !rows[0][0]
   return (
-    <button type="button" onClick={onOpen} className="w-full text-left bg-white border border-gray-200 rounded-xl p-4 active:bg-gray-50">
-      <div className="flex items-center justify-between gap-2">
-        <div className="font-semibold">{title}</div>
-        {single && rows[0][1]}
-      </div>
-      <div className="text-sm text-gray-600 mt-0.5">{sub}</div>
-      {!single && (
-        <div className="mt-2 space-y-1">
-          {rows.map(([label, state]) => (
-            <div key={label} className="flex items-center justify-between gap-2 text-sm"><span className="text-gray-700">{label}</span>{state}</div>
-          ))}
+    <button type="button" onClick={onOpen}
+      className={`${CARD} w-full text-left p-4 flex items-start gap-3.5 transition-colors hover:border-[#2d6647] active:bg-[#fbfbfa]`}>
+      <IconTile icon={icon} />
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="font-semibold text-[#0f1117]">{title}</div>
+          {single && rows[0][1]}
         </div>
-      )}
+        <div className="text-[0.82rem] text-[#5a5f72] mt-0.5 leading-snug">{sub}</div>
+        {!single && (
+          <div className="mt-3 rounded-lg bg-[#f7f7f5] border border-[#eeecea] divide-y divide-[#eeecea]">
+            {rows.map(([label, state]) => (
+              <div key={label} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                <span className="font-medium text-[#0f1117]">{label}</span>{state}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <ChevronRight className="w-5 h-5 text-[#9399aa] shrink-0 self-center" />
     </button>
   )
 }
@@ -512,21 +712,32 @@ function PartCard({ title, sub, rows, onOpen }) {
 function ReadOnlyPart({ part, sent }) {
   return (
     <div className="space-y-3">
-      <div className="rounded-lg bg-gray-100 text-gray-800 text-sm px-3 py-2 flex items-center gap-2">
-        <Lock className="w-4 h-4" /> Sent by {sent.worker}. Only they (or the office) can change it.
+      <div className="rounded-xl border border-[#dddbd8] bg-[#eeecea] text-[#0f1117] text-sm px-3.5 py-2.5 flex items-center gap-2">
+        <Lock className="w-4 h-4 text-[#5a5f72] shrink-0" /> Sent by {sent.worker}. Only they (or the office) can change it.
       </div>
       {part === 'panels' && (
-        <ol className="bg-white rounded-xl border divide-y">
+        <ol className={`${CARD} divide-y divide-[#eeecea]`}>
           {(sent.serials || []).map((s, i) => (
-            <li key={i} className="px-3 py-2 text-sm flex gap-2"><span className="text-gray-500 w-6">{i + 1}.</span><span className="font-mono">{s.value || 'label photo'}</span></li>
+            <li key={i} className="px-4 py-2.5 text-sm flex items-center gap-3">
+              <SlotNumber n={i + 1} done />
+              <span className="font-mono">{s.value || 'label photo'}</span>
+            </li>
           ))}
         </ol>
       )}
-      {part === 'inverter' && <div className="bg-white rounded-xl border px-3 py-2 font-mono">{sent.serial?.value || 'label photo'}</div>}
+      {part === 'inverter' && <div className={`${CARD} px-4 py-3 font-mono text-lg font-semibold`}>{sent.serial?.value || 'label photo'}</div>}
       <div className="grid grid-cols-3 gap-2">
         {Object.entries(sent.photos || {}).map(([slot, url]) => <Thumb key={slot} photo={{ url }} className="w-full aspect-square" />)}
       </div>
     </div>
+  )
+}
+
+function SlotNumber({ n, done }) {
+  return (
+    <span className={`w-7 h-7 rounded-full text-xs font-semibold flex items-center justify-center shrink-0 ${done ? 'bg-[#e6f4ed] text-[#2d6647]' : 'bg-[#eeecea] text-[#9399aa]'}`}>
+      {n}
+    </span>
   )
 }
 
@@ -536,15 +747,22 @@ function SendBar({ part, draft, slots, status, onSend, inline }) {
   const need = missing(part, draft, slots)
   const busy = ['uploading', 'sending'].includes(status?.state) || (draft.pending && status?.state !== 'error')
   const label = inline ? `Send ${PART_INFO[part].title.toLowerCase()} to office` : 'Send to office'
+  const blocked = need.length > 0 || busy
+  const tone = status?.state === 'error' ? 'text-[#c0392b] bg-[#fde8e6]' : status?.state === 'sent' ? 'text-[#2d6647] bg-[#e6f4ed]' : 'text-amber-900 bg-amber-50'
   return (
-    <div className={inline ? 'mt-3' : 'fixed bottom-0 inset-x-0 bg-white border-t p-3'}>
-      <div className="max-w-lg mx-auto">
-        {status?.message && (
-          <div className={`text-sm mb-2 ${status.state === 'error' ? 'text-red-700' : status.state === 'sent' ? 'text-green-700' : 'text-amber-800'}`}>{status.message}</div>
+    <div className={inline ? 'mt-4' : 'fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur border-t border-[#dddbd8] shadow-[0_-4px_20px_rgba(0,0,0,0.06)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'}>
+      <div className="max-w-xl mx-auto">
+        {status?.message && <div className={`text-sm mb-2.5 rounded-lg px-3 py-2 ${tone}`}>{status.message}</div>}
+        {!status?.message && need.length > 0 && (
+          <div className="text-[0.8rem] text-[#5a5f72] mb-2.5 flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
+            <span><span className="font-semibold text-[#0f1117]">Still needed:</span> {need.join(' · ')}</span>
+          </div>
         )}
-        {!status?.message && need.length > 0 && <div className="text-sm text-gray-600 mb-2">Still needed: {need.join(' · ')}</div>}
-        <button type="button" disabled={need.length > 0 || busy} onClick={onSend}
-          className="w-full py-3 rounded-xl bg-[#1a3a2a] text-white font-semibold flex items-center justify-center gap-2 disabled:opacity-40">
+        <button type="button" disabled={blocked} onClick={onSend}
+          className={blocked && !busy
+            ? `${BTN} w-full py-3.5 bg-[#eeecea] text-[#9399aa] cursor-not-allowed`
+            : `${BTN_PRIMARY} w-full py-3.5 disabled:cursor-wait`}>
           {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />} {label}
         </button>
       </div>
@@ -651,63 +869,68 @@ function GeoPhotoSlot({ photo, customerName, update }) {
   // The gallery is offered only once the phone gave no location.
   const noLocation = geo && geo.lat == null && geo.source !== 'gallery'
   return (
-    <div className="border border-gray-200 rounded-xl p-3 bg-white">
+    <div className={`${CARD} p-4`}>
       <div className="flex items-center justify-between gap-2 mb-1">
-        <div className="font-medium text-sm">Customer installation photo <span className="text-red-600">*</span></div>
+        <div className="font-semibold text-[0.95rem] text-[#0f1117]">Customer installation photo <Required /></div>
         {photo && <UploadMark photo={photo} />}
       </div>
-      <div className="text-xs text-gray-500 mb-2">
+      <div className="text-xs text-[#5a5f72] mb-3 leading-relaxed">
         One clear photo showing all the panels, taken here with the camera. Turn on Location (GPS): the place, date
         and time are printed on the photo.
       </div>
       {busy ? (
-        <div className="flex items-center gap-2 text-sm text-gray-600 py-4"><Loader2 className="w-4 h-4 animate-spin" /> Adding the location…</div>
+        <div className="rounded-xl bg-[#f7f7f5] border border-[#eeecea] flex items-center justify-center gap-2 text-sm text-[#5a5f72] py-8">
+          <Loader2 className="w-4 h-4 animate-spin text-[#2d6647]" /> Adding the location…
+        </div>
       ) : (
         <>
-          {photo && <Thumb photo={photo} whole className="w-full max-h-80 mb-2" />}
+          {photo && <div className="rounded-xl bg-[#0f1117] p-1.5 mb-3"><Thumb photo={photo} whole className="w-full max-h-96 bg-transparent" /></div>}
           {geo && geo.lat != null && (
-            <div className="text-xs text-green-800 flex items-start gap-1 mb-2">
+            <div className="text-xs text-[#2d6647] bg-[#e6f4ed] rounded-lg px-2.5 py-2 flex items-start gap-1.5 mb-3">
               <MapPin className="w-3.5 h-3.5 mt-px shrink-0" />
-              {geo.place || `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}`}{geo.accuracy ? ` · ±${Math.round(geo.accuracy)} m` : ''}
-              {geo.pending ? ' · address will be added when there is signal' : ''}
+              <span>
+                {geo.place || `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}`}{geo.accuracy ? ` · ±${Math.round(geo.accuracy)} m` : ''}
+                {geo.pending ? ' · address will be added when there is signal' : ''}
+                {geo.source === 'gallery' ? ' · picked from the gallery (GPS camera photo)' : ''}
+              </span>
             </div>
           )}
           {geo && geo.lat == null && (
-            <div className="text-xs text-amber-800 bg-amber-50 rounded-lg px-2 py-1.5 flex items-start gap-1 mb-2">
+            <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 flex items-start gap-1.5 mb-3">
               <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
               {geo.source === 'gallery'
                 ? 'This gallery photo has no GPS data. The office will check the stamp on it.'
                 : `No location on this photo (${geo.error || 'GPS off'}). Turn on Location and take it again.`}
             </div>
           )}
-          {geo?.source === 'gallery' && geo.lat != null && (
-            <div className="text-xs text-gray-600 mb-2">Picked from the gallery (GPS camera photo).</div>
-          )}
           {noLocation && (
-            <div className="rounded-lg border border-dashed border-gray-300 p-2 mb-2">
-              <div className="text-xs text-gray-700 mb-1.5">
+            <div className="rounded-xl border-2 border-dashed border-[#dddbd8] bg-[#fbfbfa] p-3 mb-3">
+              <div className="text-xs text-[#5a5f72] mb-2">
                 Location still not working? Take the photo with a GPS camera app (like GPS Map Camera) and pick it here.
               </div>
-              <button type="button" onClick={() => galleryRef.current?.click()}
-                className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-gray-300 text-sm font-medium">
+              <button type="button" onClick={() => galleryRef.current?.click()} className={`${BTN_SECONDARY} w-full py-2.5 text-sm`}>
                 <ImageIcon className="w-4 h-4" /> Pick geo-tagged photo from gallery
               </button>
               <input ref={galleryRef} type="file" accept="image/*" className="hidden"
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onGallery(f) }} />
             </div>
           )}
-          <div className="flex gap-2">
-            <button type="button" onClick={start}
-              className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[#1a3a2a] text-white text-sm font-medium">
-              <Camera className="w-4 h-4" /> {photo ? 'Take again' : 'Take photo'}
-            </button>
-            {photo && (
-              <button type="button" onClick={removePhoto(update, 'installation')}
-                className="flex items-center justify-center gap-1 px-3 py-2 text-sm text-red-700">
-                <Trash2 className="w-4 h-4" /> Remove
+          {photo ? (
+            <div className="flex gap-2">
+              <button type="button" onClick={start} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm`}>
+                <RotateCcw className="w-4 h-4" /> Take again
               </button>
-            )}
-          </div>
+              <button type="button" onClick={removePhoto(update, 'installation')} className={`${BTN_DANGER} px-3 text-sm`} aria-label="Remove photo">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <EmptyPhoto text="Stand back so every panel is in the photo">
+              <button type="button" onClick={start} className={`${BTN_PRIMARY} w-full py-3 text-sm`}>
+                <Camera className="w-4 h-4" /> Take photo
+              </button>
+            </EmptyPhoto>
+          )}
         </>
       )}
       {open && <FullScreenCamera title="Customer installation photo" onClose={close} onCapture={onCapture} />}
@@ -767,51 +990,55 @@ function PanelsEditor({ info, draft, slots, update }) {
     })
   }
 
+  const pct = slots ? Math.round((filled / slots) * 100) : 0
   return (
-    <div className="space-y-3">
-      <div className="bg-white rounded-xl border p-3">
-        <div className="flex items-center justify-between mb-2">
-          <div className="font-medium text-sm">Panel serial numbers <span className="text-red-600">*</span></div>
-          <div className="text-sm text-gray-600">{filled}/{slots}</div>
+    <div className="space-y-4">
+      <div className={`${CARD} p-4`}>
+        <div className="flex items-center justify-between mb-1">
+          <div className="font-semibold text-[0.95rem] text-[#0f1117]">Panel serial numbers <Required /></div>
+          <div className={`text-sm font-semibold ${filled === slots ? 'text-[#2d6647]' : 'text-[#5a5f72]'}`}>{filled}/{slots}</div>
         </div>
-        <button type="button" onClick={() => setScan({})}
-          className="w-full py-3 mb-2 rounded-xl bg-[#1a3a2a] text-white font-semibold flex items-center justify-center gap-2">
-          <ScanLine className="w-5 h-5" /> Scan panels
+        <div className="h-1.5 rounded-full bg-[#eeecea] overflow-hidden mb-4">
+          <div className="h-full rounded-full bg-[#4CAF7D] transition-all duration-300" style={{ width: `${pct}%` }} />
+        </div>
+        <button type="button" onClick={() => setScan({})} className={`${BTN_PRIMARY} w-full py-3.5 mb-3`}>
+          <ScanLine className="w-5 h-5" /> {filled ? 'Scan the rest' : 'Scan panels'}
         </button>
-        <ol className="divide-y">
+        <ol className="rounded-xl border border-[#eeecea] divide-y divide-[#eeecea]">
           {Array.from({ length: slots }, (_, i) => {
             const s = serials[i]
             const labelPhoto = draft.photos[`label_${i + 1}`]
+            const warn = s?.how === 'scan' && shapeWarning(s.value, shape)
             return (
-              <li key={i} className="py-2 flex items-center gap-2 text-sm">
-                <span className="w-7 text-gray-500">{i + 1}.</span>
+              <li key={i} className="pl-3 pr-1.5 py-2 flex items-center gap-3 text-sm">
+                <SlotNumber n={i + 1} done={!!s} />
                 <div className="flex-1 min-w-0">
-                  {s?.how === 'scan' && <span className="font-mono break-all">{s.value}</span>}
+                  {s?.how === 'scan' && <span className="font-mono font-medium text-[#0f1117] break-all">{s.value}</span>}
                   {s?.how === 'photo' && (
                     <span className="flex items-center gap-2">
                       <Thumb photo={labelPhoto} className="w-10 h-10" />
-                      <span className="text-gray-600">Label photo{labelPhoto && !labelPhoto.uploaded ? ' (waiting to upload)' : ''}</span>
+                      <span className="text-[#5a5f72]">Label photo{labelPhoto && !labelPhoto.uploaded ? ' · on phone' : ''}</span>
                     </span>
                   )}
-                  {!s && <span className="text-gray-400">not scanned</span>}
-                  {s?.how === 'scan' && shapeWarning(s.value, shape) && <div className="text-xs text-amber-700">Check: {shapeWarning(s.value, shape)}</div>}
+                  {!s && <span className="text-[#9399aa]">Not scanned</span>}
+                  {warn && <div className="text-xs text-amber-700">Check: {warn}</div>}
                 </div>
                 {s ? (
-                  <button type="button" onClick={() => clearSlot(i)} className="p-2 text-red-700" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
+                  <button type="button" onClick={() => clearSlot(i)} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
                 ) : (
-                  <>
-                    <button type="button" onClick={() => setScan({ slot: i + 1 })} className="p-2 text-[#1a3a2a]" aria-label="Scan this panel"><ScanLine className="w-5 h-5" /></button>
-                    <button type="button" onClick={() => setLabelFor(i + 1)} className="p-2 text-gray-700" aria-label="Photo of label"><Camera className="w-5 h-5" /></button>
-                  </>
+                  <div className="flex gap-1">
+                    <button type="button" onClick={() => setScan({ slot: i + 1 })} className="p-2.5 rounded-lg text-[#1a3a2a] bg-[#e6f4ed] hover:bg-[#d4ecdf]" aria-label="Scan this panel"><ScanLine className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => setLabelFor(i + 1)} className="p-2.5 rounded-lg text-[#5a5f72] bg-[#eeecea] hover:bg-[#e3e1de]" aria-label="Photo of label"><Camera className="w-4 h-4" /></button>
+                  </div>
                 )}
               </li>
             )
           })}
         </ol>
-        <div className="text-xs text-gray-500 mt-2">
-          Label won't scan? Tap <Camera className="w-3.5 h-3.5 inline" /> on that panel and take a clear photo of its label; the office will read it.
+        <div className="text-xs text-[#5a5f72] mt-3 leading-relaxed">
+          Label won&apos;t scan? Tap <Camera className="w-3.5 h-3.5 inline -mt-0.5" /> on that panel and take a clear photo of its label; the office will read it.
         </div>
-        <button type="button" onClick={changeCount} className="text-sm text-[#1a3a2a] underline mt-2">
+        <button type="button" onClick={changeCount} className="text-sm font-medium text-[#2d6647] underline underline-offset-2 mt-2">
           Panel count is different?{draft.count ? ` (site: ${draft.count}, record: ${info.customer.panels || '—'})` : ''}
         </button>
       </div>
@@ -852,15 +1079,14 @@ function PanelsEditor({ info, draft, slots, update }) {
 function WiringEditor({ draft, update }) {
   return (
     <div className="space-y-3">
-      <div className="text-sm text-gray-600">All photos are optional for now. Sending marks the wiring work done.</div>
       {WIRING_SLOTS.map(([slot, label]) => (
-        <PhotoSlot key={slot} label={label} photo={draft.photos[slot]}
+        <PhotoSlot key={slot} label={label} photo={draft.photos[slot]} compact
           onPhoto={setPhoto(update, slot)} onRemove={removePhoto(update, slot)}>
           {slot.startsWith('other_') && (
             <input type="text" maxLength={40} placeholder="What is it? (e.g. Earthing pit 2)"
               value={draft.labels?.[slot] || ''}
               onChange={(e) => { const v = e.target.value; update((d) => ({ ...d, labels: { ...d.labels, [slot]: v } })) }}
-              className="w-full mb-2 px-3 py-2 border rounded-lg text-sm" />
+              className="w-full mb-3 px-3 py-2.5 border border-[#dddbd8] rounded-lg text-sm bg-white focus:outline-none focus:border-[#2d6647] focus:ring-[3px] focus:ring-[#2d6647]/15" />
           )}
         </PhotoSlot>
       ))}
@@ -891,32 +1117,32 @@ function InverterEditor({ info, draft, update }) {
 
   return (
     <div className="space-y-3">
-      <div className="bg-white rounded-xl border p-3">
-        <div className="font-medium text-sm mb-2">Inverter serial number <span className="text-red-600">*</span></div>
+      <div className={`${CARD} p-4`}>
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="font-semibold text-[0.95rem] text-[#0f1117]">Inverter serial number <Required /></div>
+          {s && <Pill tone="done" icon={CheckCircle2}>{s.how === 'scan' ? 'Scanned' : 'Label photo'}</Pill>}
+        </div>
         {s?.how === 'scan' && (
-          <div className="flex items-center gap-2 mb-2">
+          <div className="flex items-center gap-2 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] pl-3.5 pr-1.5 py-2">
             <div className="flex-1 font-mono text-lg font-bold break-all">{s.value}</div>
-            <button type="button" onClick={() => update((d) => ({ ...d, serial: null }))} className="p-2 text-red-700"><Trash2 className="w-4 h-4" /></button>
+            <button type="button" onClick={() => update((d) => ({ ...d, serial: null }))} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
         )}
-        {s?.how === 'scan' && shapeWarning(s.value, shape) && <div className="text-xs text-amber-700 mb-2">Check: {shapeWarning(s.value, shape)}</div>}
+        {s?.how === 'scan' && shapeWarning(s.value, shape) && <div className="text-xs text-amber-700 mb-3">Check: {shapeWarning(s.value, shape)}</div>}
         {s?.how === 'photo' && (
-          <div className="flex items-center gap-2 mb-2">
+          <div className="flex items-center gap-3 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] p-2">
             <Thumb photo={draft.photos.label} className="w-16 h-16" />
-            <div className="flex-1 text-sm text-gray-600">Label photo — the office will read it</div>
-            <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2 text-red-700"><Trash2 className="w-4 h-4" /></button>
+            <div className="flex-1 text-sm text-[#5a5f72]">Label photo — the office will read it</div>
+            <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
         )}
-        <button type="button" onClick={() => setScanning(true)}
-          className="w-full py-3 rounded-xl bg-[#1a3a2a] text-white font-semibold flex items-center justify-center gap-2">
+        <button type="button" onClick={() => setScanning(true)} className={`${s ? BTN_SECONDARY : BTN_PRIMARY} w-full py-3.5`}>
           <ScanLine className="w-5 h-5" /> {s ? 'Scan again' : 'Scan serial'}
         </button>
-        <div className="text-xs text-gray-500 mt-2">Scan the barcode under MODEL (not the WiFi QR codes). Won't scan? Tap “Can't scan” for a photo of the label.</div>
+        <div className="text-xs text-[#5a5f72] mt-3 leading-relaxed">Scan the barcode under MODEL (not the WiFi QR codes). Won&apos;t scan? Tap “Can&apos;t scan” for a photo of the label.</div>
       </div>
-      <PhotoSlot label="Inverter photo" required photo={draft.photos.inverter}
-        onPhoto={setPhoto(update, 'inverter')} onRemove={removePhoto(update, 'inverter')}>
-        <div className="text-xs text-gray-500 mb-2">The whole inverter, with its brand and model.</div>
-      </PhotoSlot>
+      <PhotoSlot label="Inverter photo" hint="The whole inverter, with its brand and model." required photo={draft.photos.inverter}
+        onPhoto={setPhoto(update, 'inverter')} onRemove={removePhoto(update, 'inverter')} />
       {scanning && (
         <BarcodeScanner title="Scan inverter serial" hint="Hold close and straight to the barcode under MODEL"
           onCode={onCode} onClose={() => setScanning(false)}
