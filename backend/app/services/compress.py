@@ -16,9 +16,10 @@ Photos are what make a PDF big, so the work is done on images:
 PyMuPDF isn't safe across threads: every function takes pdf_fill.FITZ_LOCK.
 """
 import io
+import zlib
 
 import fitz  # PyMuPDF
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
 from .pdf_fill import FITZ_LOCK
 
@@ -26,6 +27,8 @@ DOC_MAX_BYTES = 300 * 1024
 # The stamped NP page is delivered in front of the NP Agreement (one PDF), so it
 # gets what the agreement leaves of the 300 KB.
 NP_STAMP_MAX_BYTES = 100 * 1024
+# ...so the generated NP Agreement keeps the rest: joined, they stay under 300 KB.
+NP_AGREEMENT_MAX_BYTES = DOC_MAX_BYTES - NP_STAMP_MAX_BYTES
 
 # (resolution the photo is kept at where it is printed, JPEG quality); tried in
 # order until the PDF fits. 150 dpi is crisp on paper; 72 dpi still reads.
@@ -108,6 +111,41 @@ def _shown_width_pt(doc: fitz.Document, xref: int) -> float:
     return widest
 
 
+def _is_gray(img: Image.Image) -> bool:
+    """An RGB image whose three channels are (nearly) the same — a scan or a
+    grey watermark: stored as one grey channel it is a third of the size."""
+    if img.mode != "RGB":
+        return img.mode == "L"
+    r, g, b = img.split()
+    return max(ImageChops.difference(r, g).getextrema()[1],
+               ImageChops.difference(g, b).getextrema()[1]) <= 8
+
+
+def _store_image(doc: fitz.Document, xref: int, img: Image.Image, quality: int,
+                 mask_xref: int = 0) -> int:
+    """Write `img` into image object `xref` (same object, so every page that
+    shows it keeps working) as a JPEG or Flate stream, whichever is smaller —
+    JPEG for photos, Flate for text-like pictures (a watermark of digits).
+    Returns the bytes stored."""
+    jpeg = io.BytesIO()
+    img.save(jpeg, format="JPEG", quality=quality, optimize=True)
+    jpeg = jpeg.getvalue()
+    flate = zlib.compress(img.tobytes(), 9)
+    colour = "/DeviceGray" if img.mode == "L" else "/DeviceRGB"
+    head = (f"<</Type/XObject/Subtype/Image/Width {img.width}/Height {img.height}"
+            f"/ColorSpace{colour}/BitsPerComponent 8")
+    if mask_xref:
+        head += f"/SMask {mask_xref} 0 R"
+    doc.update_object(xref, head + ">>")
+    if len(jpeg) <= len(flate):
+        doc.update_stream(xref, jpeg, compress=0)
+        doc.xref_set_key(xref, "Filter", "/DCTDecode")
+        return len(jpeg)
+    doc.update_stream(xref, flate, compress=0)
+    doc.xref_set_key(xref, "Filter", "/FlateDecode")
+    return len(flate)
+
+
 def _recompress_images(doc: fitz.Document, dpi: int, quality: int) -> None:
     done = set()
     for page in doc:
@@ -116,41 +154,83 @@ def _recompress_images(doc: fitz.Document, dpi: int, quality: int) -> None:
             if xref in done:
                 continue
             done.add(xref)
-            # Images with transparency (signature, vendor stamp) are small and
-            # would lose their see-through background as a JPEG: leave them.
-            if smask:
-                continue
             try:
+                head = doc.xref_object(xref, compressed=True)
+                # Stencils and colour-key masks would lose their meaning when
+                # rewritten: leave them (they are small anyway).
+                if "/ImageMask true" in head or "/Mask" in head.replace("/SMask", ""):
+                    continue
                 raw_len = len(doc.xref_stream_raw(xref))
+                if smask:
+                    raw_len += len(doc.xref_stream_raw(smask))
                 if raw_len < _SMALL_IMAGE_BYTES:
                     continue
                 pix = fitz.Pixmap(doc, xref)
-                if pix.alpha or pix.n not in (1, 3, 4):
+                if pix.alpha:
+                    pix = fitz.Pixmap(pix, 0)
+                if pix.n not in (1, 3, 4):
                     continue
                 if pix.n == 4:                       # CMYK -> RGB
                     pix = fitz.Pixmap(fitz.csRGB, pix)
-                mode = "L" if pix.n == 1 else "RGB"
-                img = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+                img = Image.frombytes("L" if pix.n == 1 else "RGB", (pix.width, pix.height), pix.samples)
+                mask = None
+                if smask:
+                    # Transparency (signature, stamp, logos, the DCR's
+                    # watermark): the picture and its mask are both scaled
+                    # down, and the see-through background is kept.
+                    mpix = fitz.Pixmap(doc, smask)
+                    if mpix.n != 1 or mpix.alpha:
+                        continue
+                    mask = Image.frombytes("L", (mpix.width, mpix.height), mpix.samples)
                 shown = _shown_width_pt(doc, xref)
                 long_px = max(img.size)
                 if shown:
                     long_px = min(long_px, max(1, int(shown / 72 * dpi)))
                 if long_px < max(img.size):
                     img.thumbnail((long_px, long_px), Image.LANCZOS)
-                out = io.BytesIO()
-                img.save(out, format="JPEG", quality=quality, optimize=True)
-                if out.tell() < raw_len:
-                    page.replace_image(xref, stream=out.getvalue())
+                if _is_gray(img):
+                    img = img.convert("L")
+                if mask is not None and mask.size != img.size:
+                    mask = mask.resize(img.size, Image.LANCZOS)
+                stored = _store_image(doc, xref, img, quality, smask if mask is not None else 0)
+                if mask is not None:
+                    doc.update_object(smask, f"<</Type/XObject/Subtype/Image/Width {mask.width}"
+                                             f"/Height {mask.height}/ColorSpace/DeviceGray/BitsPerComponent 8>>")
+                    doc.update_stream(smask, mask.tobytes(), compress=1)
+                    stored += len(doc.xref_stream_raw(smask))
+                if stored >= raw_len:
+                    print(f"compress: image {xref} did not shrink ({raw_len} -> {stored} bytes)")
             except Exception as e:   # one odd image never fails the whole file
                 print(f"compress: image {xref} left as it is ({e})")
 
 
+def _clean_save(doc: fitz.Document) -> bytes:
+    return doc.tobytes(garbage=4, deflate=True, deflate_images=True, deflate_fonts=True)
+
+
+def _subset_fonts(data: bytes) -> bytes:
+    """`data` with every embedded font cut down to the letters it uses — a
+    portal PDF (the DCR) carries 150-200 KB of fonts. Text and its look are
+    unchanged. Returns `data` when it can't be done."""
+    doc = fitz.open(stream=data, filetype="pdf")
+    try:
+        doc.subset_fonts()
+        return _clean_save(doc)
+    except Exception as e:
+        print(f"compress: fonts left as they are ({e})")
+        return data
+    finally:
+        doc.close()
+
+
 def fit_pdf_under(data: bytes, max_bytes: int = DOC_MAX_BYTES) -> bytes:
-    """`data` re-saved under `max_bytes` when it can be: first a clean re-save
-    (drops duplicate fonts/images, e.g. after a merge), then photos
-    recompressed at falling resolution/quality. Returns the original when it
-    already fits, else the smallest version made (which may still be over the
-    budget for a PDF that is big without its photos)."""
+    """`data` re-saved under `max_bytes` when it can be, in this order (each
+    only while still over): a clean re-save (drops duplicate fonts/images,
+    e.g. after a merge), fonts cut to the letters used, then images —
+    photos, logos, watermarks, transparent ones too — recompressed at falling
+    resolution/quality. Returns the original when it already fits, else the
+    smallest version made (which may still be over the budget for a PDF that
+    is big without its images)."""
     if len(data) <= max_bytes:
         return data
     best = data
@@ -160,18 +240,23 @@ def fit_pdf_under(data: bytes, max_bytes: int = DOC_MAX_BYTES) -> bytes:
         except Exception:
             return data
         try:
-            out = doc.tobytes(garbage=4, deflate=True, deflate_images=True, deflate_fonts=True)
+            out = _clean_save(doc)
         finally:
             doc.close()
         if len(out) < len(best):
             best = out
+        base = data
+        if len(best) > max_bytes:
+            subset = _subset_fonts(best)
+            if len(subset) < len(best):
+                best = base = subset
         for dpi, quality in _STEPS:
             if len(best) <= max_bytes:
                 break
-            doc = fitz.open(stream=data, filetype="pdf")
+            doc = fitz.open(stream=base, filetype="pdf")
             try:
                 _recompress_images(doc, dpi, quality)
-                out = doc.tobytes(garbage=4, deflate=True, deflate_images=True, deflate_fonts=True)
+                out = _clean_save(doc)
             finally:
                 doc.close()
             if len(out) < len(best):

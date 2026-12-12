@@ -976,8 +976,14 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   already small enough is left as it is). Admin uploads too: the installation photo becomes a one-page A4
   PDF under 300 KB (`image_to_pdf`; the Upload Documents window also has **Take photo**, a full-screen
   camera, `components/FullScreenCamera.jsx`), the DCR is fitted under 300 KB and the stamped NP page under
-  `NP_STAMP_MAX_BYTES` = 100 KB (it is delivered in front of the NP Agreement). Upload answers say the size.
-  Tests: `backend/tests/test_compress.py`.
+  `NP_STAMP_MAX_BYTES` = 100 KB (it is delivered in front of the NP Agreement, which gets
+  `NP_AGREEMENT_MAX_BYTES` = 200 KB, so the joined file stays under 300 KB; budgets per file name in
+  `pdf_budget`, `doc_generation.py`). Upload answers say the size. Order of work while over: clean re-save,
+  fonts cut to the letters used (`subset_fonts`), then every image — transparent ones too (the portal DCR's
+  logo and digit watermark carry masks; the picture and mask are both scaled down, mask kept), grey ones
+  stored as one channel, each as JPEG or Flate whichever is smaller. Files stored before this:
+  `python scripts/shrink_stored_docs.py list` / `run` (asks for SHRINK; originals saved to
+  `backups/shrink-<time>/` first). Tests: `backend/tests/test_compress.py`.
 - **`DOCS_VERSION`** (`doc_generation.py`): bump it whenever what the documents print changes. Every
   generation stores it as `docs_version`; `send-link` remakes documents with an older (or no) version
   first — 409 `{message, refreshing: true}` while that runs, and `SigningLinkModal` retries every 3 s — so
