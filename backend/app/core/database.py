@@ -50,6 +50,7 @@ INDEXES = [
     # serial sent from site is on one customer only; the review page lists the
     # latest sends first.
     ("customers", "site.link.token", {"unique": True, **_PARTIAL_STR("site.link.token")}),
+    ("customers", "site.links.token", {"unique": True, **_PARTIAL_STR("site.links.token")}),
     ("customers", "site_panel_serials", {"unique": True, **_PARTIAL_STR("site_panel_serials")}),
     ("customers", "site.last_sent_at", {"sparse": True}),
     # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
