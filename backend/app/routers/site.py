@@ -543,11 +543,10 @@ async def site_send(token: str, part: str, body: SendIn):
         # Turning the photo into the PDF document takes a few seconds on
         # Render: done after answering, so the worker isn't kept waiting.
         _later(_apply_installation_photo(db, cid))
-    keys = PART_STEPS[part]
-    if part == "inverter" and not (doc["serial"] or {}).get("value"):
-        keys = ()   # the Inverter step waits for its serial (the office reads it from the photo)
-    if keys:
-        await _tick_steps(db, cid, part, keys, worker)
+    # Every send ticks its part's steps. The inverter too when only its photo
+    # (or a label photo) came: like a panel serial, the office types the
+    # serial afterwards (Site work review → "Inverter serial …" needs a look).
+    await _tick_steps(db, cid, part, PART_STEPS[part], worker)
 
     detail = {"part": part, "worker": worker, "send": doc["send_count"]}
     if part == "panels":

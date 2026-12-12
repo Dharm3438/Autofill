@@ -6,8 +6,6 @@ import {
   getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationSerials,
 } from '../api/installations'
 import toast from 'react-hot-toast'
-import { useAuth } from '../context/AuthContext'
-import { PERM } from '../utils/access'
 
 import { fmtDate } from '../utils/format'
 import HoldSection from './HoldSection'
@@ -140,15 +138,11 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [saving, setSaving] = useState({})    // key -> bool
   const [serials, setSerials] = useState({ INVERTER_SR_NO: '' })  // editable
   const [installationDate, setInstallationDate] = useState('')  // server-derived, read-only
-  const [serialMissing, setSerialMissing] = useState(false)  // tried to save the inverter step without a serial
   const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
   const [payData, setPayData] = useState(null)  // the Payment card's starting data (payments:record)
   const [payDirty, setPayDirty] = useState(false)  // the Payment card has unsaved edits
   const [pane, setPane] = useState('checklist')  // phones: which half shows (checklist / payment + hold)
   const [confirm, confirmDialog] = useConfirm()
-  const { can } = useAuth()
-  // Admins may save the Inverter step without its serial number (added later).
-  const serialRequired = !can(PERM.INVERTER_NO_SERIAL)
   const changedRef = useRef(false)
   const backdropDownRef = useRef(false)        // the mouse went down on the backdrop
   const savedSerialsRef = useRef('')           // JSON snapshot of last-saved serials
@@ -356,12 +350,6 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       toast.error(`${step?.label}: ${dateProblem}`)
       return
     }
-    // A ticked Inverter step can't be saved without its serial number.
-    if (serialRequired && key === INVERTER_STEP && e.status === 'done' && !serials.INVERTER_SR_NO.trim()) {
-      setSerialMissing(true)
-      toast.error('Enter the inverter serial number')
-      return
-    }
     setSaving((prev) => ({ ...prev, [key]: true }))
     try {
       // The Inverter step also carries the inverter serial number.
@@ -444,7 +432,6 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     const done = e.status === 'done'
     const isInverter = step.key === INVERTER_STEP
     const dirty = stepDirty(step)
-    const serialBad = serialMissing && !serials.INVERTER_SR_NO.trim()
     return (
       <div
         key={step.key}
@@ -486,22 +473,16 @@ export default function InstallationModal({ customer, canPayments = false, canHo
 
         {isInverter && done && (
           <div className="basis-full pl-10">
-            <label className={`${smallField} w-full ${serialBad ? '!border-red-400 dark:!border-red-500/60' : ''}`}>
+            <label className={`${smallField} w-full`}>
               <Hash className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
               <input
                 type="text"
-                required={serialRequired}
                 value={serials.INVERTER_SR_NO}
                 onChange={(ev) => setSerials({ INVERTER_SR_NO: ev.target.value })}
-                placeholder={serialRequired
-                  ? 'Inverter serial number * (comma-separated if more than one)'
-                  : 'Inverter serial number (optional for admin; comma-separated if more than one)'}
+                placeholder="Inverter serial number (optional, can be added later; comma-separated if more than one)"
                 className="w-full bg-transparent text-[12.5px] text-gray-700 dark:text-gray-200 placeholder-gray-400 focus:outline-none"
               />
             </label>
-            {serialBad && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">Required to save the Inverter Installation step.</p>
-            )}
           </div>
         )}
       </div>

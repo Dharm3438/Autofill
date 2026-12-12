@@ -318,10 +318,10 @@ PIN_CODE, ZONE, BANK_LOAN and NAME_CHANGE print only on the Customer Details she
   DEALER_NAME prints there as "Attended By:".
 INVERTER_SR_NO                                 — comma-separated text ("A1, A2, A3"); set on the customer
   form (Solar System), the Installations page (a box under the ticked Inverter Installation step) or the
-  inverter's site link. The server refuses to mark the Inverter step done
-  (pending → done) until a serial is saved (422), so the page saves `/serials` first, then the step —
-  except for admins (`installations:inverter_no_serial`): Manage lets them save the step with the box empty;
-  the serial can be added later. Panel serial numbers are no longer collected
+  inverter's site link. **Optional for the Inverter step**, like the panel serials: the step is ticked when
+  the inverter is up (site link: any inverter send, even photo only; Manage: anyone, box empty) and the serial is
+  typed afterwards (Manage's box, or Site work review, where a missing one shows under "Needs a look"). When
+  both change, Manage saves `/serials` first, then the step. Panel serial numbers are no longer collected
   (old customers may still carry PANEL_SR_NO; nothing reads it).
 Derived by the server on every save (never sent by the client):
   TOTAL_PANEL_CAPACITY (W = watt × panels), INVERTER_GUARANTEE / PANEL_GUARANTEE (years, from the make's catalog warranty),
@@ -699,7 +699,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   customers by index; a serial on another customer's site list or DCR is refused, 409), the inverter serial into
   INVERTER_SR_NO (never over a different saved one: `conflict`), the installation photo as the installation photo document
   (not over an office upload: `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels,
-  Wiring → the wiring group, Inverter → inverter only with a serial; date today, Done by = the worker; a done step is
+  Wiring → the wiring group, Inverter → inverter, with or without a serial; date today, Done by = the worker; a done step is
   untouched). A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
   the installation photo is taken with the camera; GPS starts when the camera opens; "Pick geo-tagged photo from gallery"
   is always offered beside it (a photo already stamped by a GPS camera app: kept

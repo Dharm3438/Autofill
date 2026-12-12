@@ -576,24 +576,32 @@ class SiteLinkTest(_SiteBase):
         self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
         self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Ramesh")
 
-    def test_inverter_photo_without_serial_waits_for_the_office(self):
+    def test_inverter_photo_without_serial_ticks_the_step(self):
         self.upload("inverter", "inverter")
         self.send("inverter", photos={"inverter": True})
-        self.assertNotIn("inverter", self.steps_done())
+        # Like the panels: the step is done at once, the serial comes later.
+        step = self.steps_done()["inverter"]
+        self.assertEqual((step["performed_by"], step["source"]), ("Ramesh", "site"))
         self.assertIsNone(self.stored().get("INVERTER_SR_NO"))
         self.assertIn("Inverter serial not sent", run(site.list_site_work(self.admin))["data"]["rows"][0]["attention"])
-        # The office types it from the inverter photo: saved and the step ticked.
+        # The office types it from the inverter photo: saved; the tick stays the worker's.
         run(site.edit_inverter_serial(self.id, site.InverterSerialEdit(value="oxus13626alj208", base=None), user=self.admin))
         self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
-        self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Ramesh")
-        # Done by the worker, ticked by the admin who typed the serial.
-        step = next(x for x in self.stored()["installation_steps"] if x["key"] == "inverter")
-        self.assertEqual(step["ticked_by"], self.admin["name"])
+        self.assertEqual(self.steps_done()["inverter"]["tick_id"], step["tick_id"])
+        self.assertNotIn("Inverter serial", " ".join(run(site.list_site_work(self.admin))["data"]["rows"][0]["attention"]))
 
-    def test_inverter_label_photo_waits_for_the_office(self):
+    def test_office_serial_ticks_a_step_unticked_since(self):
+        self.upload("inverter", "inverter")
+        self.send("inverter", photos={"inverter": True})
+        run(work_steps.set_step(self.db, self.id, "inverter", status="pending", completed_date=None, user=self.admin))
+        run(site.edit_inverter_serial(self.id, site.InverterSerialEdit(value="oxus13626alj208", base=None), user=self.admin))
+        step = next(x for x in self.stored()["installation_steps"] if x["key"] == "inverter")
+        self.assertEqual((step["status"], step["performed_by"], step["ticked_by"]), ("done", "Ramesh", self.admin["name"]))
+
+    def test_inverter_label_photo_ticks_the_step(self):
         self.upload("inverter", "label", "inverter")
         self.send("inverter", serial={"how": "photo"}, photos={"label": True, "inverter": True})
-        self.assertNotIn("inverter", self.steps_done())
+        self.assertIn("inverter", self.steps_done())
         self.assertIn("Inverter serial to read from photo", run(site.list_site_work(self.admin))["data"]["rows"][0]["attention"])
         run(site.edit_inverter_serial(self.id, site.InverterSerialEdit(value="oxus13626alj208", base=None), user=self.admin))
         self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
