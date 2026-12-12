@@ -676,8 +676,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   **The page shows only that worker's parts, one to one with Today** (`link_view` → `scope` + `locked`): a part assigned to
   them now (they send it); **wiring and inverter go together**: either one assigned shows both, and the other is theirs to
   send too unless it is done or given to someone else (then `locked`, look only: "Sent by …" with the photos, "Done …",
-  "Given to …"); a part they sent earlier stays, locked ("You sent this"). Nothing else: a part ticked in Manage or given
-  to someone else leaves the link. Sending a locked or unlisted part is a 403 ("X was given to Y. Ask the office."). Reassigning on Today moves the part to the new worker's link; an empty scope
+  "Given to …"); a part they sent earlier stays, locked ("You sent this"), only while its step is still done. Nothing else: a part
+  ticked in Manage, given to someone else, or un-ticked in Manage after they sent it leaves the link (assign it again and
+  it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was given to Y. Ask the office."). Reassigning on Today moves the part to the new worker's link; an empty scope
   shows "Nothing to send here right now". Six parts in page order: **Structure** (2 required photos: whole structure,
   base / legs), **Cement grouting** (1), **Colour** (1) — each + up to 2 optional photos (`PHOTO_PARTS`, slots
   `photo_<n>` / `extra_<n>`, no geo-tag, `clean_photo_part`), sending ticks the step (structure / cement_grouting /

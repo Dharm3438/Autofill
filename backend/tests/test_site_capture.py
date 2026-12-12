@@ -346,6 +346,24 @@ class TodayLinkTest(_SiteBase):
             self.send_photos(token, "grouting", ["photo_1"])
         self.assertEqual(e.exception.status_code, 403)
 
+    def test_a_sent_part_unticked_in_manage_leaves_the_link(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        for job in ("structure", "grouting"):
+            self.assign(job, "Ramesh")
+        token = self.token_of(self.send_links("Ramesh")[self.id])
+        self.send_photos(token, "structure", ["photo_1", "photo_2"])
+        self.send_photos(token, "grouting", ["photo_1"])
+        self.assertEqual(self.scope(token), ["structure", "grouting"])  # both sent and done: look only
+        with mock.patch.object(work_steps.activity, "record", mock.AsyncMock()):
+            for key in ("structure", "cement_grouting"):
+                run(work_steps.set_step(self.db, self.id, key, status="pending", completed_date=None, user=self.admin))
+        self.assertEqual(self.scope(token), [])                         # un-ticked, not assigned: gone
+        self.assign("structure", "Ramesh")                              # given again: his to send again
+        self.assertEqual(self.scope(token), ["structure"])
+        self.assertEqual(self.locked(token), {})
+        self.send_photos(token, "structure", ["photo_1", "photo_2"])
+        self.assertIn("structure", self.steps_done())
+
     def test_inverter_worker_sees_the_wiring_done(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
         self.assign("wiring", "Sunil")                                  # inverter not in stock: wiring only

@@ -130,10 +130,10 @@ def link_view(c: dict, link: dict) -> tuple[list, dict]:
       • a part assigned to this worker now: they send it;
       • its pair (wiring ↔ inverter): shown too, and sent by them as well
         unless it is done or given to someone else (then locked);
-      • a part they sent earlier and is no longer theirs to do: locked, so
-        they can see it went through.
-    Nothing else: a part ticked in Manage, or given to someone else, is gone
-    from the link. Links made before links came from the Today page (no
+      • a part they sent earlier, no longer theirs to do and still done:
+        locked, so they can see it went through.
+    Nothing else: a part ticked in Manage, given to someone else, or sent
+    but un-ticked in Manage since (no longer done), is gone from the link. Links made before links came from the Today page (no
     `scoped`) show every part."""
     if not link.get("scoped"):
         return list(sc.PARTS), {}
@@ -153,7 +153,7 @@ def link_view(c: dict, link: dict) -> tuple[list, dict]:
                 locked[p] = {"why": "given", "to": who}
             elif work.job_finished(p):
                 locked[p] = {"why": "sent", "by": doc.get("worker")} if doc else {"why": "done", **_done_by(work, p)}
-        elif doc.get("worker") == worker:
+        elif doc.get("worker") == worker and work.job_finished(p):
             scope.append(p)
             locked[p] = {"why": "sent", "by": worker}
     return scope, locked
