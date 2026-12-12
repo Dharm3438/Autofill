@@ -47,6 +47,29 @@ def _scanned_pdf(pages=2, px=2400) -> bytes:
     return data
 
 
+def _portal_dcr(pages=3) -> bytes:
+    """Like the government portal's DCR: text, a big transparent logo shown
+    small, and a transparent watermark tiled down every page."""
+    logo = Image.effect_noise((2400, 2400), 60).convert("RGBA")
+    logo.putalpha(Image.effect_noise((2400, 2400), 90).convert("L"))
+    wm = Image.effect_noise((320, 2400), 80).convert("RGBA")
+    wm.putalpha(Image.effect_noise((320, 2400), 40).convert("L"))
+    streams = []
+    for img in (logo, wm):
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        streams.append(buf.getvalue())
+    doc = fitz.open()
+    for i in range(pages):
+        page = doc.new_page()
+        page.insert_image(fitz.Rect(0, 0, 100, 792), stream=streams[1])
+        page.insert_image(fitz.Rect(500, 36, 572, 108), stream=streams[0])
+        page.insert_text((72, 200), f"DCR certificate page {i + 1}", fontsize=14)
+    data = doc.tobytes(garbage=4, deflate=True)
+    doc.close()
+    return data
+
+
 class FitPdfTests(unittest.TestCase):
     def test_small_pdf_is_returned_untouched(self):
         doc = fitz.open()
@@ -67,6 +90,40 @@ class FitPdfTests(unittest.TestCase):
     def test_tighter_budget_for_the_np_stamp_page(self):
         out = compress.fit_pdf_under(_scanned_pdf(pages=1), compress.NP_STAMP_MAX_BYTES)
         self.assertLessEqual(len(out), compress.NP_STAMP_MAX_BYTES)
+
+    def test_portal_dcr_with_transparent_images_fits(self):
+        # The portal's DCR: a huge logo shown an inch wide and a page-tall
+        # digit watermark, both with a transparency mask. These used to be
+        # skipped, so the DCR stayed 600 KB - 1 MB.
+        data = _portal_dcr()
+        self.assertGreater(len(data), LIMIT)
+        out = compress.fit_pdf_under(data)
+        self.assertLessEqual(len(out), LIMIT)
+        before, after = fitz.open(stream=data), fitz.open(stream=out)
+        self.assertEqual(len(after), len(before))
+        for a, b in zip(before, after):
+            self.assertEqual(a.get_text(), b.get_text())
+            for info in b.get_images(full=True):
+                self.assertTrue(info[1], "the image lost its transparency mask")
+        # Still drawn where it was, and the see-through background kept.
+        page = after[0]
+        self.assertEqual(len(page.get_images()), 2)
+        pix = page.get_pixmap(clip=fitz.Rect(300, 300, 310, 310))
+        self.assertEqual(pix.pixel(5, 5), (255, 255, 255))
+
+    def test_grey_image_is_stored_as_one_channel(self):
+        doc = fitz.open()
+        grey = Image.effect_noise((1500, 1500), 60).convert("RGB")
+        buf = io.BytesIO()
+        grey.save(buf, "PNG")
+        doc.new_page().insert_image(fitz.Rect(36, 36, 300, 300), stream=buf.getvalue())
+        data = doc.tobytes()
+        doc.close()
+        out = compress.fit_pdf_under(data, 200 * 1024)
+        self.assertLessEqual(len(out), 200 * 1024)
+        after = fitz.open(stream=out)
+        xref = after[0].get_images()[0][0]
+        self.assertIn("/DeviceGray", after.xref_object(xref))
 
     def test_not_a_pdf_is_left_alone(self):
         junk = b"x" * (LIMIT + 10)
@@ -156,3 +213,25 @@ class GeneratedDocumentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BudgetTests(unittest.TestCase):
+    def test_stamp_and_agreement_together_fit_300_kb(self):
+        from app.services.doc_generation import pdf_budget
+        self.assertEqual(pdf_budget("RAM_NP_Agreement.pdf") + pdf_budget("np_first_page_stamped.pdf"), LIMIT)
+        self.assertEqual(pdf_budget("RAM_NP_Agreement.pdf") + pdf_budget("RAM_NP_Agreement_First_Page.pdf"), LIMIT)
+        self.assertEqual(pdf_budget("dcr.pdf"), LIMIT)
+        self.assertEqual(pdf_budget("RAM_WCR_Aadhar.pdf"), LIMIT)
+
+    def test_shrink_script_picks_only_pdfs_over_their_budget(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+        from shrink_stored_docs import over_budget
+        from app.services.doc_generation import pdf_budget
+        objs = [
+            {"key": "customers/a/uploads/dcr.pdf", "name": "dcr.pdf", "size": 700 * 1024},
+            {"key": "customers/a/uploads/installation.pdf", "name": "installation.pdf", "size": 120 * 1024},
+            {"key": "customers/a/RAM_NP_Agreement.pdf", "name": "RAM_NP_Agreement.pdf", "size": 250 * 1024},
+            {"key": "customers/a/aadhar_back.jpg", "name": "aadhar_back.jpg", "size": 900 * 1024},
+        ]
+        self.assertEqual([o["key"] for o in over_budget(objs, pdf_budget)],
+                         ["customers/a/uploads/dcr.pdf", "customers/a/RAM_NP_Agreement.pdf"])

@@ -27,7 +27,7 @@ from docx import Document
 from docx.shared import Inches
 
 from . import storage, pdf_fill
-from .compress import fit_pdf_under
+from .compress import DOC_MAX_BYTES, NP_AGREEMENT_MAX_BYTES, NP_STAMP_MAX_BYTES, fit_pdf_under
 from .pdf_work import generation_slot, run_pdf
 from .formatting import document_value, document_value_with_unit
 from ..models.customer import field_label
@@ -85,6 +85,16 @@ HIDDEN_DOC_NAMES = {SIGNATURE_KEY, PHOTO_KEY, AADHAR_FRONT_KEY, AADHAR_BACK_KEY}
 NP_FIRST_PAGE_SUFFIX = "_NP_Agreement_First_Page.pdf"
 # Base NP agreement (pages 2+). The stamped first page is merged in front of it.
 NP_AGREEMENT_SUFFIX = "_NP_Agreement.pdf"
+
+
+def pdf_budget(name: str) -> int:
+    """The most bytes a customer's stored PDF may take (services/compress.py):
+    300 KB, less for the two parts joined at delivery."""
+    if name.endswith(NP_AGREEMENT_SUFFIX):
+        return NP_AGREEMENT_MAX_BYTES
+    if name == NP_STAMP_UPLOAD_KEY.rsplit("/", 1)[-1] or name.endswith(NP_FIRST_PAGE_SUFFIX):
+        return NP_STAMP_MAX_BYTES   # either goes in front of the agreement
+    return DOC_MAX_BYTES
 
 # Short markers for use INSIDE a sentence. A marker's printed width in Word is
 # the room its value gets on the PDF template (the marker is erased and the
@@ -764,9 +774,11 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
 
         # Phase 2.75 — every document under 300 KB: photos recompressed where a
         # PDF is over (services/compress.py). Small ones are left as they are.
+        # The NP Agreement gets the stamped first page in front at delivery, so
+        # it keeps room for it (NP_AGREEMENT_MAX_BYTES).
         def _fit(path: Path) -> None:
             data = path.read_bytes()
-            fitted = fit_pdf_under(data)
+            fitted = fit_pdf_under(data, pdf_budget(path.name))
             if fitted is not data:
                 path.write_bytes(fitted)
         for pdf_path in sorted(produced):
