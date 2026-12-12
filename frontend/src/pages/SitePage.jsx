@@ -465,7 +465,7 @@ export default function SitePage() {
 
 function Shell({ children, offline }) {
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 text-gray-900">
       <div className="max-w-lg mx-auto p-3 pb-44">
         <div className="text-xs font-semibold text-[#1a3a2a] tracking-wide mb-2">RAJLAXMI AGENCY · SITE WORK</div>
         {offline && <div className="mb-2 rounded-lg bg-amber-100 text-amber-900 text-sm px-3 py-2">No signal — working from this phone. Everything is saved and will be sent.</div>}
