@@ -608,7 +608,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   - **Installation steps**: `services/work_steps.py` re-reads and re-applies the change when the stored checklist
     changed between read and write (`STEP_SAVE_TRIES`), so ticks on different steps both stay. The same step: a
     tick never overwrites a done step, and a Manage edit whose `base` no
-    longer matches is refused (see docs/INSTALLATION_STEPS.md).
+    longer matches is refused (see docs/INSTALLATION_STEPS.md). The 409 carries each step's `tick_id`, so
+    saving again from what it shows goes through. After any save or 409, Manage takes the server's checklist
+    through `adoptSteps` (`utils/stepEdits.js`, `node frontend/scripts/check-step-edits.mjs`): rows without
+    unsaved edits show the server's step, a row with edits keeps them unless someone else changed that step
+    (then their change shows and a toast names the row), so a later Save never sends a fresh `base` over an
+    old edit.
   - **Payments**: the card sends `base_payments` (the entries it shows); if the stored ones differ (form fields only —
     `payments_changed`; receipt sent / printed marks don't count) → 409 `{conflict: "payments", ...payment_info}`,
     the card shows the saved list again and keeps the rows typed there. The write is also guarded on the list as
@@ -723,7 +728,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   while it is still the site's (`applied`), the installation photo document only while it is the site's (`photo_applied`; any
   other `store_installation_photo` sets it False), and unticks the steps the admin keeps checked from those the site ticked
   (each send records them in `site.<part>.ticked`; parts sent before that carry `ticks_unknown` and the popup offers every done
-  step of the part, pre-checked when "Done by" is the worker). "Everything" also cancels every link. Guarded on each part's
+  step of the part, pre-checked when "Done by" is the worker). A step the office ticked again in Manage since (its `source`
+  is no longer "site") is neither offered nor unticked. An admin typing the inverter serial in review ticks the step
+  with the worker as "Done by" and the admin as `ticked_by`. "Everything" also cancels every link. Guarded on each part's
   `sent_at`; later steps (Documents ready … Subsidy) are never touched, only warned about. `site` is internal (never in
   customer answers). Activity: `site_link_sent` (detail.worker), `site_part_sent`, `site_serials_edited`, `site_photo_used`,
   `site_owner_cleared`, `site_reset` (what was deleted).

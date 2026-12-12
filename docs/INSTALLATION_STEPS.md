@@ -87,7 +87,14 @@ The rules it enforces, so no caller has to:
   someone else changed that step meanwhile, the save is refused (409
   `{conflict: "steps", steps}`). The window then shows the step as it is now
   and keeps other unsaved edits. A save that wants exactly what is already
-  stored is not a conflict.
+  stored is not a conflict. The 409's steps carry `tick_id`, so saving again
+  from what the window now shows goes through.
+- **After every save the window re-reads all rows, not only the saved one**
+  (`adoptSteps` in `frontend/src/utils/stepEdits.js`). A row with no unsaved
+  edits shows the server's step; a row with unsaved edits keeps them, unless
+  someone else changed that step, in which case their change shows and a toast
+  names the row. Otherwise that row's old edit would be saved with the fresh
+  step as `base` and undo the other person's tick.
 - **Group members share one date and "Done by".** A wiring part ticked later
   takes the group's existing date and worker.
 - **The inverter needs its serial number** (admins may skip it). **Dates** are

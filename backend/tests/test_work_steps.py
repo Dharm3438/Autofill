@@ -130,6 +130,18 @@ class ManageTest(_Base):
         self.assertEqual(cm.exception.extra["conflict"], "steps")
         self.assertEqual(self.step("structure")["performed_by"], "Ramesh")
 
+    def test_retry_with_the_steps_the_409_sent_is_saved(self):
+        seen = self.seen(self.step("structure"))
+        self.mark_done(["structure"], by="Ramesh")
+        with self.assertRaises(Conflict) as cm:
+            self.manage("structure", status="done", completed_date="2026-12-01", performed_by="Suresh", base=seen)
+        # The page shows the steps the 409 carried and sends that row back as base.
+        shown = next(x for x in cm.exception.extra["steps"] if x["key"] == "structure")
+        self.assertIsNotNone(shown["tick_id"])
+        self.manage("structure", status="done", completed_date="2026-12-01", performed_by="Suresh",
+                    base=self.seen(shown))
+        self.assertEqual(self.step("structure")["performed_by"], "Suresh")
+
     def test_untick_with_a_stale_view_is_refused(self):
         self.manage("structure", status="done", completed_date="2026-12-01")
         seen = self.seen(self.step("structure"))

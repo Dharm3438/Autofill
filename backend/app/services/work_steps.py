@@ -106,7 +106,9 @@ def _base_view(b: Optional[dict]) -> Optional[tuple]:
 
 
 def _step_out(s: dict) -> dict:
-    return {k: s.get(k) for k in (*STEP_FIELDS, "source", "ticked_at", "ticked_by")}
+    """A step as the 409 sends it: everything `_view` compares (tick_id too),
+    so the page can send it back as the new `base` and the retry matches."""
+    return {k: s.get(k) for k in (*STEP_FIELDS, *STAMP_FIELDS)}
 
 
 class StepConflict(Conflict):
