@@ -16,6 +16,7 @@ from ..core.permissions import ROLE_LABELS
 from ..models.customer import field_label
 from ..models.installation import GROUP_LABELS, STEP_LABELS
 from .activity import ACTIONS
+from .site_capture import PART_LABELS
 from .formatting import fmt_date, fmt_inr, fmt_number
 
 # Page filters. Every action is in exactly one; "login" is hidden unless asked.
@@ -39,6 +40,7 @@ ACTION_CATEGORY = {
     "serials_saved": "step",
     "worker_assigned": "step",
     "site_link_sent": "step",
+    "site_link_cancelled": "step",
     "site_part_sent": "step",
     "site_serials_edited": "step",
     "site_photo_used": "step",
@@ -73,7 +75,8 @@ VERBS = {
     "steps_changed": "updated installation steps for",
     "serials_saved": "saved inverter serials for",
     "worker_assigned": "assigned a worker for",
-    "site_link_sent": "made the site link for",
+    "site_link_sent": "sent the site link for",
+    "site_link_cancelled": "cancelled the site link for",
     "site_part_sent": "sent site work for",
     "site_serials_edited": "corrected site serials for",
     "site_photo_used": "used the site installation photo for",
@@ -257,9 +260,12 @@ def describe(a: dict, created: dict | None = None) -> dict:
         changes = [{"label": f"Worker · {job}", "from": w.get("from") or DASH, "to": w.get("to") or DASH}]
     elif action == "site_link_sent":
         if d.get("worker"):
-            note = f"Link for {d['worker']}" + (" (new link)" if d.get("renew") else "")
+            jobs = ", ".join(PART_LABELS.get(j, j) for j in d.get("jobs") or [])
+            note = f"Link for {d['worker']}" + (f": {jobs}" if jobs else "") + (" (new link)" if d.get("renew") or d.get("new") else "")
+    elif action == "site_link_cancelled":
+        note = "Link of " + ", ".join(d.get("workers") or []) if d.get("workers") else ""
     elif action == "site_part_sent":
-        part = {"panels": "Panels", "wiring": "Wiring", "inverter": "Inverter"}.get(d.get("part"), d.get("part") or "")
+        part = PART_LABELS.get(d.get("part"), d.get("part") or "")
         bits = [part]
         if d.get("serials"):
             bits.append(f"{d['serials']} panel serials" + (f" ({d['from_photo']} as photo)" if d.get("from_photo") else ""))

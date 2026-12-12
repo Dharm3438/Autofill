@@ -10,7 +10,9 @@ import { RESET_SCOPES } from '../../utils/siteReset'
 // about later steps already done, and asks for DELETE. Backend:
 // routers/site.py `reset_site_work` (it never touches what the office entered).
 
-const PART_NAMES = { panels: 'Panels', wiring: 'Wiring', inverter: 'Inverter' }
+const PART_NAMES = {
+  structure: 'Structure', grouting: 'Cement grouting', painting: 'Colour', panels: 'Panels', wiring: 'Wiring', inverter: 'Inverter',
+}
 // One tick box per step, but the wiring group's members (ticked together) as one.
 function stepRows(plan, parts) {
   return parts.filter((k) => plan.parts[k]).flatMap((k) => {

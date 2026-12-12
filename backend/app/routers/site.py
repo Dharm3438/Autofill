@@ -1,10 +1,16 @@
 """
-Site work: one link per customer that workers open on site to send the panel
-serials + customer installation photo, the wiring photos and the inverter
-serial (services/site_capture.py has the parts and the checks).
+Site work: each worker's own link for a customer, opened on site to send the
+photos of the work given to them — structure, cement grouting, colour, panel
+serials + customer installation photo, inverter serial, wiring photos
+(services/site_capture.py has the parts and the checks).
 
-  • The link (/site/<token>, 7 days) needs no login: the token is the key.
-    The admin makes it from Installations → Manage ("Site link").
+  • The link (/site/<token>, SITE_LINK_DAYS) needs no login: the token is the
+    key. It is made (or the worker's open one renewed) only when the admin
+    taps Send for that worker on the Today page (POST /site-links).
+  • It shows only the parts given to that worker (`link_scope`): the Today
+    page's Assign (`today_assign.<part>`) is read every time the link opens,
+    so giving a job to someone else takes it off this link at once, and
+    giving it back brings it back. Parts the worker already sent stay on it.
   • Photos never pass through Render: the page asks for one-object R2 upload
     links (presigned PUT) and uploads straight to R2; a send carries only text
     and is checked against what is really in R2 (exists, ≤ MAX_PHOTO_BYTES).
@@ -39,6 +45,7 @@ from ..core.config import settings
 from ..core.database import get_db
 from ..core.permissions import P, parse_object_id, require
 from ..models.installation import group_step_keys, merge_steps
+from ..models.work_rules import Work
 from ..services import activity, storage, work_steps
 from ..services import site_capture as sc
 from ..services.doc_generation import INSTALLATION_UPLOAD_KEY
@@ -47,7 +54,7 @@ from .uploads import store_installation_photo
 router = APIRouter(prefix="/site", tags=["site"])
 admin_router = APIRouter(tags=["site-work"])
 
-SITE_LINK_DAYS = 7
+SITE_LINK_DAYS = 30          # renewed on every Send from the Today page
 OLD_LINKS_KEPT = 10          # expired / cancelled links kept per customer (older ones dropped)
 SENDS_PER_HOUR = 60          # per link
 UPLOAD_URLS_PER_HOUR = 300   # per link (the page asks while the worker works)
@@ -56,6 +63,9 @@ VIEW_LINK_SECONDS = 3600
 
 # Steps a part's send ticks done.
 PART_STEPS = {
+    "structure": ("structure",),
+    "grouting": ("cement_grouting",),
+    "painting": ("painting",),
     "panels": ("panels",),
     "wiring": tuple(group_step_keys("wiring")),
     "inverter": ("inverter",),
@@ -99,6 +109,43 @@ async def _first(cursor, n: int) -> list:
 
 def _live(link: dict) -> bool:
     return bool(link.get("token")) and not link.get("cancelled_at") and (link.get("expires_at") or "") > _iso(_now())
+
+
+def _assigned(c: dict, part: str) -> Optional[str]:
+    """Who the Today page gives this part to (its job has the part's name)."""
+    return ((c.get("today_assign") or {}).get(part) or {}).get("name")
+
+
+def link_scope(c: dict, link: dict) -> list:
+    """The parts this worker's link shows, in page order:
+      • the parts assigned to them now on the Today page;
+      • the parts they sent themselves (to see or correct them);
+      • the parts they were sent the link for whose work is now finished and
+        no one else is assigned (the assignment is cleared when a job is
+        done, e.g. ticked in Manage before they sent the photos).
+    A part given to someone else is not shown. Links made before links came
+    from the Today page (no `scoped`) show every part."""
+    if not link.get("scoped"):
+        return list(sc.PARTS)
+    worker = link.get("worker")
+    site = c.get("site") or {}
+    work = Work(merge_steps(c.get("installation_steps")))
+    out = []
+    for p in sc.PARTS:
+        who = _assigned(c, p)
+        if who == worker or (site.get(p) or {}).get("worker") == worker:
+            out.append(p)
+        elif not who and p in (link.get("jobs") or []) and work.job_finished(p):
+            out.append(p)
+    return out
+
+
+def _in_scope(c: dict, link: dict, part: str) -> None:
+    if part not in link_scope(c, link):
+        who = _assigned(c, part)
+        raise HTTPException(status_code=403, detail=(
+            f"{sc.PART_LABELS[part]} was given to {who}. Ask the office." if who
+            else f"{sc.PART_LABELS[part]} is not on your list for this customer. Ask the office."))
 
 
 async def _link_customer(db, token: str) -> tuple[dict, dict]:
@@ -243,15 +290,23 @@ async def open_site_link(token: str):
     c, link = await _link_customer(db, token)
     cid = str(c["_id"])
     site = c.get("site") or {}
+    if not link.get("opened_at"):
+        # The Today page shows the admin that the worker opened it.
+        await db.customers.update_one(
+            {"_id": c["_id"], "site.links": {"$elemMatch": {"token": token, "opened_at": None}}},
+            {"$set": {"site.links.$.opened_at": _iso(_now())}})
+    scope = link_scope(c, link)
     return {"success": True, "data": {
         "customer_id": cid,
         "customer": _customer_head(c),
         "expires_at": link["expires_at"],
         "worker": link["worker"],   # the link's own worker, fixed
-        "parts": {p: _part_out(cid, p, site.get(p), link) for p in sc.PARTS},
+        "scope": scope,             # the parts this worker sees
+        "parts": {p: _part_out(cid, p, site.get(p), link) for p in scope},
         "shapes": await _shapes(db, c),
         "max_photo_kb": sc.MAX_PHOTO_BYTES // 1024,
         "wiring_slots": list(sc.WIRING_SLOTS),
+        "photo_parts": {p: {"required": n, "slots": list(sc.photo_slots(p))} for p, n in sc.PHOTO_PARTS.items()},
     }}
 
 
@@ -271,6 +326,7 @@ async def site_upload_urls(token: str, body: UploadUrlsIn):
     _check_device(body.device_key)
     if body.part not in sc.PARTS:
         raise HTTPException(status_code=400, detail="Unknown part")
+    _in_scope(c, link, body.part)
     owner = _owned_by_other((c.get("site") or {}).get(body.part), link)
     if owner:
         raise HTTPException(status_code=403, detail=f"Sent by {owner}. Ask the office to change it.")
@@ -370,6 +426,7 @@ async def site_send(token: str, part: str, body: SendIn):
     c, link = await _link_customer(db, token)
     await _rate(db, token, "send", SENDS_PER_HOUR)
     device = _check_device(body.device_key)
+    _in_scope(c, link, part)
     site = c.get("site") or {}
     old = site.get(part) or {}
     worker = link["worker"]
@@ -472,31 +529,19 @@ async def _worker_phones(db) -> dict:
         {"type": "worker", "active": {"$ne": False}}, {"value": 1, "phone": 1})}
 
 
-def _link_out(link: dict) -> dict:
+def link_out(link: dict) -> dict:
+    """A link as the admin pages show it (Today's status pill, Site work)."""
     return {"worker": link.get("worker"), "url": site_url(link["token"]), "issued_at": link.get("issued_at"),
-            "expires_at": link.get("expires_at")}
+            "sent_at": link.get("sent_at") or link.get("issued_at"), "opened_at": link.get("opened_at"),
+            "expires_at": link.get("expires_at"), "jobs": link.get("jobs") or [],
+            "scoped": bool(link.get("scoped"))}
 
 
-async def _link_info(db, c: dict) -> dict:
-    """What the Site link window shows: the customer, the assigned and all
-    workers (with mobiles), and every live link."""
-    phones = await _worker_phones(db)
-    assigned = []
-    for part in sc.PARTS:
-        name = ((c.get("today_assign") or {}).get(part) or {}).get("name")
-        if name and name not in [a["name"] for a in assigned]:
-            assigned.append({"name": name, "phone": phones.get(name)})
-    site = c.get("site") or {}
-    return {
-        "customer_name": c.get("CONSUMER_NAME"), "city": c.get("INSTALLATION_CITY"),
-        "address": c.get("CONSUMER_ADDRESS"), "phone": c.get("CONSUMER_PHONE"),
-        "assigned": assigned, "workers": [{"name": n, "phone": p} for n, p in sorted(phones.items())],
-        "links": [_link_out(x) for x in site.get("links") or [] if _live(x)],
-    }
+def live_links(c: dict) -> list:
+    return [link_out(x) for x in (c.get("site") or {}).get("links") or [] if _live(x)]
 
 
-_LINK_READ = {"CONSUMER_NAME": 1, "CONSUMER_ADDRESS": 1, "INSTALLATION_CITY": 1, "CONSUMER_PHONE": 1,
-              "site.links": 1, "today_assign": 1}
+_LINK_READ = {"CONSUMER_NAME": 1, "site.links": 1, "today_assign": 1}
 
 
 async def _link_target(db, customer_id: str) -> dict:
@@ -506,49 +551,64 @@ async def _link_target(db, customer_id: str) -> dict:
     return c
 
 
-@admin_router.get("/site-link/{customer_id}")
-async def site_link_info(customer_id: str, _user=Depends(require(P.SITE_REVIEW))):
-    db = get_db()
-    return {"success": True, "data": await _link_info(db, await _link_target(db, customer_id))}
-
-
-class SiteLinkIn(BaseModel):
-    worker: str = Field(min_length=1, max_length=80)
-    renew: bool = False
-
-
-@admin_router.post("/site-link/{customer_id}")
-async def make_site_link(customer_id: str, body: SiteLinkIn, user=Depends(require(P.SITE_REVIEW))):
-    """The worker's own link for this customer (7 days): their live one, or a
-    new one when there is none or `renew` (their old one stops working). The
-    page opened from it shows their name; what they send is saved as theirs."""
-    db = get_db()
-    worker = body.worker.strip()
-    if worker not in await _worker_phones(db):
-        raise HTTPException(status_code=422, detail=f"{worker} is not in the Workers list")
+async def issue_link(db, customer_id: str, worker: str, user: dict) -> Optional[dict]:
+    """The worker's link for this customer, at the moment the admin sends it:
+    their open link (renewed for SITE_LINK_DAYS), or a new one. None when no
+    site part of this customer is assigned to them (nothing for a link to
+    show). Remembers the parts it was sent for (`jobs`, see link_scope). A
+    link of theirs made before links came from the Today page is cancelled."""
     for _ in range(3):
         c = await _link_target(db, customer_id)
-        links = list((c.get("site") or {}).get("links") or [])
-        live = next((x for x in reversed(links) if x.get("worker") == worker and _live(x)), None)
-        if live and not body.renew:
-            break
+        jobs = [p for p in sc.PARTS if _assigned(c, p) == worker]
+        if not jobs:
+            return None
+        stored = (c.get("site") or {}).get("links")
+        links = list(stored or [])
         now = _now()
-        if body.renew:
-            links = [{**x, "cancelled_at": _iso(now)} if x.get("worker") == worker and _live(x) else x for x in links]
-        live = {"token": secrets.token_urlsafe(24), "worker": worker, "issued_at": _iso(now),
-                "expires_at": _iso(now + timedelta(days=SITE_LINK_DAYS)), "issued_by": str(user["_id"])}
+        mine = [i for i, x in enumerate(links) if x.get("worker") == worker and _live(x)]
+        keep = next((i for i in reversed(mine) if links[i].get("scoped")), None)
+        for i in mine:
+            if i != keep:
+                links[i] = {**links[i], "cancelled_at": _iso(now)}
+        renew = {"expires_at": _iso(now + timedelta(days=SITE_LINK_DAYS)), "sent_at": _iso(now)}
+        if keep is not None:
+            old = links[keep]
+            link = {**old, **renew, "jobs": [p for p in sc.PARTS if p in set(old.get("jobs") or []) | set(jobs)],
+                    "sends": (old.get("sends") or 1) + 1}
+            links[keep] = link
+        else:
+            link = {"token": secrets.token_urlsafe(24), "worker": worker, "issued_at": _iso(now),
+                    "issued_by": str(user["_id"]), "scoped": True, "jobs": jobs, "sends": 1, **renew}
+            links.append(link)
         links = [x for x in links if _live(x)] + [x for x in links if not _live(x)][-OLD_LINKS_KEPT:]
-        links.append(live)
-        res = await db.customers.update_one({"_id": c["_id"], "site.links": (c.get("site") or {}).get("links")},
-                                            {"$set": {"site.links": links}})
+        res = await db.customers.update_one({"_id": c["_id"], "site.links": stored}, {"$set": {"site.links": links}})
         if res.matched_count == 1:
-            await activity.record("site_link_sent", user, customer=c, detail={"worker": worker, "renew": body.renew})
-            c = await _link_target(db, customer_id)
-            break
-    else:
-        raise HTTPException(status_code=409, detail="Someone else just changed the links. Please try again.")
-    return {"success": True, "data": {**await _link_info(db, c), "link": _link_out(live),
-                                      "worker_phone": (await _worker_phones(db)).get(worker)}}
+            await activity.record("site_link_sent", user, customer=c, detail={
+                "worker": worker, "jobs": jobs, "new": keep is None})
+            return link
+    raise HTTPException(status_code=409, detail="Someone else just changed the links. Please try again.")
+
+
+class SiteLinksIn(BaseModel):
+    worker: str = Field(min_length=1, max_length=80)
+    customer_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@admin_router.post("/site-links")
+async def send_site_links(body: SiteLinksIn, user=Depends(require(P.SITE_REVIEW))):
+    """The Today page's Send: the worker's link for each customer (made or
+    renewed now — never before Send). `links` = {customer id: link, or null
+    when nothing of that customer is assigned to them as site work}."""
+    db = get_db()
+    worker = body.worker.strip()
+    phones = await _worker_phones(db)
+    if worker not in phones:
+        raise HTTPException(status_code=422, detail=f"{worker} is not in the Workers list")
+    out = {}
+    for cid in dict.fromkeys(body.customer_ids):
+        link = await issue_link(db, cid, worker, user)
+        out[cid] = link_out(link) if link else None
+    return {"success": True, "data": {"links": out, "worker_phone": phones.get(worker)}}
 
 
 @admin_router.delete("/site-link/{customer_id}")
@@ -559,17 +619,21 @@ async def cancel_site_link(customer_id: str, worker: Optional[str] = Query(None)
     c = await _link_target(db, customer_id)
     site = c.get("site") or {}
     now = _iso(_now())
-    hit = False
+    hit = []
     links = []
     for x in site.get("links") or []:
         if _live(x) and (worker is None or x.get("worker") == worker):
-            x, hit = {**x, "cancelled_at": now}, True
+            x = {**x, "cancelled_at": now}
+            hit.append(x.get("worker"))
         links.append(x)
     if not hit:
         raise HTTPException(status_code=404, detail="No open site link")
-    await db.customers.update_one({"_id": c["_id"]}, {"$set": {"site.links": links}})
+    res = await db.customers.update_one({"_id": c["_id"], "site.links": site.get("links")}, {"$set": {"site.links": links}})
+    if res.matched_count != 1:
+        raise HTTPException(status_code=409, detail="The links changed meanwhile. Please try again.")
+    await activity.record("site_link_cancelled", user, customer=c, detail={"workers": hit})
     c = await _link_target(db, customer_id)
-    return {"success": True, "message": "Link cancelled", "data": await _link_info(db, c)}
+    return {"success": True, "message": "Link cancelled", "data": {"links": live_links(c)}}
 
 
 # ── Admin: review ─────────────────────────────────────────────────────────────
@@ -587,29 +651,65 @@ def _part_summary(part: str, doc: dict | None) -> Optional[dict]:
     return out
 
 
+def _job_line(c: dict, part: str, work: Work, links: dict) -> dict:
+    """One job of a customer on the Site work list: who, how far (sent /
+    link opened / link sent / assigned / nothing), what was sent, the step."""
+    site = c.get("site") or {}
+    doc = site.get(part)
+    assigned = _assigned(c, part)
+    worker = (doc or {}).get("worker") or assigned
+    link = links.get(worker) if worker else None
+    if link is not None and part not in link_scope(c, link):
+        link = None
+    status = ("sent" if doc else "opened" if link and link.get("opened_at") else "link_sent" if link
+              else "assigned" if assigned else "none")
+    keys = PART_STEPS[part]
+    done = [work.by_key[k] for k in keys if work.is_done(k)]
+    step = ({"date": done[0].get("completed_date"), "by": done[0].get("performed_by"),
+             "all": len(done) == len(keys), "source": done[0].get("source")} if done else None)
+    return {"part": part, "worker": worker, "assigned": assigned, "status": status,
+            "link_sent_at": (link or {}).get("sent_at") or (link or {}).get("issued_at"),
+            "opened_at": (link or {}).get("opened_at"), "sent": _part_summary(part, doc), "step": step}
+
+
 @admin_router.get("/site-work")
 async def list_site_work(_user=Depends(require(P.SITE_REVIEW))):
-    """Customers with something sent from site, latest first (the page groups
-    and filters them in the browser)."""
+    """One row per customer with an open site link or something sent from
+    one, latest first, each with a line per job (structure … wiring). The
+    page filters (needs a look / waiting for photos) in the browser."""
     db = get_db()
     rows = []
-    read = {k: 1 for k in _SITE_READ if k not in ("installation_steps", "today_assign")}
-    cursor = db.customers.find({"site.last_sent_at": {"$exists": True}}, read).sort([("site.last_sent_at", -1)]).limit(REVIEW_LIST_MAX)
+    read = {k: 1 for k in _SITE_READ}
+    cursor = db.customers.find({"$or": [{"site.last_sent_at": {"$exists": True}},
+                                         {"site.links.expires_at": {"$gt": _iso(_now())}}]},
+                               read).sort([("site.last_sent_at", -1)]).limit(REVIEW_LIST_MAX)
     async for c in cursor:
         site = c.get("site") or {}
-        parts = {p: _part_summary(p, site.get(p)) for p in sc.PARTS}
+        live = [x for x in site.get("links") or [] if _live(x)]
+        if not site.get("last_sent_at") and not live:
+            continue
+        links = {}
+        for x in live:   # the newest open link per worker
+            links[x.get("worker")] = x
+        work = Work(merge_steps(c.get("installation_steps")))
+        jobs = [_job_line(c, p, work, links) for p in sc.PARTS]
+        latest = max([site.get("last_sent_at") or ""] + [x.get("sent_at") or x.get("issued_at") or "" for x in live])
         rows.append({
             "id": str(c["_id"]),
             "name": c.get("CONSUMER_NAME"),
             "phone": c.get("CONSUMER_PHONE"),
             "city": c.get("INSTALLATION_CITY"),
             "last_sent_at": site.get("last_sent_at"),
-            "parts": parts,
-            "workers": sorted({v["worker"] for v in parts.values() if v and v.get("worker")}),
+            "latest": latest or None,
+            "jobs": jobs,
+            "sent": sum(1 for j in jobs if j["status"] == "sent"),
+            "waiting": [j["part"] for j in jobs if j["status"] in ("link_sent", "opened")],
+            "workers": sorted({j["worker"] for j in jobs if j["worker"]} | set(links)),
+            "links": [link_out(x) for x in links.values()],
             "attention": sc.needs_attention(site, c),
         })
-    rows.sort(key=lambda r: r["last_sent_at"] or "", reverse=True)
-    return {"success": True, "data": {"rows": rows}}
+    rows.sort(key=lambda r: r["latest"] or "", reverse=True)
+    return {"success": True, "data": {"rows": rows, "parts": [{"key": p, "label": sc.PART_LABELS[p]} for p in sc.PARTS]}}
 
 
 async def _review(db, c: dict) -> dict:
@@ -634,7 +734,7 @@ async def _review(db, c: dict) -> dict:
     return {
         "customer_id": cid,
         "customer": {**_customer_head(c), "inverter_sr_no": c.get("INVERTER_SR_NO") or "", "pin": c.get("PIN_CODE")},
-        "links": [_link_out(x) for x in site.get("links") or [] if _live(x)],
+        "links": [link_out(x) for x in site.get("links") or [] if _live(x)],
         "parts": {p: _part_out(cid, p, site.get(p)) for p in sc.PARTS},
         "panel_rows": serial_rows,
         "dcr_missing": sorted(dcr - set(values)) if dcr and values else [],
@@ -841,7 +941,7 @@ async def site_reset_plan(customer_id: str, _user=Depends(require(P.SITE_REVIEW)
 
 
 class ResetIn(BaseModel):
-    parts: list[str] = Field(min_length=1, max_length=3)
+    parts: list[str] = Field(min_length=1, max_length=len(sc.PARTS))
     untick: list[str] = Field(default_factory=list, max_length=20)
     base: dict[str, Optional[str]] = Field(default_factory=dict)   # part → sent_at the popup showed
     cancel_links: bool = False

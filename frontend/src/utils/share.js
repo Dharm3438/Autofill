@@ -17,6 +17,27 @@ export function openWhatsApp(phone, message) {
   window.open(`https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(message)}`, '_blank', 'noopener')
 }
 
+// WhatsApp a message that needs a server call first (e.g. a link made on
+// Send): the tab is opened on the tap itself, so the browser doesn't block it,
+// and pointed at WhatsApp once the message is ready. If making it fails, the
+// tab is closed and the error is thrown.
+export async function openWhatsAppWhenReady(phone, makeMessage) {
+  const win = window.open('', '_blank')
+  try {
+    const message = await makeMessage()
+    const url = `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(message)}`
+    if (win && !win.closed) {
+      win.opener = null
+      win.location.href = url
+    } else {
+      window.open(url, '_blank', 'noopener')
+    }
+  } catch (err) {
+    if (win && !win.closed) win.close()
+    throw err
+  }
+}
+
 // Whether this browser can put a file of this kind in the share menu (phones;
 // laptops with the WhatsApp app).
 export function canShareFile(file) {
