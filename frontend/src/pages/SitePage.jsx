@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useParams } from 'react-router-dom'
 import {
   AlertTriangle, Camera, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, Image as ImageIcon, Loader2, Lock,
-  MapPin, Phone, RotateCcw, ScanLine, Send, SolarPanel, Trash2, UploadCloud, Zap,
+  Construction, Layers, MapPin, Paintbrush, Phone, RotateCcw, ScanLine, Send, SolarPanel, Trash2, UploadCloud, Zap,
 } from 'lucide-react'
 import { openSite, sendSitePart, siteUploadUrls } from '../api/site'
 import BarcodeScanner from '../components/site/BarcodeScanner'
@@ -17,10 +17,12 @@ import {
 
 // The worker's page for one customer: /site/<token>, no login (backend
 // routers/site.py). The link is the worker's own (their name shows, fixed;
-// old shared links no longer open). Two cards:
-// Panels (serials + geo-tagged customer installation photo) and Wiring &
-// inverter: the Inverter section (serial + photo, sent when the inverter is
-// up) and the Wiring section (optional photos), each sent on its own.
+// old shared links no longer open), made when the office tapped Send on the
+// Today page, and it shows only the jobs given to this worker (`info.scope`):
+// Structure, Cement grouting, Colour (photos only, no geo-tag), Panels
+// (serials + geo-tagged customer installation photo) and Wiring & inverter
+// (the Inverter section, serial + photo, and the Wiring section, optional
+// photos; only the sections that are theirs).
 // Everything is kept on the phone first (utils/siteStore.js) and photos go
 // straight to R2, so a weak signal or a sleeping server loses nothing: Send
 // keeps retrying until the office has it.
@@ -31,6 +33,9 @@ import {
 // one small JSON request.
 
 const PART_INFO = {
+  structure: { title: 'Structure', sub: 'Two photos of the finished structure (whole structure, base / legs), plus up to 2 more' },
+  grouting: { title: 'Cement grouting', sub: 'A photo of the grouting on the legs, plus up to 2 more' },
+  painting: { title: 'Colour', sub: 'A photo of the painted structure, plus up to 2 more' },
   panels: { title: 'Panel installation', sub: 'Panel serial numbers + customer installation photo (with location)' },
   wiring: { title: 'Wiring', sub: 'Generation meter, ACDB + DCDB, earthing photos (optional)' },
   inverter: { title: 'Inverter', sub: 'Inverter serial number + inverter photo' },
@@ -44,7 +49,18 @@ const RETRY_MS = 15000
 const BG_DELAY_MS = 1200    // background upload starts this long after the last change
 const BG_RETRY_MS = 20000
 const UPLOADS_AT_ONCE = 4
-const PARTS = ['panels', 'wiring', 'inverter']
+// Every part, in page order; a link shows only its worker's (`info.scope`).
+const PARTS = ['structure', 'grouting', 'painting', 'panels', 'inverter', 'wiring']
+const OLD_SCOPE = ['panels', 'inverter', 'wiring']   // a page cached before scopes
+const PHOTO_PARTS = ['structure', 'grouting', 'painting']
+// Photo-only parts: names of the required photos (photo_1 …) and the extras.
+const PHOTO_SLOT_NAMES = {
+  structure: ['Whole structure', 'Base / legs'],
+  grouting: ['Grouting on the legs'],
+  painting: ['Painted structure'],
+}
+const EXTRA_SLOTS = ['extra_1', 'extra_2']
+const photoSlots = (part) => [...PHOTO_SLOT_NAMES[part].map((_, i) => `photo_${i + 1}`), ...EXTRA_SLOTS]
 const cacheKey = (token) => `site.cache.${token}`
 
 // ── look ─────────────────────────────────────────────────────────────────────
@@ -213,6 +229,7 @@ async function pool(items, n, fn) {
 // ── drafts ───────────────────────────────────────────────────────────────────
 
 function emptyDraft(part) {
+  if (PHOTO_PARTS.includes(part)) return { photos: {} }
   if (part === 'panels') return { serials: [], count: null, photos: {} }
   if (part === 'wiring') return { photos: {}, labels: {} }
   return { serial: null, photos: {} }
@@ -230,6 +247,7 @@ function draftFromServer(part, sent) {
     }
   }
   if (part === 'wiring') return { photos, labels: sent.labels || {} }
+  if (PHOTO_PARTS.includes(part)) return { photos }
   const s = sent.serial || null
   return { serial: s && (s.how === 'photo' ? { how: 'photo' } : { how: 'scan', value: s.value, format: s.format }), photos }
 }
@@ -244,6 +262,9 @@ async function prepPhoto(file, slot) {
 
 // What Send needs before it can go.
 function missing(part, draft, slots) {
+  if (PHOTO_PARTS.includes(part)) {
+    return PHOTO_SLOT_NAMES[part].filter((_, i) => !draft.photos[`photo_${i + 1}`])
+  }
   if (part === 'panels') {
     const empty = []
     for (let i = 0; i < slots; i++) if (!draft.serials[i]) empty.push(i + 1)
@@ -274,6 +295,10 @@ function payload(part, draft, slots) {
       return { how: 'scan', value: s.value, format: s.format || null }
     })
     return { serials, photos: panelPhotos, panel_count: draft.count || null, geo: geoPayload(draft.photos.installation) }
+  }
+  if (PHOTO_PARTS.includes(part)) {
+    const known = new Set(photoSlots(part))
+    return { photos: Object.fromEntries(Object.keys(photos).filter((k) => known.has(k)).map((k) => [k, true])) }
   }
   if (part === 'wiring') {
     const known = new Set(WIRING_SLOTS.map(([slot]) => slot))
@@ -381,7 +406,7 @@ export default function SitePage() {
     let cancelled = false
     ;(async () => {
       const out = {}
-      for (const p of PARTS) {
+      for (const p of info.scope || OLD_SCOPE) {
         const saved = await loadDraft(customerId, p)
         const sent = info.parts[p]
         // A draft kept on the phone is unsent work (a sent one is cleared).
@@ -490,7 +515,7 @@ export default function SitePage() {
     if (!customerId || !info || !worker) return undefined
     const timer = setTimeout(async () => {
       let failed = false
-      for (const p of PARTS) {
+      for (const p of info.scope || OLD_SCOPE) {
         const sent = info.parts[p]
         if (sent && !sent.mine && !sent.owner_cleared) continue   // someone else's
         const d = draftsRef.current[p]
@@ -595,11 +620,11 @@ export default function SitePage() {
   }
 
   const c = info.customer
-  const steps = [
-    { key: 'panels', label: 'Panels', sent: !!info.parts.panels },
-    { key: 'inverter', label: 'Inverter', sent: !!info.parts.inverter },
-    { key: 'wiring', label: 'Wiring', sent: !!info.parts.wiring },
-  ]
+  const scope = PARTS.filter((p) => (info.scope || OLD_SCOPE).includes(p))
+  const has = (p) => scope.includes(p)
+  const STEP_LABEL = { structure: 'Structure', grouting: 'Grouting', painting: 'Colour', panels: 'Panels', inverter: 'Inverter', wiring: 'Wiring' }
+  const steps = scope.map((p) => ({ key: p, label: STEP_LABEL[p], sent: !!info.parts[p] }))
+  const wiParts = WI_PARTS.filter(has)
 
   const section = (p, bar = true) => {
     const sent = info.parts[p]
@@ -613,16 +638,27 @@ export default function SitePage() {
   if (part) {
     const back = () => setPart(null)
     if (part === WI) {
+      const both = wiParts.length === 2
       return (
         <InFlight.Provider value={inFlight}>
-        <Shell offline={offline} onBack={back} steps={steps} active={['inverter', 'wiring']}>
-          <Heading eyebrow="Wiring & inverter" title={c.name}
-            sub="Fill in whatever is done and tap Send once: the inverter when it is up, the wiring photos you have." />
-          <SectionTitle n={1} title="Inverter" sub="Fill this when the inverter is installed. Serial and photo are optional: send what you have." state={partState(info.parts.inverter, drafts.inverter, sending.inverter)} />
-          {section('inverter', false)}
-          <div className="h-8" />
-          <SectionTitle n={2} title="Wiring" sub="Add the wiring photos you have. Sending them marks the wiring work done." state={partState(info.parts.wiring, drafts.wiring, sending.wiring)} />
-          {section('wiring', false)}
+        <Shell offline={offline} onBack={back} steps={steps} active={wiParts}>
+          <Heading eyebrow={both ? 'Wiring & inverter' : PART_INFO[wiParts[0]].title} title={c.name}
+            sub={both ? 'Fill in whatever is done and tap Send once: the inverter when it is up, the wiring photos you have.'
+              : has('inverter') ? 'Fill this when the inverter is installed. Serial and photo are optional: send what you have.'
+                : 'Add the wiring photos you have. Sending them marks the wiring work done.'} />
+          {has('inverter') && (
+            <>
+              {both && <SectionTitle n={1} title="Inverter" sub="Fill this when the inverter is installed. Serial and photo are optional: send what you have." state={partState(info.parts.inverter, drafts.inverter, sending.inverter)} />}
+              {section('inverter', false)}
+            </>
+          )}
+          {both && <div className="h-8" />}
+          {has('wiring') && (
+            <>
+              {both && <SectionTitle n={2} title="Wiring" sub="Add the wiring photos you have. Sending them marks the wiring work done." state={partState(info.parts.wiring, drafts.wiring, sending.wiring)} />}
+              {section('wiring', false)}
+            </>
+          )}
           <WiSendBar plan={wiPlan(info, drafts)} drafts={drafts} statuses={sending}
             onSend={() => Promise.all(wiPlan(info, drafts).ready.map((p) => trySend(p)))} />
         </Shell>
@@ -643,8 +679,8 @@ export default function SitePage() {
   const doneCount = steps.filter((s) => s.sent).length
   return (
     <Shell offline={offline} steps={steps}>
-      <Heading eyebrow={`Site work · ${doneCount} of 3 sent`} title={c.name}
-        sub="Send the panel serials, the inverter and the wiring photos from here. Everything stays on this phone until the office has it." />
+      <Heading eyebrow={scope.length ? `Site work · ${doneCount} of ${scope.length} sent` : 'Site work'} title={c.name}
+        sub="Send the photos of your work from here. Everything stays on this phone until the office has it." />
 
       <div className={`${CARD} p-4 mb-4`}>
         <div className="grid grid-cols-2 gap-2.5">
@@ -672,14 +708,34 @@ export default function SitePage() {
         </div>
       </div>
 
-      <div className={`${EYEBROW} mb-2.5`}>Work to send</div>
-      <div className="space-y-3">
-        <PartCard icon={SolarPanel} title={PART_INFO.panels.title} sub={PART_INFO.panels.sub} onOpen={() => setPart('panels')}
-          rows={[[null, partState(info.parts.panels, drafts.panels, sending.panels)]]} />
-        <PartCard icon={Zap} title="Wiring & inverter" sub="Inverter serial + photo when installed, and the wiring photos" onOpen={() => setPart(WI)}
-          rows={[['Inverter', partState(info.parts.inverter, drafts.inverter, sending.inverter)],
-            ['Wiring', partState(info.parts.wiring, drafts.wiring, sending.wiring)]]} />
-      </div>
+      <div className={`${EYEBROW} mb-2.5`}>Your work for this customer</div>
+      {!scope.length ? (
+        <div className={`${CARD} p-5 text-center`}>
+          <div className="font-semibold text-[#0f1117] mb-1">Nothing to send here right now</div>
+          <div className="text-sm text-[#5a5f72]">This job was given to someone else. Ask the office.</div>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {PHOTO_PARTS.filter(has).map((p) => (
+            <PartCard key={p} icon={p === 'structure' ? Construction : p === 'grouting' ? Layers : Paintbrush} title={PART_INFO[p].title} sub={PART_INFO[p].sub}
+              onOpen={() => setPart(p)} rows={[[null, partState(info.parts[p], drafts[p], sending[p])]]} />
+          ))}
+          {has('panels') && (
+            <PartCard icon={SolarPanel} title={PART_INFO.panels.title} sub={PART_INFO.panels.sub} onOpen={() => setPart('panels')}
+              rows={[[null, partState(info.parts.panels, drafts.panels, sending.panels)]]} />
+          )}
+          {wiParts.length === 2 && (
+            <PartCard icon={Zap} title="Wiring & inverter" sub="Inverter serial + photo when installed, and the wiring photos" onOpen={() => setPart(WI)}
+              rows={[['Inverter', partState(info.parts.inverter, drafts.inverter, sending.inverter)],
+                ['Wiring', partState(info.parts.wiring, drafts.wiring, sending.wiring)]]} />
+          )}
+          {wiParts.length === 1 && (
+            <PartCard icon={Zap} title={PART_INFO[wiParts[0]].title}
+              sub={wiParts[0] === 'inverter' ? 'Inverter serial + photo when installed' : 'Generation meter, ACDB + DCDB, earthing photos'}
+              onOpen={() => setPart(WI)} rows={[[null, partState(info.parts[wiParts[0]], drafts[wiParts[0]], sending[wiParts[0]])]]} />
+          )}
+        </div>
+      )}
 
       <div className="text-xs text-[#9399aa] text-center mt-8 flex items-center justify-center gap-1.5">
         <Lock className="w-3.5 h-3.5" />
@@ -933,7 +989,9 @@ function WiSendBar({ plan, drafts, statuses, onSend }) {
 }
 
 function PartEditor({ part, info, draft, slots, update, status, onSend, bar = true }) {
-  const editor = part === 'panels'
+  const editor = PHOTO_PARTS.includes(part)
+    ? <PhotoPartEditor part={part} draft={draft} update={update} />
+    : part === 'panels'
     ? <PanelsEditor info={info} draft={draft} slots={slots} update={update} />
     : part === 'wiring'
       ? <WiringEditor draft={draft} update={update} />
@@ -1253,6 +1311,27 @@ function PanelsEditor({ info, draft, slots, update }) {
             })
           }} />
       )}
+    </div>
+  )
+}
+
+// Structure, grouting, colour: the required photos, then up to 2 more. Camera
+// or gallery; nothing is stamped on them.
+function PhotoPartEditor({ part, draft, update }) {
+  const names = PHOTO_SLOT_NAMES[part]
+  return (
+    <div className="space-y-3">
+      {names.map((label, i) => {
+        const slot = `photo_${i + 1}`
+        return (
+          <PhotoSlot key={slot} label={label} required photo={draft.photos[slot]}
+            onPhoto={setPhoto(update, slot)} onRemove={removePhoto(update, slot)} />
+        )
+      })}
+      {EXTRA_SLOTS.map((slot, i) => (
+        <PhotoSlot key={slot} label={`More photo ${i + 1} (optional)`} photo={draft.photos[slot]} compact
+          onPhoto={setPhoto(update, slot)} onRemove={removePhoto(update, slot)} />
+      ))}
     </div>
   )
 }

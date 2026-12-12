@@ -149,11 +149,26 @@ class _SiteBase(unittest.TestCase):
         workers_service.forget_workers()
 
     # helpers
-    def link(self, worker="Ramesh", renew=False):
-        return run(site.make_site_link(self.id, site.SiteLinkIn(worker=worker, renew=renew), user=self.admin))["data"]
+    def token_for(self, worker):
+        """The worker's open link as Installations → Manage made them before
+        links came from the Today page (shows every part)."""
+        for x in (self.stored().get("site") or {}).get("links") or []:
+            if x["worker"] == worker and site._live(x) and not x.get("scoped"):
+                return x["token"]
+        now = datetime.now(timezone.utc)
+        token = f"tok-{worker}-{len(self.raw.customers.find_one({'_id': self.oid}).get('site', {}).get('links', []))}"
+        self.raw.customers.update_one({"_id": self.oid}, {"$push": {"site.links": {
+            "token": token, "worker": worker, "issued_at": now.isoformat(),
+            "expires_at": (now + timedelta(days=7)).isoformat()}}})
+        return token
 
-    def token_for(self, worker, renew=False):
-        return self.link(worker, renew)["link"]["url"].rsplit("/", 1)[-1]
+    def assign(self, job, worker):
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {f"today_assign.{job}": {"name": worker}}}
+                                      if worker else {"$unset": {f"today_assign.{job}": ""}})
+
+    def send_links(self, worker, ids=None):
+        return run(site.send_site_links(site.SiteLinksIn(worker=worker, customer_ids=ids or [self.id]),
+                                        user=self.admin))["data"]["links"]
 
     def upload(self, part, *slots):
         for s in slots:
@@ -187,24 +202,137 @@ class _SiteBase(unittest.TestCase):
 
 
 @unittest.skipIf(mongomock is None, "pip install mongomock")
-class SiteLinkTest(_SiteBase):
-    def test_each_worker_has_their_own_link_reused_until_renewed(self):
-        self.assertEqual(self.token_for("Ramesh"), self.token)
-        sunil = self.token_for("Sunil")
-        self.assertNotEqual(sunil, self.token)
-        self.assertEqual(run(site.open_site_link(sunil))["data"]["worker"], "Sunil")
-        info = run(site.site_link_info(self.id, self.admin))["data"]
-        self.assertEqual(sorted(x["worker"] for x in info["links"]), ["Ramesh", "Sunil"])
-        new = self.token_for("Ramesh", renew=True)
-        self.assertNotEqual(new, self.token)
-        with self.assertRaises(HTTPException) as e:
-            run(site.open_site_link(self.token))
-        self.assertEqual(e.exception.status_code, 410)
-        run(site.open_site_link(sunil))                      # Sunil's link is untouched
-        with self.assertRaises(HTTPException) as e:
-            self.link("Nobody")
-        self.assertEqual(e.exception.status_code, 422)
+class TodayLinkTest(_SiteBase):
+    """Links made by the Today page's Send: one per worker, showing only the
+    parts assigned to that worker."""
 
+    def token_of(self, link):
+        return link["url"].rsplit("/", 1)[-1]
+
+    def scope(self, token):
+        return run(site.open_site_link(token))["data"]["scope"]
+
+    def send_photos(self, token, part, slots, device=PHONE_A):
+        self.upload(part, *slots)
+        return run(site.site_send(token, part, site.SendIn(device_key=device, photos={x: True for x in slots})))
+
+    def test_no_link_until_send_and_none_without_site_work(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assertIsNone(self.send_links("Sunil")[self.id])          # nothing assigned to Sunil
+        self.assertFalse((self.stored().get("site") or {}).get("links"))
+        self.assign("net_meter", "Sunil")                              # not site-link work
+        self.assertIsNone(self.send_links("Sunil")[self.id])
+
+    def test_each_worker_sees_only_their_parts(self):
+        for job in ("structure", "grouting", "painting"):
+            self.assign(job, "Ramesh")
+        self.assign("wiring", "Sunil")
+        ramesh = self.token_of(self.send_links("Ramesh")[self.id])
+        sunil = self.token_of(self.send_links("Sunil")[self.id])
+        self.assertNotEqual(ramesh, sunil)
+        self.assertEqual(self.scope(ramesh), ["structure", "grouting", "painting"])
+        self.assertEqual(self.scope(sunil), ["wiring"])
+        data = run(site.open_site_link(sunil))["data"]
+        self.assertEqual(list(data["parts"]), ["wiring"])
+        with self.assertRaises(HTTPException) as e:                    # not his part
+            self.send_photos(sunil, "structure", ["photo_1", "photo_2"])
+        self.assertEqual(e.exception.status_code, 403)
+        self.assign("panels", "Sunil")                                 # given later: same link shows it
+        self.assertEqual(self.scope(sunil), ["panels", "wiring"])
+
+    def test_send_again_keeps_the_link_and_renews_it(self):
+        self.assign("structure", "Ramesh")
+        first = self.send_links("Ramesh")[self.id]
+        self.assign("painting", "Ramesh")
+        again = self.send_links("Ramesh")[self.id]
+        self.assertEqual(first["url"], again["url"])
+        self.assertGreaterEqual(again["expires_at"], first["expires_at"])
+        self.assertEqual(again["jobs"], ["structure", "painting"])
+        self.assertIsNone(again["opened_at"])
+        run(site.open_site_link(self.token_of(again)))
+        link = next(x for x in self.stored()["site"]["links"] if x.get("scoped"))
+        self.assertTrue(link["opened_at"])
+
+    def test_old_manage_link_is_cancelled_by_a_today_link(self):
+        self.assign("panels", "Ramesh")
+        new = self.token_of(self.send_links("Ramesh")[self.id])
+        with self.assertRaises(HTTPException) as e:
+            run(site.open_site_link(self.token))                       # the old all-parts link
+        self.assertEqual(e.exception.status_code, 410)
+        self.assertEqual(self.scope(new), ["panels"])
+
+    def test_reassigning_moves_the_part_between_links(self):
+        self.assign("structure", "Ramesh")
+        ramesh = self.token_of(self.send_links("Ramesh")[self.id])
+        self.assign("structure", "Sunil")
+        self.assertEqual(self.scope(ramesh), [])
+        with self.assertRaises(HTTPException) as e:
+            self.send_photos(ramesh, "structure", ["photo_1", "photo_2"])
+        self.assertIn("Sunil", e.exception.detail)
+        self.assign("structure", "Ramesh")                             # given back: shown again
+        self.assertEqual(self.scope(ramesh), ["structure"])
+
+    def test_structure_photos_tick_the_step_and_stay_on_the_link(self):
+        self.assign("structure", "Ramesh")
+        token = self.token_of(self.send_links("Ramesh")[self.id])
+        with self.assertRaises(HTTPException) as e:                    # two photos needed
+            self.send_photos(token, "structure", ["photo_1"])
+        self.assertEqual(e.exception.status_code, 422)
+        self.send_photos(token, "structure", ["photo_1", "photo_2", "extra_1"])
+        step = self.steps_done()["structure"]
+        self.assertEqual((step["performed_by"], step["source"]), ("Ramesh", "site"))
+        c = self.stored()
+        self.assertNotIn("structure", c.get("today_assign") or {})    # the job is finished
+        self.assertEqual(self.scope(token), ["structure"])             # still shown: he sent it
+        self.assertEqual(set(c["site"]["structure"]["photos"]), {"photo_1", "photo_2", "extra_1"})
+
+    def test_grouting_and_colour_tick_their_steps(self):
+        self.assign("grouting", "Ramesh")
+        self.assign("painting", "Ramesh")
+        token = self.token_of(self.send_links("Ramesh")[self.id])
+        self.send_photos(token, "grouting", ["photo_1"])
+        self.send_photos(token, "painting", ["photo_1", "extra_2"])
+        done = self.steps_done()
+        self.assertEqual(done["cement_grouting"]["performed_by"], "Ramesh")
+        self.assertEqual(done["painting"]["performed_by"], "Ramesh")
+        with self.assertRaises(HTTPException):                         # not a slot of colour
+            self.send_photos(token, "painting", ["photo_2"])
+
+    def test_site_work_lists_each_customer_with_a_line_per_job(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("structure", "Ramesh")
+        self.assign("wiring", "Sunil")
+        self.assign("panels", "Sunil")
+        ramesh = self.token_of(self.send_links("Ramesh")[self.id])
+        self.send_links("Sunil")
+        run(site.open_site_link(ramesh))
+        self.send_photos(ramesh, "structure", ["photo_1", "photo_2"])
+        rows = run(site.list_site_work(self.admin))["data"]["rows"]
+        self.assertEqual(len(rows), 1)
+        jobs = {j["part"]: j for j in rows[0]["jobs"]}
+        self.assertEqual(list(jobs), list(sc.PARTS))
+        self.assertEqual((jobs["structure"]["status"], jobs["structure"]["worker"]), ("sent", "Ramesh"))
+        self.assertEqual(jobs["structure"]["step"]["by"], "Ramesh")
+        self.assertEqual((jobs["wiring"]["status"], jobs["wiring"]["worker"]), ("link_sent", "Sunil"))
+        self.assertEqual(jobs["grouting"]["status"], "none")
+        self.assertEqual(rows[0]["waiting"], ["panels", "wiring"])
+        self.assertEqual(rows[0]["sent"], 1)
+
+    def test_part_ticked_in_manage_before_the_photos_stays_on_the_link(self):
+        from app.services import work_steps
+        self.assign("painting", "Ramesh")
+        token = self.token_of(self.send_links("Ramesh")[self.id])
+        with mock.patch.object(work_steps.activity, "record", mock.AsyncMock()):
+            run(work_steps.set_step(self.db, self.id, "painting", status="done", completed_date="2026-12-01",
+                                    performed_by="Sunil", user=self.admin))
+        self.assertNotIn("painting", self.stored().get("today_assign") or {})
+        self.assertEqual(self.scope(token), ["painting"])
+        self.send_photos(token, "painting", ["photo_1"])
+        self.assertEqual(self.steps_done()["painting"]["performed_by"], "Sunil")   # Manage's tick stays
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class SiteLinkTest(_SiteBase):
     def test_expired_and_cancelled_links_refused(self):
         sunil = self.token_for("Sunil")
         run(site.cancel_site_link(self.id, worker="Ramesh", user=self.admin))
@@ -435,7 +563,8 @@ class SiteLinkTest(_SiteBase):
         self.send_panels()
         rows = run(site.list_site_work(self.admin))["data"]["rows"]
         self.assertEqual(rows[0]["workers"], ["Ramesh"])
-        self.assertEqual(rows[0]["parts"]["panels"]["serials"], 2)
+        panels = next(j for j in rows[0]["jobs"] if j["part"] == "panels")
+        self.assertEqual((panels["status"], panels["sent"]["serials"]), ("sent", 2))
         review = run(site.get_site_work(self.id, self.admin))["data"]
         self.assertTrue(review["panel_rows"][0]["warnings"])   # 8 digits, others are WS + 14
 
