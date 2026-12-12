@@ -97,7 +97,8 @@ The rules it enforces, so no caller has to:
   step as `base` and undo the other person's tick.
 - **Group members share one date and "Done by".** A wiring part ticked later
   takes the group's existing date and worker.
-- **The inverter needs its serial number** (admins may skip it). **Dates** are
+- **The inverter serial is optional for the step**, like the panel serials:
+  the step is ticked when the inverter is up and the serial is typed later. **Dates** are
   checked: not in the future, not before 2020. **"Done by"** must be on the
   Workers list.
 - **One conditional write, no locks.** Read → change → write *only if the

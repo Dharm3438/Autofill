@@ -36,7 +36,7 @@ from fastapi import HTTPException
 
 from ..core.errors import Conflict
 from ..core.localtime import local_today
-from ..core.permissions import P, has_perm, parse_object_id
+from ..core.permissions import parse_object_id
 from ..models.installation import (
     STEP_KEYS,
     STEP_LABELS,
@@ -62,13 +62,11 @@ STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
 STAMP_FIELDS = ("tick_id", "source", "ticked_at", "ticked_by")
 STORED_FIELDS = STEP_FIELDS + STAMP_FIELDS
 
-INVERTER_STEP = "inverter"
-
 # How often a save is worked out again when someone else saved this
 # customer's checklist between our read and our write.
 STEP_SAVE_TRIES = 5
 
-_READ = {"CONSUMER_NAME": 1, "installation_steps": 1, "INVERTER_SR_NO": 1, "today_assign": 1}
+_READ = {"CONSUMER_NAME": 1, "installation_steps": 1, "today_assign": 1}
 
 # performed_by left out (keep what is saved) — distinct from None (clear it).
 UNSET = object()
@@ -129,16 +127,6 @@ def _check_day(value, current) -> None:
         check_work_day(value, current, "The completed date")
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
-
-
-def _check_serial(c: dict, user: Optional[dict]) -> None:
-    """The inverter is only marked installed once its serial number is saved.
-    Admins (INVERTER_NO_SERIAL) may mark it without one."""
-    if (c.get("INVERTER_SR_NO") or "").strip():
-        return
-    if isinstance(user, dict) and has_perm(user, P.INVERTER_NO_SERIAL):
-        return
-    raise HTTPException(status_code=422, detail="Enter the inverter serial number first")
 
 
 # ── The one write ─────────────────────────────────────────────────────────────
@@ -229,8 +217,6 @@ async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: 
     async def change(c, steps):
         by_key = {s["key"]: s for s in steps}
         pending = [k for k in keys if by_key[k]["status"] != "done"]
-        if INVERTER_STEP in pending:
-            _check_serial(c, user)
         day = completed_date or local_today().isoformat()
         for k in pending:
             s = by_key[k]
@@ -313,8 +299,6 @@ async def set_step(db, customer_id: str, step_key: str, *, status: Optional[str]
                     f"{STEP_LABELS[step_key]} was changed{_changed_by(target)} while you had it open. "
                     "It's shown as it is now: check it and save again.", steps)
         if new_status == "done":
-            if target["status"] != "done" and step_key == INVERTER_STEP:
-                _check_serial(c, user)
             _check_day(completed_date, target["completed_date"])
             target["status"] = "done"
             target["completed_date"] = (completed_date if completed_date is not None

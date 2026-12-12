@@ -22,7 +22,7 @@ wrong DCR. Section 6 is built around preventing that.
 |---|---|
 | Accept | **Auto.** Send saves into the customer and marks steps done. The admin reviews and edits afterwards. |
 | Required | **Panel serials, inverter serial, customer installation photo.** All other photos are optional. |
-| Steps marked done | Panel section → Solar Panels. Wiring section → the wiring group (Solar Wiring, Earthing + LA, ACDB, DCDB, Generation Meter). **Inverter → only when its serial is sent**, which can be later and by someone else (inverter out of stock). |
+| Steps marked done | Panel section → Solar Panels. Wiring section → the wiring group (Solar Wiring, Earthing + LA, ACDB, DCDB, Generation Meter). **Inverter → on any inverter send** (serial, label photo or just the photo); a missing serial is typed by the office afterwards, like the panel serials. |
 | Panel serials | **Taken from site only.** The admin copies them to the portal (DCR). This list is the source, not a cross-check. |
 | One link, many workers | Everyone uses the same link, but **nobody can change another worker's entries or photos**. |
 | Link life | 7 days. |

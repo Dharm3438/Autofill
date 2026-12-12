@@ -133,32 +133,17 @@ class OnHoldTest(unittest.TestCase):
         self.hold("Amit", on=False)
         self.assertIn("Amit", self.names(category="new"))
 
-    def test_inverter_needs_its_serial_first(self):
-        cid = self.cid("Chetan")
-        for user in (None, self.installer):
-            with self.assertRaises(HTTPException) as ctx:
-                run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(status="done"),
-                                                           user=user))
-            self.assertEqual(ctx.exception.status_code, 422)
-        self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"}, {"$set": {"INVERTER_SR_NO": "INV1"}})
-        run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(
-            status="done", performed_by="Pranav"), user=None))
-        step = next(s for s in self.raw.customers.find_one({"CONSUMER_NAME": "Chetan"})["installation_steps"]
-                    if s["key"] == "inverter")
-        self.assertEqual((step["status"], step["performed_by"]), ("done", "Pranav"))
-        self.assertTrue(step["completed_date"])
-
-    def test_admin_may_mark_the_inverter_without_a_serial(self):
-        self.assertTrue(has_perm(self.admin, P.INVERTER_NO_SERIAL))
-        for role in ("installation", "documents", "data_entry", "dealer"):
-            self.assertFalse(has_perm(make_user(role), P.INVERTER_NO_SERIAL), role)
-        cid = self.cid("Chetan")
-        run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(
-            status="done", performed_by="Pranav"), user=self.admin))
-        doc = self.raw.customers.find_one({"CONSUMER_NAME": "Chetan"})
-        step = next(s for s in doc["installation_steps"] if s["key"] == "inverter")
-        self.assertEqual(step["status"], "done")
-        self.assertFalse(doc.get("INVERTER_SR_NO"))
+    def test_inverter_may_be_marked_done_without_its_serial(self):
+        # Like the panels: the step is ticked when the work is done, the serial
+        # is typed afterwards. Anyone who may save steps, admin or not.
+        for name, user in (("Chetan", self.installer), ("Amit", self.admin)):
+            cid = self.cid(name)
+            run(installations.update_installation_step(cid, "inverter", InstallationStepUpdate(
+                status="done", performed_by="Pranav"), user=user))
+            doc = self.raw.customers.find_one({"CONSUMER_NAME": name})
+            step = next(s for s in doc["installation_steps"] if s["key"] == "inverter")
+            self.assertEqual((step["status"], step["performed_by"]), ("done", "Pranav"))
+            self.assertFalse(doc.get("INVERTER_SR_NO"))
 
     def test_can_hold_after_work_has_started(self):
         self.raw.customers.update_one({"CONSUMER_NAME": "Chetan"},
