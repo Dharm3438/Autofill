@@ -50,13 +50,13 @@ from ..core.localtime import local_today
 from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.installation import (
     SUBSIDY_STEP,
-    group_step_keys,
     merge_steps,
     payment_info,
     customer_subsidy,
     workers_for,
 )
 from ..models.customer import registered_date
+from ..models.work_rules import OFFICE_KEYS, WIRING_KEYS, Work, label as step_label
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
 from ..services.fuzzy_search import search_filter
@@ -76,9 +76,6 @@ LATE_DAYS = {
 }
 JOBS = ("structure", "grouting", "painting", "wiring", "inverter", "panels", "office", "net_meter", "subsidy", "stuck")
 
-WIRING_GROUP = "wiring"
-WIRING_KEYS = tuple(group_step_keys(WIRING_GROUP))
-OFFICE_KEYS = ("document_upload", "dcr_ready", "rts_upload")   # checklist order
 # "Left:" line on each row: the work still to do, in checklist order (the
 # wiring group counts as one).
 LEFT_STEPS = (
@@ -122,9 +119,10 @@ def job_workers(workers=None) -> dict:
     return out
 
 
-def work_left(done) -> list:
-    """Labels of the work still to do before the subsidy (empty once the net meter is in)."""
-    return [LEFT_LABEL[k] for k, keys in LEFT_STEPS if not all(s in done for s in keys)]
+def work_left(work: Work) -> list:
+    """Labels of the work still to do before the subsidy (empty once the net
+    meter is in). Work proven by a later tick counts as done (work_rules)."""
+    return [LEFT_LABEL[k] for k, keys in LEFT_STEPS if not work.all_reached(keys)]
 
 
 # The page's Done tables: name → the checklist steps it stands for (the wiring
@@ -228,7 +226,7 @@ def _checklist(c: dict):
     """(steps, step by key, done: key → completed date or "")."""
     steps = merge_steps(c.get("installation_steps"))
     by_key = {s["key"]: s for s in steps}
-    done = {k: (s.get("completed_date") or "") for k, s in by_key.items() if s.get("status") == "done"}
+    done = Work(steps).done
     return steps, by_key, done
 
 
@@ -253,7 +251,7 @@ def person(c: dict, by_key: dict, done: dict, show_money: bool) -> dict:
         "day": None,   # days since structure, until the net meter is in
         "panels": (f"{c.get('NO_OF_PANEL')} × {line_label(*eq['panel'][:3])}" if eq["panel"] else None),
         "inverter": (line_label(*eq["inverter"][:3]) if eq["inverter"] else None),
-        "left": work_left(done),
+        "left": work_left(Work(by_key.values())),
         "done": done_record(by_key, done),   # the Done tables
         "address": c.get("CONSUMER_ADDRESS") or None,
         "pin": c.get("PIN_CODE") or None,
@@ -308,72 +306,74 @@ def build_today(customers: list, today: date, show_money: bool, workers=None) ->
         def note(r, tone, text):
             r["notes"].append({"tone": tone, "text": text})
 
-        if "structure" not in done:
+        # What's next comes from work_rules (the same answer every page gets):
+        # a job is open while its step isn't "reached" — ticked, or proven by
+        # a later tick. A step that is reached but not ticked is shown on the
+        # row ("Not ticked in Manage: …") instead of reopening the job.
+        work = Work(steps)
+        if not work.reached("structure"):
             row("structure", registered, actions=["structure"])
             continue
 
-        structure_on = done["structure"] or None
-        day = _days(structure_on, today) if "net_meter" not in done else None
+        structure_on = work.date("structure")
+        day = _days(structure_on, today) if not work.reached("net_meter") else None
         people[cid]["day"] = day
+        unticked = [step_label(k) for k in work.not_ticked()]
+        if unticked:
+            people[cid]["not_ticked"] = unticked
 
         # Money: their own share (cost − subsidy) must be in before panels.
         cost = c.get("SYSTEM_COST") or 0
         subsidy = customer_subsidy(c)
         due = max(cost - subsidy - received, 0) if cost > 0 else 0
 
-
-        if "cement_grouting" not in done:
+        if not work.is_done("cement_grouting"):
             row("grouting", structure_on, actions=["cement_grouting"])
-        if "painting" not in done:
+        if not work.is_done("painting"):
             row("painting", structure_on, actions=["painting"])
 
-        wiring_left = [k for k in WIRING_KEYS if k not in done]
+        wiring_left = work.wiring_left()
         if wiring_left:
-            # Wiring never waits for stock.
-            row("wiring", structure_on, actions=["group:wiring"],
-                # For Undo: the group members already done, and their shared date.
-                wiring_done=[k for k in WIRING_KEYS if k in done],
-                wiring_date=_latest(*(done[k] for k in WIRING_KEYS if k in done)),
-                wiring_by=next((by_key[k].get("performed_by") for k in WIRING_KEYS
-                                if k in done and by_key[k].get("performed_by")), None))
-        if "inverter" not in done:
+            r = row("wiring", structure_on, actions=["group:wiring"], wiring_left=wiring_left)
+            if len(wiring_left) < len(WIRING_KEYS):
+                note(r, "warn", f"{len(WIRING_KEYS) - len(wiring_left)} of {len(WIRING_KEYS)} done — left: "
+                                + ", ".join(step_label(k) for k in wiring_left))
+        if not work.reached("inverter"):
             # Usually fitted on the wiring visit, but it doesn't have to be.
             r = row("inverter", structure_on)
             r["_eq"] = eq
             inverter_rows.append(r)
-        if "panels" not in done:
-            # Panels can go up once the structure is: only payment and stock
-            # block them. Missing wiring / inverter is just a reminder.
+        if not work.reached("panels"):
+            # Panels can go up once the structure is: only payment blocks them.
+            # Missing wiring / inverter is just a reminder.
             r = row("panels", structure_on, since_what="since structure")
             r["_eq"], r["_due"], r["_cost"] = eq, due, cost
             r["_own"], r["_received"] = cost - subsidy, received
             if wiring_left:
                 note(r, "warn", "Wiring not done yet")
-            if "inverter" not in done:
+            if not work.reached("inverter"):
                 note(r, "warn", "Inverter not installed yet")
-            if "cement_grouting" not in done:
+            if not work.is_done("cement_grouting"):
                 note(r, "warn", "Grouting not done yet")
-            if "painting" not in done:
+            if not work.is_done("painting"):
                 note(r, "warn", "Colour not done yet")
             panel_rows.append(r)
 
-        if "panels" in done:
-            office_left = [k for k in OFFICE_KEYS if k not in done]
+        if work.reached("panels"):
+            office_left = [k for k in OFFICE_KEYS if not work.reached(k)]
             if office_left:
                 # Every pending office step gets its own button; the row stays
                 # until all three are done.
-                row("office", _latest(done["panels"], *(done[k] for k in OFFICE_KEYS if k in done)),
-                    actions=office_left, office={k: k in done for k in OFFICE_KEYS})
-        if all(k in done for k in OFFICE_KEYS) and "net_meter" not in done:
-            row("net_meter", _latest(*(done[k] for k in OFFICE_KEYS)), actions=["net_meter"])
-        if "net_meter" in done:
+                row("office", _latest(work.date("panels"), *(done[k] for k in OFFICE_KEYS if k in done)),
+                    actions=office_left, office={k: work.reached(k) for k in OFFICE_KEYS})
+        if work.all_reached(OFFICE_KEYS) and not work.reached("net_meter"):
+            row("net_meter", _latest(*(work.date(k) for k in OFFICE_KEYS)), actions=["net_meter"])
+        if work.is_done("net_meter"):
             r = row("subsidy", done["net_meter"] or None, actions=[SUBSIDY_STEP])
             if show_money:
                 note(r, "warn", f"₹{fmt_inr(subsidy)} subsidy expected")
-        if "net_meter" not in done:
-            # Latest date; on the same day, the later step in the checklist.
-            order_of = {s["key"]: i for i, s in enumerate(steps)}
-            last_key = max((k for k in done if done[k]), key=lambda k: (done[k], order_of[k]), default=None)
+        if not work.reached("net_meter"):
+            last_key = work.last_done()
             idle = _days(done[last_key], today) if last_key else None
             if idle is not None and idle > STUCK_DAYS:
                 row("stuck", done[last_key], last_step=by_key[last_key]["label"])

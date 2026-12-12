@@ -260,6 +260,41 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     setGroupEdits(g)
   }
 
+  // The step as this window showed it: sent as `base`, so the server refuses
+  // a save over a change someone else made meanwhile (services/work_steps.py).
+  const seen = (st) => ({
+    status: st?.status || 'pending',
+    completed_date: st?.completed_date || null,
+    performed_by: st?.performed_by || null,
+    tick_id: st?.tick_id || null,
+  })
+
+  // 409 {conflict: "steps", steps}: someone else changed these steps. Show
+  // them as they are now (other unsaved edits stay) and say so.
+  function showLatest(err, keys) {
+    const fresh = err?.response?.data?.steps
+    if (err?.response?.status !== 409 || !Array.isArray(fresh)) return false
+    const byKey = Object.fromEntries(fresh.map((st) => [st.key, st]))
+    const merged = steps.map((st) => (byKey[st.key] ? { ...st, ...byKey[st.key] } : st))
+    setSteps(merged)
+    setEdits((prev) => {
+      const next = { ...prev }
+      keys.forEach((k) => {
+        const st = byKey[k]
+        if (st) next[k] = { status: st.status, completed_date: st.completed_date || '', performed_by: st.performed_by || '' }
+      })
+      return next
+    })
+    toItems(merged).forEach((it) => {
+      if (it.type === 'group' && it.steps.some((m) => keys.includes(m.key))) {
+        setGroupEdits((prev) => ({ ...prev, [it.key]: groupShared(it.steps) }))
+      }
+    })
+    changedRef.current = true
+    toast.error(err.response.data.detail, { duration: 7000 })
+    return true
+  }
+
   function patchGroup(gkey, field, value) {
     setGroupEdits((prev) => ({ ...prev, [gkey]: { ...prev[gkey], [field]: value } }))
   }
@@ -288,6 +323,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         done_keys: item.steps.filter((m) => edits[m.key]?.status === 'done').map((m) => m.key),
         completed_date: g.completed_date || null,
         performed_by: g.performed_by || null,
+        base: Object.fromEntries(item.steps.map((m) => [m.key, seen(m)])),
       })
       changedRef.current = true
       setInstallationDate(res.data.data.INSTALLATION_DATE || '')
@@ -305,6 +341,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       setGroupEdits((prev) => ({ ...prev, [item.key]: groupShared(members) }))
       toast.success(`${item.label} updated`)
     } catch (err) {
+      if (showLatest(err, item.steps.map((m) => m.key))) return
       toast.error(err.response?.data?.detail || 'Failed to update steps')
     } finally {
       setSaving((prev) => ({ ...prev, [item.key]: false }))
@@ -366,6 +403,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         completed_date: e.completed_date || null,
         // A task without "Done by" sends none, so the server keeps what it has.
         ...(step?.workers ? { performed_by: e.performed_by || null } : {}),
+        base: seen(step),
       })
       changedRef.current = true
       const fresh = res.data.data.steps
@@ -387,6 +425,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       }
       toast.success('Step updated')
     } catch (err) {
+      if (showLatest(err, [key])) return
       toast.error(err.response?.data?.detail || 'Failed to update step')
     } finally {
       setSaving((prev) => ({ ...prev, [key]: false }))

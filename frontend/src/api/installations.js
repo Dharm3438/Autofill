@@ -15,7 +15,12 @@ export const getInstallation = (customerId) =>
 export const updateInstallationHold = (customerId, data) =>
   api.put(`/installations/${customerId}/hold`, data)
 
-// data: { status, completed_date, performed_by } (all optional)
+// Every checklist change goes through the server's services/work_steps.py
+// (docs/INSTALLATION_STEPS.md).
+// data: { status, completed_date, performed_by, base } (all optional).
+// base = the step as the window showed it ({status, completed_date,
+// performed_by, tick_id}); a step changed by someone else since → 409
+// {conflict: "steps", steps}.
 export const updateInstallationStep = (customerId, stepKey, data) =>
   api.put(`/installations/${customerId}/steps/${stepKey}`, data)
 
@@ -32,9 +37,18 @@ export const updateInstallationSerials = (customerId, data) =>
 
 // Save a step group (e.g. wiring) at once: which members are done, plus the
 // single completed date and "done by" shared by all done members.
-// data: { done_keys: string[], completed_date, performed_by }
+// data: { done_keys: string[], completed_date, performed_by, base: {key: step as shown} }
 export const updateInstallationGroup = (customerId, groupKey, data) =>
   api.put(`/installations/${customerId}/groups/${groupKey}`, data)
+
+// Today page's Mark done: ticks only the steps still pending.
+// data: { keys: string[], performed_by } → { ticked, already, tick_id, steps }
+export const tickInstallationSteps = (customerId, data) =>
+  api.post(`/installations/${customerId}/tick`, data)
+
+// Undo one Mark done: un-ticks only the steps still carrying its tick_id (else 409).
+export const undoInstallationTick = (customerId, tickId) =>
+  api.post(`/installations/${customerId}/untick`, { tick_id: tickId })
 
 // Payment receipts (admin). Gives receipt numbers to payments saved before
 // receipts existed; returns the payment data like updateInstallationPayment.

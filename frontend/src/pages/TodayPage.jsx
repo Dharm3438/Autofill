@@ -6,7 +6,7 @@ import {
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker, lookupToday } from '../api/today'
 import { getCustomer } from '../api/customers'
-import { updateInstallationStep, updateInstallationGroup, updateInstallationHold, updateInstallationSerials } from '../api/installations'
+import { tickInstallationSteps, undoInstallationTick, updateInstallationHold, updateInstallationSerials } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
@@ -356,6 +356,23 @@ export default function TodayPage() {
 
   useEffect(() => { load() }, [load])
 
+  // Ticks also come from Manage, site links, signing and DCR uploads: show
+  // the latest board when the page is looked at again (and every 2 minutes
+  // while it's open), so it never acts on an old copy for long. Safe either
+  // way: the server never lets a stale screen overwrite a tick.
+  useEffect(() => {
+    let last = Date.now()
+    const fresh = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 30_000) return
+      last = Date.now()
+      getToday().then((res) => { setData(res.data.data); setBoardVersion((v) => v + 1) }).catch(() => {})
+    }
+    const timer = setInterval(() => { last = 0; fresh() }, 120_000)
+    document.addEventListener('visibilitychange', fresh)
+    window.addEventListener('focus', fresh)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', fresh); window.removeEventListener('focus', fresh) }
+  }, [])
+
   // After a change for one customer, fetch only their rows and put them in
   // place (no stock is kept, so nobody else's rows change).
   const refreshCustomer = useCallback(async (id) => {
@@ -486,29 +503,24 @@ export default function TodayPage() {
   const doneKey = `${current.id}|done`
   const doneOpen = searching || openTables.has(doneKey)
 
-  // Mark done saves exactly what Installations → Manage saves: today's date
-  // (the server's default) and, on lists with workers, the assigned worker as
-  // "Done by". The inverter also needs its serial number, saved first.
+  // Mark done = "tick if still pending" on the server (services/work_steps.py):
+  // today's date and, on lists with workers, the assigned worker as "Done by".
+  // A step someone already ticked elsewhere is left exactly as it is. Undo
+  // takes back only this tick (its tick_id), never someone else's.
+  // The inverter also needs its serial number, saved first.
   async function markDone(row, action, { serial } = {}) {
     const p = people[row.id]
     const name = p?.name
     const job = jobFor(jobs, action)
     const worker = (job && p?.assigned?.[job.job]) || null
     setBusy(`${row.id}:${action}`)
-    let undo
+    let res
     try {
-      if (action === 'group:wiring') {
-        await updateInstallationGroup(row.id, 'wiring', { done_keys: data.wiring_keys, performed_by: worker })
-        undo = () => updateInstallationGroup(row.id, 'wiring', {
-          done_keys: row.wiring_done || [], completed_date: row.wiring_date || null, performed_by: row.wiring_by || null,
-        })
-      } else {
-        if (action === 'inverter' && serial != null && serial !== (p?.inverter_sr || '')) {
-          await updateInstallationSerials(row.id, { INVERTER_SR_NO: serial })
-        }
-        await updateInstallationStep(row.id, action, { status: 'done', ...(worker ? { performed_by: worker } : {}) })
-        undo = () => updateInstallationStep(row.id, action, { status: 'pending' })
+      if (action === 'inverter' && serial != null && serial !== (p?.inverter_sr || '')) {
+        await updateInstallationSerials(row.id, { INVERTER_SR_NO: serial })
       }
+      const keys = action === 'group:wiring' ? (row.wiring_left || data.wiring_keys) : [action]
+      res = (await tickInstallationSteps(row.id, { keys, ...(worker ? { performed_by: worker } : {}) })).data.data
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Couldn't save. Try again.")
       setBusy(null)
@@ -516,6 +528,15 @@ export default function TodayPage() {
     }
     setBusy(null)
     await afterChange(row.id, [action])
+    if (!res.tick_id) {
+      // Ticked elsewhere meanwhile (Manage, a site link, …): nothing changed.
+      const a = res.already?.[0]
+      toast(`Already done${a?.by ? ` by ${a.by}` : ''}${a?.date ? ` on ${a.date.split('-').reverse().join('-')}` : ''}. Nothing changed.`,
+        { duration: 5000 })
+      return
+    }
+    const tickId = res.tick_id
+    const undo = () => undoInstallationTick(row.id, tickId)
     toast((tt) => (
       <span className="flex items-center gap-3 text-sm">
         <span>{ACTION_LABEL[action]} for {name}.</span>
@@ -523,7 +544,10 @@ export default function TodayPage() {
           className="font-semibold underline"
           onClick={async () => {
             toast.dismiss(tt.id)
-            try { await undo(); toast.success('Undone'); afterChange(row.id, [action]) } catch { toast.error("Couldn't undo. Fix it on the Installations page.") }
+            try { await undo(); toast.success('Undone'); afterChange(row.id, [action]) } catch (err) {
+              toast.error(err?.response?.data?.detail || "Couldn't undo. Fix it on the Installations page.")
+              afterChange(row.id, [action])
+            }
           }}
         >
           Undo
@@ -1163,6 +1187,11 @@ function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, 
             {showLeft && (
               <span className={`text-[11px] ${muted}`}>
                 <span className="font-semibold">Left:</span> {p.left.join(' · ')}
+              </span>
+            )}
+            {p.not_ticked?.length > 0 && (
+              <span className={`${chip} ${TONE.warn}`} title="Later steps are ticked, so this work is in place. Tick it in Installations → Manage.">
+                Not ticked in Manage: {p.not_ticked.join(', ')}
               </span>
             )}
           </div>

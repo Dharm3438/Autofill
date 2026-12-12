@@ -261,6 +261,17 @@ documents / dcr_rts; none = site worker), active, added_from_customer_form?, cre
 - Values are normalised (`"7 kW"`, `"550"`) because Inventory & Orders groups panels / inverters by exact text.
 - Frontend reads them via `useCatalog()` (`context/CatalogContext.jsx`); there are no hard-coded option lists.
 
+### Installation steps — READ `docs/INSTALLATION_STEPS.md` FIRST
+- One field: `installation_steps` on the customer (what Manage shows; each step stamped with
+  `tick_id`, `source`, `ticked_at`, `ticked_by`). **Only `services/work_steps.py` writes it**
+  (`tick` / `undo` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
+  pending" (never overwrites), Undo removes only its own `tick_id`, Manage edits carry `base` and
+  get a 409 `{conflict: "steps", steps}` if someone else changed the step. **Only
+  `models/work_rules.py` (`Work`) decides progress** (`done`, `reached` = ticked or proven by a later
+  tick, `not_ticked`, `job_finished`) — Today, Request payments and Inventory use it. New
+  automatic ticks (site/signing links, uploads) call `work_steps.tick`/`auto_tick` with a `source`.
+  `tests/test_work_steps.py` fails on any other write or on a page testing `status == "done"` itself.
+
 ### Customer (typed fields + metadata)
 Defined in `backend/app/models/customer.py` — every value is stored with a real type so
 MongoDB can sort, filter and calculate on it. Never store numbers or dates as free text.
@@ -508,9 +519,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   the Inventory & Orders tab, collecting is Request payments.) Without
   `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Each customer carries
   `left` (`work_left`: the work still to do before the subsidy, wiring group as one), shown as a "Left:"
-  line on every row. Mark done uses the
-  installations step/group endpoints (with Undo), saving the same as Installations → Manage: today's
-  date (server default) and, on worker lists, the assigned worker as "Done by" (`performed_by`). After Mark done / Undo only that
+  line on every row (from `work_rules`: proven-but-unticked steps show "Not ticked in Manage: …"). Mark done =
+  `POST /api/installations/{id}/tick` `{keys, performed_by}` (ticks only steps still pending; wiring only its
+  missing parts; a step done elsewhere is left alone and the toast says who did it), Undo =
+  `POST /api/installations/{id}/untick` `{tick_id}` (only this tick, else 409). The board reloads when the
+  page comes back on screen and every 2 min. After Mark done / Undo only that
   customer is refreshed: `GET /api/today/customer/{id}` (`customer_slice`) returns their rows with
   their position in each list and the page splices them in (`applySlice` in `TodayPage.jsx`).
   Manage reloads the whole board. Tests: `backend/tests/test_today.py`.
@@ -587,8 +600,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
     sent fields and `DERIVED_INPUTS`, so derived values (total panel capacity, registered date, guarantees) always
     use both edits; a miss re-reads (`SAVE_TRIES`). `customer_saved {at, by, by_name}` names who saved last. Without
     `base` (other callers) nothing is compared. The Payment card's Total / Dealer edits send `base` too.
-  - **Installation steps**: `_change_steps` re-reads and re-applies the tick when the stored checklist changed
-    between read and write (`STEP_SAVE_TRIES`), so ticks on different steps both stay; the same step: last wins.
+  - **Installation steps**: `services/work_steps.py` re-reads and re-applies the change when the stored checklist
+    changed between read and write (`STEP_SAVE_TRIES`), so ticks on different steps both stay. The same step: a
+    tick never overwrites a done step, Undo only takes back its own `tick_id`, and a Manage edit whose `base` no
+    longer matches is refused (see docs/INSTALLATION_STEPS.md).
   - **Payments**: the card sends `base_payments` (the entries it shows); if the stored ones differ (form fields only —
     `payments_changed`; receipt sent / printed marks don't count) → 409 `{conflict: "payments", ...payment_info}`,
     the card shows the saved list again and keeps the rows typed there. The write is also guarded on the list as
@@ -794,7 +809,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Customers page badge: Not sent / Link sent / Finalizing… / Signed / Signing incomplete (reason on hover and in
   the details panel). Activity `signing_incomplete`. Existing data: `python scripts/check_signed_docs.py list|fix`
   (fix: asks FIX, db_backup first, remakes each one). Tests: `backend/tests/test_signed_docs.py`.
-- **Office steps ticked by the app** (`auto_tick_step` in `routers/installations.py`): going `signed` ticks
+- **Office steps ticked by the app** (`work_steps.auto_tick`, source `signing` / `dcr`): going `signed` ticks
   **Documents Ready**; a DCR upload ticks **DCR Ready**. Date = India's today, "Done by" = the one worker the Workers
   list sets to do that task (blank when none or several — a name is never in the code). A done step is left alone,
   nothing is ever unticked (removing the DCR keeps the tick). Best effort: never fails the signing / upload.

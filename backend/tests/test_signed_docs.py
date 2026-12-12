@@ -31,7 +31,7 @@ from app.routers import signing  # noqa: E402
 from app.services import activity, signed_docs, storage  # noqa: E402
 from app.services import doc_generation as dg  # noqa: E402
 from app.services import workers as workers_service  # noqa: E402
-from app.routers.installations import auto_tick_step  # noqa: E402
+from app.services.work_steps import auto_tick  # noqa: E402
 from test_permissions import run  # noqa: E402
 from test_receipts import _Coll  # noqa: E402
 
@@ -181,11 +181,11 @@ class MakeDocumentsTest(unittest.TestCase):
         self.assertEqual((s["completed_date"], s["performed_by"]), ("2026-11-02", "Ramesh"))
 
     def test_dcr_upload_ticks_dcr_ready_with_the_dcr_worker(self):
-        self.assertTrue(run(auto_tick_step(self.db, str(self.oid), "dcr_ready", {"name": "Admin"})))
+        self.assertTrue(run(auto_tick(self.db, str(self.oid), "dcr_ready", source="dcr", user={"name": "Admin"})))
         s = _step(self.customer()["installation_steps"], "dcr_ready")
         self.assertEqual((s["status"], s["performed_by"]), ("done", "Sunil"))
         self.assertEqual(_step(self.customer()["installation_steps"], "rts_upload")["status"], "pending")
-        self.assertFalse(run(auto_tick_step(self.db, str(self.oid), "dcr_ready", {"name": "Admin"})))
+        self.assertFalse(run(auto_tick(self.db, str(self.oid), "dcr_ready", source="dcr", user={"name": "Admin"})))
 
 
 class EffectiveStatusTest(unittest.TestCase):
