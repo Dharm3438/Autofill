@@ -12,6 +12,9 @@ R2_PRESIGNED_REVIEW=true:
 
     python scripts/configure_r2_cors.py            # apply the policy
     python scripts/configure_r2_cors.py --show     # print the current policy
+    python scripts/configure_r2_cors.py --origin https://autofill-47h.pages.dev
+                                                   # add an origin (e.g. running it
+                                                   # locally, where .env says localhost)
 
 It reads R2 credentials, bucket name, and FRONTEND_URL from your .env, so the
 allowed origins always match the deployed frontend. Add a custom domain to
@@ -34,8 +37,11 @@ from app.services import storage       # noqa: E402
 
 def allowed_origins() -> list[str]:
     origins = ["http://localhost:5173", "http://localhost:4173"]
-    if settings.FRONTEND_URL and settings.FRONTEND_URL not in origins:
-        origins.append(settings.FRONTEND_URL)
+    extra = [sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--origin"]
+    for origin in [settings.FRONTEND_URL, *extra]:
+        origin = (origin or "").strip().rstrip("/")
+        if origin and origin not in origins:
+            origins.append(origin)
     return origins
 
 
@@ -68,6 +74,9 @@ def main() -> int:
             print(f"No CORS set (or error reading it): {e}")
         return 0
 
+    if not any(o.startswith("https://") for o in allowed_origins()):
+        print("Warning: no https origin - the live site would still be blocked.")
+        print("Add it: --origin https://<your frontend domain>")
     client.put_bucket_cors(Bucket=bucket, CORSConfiguration=cors_configuration())
     print(f"Applied CORS to bucket '{bucket}'.")
     print(f"Allowed origins: {allowed_origins()}")
