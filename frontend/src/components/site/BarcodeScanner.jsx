@@ -8,8 +8,42 @@ import { getBarcodeReader } from '../../utils/barcodeScan'
 // (beep + green), else the message says why it was refused (red). `done`
 // closes the scanner (one-shot scans; the panels scan keeps going until every
 // slot is filled). The same code is not offered again for 2.5 s.
+//
+// onCode's third argument, `snap()`, gives the picture the code was read from
+// (a JPEG Blob of the label around the guide frame, ~50-120 KB), so the office
+// can check every scanned serial against its label.
 
 const SCAN_EVERY_MS = 220
+const SNAP_MAX_PX = 1100
+const SNAP_QUALITY = 0.72
+const GUIDE_PX = 160   // the guide frame's height on screen (h-40)
+
+// The label around the guide frame, as it is on screen: the visible part of
+// the video (object-cover), cut to a band 3x the guide's height.
+function grabFrame(video) {
+  const vw = video.videoWidth, vh = video.videoHeight
+  if (!vw || !vh) return null
+  const r = video.getBoundingClientRect()
+  const scale = Math.max(r.width / vw, r.height / vh)
+  const sw = Math.min(vw, r.width / scale)
+  const sh = Math.min(vh, (GUIDE_PX * 3) / scale, r.height / scale)
+  const sx = (vw - sw) / 2, sy = (vh - sh) / 2
+  const k = Math.min(1, SNAP_MAX_PX / Math.max(sw, sh))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(sw * k))
+  c.height = Math.max(1, Math.round(sh * k))
+  c.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height)
+  return c
+}
+
+function snapper(canvas) {
+  let blob = null
+  return () => {
+    if (!canvas) return Promise.resolve(null)
+    blob ||= new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', SNAP_QUALITY))
+    return blob
+  }
+}
 
 function beep(ok) {
   try {
@@ -72,11 +106,13 @@ export default function BarcodeScanner({ title, hint, progress, onCode, onClose,
           busy = true
           try {
             const codes = await read(video)
+            // The frame the code came from, taken before anything moves on.
+            const frame = codes.length ? grabFrame(video) : null
             for (const code of codes) {
               const now = Date.now()
               if (code.text === lastRef.current.text && now - lastRef.current.at < 2500) continue
               lastRef.current = { text: code.text, at: now }
-              const answer = (await onCodeRef.current(code.text, code.format)) || {}
+              const answer = (await onCodeRef.current(code.text, code.format, snapper(frame))) || {}
               beep(Boolean(answer.ok))
               setResult({ ok: Boolean(answer.ok), text: code.text.trim(), message: answer.message || '' })
               if (answer.done) { setTimeout(() => onCloseRef.current?.(), 600); return }

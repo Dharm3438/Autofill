@@ -2,6 +2,7 @@
 inverter work from site; it is saved at once (serials, steps, installation
 photo) and only the sender may change it. Run: python -m unittest tests.test_site_capture (needs mongomock).
 """
+import asyncio
 import os
 import sys
 import unittest
@@ -128,6 +129,9 @@ class _SiteBase(unittest.TestCase):
             mock.patch.object(site, "get_db", lambda: self.db),
             mock.patch.object(rate_limit, "enforce", mock.AsyncMock()),
             mock.patch.object(storage, "object_size", lambda key: self.uploaded.get(key)),
+            mock.patch.object(storage, "list_objects", lambda prefix: [
+                {"key": k, "name": k.rsplit("/", 1)[-1], "size": v}
+                for k, v in self.uploaded.items() if k.startswith(prefix)]),
             mock.patch.object(storage, "presigned_put_url", lambda key, s, ct: f"put:{key}"),
             mock.patch.object(storage, "presigned_url", lambda key, s: f"get:{key}"),
             mock.patch.object(storage, "download_bytes", lambda key: b"jpg"),
@@ -157,7 +161,13 @@ class _SiteBase(unittest.TestCase):
 
     def send(self, part, worker="Ramesh", device=PHONE_A, **body):
         token = self.token if worker == "Ramesh" else self.token_for(worker)
-        return run(site.site_send(token, part, site.SendIn(device_key=device, **body)))
+
+        async def go():
+            out = await site.site_send(token, part, site.SendIn(device_key=device, **body))
+            while site._background:   # the installation photo is applied after answering
+                await asyncio.gather(*list(site._background))
+            return out
+        return run(go())
 
     def send_inverter(self, value="OXUS13626ALJ208", **kw):
         self.upload("inverter", "inverter")
@@ -255,6 +265,23 @@ class SiteLinkTest(_SiteBase):
         self.photo.assert_awaited_once()
         self.assertTrue(c["site"]["panels"]["photo_applied"] or self.stored()["site"]["panels"]["photo_applied"])
         self.assertEqual(self.recorded.await_args_list[-1].args[0], "site_part_sent")
+
+    def test_scanned_panels_keep_the_label_photo_they_were_read_from(self):
+        self.upload("panels", "installation", "label_1", "label_2")
+        heads = []
+        with mock.patch.object(storage, "object_size", lambda key: heads.append(key) or self.uploaded.get(key)):
+            self.send("panels", serials=[{"how": "scan", "value": "41434022"}, {"how": "photo"}],
+                      photos={"installation": True, "label_1": True, "label_2": True})
+        self.assertEqual(heads, [])   # one LIST of the folder, no HEAD per photo
+        rows = self.stored()["site"]["panels"]["serials"]
+        self.assertEqual(rows[0], {"value": "41434022", "how": "scan", "format": None, "photo": "label_1"})
+        self.assertEqual(rows[1]["photo"], "label_2")
+        review = run(site.get_site_work(self.id, self.admin))["data"]
+        self.assertEqual([r["photo"] for r in review["panel_rows"]], ["label_1", "label_2"])
+        self.assertEqual(set(review["parts"]["panels"]["photos"]), {"installation", "label_1", "label_2"})
+        # A scan sent without its picture (older page) is still fine.
+        self.send_panels()
+        self.assertNotIn("photo", self.stored()["site"]["panels"]["serials"][0])
 
     def test_photo_must_be_uploaded_and_small(self):
         with self.assertRaises(HTTPException) as e:

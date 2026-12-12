@@ -1,10 +1,13 @@
 import { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { AlertTriangle, ShieldCheck } from 'lucide-react'
 
 // The app's one confirmation popup: a title, what is about to change, and
 // Cancel / Confirm. `tone="danger"` (deletions, removals) is red, starts with
 // Cancel focused so Enter never confirms it, and can ask the user to type a
-// word first (`requireText`). Esc and clicking outside always cancel.
+// word first (`requireText`). Esc and clicking outside always cancel. Drawn on
+// document.body, so it is always on top (even over the full-screen photo
+// viewer opened from a drawer).
 //
 // Use it through `useConfirm()` (utils/useConfirm.jsx):
 //   const [confirm, confirmDialog] = useConfirm()
@@ -32,7 +35,7 @@ export function ConfirmDialog({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [danger, requireText, onCancel])
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
       onClick={(e) => { e.stopPropagation(); onCancel() }}
@@ -85,7 +88,8 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

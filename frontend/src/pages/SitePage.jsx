@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   AlertTriangle, Camera, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, Image as ImageIcon, Loader2, Lock,
@@ -24,6 +24,11 @@ import {
 // Everything is kept on the phone first (utils/siteStore.js) and photos go
 // straight to R2, so a weak signal or a sleeping server loses nothing: Send
 // keeps retrying until the office has it.
+//
+// Speed: a photo is shrunk the moment it is taken and starts uploading in the
+// background straight away (a few at a time), while the worker carries on.
+// By the time they tap Send most photos are already in R2, so Send is mostly
+// one small JSON request.
 
 const PART_INFO = {
   panels: { title: 'Panel installation', sub: 'Panel serial numbers + customer installation photo (with location)' },
@@ -36,6 +41,10 @@ const WIRING_SLOTS = [
   ['other_1', 'Other photo 1'], ['other_2', 'Other photo 2'],
 ]
 const RETRY_MS = 15000
+const BG_DELAY_MS = 1200    // background upload starts this long after the last change
+const BG_RETRY_MS = 20000
+const UPLOADS_AT_ONCE = 4
+const PARTS = ['panels', 'wiring', 'inverter']
 const cacheKey = (token) => `site.cache.${token}`
 
 // ── look ─────────────────────────────────────────────────────────────────────
@@ -183,9 +192,22 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
   )
 }
 
+// Photos uploading right now (by their `at`), for the marks.
+const InFlight = createContext(new Set())
+
 function UploadMark({ photo }) {
+  const inFlight = useContext(InFlight)
   if (photo.uploaded) return <Pill tone="done" icon={CheckCircle2}>Uploaded</Pill>
+  if (inFlight.has(photo.at)) return <Pill tone="busy" icon={UploadCloud}>Uploading</Pill>
   return <Pill tone="busy" icon={UploadCloud}>On phone</Pill>
+}
+
+// Run fn over items, n at a time.
+async function pool(items, n, fn) {
+  const queue = [...items]
+  await Promise.all(Array.from({ length: Math.min(n, queue.length) }, async () => {
+    while (queue.length) await fn(queue.shift())
+  }))
 }
 
 // ── drafts ───────────────────────────────────────────────────────────────────
@@ -242,9 +264,13 @@ function missing(part, draft, slots) {
 function payload(part, draft, slots) {
   const photos = Object.fromEntries(Object.keys(draft.photos).map((s) => [s, true]))
   if (part === 'panels') {
+    // Every panel's label picture goes: the photo of a label that wouldn't
+    // scan, and the frame a scanned serial was read from (office cross-check).
     const panelPhotos = { installation: true }
     const serials = draft.serials.slice(0, slots).map((s, i) => {
-      if (s.how === 'photo') { panelPhotos[`label_${i + 1}`] = true; return { how: 'photo' } }
+      const slot = `label_${i + 1}`
+      if (draft.photos[slot]) panelPhotos[slot] = true
+      if (s.how === 'photo') { panelPhotos[slot] = true; return { how: 'photo' } }
       return { how: 'scan', value: s.value, format: s.format || null }
     })
     return { serials, photos: panelPhotos, panel_count: draft.count || null, geo: geoPayload(draft.photos.installation) }
@@ -313,7 +339,15 @@ export default function SitePage() {
   const [part, setPart] = useState(null)
   const [drafts, setDrafts] = useState({})            // part -> draft
   const [sending, setSending] = useState({})          // part -> {state, message}
+  const [inFlight, setInFlight] = useState(() => new Set())   // photo `at`s uploading now
+  const [bgTick, setBgTick] = useState(0)             // bumps to retry background uploads
   const retryRef = useRef({})
+  // The drafts as of now (state lags a render): every change goes through
+  // commit(), so uploads finishing in the background never undo each other.
+  const draftsRef = useRef({})
+  const urlCache = useRef({})                         // "part/slot" -> R2 upload link
+  const uploads = useRef({})                          // "part/slot" -> {at, promise}
+  const restamping = useRef(false)
 
   const load = useCallback(async () => {
     try {
@@ -347,7 +381,7 @@ export default function SitePage() {
     let cancelled = false
     ;(async () => {
       const out = {}
-      for (const p of ['panels', 'wiring', 'inverter']) {
+      for (const p of PARTS) {
         const saved = await loadDraft(customerId, p)
         const sent = info.parts[p]
         // A draft kept on the phone is unsent work (a sent one is cleared).
@@ -355,7 +389,7 @@ export default function SitePage() {
         else if (sent?.mine) out[p] = draftFromServer(p, sent)
         else out[p] = emptyDraft(p)
       }
-      if (!cancelled) setDrafts(out)
+      if (!cancelled) { draftsRef.current = out; setDrafts(out) }
     })()
     return () => { cancelled = true }
     // only when the customer changes (not on every reload of `info`)
@@ -365,67 +399,147 @@ export default function SitePage() {
   // The link is one worker's: their name comes with it.
   const worker = info?.worker || null
 
-  const updateDraft = useCallback((p, fn) => {
-    setDrafts((all) => {
-      const next = fn(all[p] || emptyDraft(p))
-      next.pending = false
-      next.changed = true
-      if (customerId) saveDraft(customerId, p, next)
-      return { ...all, [p]: next }
-    })
-    setSending((s) => ({ ...s, [p]: null }))
+  const commit = useCallback((p, next, save = true) => {
+    draftsRef.current = { ...draftsRef.current, [p]: next }
+    setDrafts(draftsRef.current)
+    if (save && customerId) saveDraft(customerId, p, next)
   }, [customerId])
+
+  const updateDraft = useCallback((p, fn) => {
+    const next = fn(draftsRef.current[p] || emptyDraft(p))
+    next.pending = false
+    next.changed = true
+    commit(p, next)
+    setSending((s) => ({ ...s, [p]: null }))
+  }, [commit])
 
   const slots = (draft) => draft?.count || info?.customer?.panels || Math.max(draft?.serials?.length || 0, 1)
 
-  // ── upload + send, retried until it goes ──
-  const trySend = useCallback(async (p) => {
-    const draft = drafts[p]
-    if (!draft || !customerId) return
-    const n = p === 'panels' ? slots(draft) : 0
-    const set = (state, message = '') => setSending((s) => ({ ...s, [p]: { state, message } }))
-    const persist = (d) => { saveDraft(customerId, p, d); setDrafts((all) => ({ ...all, [p]: d })) }
-    let d = { ...draft, pending: true, photos: { ...draft.photos } }
-    persist(d)
+  // ── photos to R2 (background and Send share this) ──
+  const putPhoto = useCallback((p, slot) => {
+    const photo = draftsRef.current[p]?.photos?.[slot]
+    if (!photo?.blob || photo.uploaded) return Promise.resolve()
+    const key = `${p}/${slot}`
+    const running = uploads.current[key]
+    if (running && running.at === photo.at) return running.promise
+    const at = photo.at
+    const promise = (async () => {
+      setInFlight((f) => new Set(f).add(at))
+      try {
+        const res = await fetch(urlCache.current[key], {
+          method: 'PUT', body: photo.blob, headers: { 'Content-Type': 'image/jpeg' },
+        })
+        if (!res.ok) {
+          if (res.status === 403) delete urlCache.current[key]   // link expired: ask for a new one
+          throw new Error(`upload ${res.status}`)
+        }
+        // Still the same photo (not retaken meanwhile)? Then it is in R2.
+        const d = draftsRef.current[p]
+        const now = d?.photos?.[slot]
+        if (now && now.at === at && !now.uploaded) {
+          commit(p, { ...d, photos: { ...d.photos, [slot]: { ...now, uploaded: true } } })
+        }
+      } finally {
+        if (uploads.current[key]?.at === at) delete uploads.current[key]
+        setInFlight((f) => { const n = new Set(f); n.delete(at); return n })
+      }
+    })()
+    uploads.current[key] = { at, promise }
+    return promise
+  }, [commit])
+
+  const uploadSlots = useCallback(async (p, list, onDone) => {
+    const todo = list.filter((slot) => {
+      const ph = draftsRef.current[p]?.photos?.[slot]
+      return ph?.blob && !ph.uploaded
+    })
+    if (!todo.length) return
+    const noLink = todo.filter((slot) => !urlCache.current[`${p}/${slot}`])
+    if (noLink.length) {
+      // One request for all the links (valid as long as the worker's link).
+      const { data } = await siteUploadUrls(token, { device_key: device, part: p, slots: noLink })
+      for (const [slot, url] of Object.entries(data.data.urls)) urlCache.current[`${p}/${slot}`] = url
+    }
+    let done = 0
+    await pool(todo, UPLOADS_AT_ONCE, async (slot) => {
+      await putPhoto(p, slot)
+      done += 1
+      onDone?.(done)
+    })
+  }, [token, device, putPhoto])
+
+  // Installation photo taken without signal: add the address and map now.
+  const restamp = useCallback(async () => {
+    const d = draftsRef.current.panels
+    const inst = d?.photos?.installation
+    if (restamping.current || !inst || inst.uploaded || !inst.geo?.pending || !inst.raw) return
+    restamping.current = true
     try {
-      // Installation photo taken without signal: add the address and map now.
-      const inst = d.photos.installation
-      if (p === 'panels' && inst && !inst.uploaded && inst.geo?.pending && inst.raw) {
-        const again = await makeGeoPhoto(inst.raw, inst.geo).catch(() => null)
-        if (again && !again.geo.pending) {
-          d = { ...d, photos: { ...d.photos, installation: { ...inst, blob: again.blob, geo: again.geo } } }
-          persist(d)
+      const again = await makeGeoPhoto(inst.raw, inst.geo, info?.customer?.name).catch(() => null)
+      const now = draftsRef.current.panels
+      if (again && !again.geo.pending && now?.photos?.installation?.at === inst.at) {
+        commit('panels', { ...now, photos: { ...now.photos, installation: { ...inst, blob: again.blob, geo: again.geo, at: Date.now() } } })
+      }
+    } finally {
+      restamping.current = false
+    }
+  }, [commit, info])
+
+  // Background: a new photo starts uploading a moment after it is taken.
+  useEffect(() => {
+    if (!customerId || !info || !worker) return undefined
+    const timer = setTimeout(async () => {
+      let failed = false
+      for (const p of PARTS) {
+        const sent = info.parts[p]
+        if (sent && !sent.mine && !sent.owner_cleared) continue   // someone else's
+        const d = draftsRef.current[p]
+        if (!d?.changed || d.pending) continue                     // Send is on it
+        if (p === 'panels') await restamp()
+        const list = Object.entries(draftsRef.current[p]?.photos || {})
+          .filter(([slot, ph]) => ph.blob && !ph.uploaded && !(slot === 'installation' && ph.geo?.pending))
+          .map(([slot]) => slot)
+        try {
+          await uploadSlots(p, list)
+        } catch {
+          failed = true   // no signal / server asleep: Send (or the next try) does it
         }
       }
+      if (failed) setTimeout(() => setBgTick((n) => n + 1), BG_RETRY_MS)
+    }, BG_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [drafts, customerId, info, worker, bgTick, restamp, uploadSlots])
+
+  // ── Send: whatever is not uploaded yet, then the part (retried until it goes) ──
+  const trySend = useCallback(async (p) => {
+    if (!draftsRef.current[p] || !customerId) return
+    const set = (state, message = '') => setSending((s) => ({ ...s, [p]: { state, message } }))
+    commit(p, { ...draftsRef.current[p], pending: true })
+    try {
+      if (p === 'panels') await restamp()
+      let d = draftsRef.current[p]
+      const n = p === 'panels' ? slots(d) : 0
       const need = photosToSend(p, d, n).filter((slot) => d.photos[slot] && !d.photos[slot].uploaded)
       if (need.length) {
         set('uploading', `Uploading photos 0/${need.length}`)
-        const { data } = await siteUploadUrls(token, { device_key: device, part: p, slots: need })
-        let done = 0
-        for (const slot of need) {
-          const res = await fetch(data.data.urls[slot], {
-            method: 'PUT', body: d.photos[slot].blob, headers: { 'Content-Type': data.data.content_type },
-          })
-          if (!res.ok) throw new Error(`upload ${res.status}`)
-          d = { ...d, photos: { ...d.photos, [slot]: { ...d.photos[slot], uploaded: true } } }
-          persist(d)
-          done += 1
-          set('uploading', `Uploading photos ${done}/${need.length}`)
-        }
+        await uploadSlots(p, need, (done) => set('uploading', `Uploading photos ${done}/${need.length}`))
+        d = draftsRef.current[p]
+        const left = photosToSend(p, d, n).filter((slot) => d.photos[slot] && !d.photos[slot].uploaded)
+        if (left.length) throw new Error('photo retaken while uploading')
       }
       set('sending', 'Sending to office…')
       const { data } = await sendSitePart(token, p, { device_key: device, ...payload(p, d, n) })
       await clearDraft(customerId, p)
       const sent = data.data.part
       setInfo((i) => ({ ...i, parts: { ...i.parts, [p]: sent } }))
-      setDrafts((all) => ({ ...all, [p]: draftFromServer(p, sent) }))
+      commit(p, draftFromServer(p, sent), false)
       set('sent', 'Sent to office ✓')
       clearTimeout(retryRef.current[p])
     } catch (e) {
       const status = e.response?.status
       if (status && status < 500 && status !== 429 && status !== 408) {
         // Refused: the worker has to change something. Nothing is retried.
-        persist({ ...d, pending: false })
+        commit(p, { ...draftsRef.current[p], pending: false })
         set('error', e.response?.data?.detail || 'Could not send')
         return
       }
@@ -433,7 +547,7 @@ export default function SitePage() {
       clearTimeout(retryRef.current[p])
       retryRef.current[p] = setTimeout(() => trySendRef.current(p), RETRY_MS)
     }
-  }, [drafts, customerId, token, device, worker, info]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [customerId, token, device, info, commit, restamp, uploadSlots]) // eslint-disable-line react-hooks/exhaustive-deps
   const trySendRef = useRef(trySend)
   useEffect(() => { trySendRef.current = trySend }, [trySend])
 
@@ -447,6 +561,7 @@ export default function SitePage() {
   useEffect(() => {
     const again = () => {
       for (const [p, s] of Object.entries(sending)) if (s?.state === 'waiting') trySendRef.current(p)
+      setBgTick((n) => n + 1)
     }
     window.addEventListener('online', again)
     return () => window.removeEventListener('online', again)
@@ -499,6 +614,7 @@ export default function SitePage() {
     const back = () => setPart(null)
     if (part === WI) {
       return (
+        <InFlight.Provider value={inFlight}>
         <Shell offline={offline} onBack={back} steps={steps} active={['inverter', 'wiring']}>
           <Heading eyebrow="Wiring & inverter" title={c.name}
             sub="Fill in whatever is done and tap Send once: the inverter when it is up, the wiring photos you have." />
@@ -508,15 +624,18 @@ export default function SitePage() {
           <SectionTitle n={2} title="Wiring" sub="Add the wiring photos you have. Sending them marks the wiring work done." state={partState(info.parts.wiring, drafts.wiring, sending.wiring)} />
           {section('wiring', false)}
           <WiSendBar plan={wiPlan(info, drafts)} drafts={drafts} statuses={sending}
-            onSend={async () => { for (const p of wiPlan(info, drafts).ready) await trySend(p) }} />
+            onSend={() => Promise.all(wiPlan(info, drafts).ready.map((p) => trySend(p)))} />
         </Shell>
+        </InFlight.Provider>
       )
     }
     return (
-      <Shell offline={offline} onBack={back} steps={steps} active={[part]}>
-        <Heading eyebrow={PART_INFO[part].title} title={c.name} sub={PART_INFO[part].sub} />
-        {section(part)}
-      </Shell>
+      <InFlight.Provider value={inFlight}>
+        <Shell offline={offline} onBack={back} steps={steps} active={[part]}>
+          <Heading eyebrow={PART_INFO[part].title} title={c.name} sub={PART_INFO[part].sub} />
+          {section(part)}
+        </Shell>
+      </InFlight.Provider>
     )
   }
 
@@ -843,11 +962,11 @@ function removePhoto(update, slot) {
 }
 
 // The customer installation photo: taken with the camera here and stamped
-// with where and when (utils/geoStamp.js), like a GPS camera app. Only when the
-// phone gives no location may the worker pick a photo already stamped by a GPS
-// camera app from the gallery (kept as it is; its EXIF GPS / date are read
-// when present, and the office is told it came from the gallery).
-function GeoPhotoSlot({ photo, update }) {
+// with where and when + "Note : <customer name>" (utils/geoStamp.js), like a
+// GPS camera app. Or a photo already stamped by a GPS camera app, picked from
+// the gallery (kept as it is; its EXIF GPS / date are read when present, and
+// the office is told it came from the gallery).
+function GeoPhotoSlot({ photo, update, note }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const locator = useRef(null)
@@ -882,7 +1001,7 @@ function GeoPhotoSlot({ photo, update }) {
         // The phone's camera app may hand back an older photo.
         fresh: !meta?.fallback || Date.now() - (file.lastModified || 0) < 10 * 60 * 1000,
       }
-      const { blob, geo } = await makeGeoPhoto(raw, base)
+      const { blob, geo } = await makeGeoPhoto(raw, base, note)
       update((d) => ({ ...d, photos: { ...d.photos, installation: { blob, raw, geo, uploaded: false, at: Date.now() } } }))
     } finally {
       setBusy(false)
@@ -909,8 +1028,16 @@ function GeoPhotoSlot({ photo, update }) {
   }
 
   const geo = photo?.geo
-  // The gallery is offered only once the phone gave no location.
   const noLocation = geo && geo.lat == null && geo.source !== 'gallery'
+  const gallery = (
+    <>
+      <button type="button" onClick={() => galleryRef.current?.click()} className={`${BTN_SECONDARY} w-full py-2.5 text-sm`}>
+        <ImageIcon className="w-4 h-4" /> Pick geo-tagged photo from gallery
+      </button>
+      <input ref={galleryRef} type="file" accept="image/*" className="hidden"
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onGallery(f) }} />
+    </>
+  )
   return (
     <div className={`${CARD} p-4`}>
       <div className="flex items-center justify-between gap-2 mb-1">
@@ -918,8 +1045,8 @@ function GeoPhotoSlot({ photo, update }) {
         {photo && <UploadMark photo={photo} />}
       </div>
       <div className="text-xs text-[#5a5f72] mb-3 leading-relaxed">
-        One clear photo showing all the panels, taken here with the camera. Turn on Location (GPS): the place, date
-        and time are printed on the photo.
+        One clear photo showing all the panels. Take it here with Location (GPS) on: the place, date, time and the
+        customer&apos;s name are printed on it. Already took one with a GPS camera app? Pick it from the gallery.
       </div>
       {busy ? (
         <div className="rounded-xl bg-[#f7f7f5] border border-[#eeecea] flex items-center justify-center gap-2 text-sm text-[#5a5f72] py-8">
@@ -943,35 +1070,29 @@ function GeoPhotoSlot({ photo, update }) {
               <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
               {geo.source === 'gallery'
                 ? 'This gallery photo has no GPS data. The office will check the stamp on it.'
-                : `No location on this photo (${geo.error || 'GPS off'}). Turn on Location and take it again.`}
-            </div>
-          )}
-          {noLocation && (
-            <div className="rounded-xl border-2 border-dashed border-[#dddbd8] bg-[#fbfbfa] p-3 mb-3">
-              <div className="text-xs text-[#5a5f72] mb-2">
-                Location still not working? Take the photo with a GPS camera app (like GPS Map Camera) and pick it here.
-              </div>
-              <button type="button" onClick={() => galleryRef.current?.click()} className={`${BTN_SECONDARY} w-full py-2.5 text-sm`}>
-                <ImageIcon className="w-4 h-4" /> Pick geo-tagged photo from gallery
-              </button>
-              <input ref={galleryRef} type="file" accept="image/*" className="hidden"
-                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onGallery(f) }} />
+                : `No location on this photo (${geo.error || 'GPS off'}). Turn on Location and take it again, or take it with a GPS camera app (like GPS Map Camera) and pick it from the gallery.`}
             </div>
           )}
           {photo ? (
-            <div className="flex gap-2">
-              <button type="button" onClick={start} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm`}>
-                <RotateCcw className="w-4 h-4" /> Take again
-              </button>
-              <button type="button" onClick={removePhoto(update, 'installation')} className={`${BTN_DANGER} px-3 text-sm`} aria-label="Remove photo">
-                <Trash2 className="w-4 h-4" />
-              </button>
+            <div className="space-y-2">
+              <div className="flex gap-2">
+                <button type="button" onClick={start} className={`${noLocation ? BTN_SECONDARY : BTN_PRIMARY} flex-1 py-2.5 text-sm`}>
+                  <RotateCcw className="w-4 h-4" /> Take again
+                </button>
+                <button type="button" onClick={removePhoto(update, 'installation')} className={`${BTN_DANGER} px-3 text-sm`} aria-label="Remove photo">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+              {gallery}
             </div>
           ) : (
             <EmptyPhoto text="Stand back so every panel is in the photo">
-              <button type="button" onClick={start} className={`${BTN_PRIMARY} w-full py-3 text-sm`}>
-                <Camera className="w-4 h-4" /> Take photo
-              </button>
+              <div className="space-y-2">
+                <button type="button" onClick={start} className={`${BTN_PRIMARY} w-full py-3 text-sm`}>
+                  <Camera className="w-4 h-4" /> Take photo
+                </button>
+                {gallery}
+              </div>
             </EmptyPhoto>
           )}
         </>
@@ -990,7 +1111,7 @@ function PanelsEditor({ info, draft, slots, update }) {
   const draftRef = useRef(draft)
   useEffect(() => { draftRef.current = draft }, [draft])
 
-  const onCode = useCallback((text, format) => {
+  const onCode = useCallback((text, format, snap) => {
     const value = cleanSerial(text)
     const problem = serialProblem(value)
     if (problem) return { ok: false, message: `${problem}. Scan the panel's serial code.` }
@@ -1005,7 +1126,19 @@ function PanelsEditor({ info, draft, slots, update }) {
     const next = [...current]
     next[target] = { how: 'scan', value, format }
     draftRef.current = { ...draftRef.current, serials: next }
-    update((d) => ({ ...d, serials: next }))
+    const slot = `label_${target + 1}`
+    update((d) => {
+      const photos = { ...d.photos }
+      delete photos[slot]   // a label photo from before belongs to the old entry
+      return { ...d, serials: next, photos }
+    })
+    // The picture the code was read from goes with it (office cross-check).
+    snap?.().then((blob) => {
+      if (!blob) return
+      update((d) => (d.serials[target]?.value === value
+        ? { ...d, photos: { ...d.photos, [slot]: { blob, uploaded: false, at: Date.now() } } }
+        : d))
+    }).catch(() => {})
     const left = next.slice(0, slots).filter((s) => !s).length
     const warn = shapeWarning(value, shape)
     return {
@@ -1056,7 +1189,12 @@ function PanelsEditor({ info, draft, slots, update }) {
               <li key={i} className="pl-3 pr-1.5 py-2 flex items-center gap-3 text-sm">
                 <SlotNumber n={i + 1} done={!!s} />
                 <div className="flex-1 min-w-0">
-                  {s?.how === 'scan' && <span className="font-mono font-medium text-[#0f1117] break-all">{s.value}</span>}
+                  {s?.how === 'scan' && (
+                    <span className="flex items-center gap-2">
+                      {labelPhoto && <Thumb photo={labelPhoto} className="w-10 h-10 shrink-0" />}
+                      <span className="font-mono font-medium text-[#0f1117] break-all">{s.value}</span>
+                    </span>
+                  )}
                   {s?.how === 'photo' && (
                     <span className="flex items-center gap-2">
                       <Thumb photo={labelPhoto} className="w-10 h-10" />
@@ -1079,14 +1217,14 @@ function PanelsEditor({ info, draft, slots, update }) {
           })}
         </ol>
         <div className="text-xs text-[#5a5f72] mt-3 leading-relaxed">
-          Label won&apos;t scan? Tap <Camera className="w-3.5 h-3.5 inline -mt-0.5" /> on that panel and take a clear photo of its label; the office will read it.
+          Each scan keeps a picture of the label, so the office can check it. Label won&apos;t scan? Tap <Camera className="w-3.5 h-3.5 inline -mt-0.5" /> on that panel and take a clear photo of its label; the office will read it.
         </div>
         <button type="button" onClick={changeCount} className="text-sm font-medium text-[#2d6647] underline underline-offset-2 mt-2">
           Panel count is different?{draft.count ? ` (site: ${draft.count}, record: ${info.customer.panels || '—'})` : ''}
         </button>
       </div>
 
-      <GeoPhotoSlot photo={draft.photos.installation} update={update} />
+      <GeoPhotoSlot photo={draft.photos.installation} update={update} note={info.customer.name} />
 
       {scan && (
         <BarcodeScanner

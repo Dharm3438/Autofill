@@ -4,7 +4,8 @@ here without touching the database so it can be tested on its own.
 
 A customer's work has three parts, each sent (and then owned) by one worker:
   panels    one serial per panel (scanned, or a photo of the label when it won't
-            scan) + the customer installation photo (required, geo-tagged:
+            scan; a scan also sends the camera frame it read, as label_<n>, so
+            the office can check every serial) + the customer installation photo (required, geo-tagged:
             taken with the camera, location stamped on it, `geo` kept)
   inverter  the inverter serial (scanned, or a label photo) + the inverter
             photo (both required)
@@ -145,7 +146,12 @@ def _serial_entry(raw: dict, slot_name: str, photos: dict, label: str) -> dict:
         problem = serial_problem(value)
         if problem:
             raise SiteError(f"{label}: {problem}")
-        return {"value": value, "how": "scan", "format": str(raw.get("format") or "")[:20] or None}
+        entry = {"value": value, "how": "scan", "format": str(raw.get("format") or "")[:20] or None}
+        if slot_name in photos:
+            # The scanner keeps a picture of the label it read, so the office
+            # can check the scan against it.
+            entry["photo"] = slot_name
+        return entry
     if how == "photo":
         if slot_name not in photos:
             raise SiteError(f"{label}: take a photo of the label")
