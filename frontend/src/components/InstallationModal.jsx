@@ -3,7 +3,7 @@ import {
   X, Check, Link2, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
 } from 'lucide-react'
 import {
-  getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationSerials,
+  getInstallation, updateInstallationChecklist, updateInstallationSerials,
 } from '../api/installations'
 import toast from 'react-hot-toast'
 
@@ -86,19 +86,6 @@ function DoneDetails({ date, person, workers, onDate, onPerson }) {
   )
 }
 
-function SaveButton({ onClick, saving }) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={saving}
-      className="inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 transition-colors shadow-sm"
-    >
-      {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-      Save
-    </button>
-  )
-}
-
 // A ring showing how many steps are done.
 function ProgressRing({ done, total }) {
   const pct = total ? done / total : 0
@@ -157,7 +144,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [edits, setEdits] = useState({})      // step key -> { status, completed_date, performed_by }
   const [groupEdits, setGroupEdits] = useState({})  // group key -> { completed_date, performed_by } (shared)
   const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState({})    // key -> bool
+  const [saving, setSaving] = useState(false)  // the one checklist Save is running
   const [serials, setSerials] = useState({ INVERTER_SR_NO: '' })  // editable
   const [installationDate, setInstallationDate] = useState('')  // server-derived, read-only
   const [hold, setHold] = useState({ on_hold: false, hold: null })  // admin-only section
@@ -226,7 +213,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
             <ul className="mt-2 list-disc pl-5 space-y-0.5">
               {parts.map((p) => <li key={p} className="font-medium text-gray-900 dark:text-gray-100">{p}</li>)}
             </ul>
-            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Choose Keep editing and press Save on each to keep them.</p>
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Choose Keep editing and press Save to keep them.</p>
           </div>
         ),
       })
@@ -287,6 +274,9 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   function showLatest(err, keys) {
     const fresh = err?.response?.data?.steps
     if (err?.response?.status !== 409 || !Array.isArray(fresh)) return false
+    // Only the refused rows are shown as they are now; the other edits stay
+    // (nothing was saved), ready for the next Save.
+    if (err.response.data.keys?.length) keys = err.response.data.keys
     const byKey = Object.fromEntries(fresh.map((st) => [st.key, st]))
     const merged = latestRef.current.steps.map((st) => (byKey[st.key] ? { ...st, ...byKey[st.key] } : st))
     const dropped = adoptSteps(merged, keys)
@@ -331,33 +321,83 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     })
   }
 
-  async function saveGroup(item) {
-    if (!(await okToUntick(item.steps.filter((m) => m.status === 'done' && edits[m.key]?.status !== 'done')))) return
-    const g = groupEdits[item.key] || {}
-    const anyDone = item.steps.some((m) => edits[m.key]?.status === 'done')
-    const dateProblem = anyDone ? workDayProblem(g.completed_date, groupShared(item.steps).completed_date) : ''
-    if (dateProblem) {
-      toast.error(`${item.label}: ${dateProblem}`)
-      return
+  // The one Save: every edited step and group goes in one request, all or
+  // nothing (PUT /installations/{id}/steps). The inverter serial, when
+  // changed, is saved first (its own endpoint).
+  async function saveAll() {
+    const items = toItems(steps)
+    const dirtySteps = items.filter((it) => it.type === 'step' && stepDirty(it.step)).map((it) => it.step)
+    const dirtyGroups = items.filter((it) => it.type === 'group' && groupDirty(it))
+    if (!dirtySteps.length && !dirtyGroups.length) return
+
+    for (const st of dirtySteps) {
+      const e = edits[st.key]
+      const problem = e.status === 'done' ? workDayProblem(e.completed_date, st.completed_date || '') : ''
+      if (problem) { toast.error(`${st.label}: ${problem}`); return }
     }
-    setSaving((prev) => ({ ...prev, [item.key]: true }))
+    for (const it of dirtyGroups) {
+      const g = groupEdits[it.key] || {}
+      const anyDone = it.steps.some((m) => edits[m.key]?.status === 'done')
+      const problem = anyDone ? workDayProblem(g.completed_date, groupShared(it.steps).completed_date) : ''
+      if (problem) { toast.error(`${it.label}: ${problem}`); return }
+    }
+    const going = [
+      ...dirtySteps.filter((st) => st.status === 'done' && edits[st.key]?.status !== 'done'),
+      ...dirtyGroups.flatMap((it) => it.steps.filter((m) => m.status === 'done' && edits[m.key]?.status !== 'done')),
+    ]
+    if (!(await okToUntick(going))) return
+
+    // A row whose only change is the inverter serial isn't a step change.
+    const changed = (st) => {
+      const e = edits[st.key] || {}
+      return e.status !== st.status ||
+        (e.completed_date || '') !== (st.completed_date || '') ||
+        (e.performed_by || '') !== (st.performed_by || '')
+    }
+    const stepRows = dirtySteps.filter(changed)
+    const keys = [...stepRows.map((st) => st.key), ...dirtyGroups.flatMap((it) => it.steps.map((m) => m.key))]
+    setSaving(true)
     try {
-      const res = await updateInstallationGroup(customer.id, item.key, {
-        done_keys: item.steps.filter((m) => edits[m.key]?.status === 'done').map((m) => m.key),
-        completed_date: g.completed_date || null,
-        performed_by: g.performed_by || null,
-        base: Object.fromEntries(item.steps.map((m) => [m.key, seen(m)])),
+      if (serialsDirty && edits[INVERTER_STEP]?.status === 'done') {
+        if (!(await saveSerials())) return
+        if (!keys.length) { toast.success('Inverter serial number saved'); return }
+      }
+      const res = await updateInstallationChecklist(customer.id, {
+        steps: stepRows.map((st) => {
+          const e = edits[st.key]
+          return {
+            key: st.key,
+            status: e.status,
+            completed_date: e.completed_date || null,
+            // A task without "Done by" sends none, so the server keeps what it has.
+            ...(st.workers ? { performed_by: e.performed_by || null } : {}),
+            base: seen(st),
+          }
+        }),
+        groups: dirtyGroups.map((it) => {
+          const g = groupEdits[it.key] || {}
+          return {
+            key: it.key,
+            done_keys: it.steps.filter((m) => edits[m.key]?.status === 'done').map((m) => m.key),
+            completed_date: g.completed_date || null,
+            performed_by: g.performed_by || null,
+            base: Object.fromEntries(it.steps.map((m) => [m.key, seen(m)])),
+          }
+        }),
       })
       changedRef.current = true
+      // Marking the Inverter / Solar Panel steps done (or clearing their
+      // dates) re-derives the installation date server-side.
       setInstallationDate(res.data.data.INSTALLATION_DATE || '')
-      // Other cards may hold unsaved edits: kept, unless changed elsewhere.
-      sayDropped(adoptSteps(res.data.data.steps, item.steps.map((m) => m.key)))
-      toast.success(`${item.label} updated`)
+      // Rows edited while it saved keep their edits unless changed elsewhere.
+      sayDropped(adoptSteps(res.data.data.steps, keys))
+      const n = stepRows.length + dirtyGroups.length
+      toast.success(n === 1 ? `${stepRows[0]?.label || dirtyGroups[0].label} saved` : `${n} steps saved`)
     } catch (err) {
-      if (showLatest(err, item.steps.map((m) => m.key))) return
-      toast.error(err.response?.data?.detail || 'Failed to update steps')
+      if (showLatest(err, keys)) return
+      toast.error(err.response?.data?.detail || 'Failed to save the steps')
     } finally {
-      setSaving((prev) => ({ ...prev, [item.key]: false }))
+      setSaving(false)
     }
   }
 
@@ -380,53 +420,6 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         },
       }
     })
-  }
-
-  async function save(key) {
-    const e = edits[key]
-    const step = steps.find((st) => st.key === key)
-    if (e.status !== 'done' && !(await okToUntick([step]))) return
-    const stepDirty =
-      e.status !== step?.status ||
-      (e.completed_date || '') !== (step?.completed_date || '') ||
-      (e.performed_by || '') !== (step?.performed_by || '')
-    const dateProblem = e.status === 'done' ? workDayProblem(e.completed_date, step?.completed_date || '') : ''
-    if (dateProblem) {
-      toast.error(`${step?.label}: ${dateProblem}`)
-      return
-    }
-    setSaving((prev) => ({ ...prev, [key]: true }))
-    try {
-      // The Inverter step also carries the inverter serial number.
-      if (key === INVERTER_STEP && e.status === 'done' && serialsDirty) {
-        const ok = await saveSerials()
-        if (!ok) return
-        if (!stepDirty) {
-          toast.success('Inverter serial number saved')
-          return
-        }
-      }
-      const res = await updateInstallationStep(customer.id, key, {
-        status: e.status,
-        completed_date: e.completed_date || null,
-        // A task without "Done by" sends none, so the server keeps what it has.
-        ...(step?.workers ? { performed_by: e.performed_by || null } : {}),
-        base: seen(step),
-      })
-      changedRef.current = true
-      // Marking the Inverter / Solar Panel Installation steps done (or clearing
-      // their dates) re-derives the installation date server-side.
-      setInstallationDate(res.data.data.INSTALLATION_DATE || '')
-      // This row as the server has it; other rows keep unsaved edits unless
-      // someone else changed them meanwhile.
-      sayDropped(adoptSteps(res.data.data.steps, [key]))
-      toast.success('Step updated')
-    } catch (err) {
-      if (showLatest(err, [key])) return
-      toast.error(err.response?.data?.detail || 'Failed to update step')
-    } finally {
-      setSaving((prev) => ({ ...prev, [key]: false }))
-    }
   }
 
   // The inverter serial is entered under the Inverter Installation step and
@@ -515,8 +508,6 @@ export default function InstallationModal({ customer, canPayments = false, canHo
           </div>
         )}
 
-        {dirty && <SaveButton onClick={() => save(step.key)} saving={!!saving[step.key]} />}
-
         {isInverter && done && (
           <div className="basis-full pl-10">
             <label className={`${smallField} w-full`}>
@@ -579,7 +570,6 @@ export default function InstallationModal({ customer, canPayments = false, canHo
               />
             </div>
           )}
-          {dirty && <SaveButton onClick={() => saveGroup(item)} saving={!!saving[item.key]} />}
         </div>
 
         {/* One tick per part */}
@@ -630,6 +620,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   }
   const hasSide = canPayments || canHold
   const unsaved = loading ? [] : unsavedParts()
+  const unsavedSteps = unsaved.filter((p) => p !== 'Payment')
 
   return (
     <>
@@ -794,9 +785,19 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                 Not saved yet: {unsaved.join(', ')}
               </span>
             ) : (
-              <span className="text-gray-400 dark:text-gray-500">Tick a step, then press its Save. Each step saves on its own.</span>
+              <span className="text-gray-400 dark:text-gray-500">Tick the steps, then press Save once for all of them.</span>
             )}
           </p>
+          {unsavedSteps.length > 0 && (
+            <button
+              onClick={saveAll}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 h-9 px-4 text-[13px] font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 transition-colors shadow-sm"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {unsavedSteps.length === 1 ? 'Save step' : `Save ${unsavedSteps.length} steps`}
+            </button>
+          )}
           <button
             onClick={handleClose}
             className="h-9 px-4 text-[13px] font-semibold rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/10 transition-colors"

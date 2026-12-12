@@ -69,8 +69,9 @@ flags. `INSTALLATION_DATE` is derived from the steps in the same write.
 
 | Who | Call |
 |---|---|
-| Installations → Manage, one step | `set_step(..., base=step as shown)` via `PUT /installations/{id}/steps/{key}` |
-| Installations → Manage, wiring group | `set_group(..., base={key: step as shown})` via `PUT /installations/{id}/groups/{key}` |
+| Installations → Manage, the one Save | `set_many(steps=[...], groups=[...])`, each row with its `base`, via `PUT /installations/{id}/steps`: one write, all or nothing; a 409 carries `keys` = the rows changed elsewhere |
+| (Manage pages loaded before the one Save) one step | `set_step(..., base=step as shown)` via `PUT /installations/{id}/steps/{key}` |
+| (same) wiring group | `set_group(..., base={key: step as shown})` via `PUT /installations/{id}/groups/{key}` |
 | Site-work links (structure, grouting, wiring, inverter, panels, …) | `tick(keys, source="site", performed_by=worker, by_if_allowed=True)` |
 | Site reset (admin) | `untick(keys, source="site")` |
 | Customer signed → Documents Ready | `auto_tick("document_upload", source="signing")` |

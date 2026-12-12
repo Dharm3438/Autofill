@@ -21,10 +21,12 @@ import { PERM } from '../utils/access'
 // print). Removing a saved payment is admin-only (payments:manage; the server
 // refuses it for anyone else), so the bin shows only on new rows for others.
 // The Total (the customer's SYSTEM_COST) can be changed here by admins only
-// (payments:manage); it saves through PUT /customers/{id}.
-// Above it, the customer's Dealer (DEALER_NAME) with a call link from the
-// dealer list's mobile, so staff know whom to contact; admins (payments:manage)
-// can pick or change it from the dealer dropdown (same PUT /customers/{id}).
+// (payments:manage). Above it, the customer's Dealer (DEALER_NAME) with a call
+// link from the dealer list's mobile, so staff know whom to contact; admins
+// (payments:manage) can pick or change it from the dealer dropdown.
+// ONE Save for the whole card: dealer, total and payments are confirmed in
+// one popup and saved together (dealer / total through PUT /customers/{id}
+// first, then the payments). Payments are listed oldest first.
 // Admins (invoices:manage) also get the customer's tax Invoice row at the top
 // (InvoiceModal: make / edit / print / send).
 // Used by Installations → Manage and the Dashboard's Payment Receipt window.
@@ -50,7 +52,9 @@ const PAY_MODES = [
   { value: 'cheque', label: 'Cheque' },
 ]
 
-// Map server received_payments → editable form rows.
+// Map server received_payments → editable form rows, oldest payment first
+// (entries without a date — old ones — on top; same day: entry order).
+const byDate = (a, b) => (a.date || '').localeCompare(b.date || '') || a.orig - b.orig
 const toRows = (entries) =>
   (entries || []).map((p, i) => ({
     orig: i,  // which saved entry this row started as (for the confirmation's diff)
@@ -71,7 +75,7 @@ const toRows = (entries) =>
     // (which keeps the Tally details); the details are only shown.
     tally_ref: p.source === 'tally' ? p.tally_ref || null : null,
     tally: p.source === 'tally' ? p.tally || {} : null,
-  }))
+  })).sort(byDate)
 
 const hasAmount = (r) => r.amount !== '' && !Number.isNaN(parseFloat(r.amount))
 
@@ -134,7 +138,7 @@ function paymentChanges(savedRows, rows) {
   const removed = savedRows.filter((s) => !live(rows.find((r) => !r.isNew && r.orig === s.orig)))
   const edited = []
   rows.filter((r) => !r.isNew && live(r)).forEach((r) => {
-    const s = savedRows[r.orig]
+    const s = savedRows.find((x) => x.orig === r.orig)
     if (!s) return
     const changes = []
     if (toRupees(r.amount) !== toRupees(s.amount)) changes.push({ label: 'Amount', from: fmtINR(toRupees(s.amount)), to: fmtINR(toRupees(r.amount)) })
@@ -182,12 +186,10 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
   const canEditTotal = can(PERM.PAYMENTS_MANAGE)  // admins only
   const [editingTotal, setEditingTotal] = useState(false)
   const [totalInput, setTotalInput] = useState('')
-  const [savingTotal, setSavingTotal] = useState(false)
   const canEditDealer = can(PERM.PAYMENTS_MANAGE)  // admins only
   const [dealer, setDealer] = useState(initial?.DEALER_NAME || '')
   const [editingDealer, setEditingDealer] = useState(false)
   const [dealerInput, setDealerInput] = useState('')
-  const [savingDealer, setSavingDealer] = useState(false)
   const dealerOptions = catalogValues('dealer', { keep: dealer || undefined })
   const dealerPhone = (catalogItems.dealer || []).find((i) => i.value === dealer)?.phone || ''
 
@@ -196,93 +198,9 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
     setEditingDealer(true)
   }
 
-  // Set / change the customer's dealer (a pick from the dealer list only),
-  // after a confirmation showing old → new.
-  async function saveDealer() {
-    const value = dealerOptions.find((o) => o === dealerInput)
-    if (!value) { toast.error('Pick a dealer from the list'); return }
-    if (value === dealer) { setEditingDealer(false); return }
-    const ok = await confirm({
-      title: `${dealer ? 'Change' : 'Set'} the dealer for ${customer.CONSUMER_NAME}?`,
-      confirmLabel: 'Save dealer',
-      body: <Change label="Dealer" from={dealer || 'Not set'} to={value} />,
-    })
-    if (!ok) return
-    setSavingDealer(true)
-    try {
-      // base: the dealer shown here; if someone else changed it meanwhile the
-      // server answers 409 with theirs instead of overwriting it.
-      await updateCustomer(customer.id, { DEALER_NAME: value, base: { DEALER_NAME: dealer || null } })
-      setDealer(value)
-      setEditingDealer(false)
-      onChange?.({ DEALER_NAME: value })
-      toast.success('Dealer updated')
-    } catch (err) {
-      const d = err.response?.data
-      if (d?.conflict === 'customer') {
-        setDealer(d.customer?.DEALER_NAME || '')
-        setEditingDealer(false)
-        onChange?.({ DEALER_NAME: d.customer?.DEALER_NAME || null })
-      }
-      toast.error(d?.detail || "Couldn't update the dealer", { duration: d?.conflict ? 8000 : 4000 })
-    } finally {
-      setSavingDealer(false)
-    }
-  }
-
   function startEditTotal() {
     setTotalInput(pay.total_payment ? String(pay.total_payment) : '')
     setEditingTotal(true)
-  }
-
-  // Change the customer's System Cost (the Total), after a confirmation that
-  // shows old → new and what it does to the balance.
-  async function saveTotal() {
-    const value = toRupees(totalInput)
-    if (!(value > 0)) { toast.error('Enter the system cost in rupees'); return }
-    const old = pay.total_payment || 0
-    if (value === old) { setEditingTotal(false); return }
-    const savedReceived = payEntries.reduce((sum, e) => sum + (e.amount || 0), 0)
-    const ok = await confirm({
-      title: `Change the system cost for ${customer.CONSUMER_NAME}?`,
-      confirmLabel: 'Save system cost',
-      body: (
-        <div>
-          <Change label="Total (System Cost)" from={old ? fmtINR(old) : 'Not set'} to={fmtINR(value)} />
-          <Change label="Balance" from={fmtINR(Math.max(old - savedReceived, 0))} to={fmtINR(Math.max(value - savedReceived, 0))} />
-        </div>
-      ),
-    })
-    if (!ok) return
-    setSavingTotal(true)
-    try {
-      await updateCustomer(customer.id, { SYSTEM_COST: value, base: { SYSTEM_COST: old || null } })
-      const next = {
-        total_payment: value,
-        received_payment: savedReceived,
-        remaining_payment: Math.max(value - savedReceived, 0),
-      }
-      setPay(next)
-      setEditingTotal(false)
-      onChange?.(next)
-      toast.success('System cost updated')
-    } catch (err) {
-      const d = err.response?.data
-      if (d?.conflict === 'customer') {
-        const theirs = d.customer?.SYSTEM_COST || 0
-        const next = {
-          total_payment: theirs,
-          received_payment: savedReceived,
-          remaining_payment: Math.max(theirs - savedReceived, 0),
-        }
-        setPay(next)
-        setEditingTotal(false)
-        onChange?.(next)
-      }
-      toast.error(d?.detail || "Couldn't update the system cost", { duration: d?.conflict ? 8000 : 4000 })
-    } finally {
-      setSavingTotal(false)
-    }
   }
 
   function addPayRow() {
@@ -324,7 +242,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       const entries = res.data.data.received_payments || []
       applyPayEntries(entries)
       onChange?.(res.data.data)
-      if (entries[i]?.receipt_no) setReceiptFor(entries[i].receipt_no)
+      if (entries[row.orig]?.receipt_no) setReceiptFor(entries[row.orig].receipt_no)
     } catch (err) {
       toast.error(err.response?.data?.detail || "Couldn't open the receipt")
     } finally {
@@ -332,7 +250,16 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
     }
   }
 
-  async function savePayment() {
+  // What the Dealer / Total boxes would change (null = nothing).
+  const newDealer = editingDealer && dealerInput !== dealer ? dealerInput : null
+  const newTotal = editingTotal && toRupees(totalInput) !== (pay.total_payment || 0) ? toRupees(totalInput) : null
+
+  // The card's one Save: the dealer, the total and the payments together,
+  // after one confirmation listing every change. The dealer / total go first
+  // (PUT /customers/{id}); if that is refused nothing else is saved.
+  async function saveAll() {
+    if (newDealer != null && !dealerOptions.includes(newDealer)) { toast.error('Pick a dealer from the list'); return }
+    if (newTotal != null && !(newTotal > 0)) { toast.error('Enter the system cost in rupees'); return }
     const bad = payRows.findIndex((r) => rowProblem(r))
     if (bad !== -1) {
       toast.error(`Payment ${bad + 1}: ${rowProblem(payRows[bad])}`)
@@ -340,8 +267,57 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
     }
     const diff = paymentChanges(toRows(payEntries), payRows)
     if (!(await confirm(saveConfirmation(diff)))) return
-    const entries = toEntries(payRows)
     setSavingPay(true)
+    try {
+      if (newDealer != null || newTotal != null) {
+        if (!(await saveCustomerFields())) return
+      }
+      if (payDirty) await savePayments(diff)
+    } finally {
+      setSavingPay(false)
+    }
+  }
+
+  // Dealer and / or System Cost in one customer save. `base` = what this card
+  // showed: if someone else changed it meanwhile the server answers 409 with
+  // theirs instead of overwriting it. Returns false when refused.
+  async function saveCustomerFields() {
+    const savedReceived = payEntries.reduce((sum, e) => sum + (e.amount || 0), 0)
+    const totals = (total) => ({
+      total_payment: total,
+      received_payment: savedReceived,
+      remaining_payment: Math.max(total - savedReceived, 0),
+    })
+    const body = { base: {} }
+    if (newDealer != null) { body.DEALER_NAME = newDealer; body.base.DEALER_NAME = dealer || null }
+    if (newTotal != null) { body.SYSTEM_COST = newTotal; body.base.SYSTEM_COST = pay.total_payment || null }
+    try {
+      await updateCustomer(customer.id, body)
+      if (newDealer != null) { setDealer(newDealer); setEditingDealer(false) }
+      if (newTotal != null) { setPay(totals(newTotal)); setEditingTotal(false) }
+      onChange?.({
+        ...(newDealer != null ? { DEALER_NAME: newDealer } : {}),
+        ...(newTotal != null ? totals(newTotal) : {}),
+      })
+      if (!payDirty) toast.success([newDealer != null && 'Dealer', newTotal != null && 'System cost'].filter(Boolean).join(' and ') + ' updated')
+      return true
+    } catch (err) {
+      const d = err.response?.data
+      if (d?.conflict === 'customer') {
+        const theirs = d.customer || {}
+        setDealer(theirs.DEALER_NAME || '')
+        setEditingDealer(false)
+        setPay(totals(theirs.SYSTEM_COST || 0))
+        setEditingTotal(false)
+        onChange?.({ DEALER_NAME: theirs.DEALER_NAME || null, ...totals(theirs.SYSTEM_COST || 0) })
+      }
+      toast.error(d?.detail || "Couldn't save the dealer / system cost", { duration: d?.conflict ? 8000 : 4000 })
+      return false
+    }
+  }
+
+  async function savePayments(diff) {
+    const entries = toEntries(payRows)
     try {
       const res = await updateInstallationPayment(customer.id, {
         received_payments: entries,
@@ -380,23 +356,28 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       } else {
         toast.error(d?.detail || 'Failed to update payment')
       }
-    } finally {
-      setSavingPay(false)
     }
   }
 
   const payDirty = serializeRows(payRows) !== savedRowsRef.current
   const liveReceived = payRows.reduce((sum, r) => sum + (r.removed ? 0 : toRupees(r.amount)), 0)
-  const remaining = Math.max(pay.total_payment - liveReceived, 0)
+  const shownTotal = newTotal ?? pay.total_payment
+  const remaining = Math.max(shownTotal - liveReceived, 0)
+  const cardDirty = payDirty || newDealer != null || newTotal != null
 
-  useEffect(() => { onDirtyChange?.(payDirty) }, [payDirty, onDirtyChange])
+  useEffect(() => { onDirtyChange?.(cardDirty) }, [cardDirty, onDirtyChange])
 
   // The confirmation popup: every payment added, edited (old → new) or
   // removed, and what it does to Received / Balance.
   function saveConfirmation({ added, edited, removed }) {
     const savedReceived = payEntries.reduce((sum, e) => sum + (e.amount || 0), 0)
-    const total = pay.total_payment
-    const n = added.length + edited.length + removed.length
+    const oldTotal = pay.total_payment
+    const total = shownTotal
+    const fields = [
+      newDealer != null && { label: 'Dealer', from: dealer || 'Not set', to: newDealer },
+      newTotal != null && { label: 'Total (System Cost)', from: oldTotal ? fmtINR(oldTotal) : 'Not set', to: fmtINR(newTotal) },
+    ].filter(Boolean)
+    const n = added.length + edited.length + removed.length + fields.length
     const section = (title, cls, children) => (
       <div className="mb-3">
         <p className={`text-xs font-semibold uppercase tracking-wide mb-1 ${cls}`}>{title}</p>
@@ -411,11 +392,15 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
     return {
       title: removed.length
         ? `Remove ${removed.length === 1 ? 'a payment' : `${removed.length} payments`} for ${customer.CONSUMER_NAME}?`
-        : `Save ${n === 1 ? 'this payment change' : `${n} payment changes`} for ${customer.CONSUMER_NAME}?`,
+        : `Save ${n === 1 ? 'this change' : `${n} changes`} for ${customer.CONSUMER_NAME}?`,
       tone: removed.length ? 'danger' : 'default',
-      confirmLabel: removed.length ? 'Remove and save' : 'Save payment',
+      confirmLabel: removed.length ? 'Remove and save' : 'Save',
       body: (
         <div>
+          {fields.length > 0 && section('Customer', 'text-[#1a3a2a] dark:text-emerald-300',
+            <div className="rounded-lg border border-gray-200 dark:border-white/10 px-3 py-2">
+              {fields.map((c) => <Change key={c.label} {...c} />)}
+            </div>)}
           {added.length > 0 && section('Adding', 'text-emerald-700 dark:text-emerald-400',
             added.map((r, i) => <p key={i} className="font-medium text-gray-900 dark:text-gray-100">+ {describe(r)}</p>))}
           {edited.length > 0 && section('Changing', 'text-[#1a3a2a] dark:text-emerald-300',
@@ -446,7 +431,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
               <div className="flex justify-between gap-2">
                 <span className="text-gray-500 dark:text-gray-400">Balance (of {fmtINR(total)})</span>
                 <span>
-                  <span className="text-gray-400 line-through mr-1.5">{fmtINR(Math.max(total - savedReceived, 0))}</span>
+                  <span className="text-gray-400 line-through mr-1.5">{fmtINR(Math.max(oldTotal - savedReceived, 0))}</span>
                   <span className="font-semibold text-gray-900 dark:text-gray-100">{fmtINR(Math.max(total - liveReceived, 0))}</span>
                 </span>
               </div>
@@ -508,17 +493,9 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
               />
             </div>
             <button
-              onClick={saveDealer}
-              disabled={savingDealer}
-              title="Save dealer"
-              className="p-1 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50"
-            >
-              {savingDealer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-            </button>
-            <button
               onClick={() => setEditingDealer(false)}
-              disabled={savingDealer}
-              title="Cancel"
+              disabled={savingPay}
+              title="Keep the dealer as it is"
               className="p-1 rounded-md text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-50"
             >
               <X className="w-4 h-4" />
@@ -564,25 +541,17 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
               value={totalInput}
               onChange={setTotalInput}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') saveTotal()
+                if (e.key === 'Enter') saveAll()
                 if (e.key === 'Escape') setEditingTotal(false)
               }}
-              disabled={savingTotal}
+              disabled={savingPay}
               aria-label="System cost in rupees"
               className="w-28 px-2 py-1 text-sm text-right font-semibold rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-[#0f1713] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/30"
             />
             <button
-              onClick={saveTotal}
-              disabled={savingTotal}
-              title="Save system cost"
-              className="p-1 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50"
-            >
-              {savingTotal ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-            </button>
-            <button
               onClick={() => setEditingTotal(false)}
-              disabled={savingTotal}
-              title="Cancel"
+              disabled={savingPay}
+              title="Keep the system cost as it is"
               className="p-1 rounded-md text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-50"
             >
               <X className="w-4 h-4" />
@@ -762,7 +731,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-xs font-medium">
           <span className="text-gray-500 dark:text-gray-400">{fmtINR(liveReceived)} received</span>
-          {pay.total_payment > 0 && (
+          {shownTotal > 0 && (
             remaining > 0 ? (
               <span className="text-amber-600 dark:text-amber-400"> · {fmtINR(remaining)} remaining</span>
             ) : (
@@ -770,9 +739,9 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
             )
           )}
         </span>
-        {payDirty && (
+        {cardDirty && (
           <button
-            onClick={savePayment}
+            onClick={saveAll}
             disabled={savingPay}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 transition-colors"
           >

@@ -17,12 +17,14 @@ export const updateInstallationHold = (customerId, data) =>
 
 // Every checklist change goes through the server's services/work_steps.py
 // (docs/INSTALLATION_STEPS.md).
-// data: { status, completed_date, performed_by, base } (all optional).
-// base = the step as the window showed it ({status, completed_date,
-// performed_by, tick_id}); a step changed by someone else since → 409
-// {conflict: "steps", steps}.
-export const updateInstallationStep = (customerId, stepKey, data) =>
-  api.put(`/installations/${customerId}/steps/${stepKey}`, data)
+// Manage's one Save: every edited row at once, all or nothing.
+// data: { steps: [{ key, status, completed_date, performed_by?, base }],
+//         groups: [{ key, done_keys, completed_date, performed_by, base: {key: step as shown} }] }
+// base = the row as the window showed it ({status, completed_date,
+// performed_by, tick_id}); rows changed by someone else since → 409
+// {conflict: "steps", steps, keys} and nothing is saved.
+export const updateInstallationChecklist = (customerId, data) =>
+  api.put(`/installations/${customerId}/steps`, data)
 
 // data: { received_payments: [{ amount, date, mode, cheque_no, cheque_bank, receipt_no }] }
 // (receipt_no: send back what the server gave; new entries get one)
@@ -34,12 +36,6 @@ export const updateInstallationPayment = (customerId, data) =>
 // checklist steps, not from serials.
 export const updateInstallationSerials = (customerId, data) =>
   api.put(`/installations/${customerId}/serials`, data)
-
-// Save a step group (e.g. wiring) at once: which members are done, plus the
-// single completed date and "done by" shared by all done members.
-// data: { done_keys: string[], completed_date, performed_by, base: {key: step as shown} }
-export const updateInstallationGroup = (customerId, groupKey, data) =>
-  api.put(`/installations/${customerId}/groups/${groupKey}`, data)
 
 // Payment receipts (admin). Gives receipt numbers to payments saved before
 // receipts existed; returns the payment data like updateInstallationPayment.

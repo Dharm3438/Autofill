@@ -113,8 +113,11 @@ class StepConflict(Conflict):
     """409: the step changed since the page loaded it. Carries the steps as
     they are now so the page can show them."""
 
-    def __init__(self, detail: str, steps: list):
-        super().__init__(detail, conflict="steps", steps=[_step_out(s) for s in steps])
+    def __init__(self, detail: str, steps: list, keys: Optional[List[str]] = None, name: str = ""):
+        # keys: the steps refused (the page shows them as they are now and
+        # keeps its other edits); name: the row's label for a combined message.
+        super().__init__(detail, conflict="steps", steps=[_step_out(s) for s in steps], keys=keys or [])
+        self.name = name
 
 
 def _changed_by(s: dict) -> str:
@@ -277,6 +280,69 @@ async def auto_tick(db, customer_id: str, step_key: str, *, source: str, user: O
 
 # ── Edits from Installations → Manage ────────────────────────────────────────
 
+def _apply_step(steps: list, step_key: str, *, status, completed_date, performed_by, base, roster) -> None:
+    """One step's Manage edit on the merged checklist (raises on a refusal)."""
+    target = next(s for s in steps if s["key"] == step_key)
+    new_status = status if status is not None else target["status"]
+    seen = _base_view(base)
+    if seen is not None and _view(target) != seen:
+        wanted = (new_status, completed_date if new_status == "done" else None)
+        if (target["status"], target.get("completed_date") if target["status"] == "done" else None) != wanted:
+            raise StepConflict(
+                f"{STEP_LABELS[step_key]} was changed{_changed_by(target)} while you had it open. "
+                "It's shown as it is now: check it and save again.", steps, keys=[step_key],
+                name=f"{STEP_LABELS[step_key]}{_changed_by(target)}")
+    if new_status == "done":
+        _check_day(completed_date, target["completed_date"])
+        target["status"] = "done"
+        target["completed_date"] = (completed_date if completed_date is not None
+                                    else (target["completed_date"] or local_today().isoformat()))
+        if performed_by is not UNSET:
+            if performed_by and performed_by != target["performed_by"]:
+                try:
+                    check_performed_by(step_key, performed_by, target["performed_by"], roster)
+                except ValueError as e:
+                    raise HTTPException(status_code=422, detail=f"{STEP_LABELS[step_key]}: {e}")
+            target["performed_by"] = performed_by or None
+        # Grouped steps share one date and person.
+        if target.get("group"):
+            for s in steps:
+                if s is not target and s.get("group") == target["group"] and s["status"] == "done":
+                    s["completed_date"] = target["completed_date"]
+                    s["performed_by"] = target["performed_by"]
+    else:
+        target["status"] = "pending"
+
+
+def _apply_group(steps: list, group_key: str, *, done_keys, completed_date, performed_by, base, roster) -> None:
+    """A step group's Manage edit on the merged checklist (raises on a refusal)."""
+    members = group_step_keys(group_key)
+    done = set(done_keys) & set(members)
+    group = [s for s in steps if s["key"] in members]
+    if base is not None:
+        moved = [s for s in group if s["key"] in base and _view(s) != _base_view(base[s["key"]])]
+        if moved:
+            names = ", ".join(STEP_LABELS[s["key"]] for s in moved)
+            raise StepConflict(f"{GROUP_LABELS[group_key]} was changed{_changed_by(moved[0])} while you had it "
+                               f"open ({names}). It's shown as it is now: check it and save again.", steps,
+                               keys=list(members), name=f"{GROUP_LABELS[group_key]}{_changed_by(moved[0])}")
+    current_by = next((s["performed_by"] for s in group if s["status"] == "done" and s["performed_by"]), None)
+    if performed_by and performed_by != current_by:
+        try:
+            check_performed_by(members[0], performed_by, current_by, roster)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=f"{GROUP_LABELS[group_key]}: {e}")
+    current_day = next((s["completed_date"] for s in group if s["status"] == "done" and s["completed_date"]), None)
+    if done:
+        _check_day(completed_date, current_day)
+    shared_date = completed_date or local_today().isoformat()
+    for s in group:
+        if s["key"] in done:
+            s.update(status="done", completed_date=shared_date, performed_by=performed_by or None)
+        else:
+            s["status"] = "pending"
+
+
 async def set_step(db, customer_id: str, step_key: str, *, status: Optional[str], completed_date: Optional[str],
                    performed_by=UNSET, base: Optional[dict] = None, user: Optional[dict] = None,
                    source: str = "manage") -> dict:
@@ -284,43 +350,10 @@ async def set_step(db, customer_id: str, step_key: str, *, status: Optional[str]
     With `base` (the step as the window showed it) the save is refused when
     someone else changed the step since, unless it already is what this save
     wants."""
-    if step_key not in STEP_KEYS:
-        raise HTTPException(status_code=400, detail="Unknown installation step")
-    roster = await worker_roster(db) if performed_by is not UNSET and performed_by else None
-
-    async def change(c, steps):
-        target = next(s for s in steps if s["key"] == step_key)
-        new_status = status if status is not None else target["status"]
-        seen = _base_view(base)
-        if seen is not None and _view(target) != seen:
-            wanted = (new_status, completed_date if new_status == "done" else None)
-            if (target["status"], target.get("completed_date") if target["status"] == "done" else None) != wanted:
-                raise StepConflict(
-                    f"{STEP_LABELS[step_key]} was changed{_changed_by(target)} while you had it open. "
-                    "It's shown as it is now: check it and save again.", steps)
-        if new_status == "done":
-            _check_day(completed_date, target["completed_date"])
-            target["status"] = "done"
-            target["completed_date"] = (completed_date if completed_date is not None
-                                        else (target["completed_date"] or local_today().isoformat()))
-            if performed_by is not UNSET:
-                if performed_by and performed_by != target["performed_by"]:
-                    try:
-                        check_performed_by(step_key, performed_by, target["performed_by"], roster)
-                    except ValueError as e:
-                        raise HTTPException(status_code=422, detail=str(e))
-                target["performed_by"] = performed_by or None
-            # Grouped steps share one date and person.
-            if target.get("group"):
-                for s in steps:
-                    if s is not target and s.get("group") == target["group"] and s["status"] == "done":
-                        s["completed_date"] = target["completed_date"]
-                        s["performed_by"] = target["performed_by"]
-        else:
-            target["status"] = "pending"
-
-    out = await _write(db, customer_id, change, source=source, user=user)
-    return {"steps": out["steps"], "tick_id": out["tick_id"]}
+    return await set_many(db, customer_id, steps=[{
+        "key": step_key, "status": status, "completed_date": completed_date,
+        "performed_by": performed_by, "base": base,
+    }], user=user, source=source)
 
 
 async def set_group(db, customer_id: str, group_key: str, *, done_keys: List[str], completed_date: Optional[str],
@@ -329,35 +362,58 @@ async def set_group(db, customer_id: str, group_key: str, *, done_keys: List[str
     """Manage's save of a step group (wiring): which members are done, with one
     date and "Done by" for all done members. `base` = {member key: the step as
     shown}; refused when a member was changed by someone else since."""
-    if group_key not in GROUP_KEYS:
-        raise HTTPException(status_code=400, detail="Unknown installation step group")
-    members = group_step_keys(group_key)
-    done = set(done_keys) & set(members)
-    roster = await worker_roster(db) if performed_by else None
+    return await set_many(db, customer_id, groups=[{
+        "key": group_key, "done_keys": done_keys, "completed_date": completed_date,
+        "performed_by": performed_by, "base": base,
+    }], user=user, source=source)
 
-    async def change(_c, steps):
-        group = [s for s in steps if s["key"] in members]
-        if base is not None:
-            moved = [s for s in group if s["key"] in base and _view(s) != _base_view(base[s["key"]])]
-            if moved:
-                names = ", ".join(STEP_LABELS[s["key"]] for s in moved)
-                raise StepConflict(f"{GROUP_LABELS[group_key]} was changed{_changed_by(moved[0])} while you had it "
-                                   f"open ({names}). It's shown as it is now: check it and save again.", steps)
-        current_by = next((s["performed_by"] for s in group if s["status"] == "done" and s["performed_by"]), None)
-        if performed_by and performed_by != current_by:
+
+async def set_many(db, customer_id: str, *, steps: Iterable[dict] = (), groups: Iterable[dict] = (),
+                   user: Optional[dict] = None, source: str = "manage") -> dict:
+    """Manage's one Save for every edited row: steps ({key, status,
+    completed_date, performed_by (UNSET = keep), base}) and groups ({key,
+    done_keys, completed_date, performed_by, base}), applied together in ONE
+    write. All or nothing: a refused row (someone else changed it, a bad
+    date or name) saves none of them. Every row changed elsewhere is named in
+    one 409, whose `keys` lists their step keys."""
+    steps, groups = list(steps), list(groups)
+    if not steps and not groups:
+        raise HTTPException(status_code=400, detail="Nothing to save")
+    for e in steps:
+        if e["key"] not in STEP_KEYS:
+            raise HTTPException(status_code=400, detail="Unknown installation step")
+    for g in groups:
+        if g["key"] not in GROUP_KEYS:
+            raise HTTPException(status_code=400, detail="Unknown installation step group")
+    keys = [e["key"] for e in steps] + [k for g in groups for k in group_step_keys(g["key"])]
+    if len(keys) != len(set(keys)):
+        raise HTTPException(status_code=400, detail="A step was sent twice")
+    needs_roster = any(e.get("performed_by") not in (UNSET, None, "") for e in steps) or \
+        any(g.get("performed_by") for g in groups)
+    roster = await worker_roster(db) if needs_roster else None
+
+    async def change(_c, merged):
+        conflicts = []
+        for e in steps:
             try:
-                check_performed_by(members[0], performed_by, current_by, roster)
-            except ValueError as e:
-                raise HTTPException(status_code=422, detail=str(e))
-        current_day = next((s["completed_date"] for s in group if s["status"] == "done" and s["completed_date"]), None)
-        if done:
-            _check_day(completed_date, current_day)
-        shared_date = completed_date or local_today().isoformat()
-        for s in group:
-            if s["key"] in done:
-                s.update(status="done", completed_date=shared_date, performed_by=performed_by or None)
-            else:
-                s["status"] = "pending"
+                _apply_step(merged, e["key"], status=e.get("status"), completed_date=e.get("completed_date"),
+                            performed_by=e.get("performed_by", UNSET), base=e.get("base"), roster=roster)
+            except StepConflict as err:
+                conflicts.append(err)
+        for g in groups:
+            try:
+                _apply_group(merged, g["key"], done_keys=g.get("done_keys") or [],
+                             completed_date=g.get("completed_date"), performed_by=g.get("performed_by"),
+                             base=g.get("base"), roster=roster)
+            except StepConflict as err:
+                conflicts.append(err)
+        if conflicts:
+            # Sent back as stored (not as changed by the rows applied above).
+            fresh = merge_steps(_c.get("installation_steps"))
+            detail = conflicts[0].detail if len(conflicts) == 1 else (
+                "Changed by someone else while you had it open: " + "; ".join(c.name for c in conflicts)
+                + ". They're shown as they are now: check them and save again.")
+            raise StepConflict(detail, fresh, keys=[k for c in conflicts for k in c.extra["keys"]])
 
     out = await _write(db, customer_id, change, source=source, user=user)
     return {"steps": out["steps"], "tick_id": out["tick_id"]}

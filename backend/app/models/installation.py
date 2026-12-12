@@ -252,6 +252,20 @@ class InstallationGroupUpdate(BaseModel):
     base: Optional[dict[str, StepSeen]] = None
 
 
+class StepEdit(InstallationStepUpdate):
+    key: str
+
+
+class GroupEdit(InstallationGroupUpdate):
+    key: str
+
+
+class ChecklistUpdate(BaseModel):
+    """Manage's one Save: every edited step and group, saved together."""
+    steps: List[StepEdit] = Field(default_factory=list)
+    groups: List[GroupEdit] = Field(default_factory=list)
+
+
 # Work and payment dates must be real days for this business: not in the
 # future (India's today) and not before it started using the app's records.
 # A typo such as 2062 or 1926 would otherwise print as the installation date on

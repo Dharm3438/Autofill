@@ -17,6 +17,7 @@ from ..models.installation import (
     compute_serials_update,
     InstallationStepUpdate,
     InstallationGroupUpdate,
+    ChecklistUpdate,
     PaymentUpdate,
     ReceiptSent,
     SerialsUpdate,
@@ -708,6 +709,34 @@ async def mark_receipt_printed(
 
 # ── The checklist ────────────────────────────────────────────────────────────
 # Every change goes through services/work_steps.py (see docs/INSTALLATION_STEPS.md).
+
+@router.put("/{customer_id}/steps")
+async def update_installation_checklist(
+    customer_id: str,
+    body: ChecklistUpdate,
+    user=Depends(require(P.INSTALLATIONS_WRITE)),
+):
+    """Installations → Manage's one Save: every edited step and group in one
+    write, all or nothing. Rows changed by someone else since are refused
+    together (409, `keys` = their steps) and sent back as they are now."""
+    db = get_db()
+    out = await work_steps.set_many(
+        db, customer_id,
+        steps=[{
+            "key": e.key, "status": e.status, "completed_date": e.completed_date,
+            # Sent blank clears "Done by"; not sent keeps it.
+            "performed_by": e.performed_by if "performed_by" in e.model_fields_set else work_steps.UNSET,
+            "base": e.base.model_dump() if e.base else None,
+        } for e in body.steps],
+        groups=[{
+            "key": g.key, "done_keys": g.done_keys, "completed_date": g.completed_date,
+            "performed_by": g.performed_by,
+            "base": {k: v.model_dump() for k, v in g.base.items()} if g.base is not None else None,
+        } for g in body.groups],
+        user=user,
+    )
+    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"])}
+
 
 @router.put("/{customer_id}/steps/{step_key}")
 async def update_installation_step(

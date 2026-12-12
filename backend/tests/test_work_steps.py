@@ -27,7 +27,7 @@ from fastapi import HTTPException  # noqa: E402
 from app.core import database  # noqa: E402
 from app.core.errors import Conflict  # noqa: E402
 from app.models.installation import (  # noqa: E402
-    InstallationGroupUpdate, InstallationStepUpdate, merge_steps,
+    ChecklistUpdate, InstallationGroupUpdate, InstallationStepUpdate, merge_steps,
 )
 from app.models.work_rules import Work  # noqa: E402
 from app.routers import installations  # noqa: E402
@@ -175,6 +175,66 @@ class ManageTest(_Base):
         self.manage("structure", status="pending")
         s = self.step("structure")
         self.assertEqual((s["status"], s["tick_id"], s["source"]), ("pending", None, None))
+
+
+class OneSaveTest(_Base):
+    """Manage's one Save: every edited row in one write, all or nothing."""
+
+    def save_all(self, steps=(), groups=()):
+        return run(installations.update_installation_checklist(
+            self.id, ChecklistUpdate(steps=list(steps), groups=list(groups)), user=self.admin))["data"]
+
+    def test_steps_and_a_group_are_saved_in_one_write(self):
+        seen = {k: self.seen(self.step(k)) for k in ["structure", "painting", *WIRING]}
+        self.save_all(
+            steps=[
+                {"key": "structure", "status": "done", "completed_date": "2026-12-01", "performed_by": "Ramesh",
+                 "base": seen["structure"]},
+                {"key": "painting", "status": "done", "completed_date": "2026-12-02", "base": seen["painting"]},
+            ],
+            groups=[{"key": "wiring", "done_keys": WIRING[:2], "completed_date": "2026-12-03",
+                     "performed_by": "Suresh", "base": {k: seen[k] for k in WIRING}}],
+        )
+        self.assertEqual((self.step("structure")["status"], self.step("structure")["performed_by"]), ("done", "Ramesh"))
+        self.assertEqual(self.step("painting")["completed_date"], "2026-12-02")
+        self.assertEqual([self.step(k)["status"] for k in WIRING[:3]], ["done", "done", "pending"])
+        # One write: every row ticked together carries the same tick.
+        ids = {self.step(k)["tick_id"] for k in ["structure", "painting", *WIRING[:2]]}
+        self.assertEqual(len(ids), 1)
+
+    def test_one_stale_row_saves_nothing_and_names_every_refused_row(self):
+        seen = {k: self.seen(self.step(k)) for k in ["structure", "painting", "panels"]}
+        self.mark_done(["structure"], by="Ramesh")
+        self.mark_done(["panels"], by="Ramesh")
+        with self.assertRaises(Conflict) as cm:
+            self.save_all(steps=[
+                {"key": "painting", "status": "done", "completed_date": "2026-12-02", "base": seen["painting"]},
+                {"key": "structure", "status": "done", "completed_date": "2026-12-01", "performed_by": "Suresh",
+                 "base": seen["structure"]},
+                {"key": "panels", "status": "pending", "base": seen["panels"]},
+            ])
+        self.assertEqual(sorted(cm.exception.extra["keys"]), ["panels", "structure"])
+        self.assertIn("Structure", cm.exception.detail)
+        # Nothing saved, and the 409 shows the steps as stored (painting still pending).
+        self.assertEqual(self.step("painting")["status"], "pending")
+        shown = {x["key"]: x for x in cm.exception.extra["steps"]}
+        self.assertEqual(shown["painting"]["status"], "pending")
+        self.assertEqual(shown["structure"]["performed_by"], "Ramesh")
+
+    def test_a_bad_date_on_one_row_saves_none(self):
+        with self.assertRaises(HTTPException) as cm:
+            self.save_all(steps=[
+                {"key": "structure", "status": "done", "completed_date": "2026-12-01"},
+                {"key": "painting", "status": "done", "completed_date": "2019-01-01"},
+            ])
+        self.assertEqual(cm.exception.status_code, 422)
+        self.assertEqual(self.step("structure")["status"], "pending")
+
+    def test_a_step_sent_twice_is_refused(self):
+        with self.assertRaises(HTTPException) as cm:
+            self.save_all(steps=[{"key": WIRING[0], "status": "done"}],
+                          groups=[{"key": "wiring", "done_keys": WIRING}])
+        self.assertEqual(cm.exception.status_code, 400)
 
 
 class SameAnswerEverywhereTest(unittest.TestCase):

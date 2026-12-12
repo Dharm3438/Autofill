@@ -195,12 +195,13 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   new customers not on hold, latest payment first, no payment last, max 100; a search looks at everyone and
   marks Old / On hold), and the picked customer's Payment card. The Payment card
   (`components/PaymentCard.jsx`: payments, receipts, send/print) is the same component Installations →
-  Manage uses — change it in one place. Its Total (SYSTEM_COST) has an Edit button for admins only
-  (`payments:manage`): old → new confirmation, saved with `PUT /api/customers/{id}` `{SYSTEM_COST}`.
+  Manage uses — change it in one place. Payments are listed oldest first (by date; undated old ones on top).
+  **One Save for the whole card**: payments added / edited / removed, the Total and the Dealer are confirmed in one
+  popup and saved together (Total / Dealer first with `PUT /api/customers/{id}` + `base`; if that is refused nothing
+  else is saved). Its Total (SYSTEM_COST) has an Edit button for admins only (`payments:manage`).
   Above the Total it shows the customer's **Dealer** (`DEALER_NAME`, sent by `GET /api/installations/{id}`)
   with a call link from the dealer list's mobile ("Not set" in amber when blank); admins (`payments:manage`)
-  get Edit / Set: a dealer pick-box (`ComboBox`, active dealers only), old → new confirmation, saved with
-  `PUT /api/customers/{id}` `{DEALER_NAME}`.
+  get Edit / Set: a dealer pick-box (`ComboBox`, active dealers only), saved with the card's Save.
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/sidebar.
 - **The browser calls the backend on Render directly** (`VITE_API_URL`, required for production
   builds — `vite.config.js` fails the build without it; in dev it's unset and Vite proxies `/api`).
@@ -264,7 +265,7 @@ documents / dcr_rts; none = site worker), active, added_from_customer_form?, cre
 ### Installation steps — READ `docs/INSTALLATION_STEPS.md` FIRST
 - One field: `installation_steps` on the customer (what Manage shows; each step stamped with
   `tick_id`, `source`, `ticked_at`, `ticked_by`). **Only `services/work_steps.py` writes it**
-  (`tick` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
+  (`tick` / `untick` / `auto_tick` / `set_step` / `set_group` / `set_many`): tick = "done if still
   pending" (never overwrites), Manage edits carry `base` and
   get a 409 `{conflict: "steps", steps}` if someone else changed the step. **Only
   `models/work_rules.py` (`Work`) decides progress** (`done`, `reached` = ticked or proven by a later
@@ -392,8 +393,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Activity and the Payment Receipt window): fixed height; header = progress ring, name, call link, consumer no,
   city, dealer, equipment (from the row that opened it, else `receipt_customer`), installation date. Left: the
   checklist in stages (`STAGES`: Site work, Office, Net meter & subsidy; an unknown step lands in Other), one
-  compact row per step with date / Done by / Save on the same line; right: the Payment card and On hold. Each
-  side scrolls on its own; on phones they are two tabs. The footer names the steps not saved yet. A step the app
+  compact row per step with date / Done by on the same line; right: the Payment card and On hold. Each
+  side scrolls on its own; on phones they are two tabs. The footer names the steps not saved yet and has the
+  checklist's **one Save** ("Save 3 steps"): every edited step and group in one request
+  (`PUT /api/installations/{id}/steps` → `work_steps.set_many`, one write, all or nothing; a 409 names every row
+  changed elsewhere in `keys`, only those are reset, the other edits stay for the next Save). A step the app
   ticked carries a badge under its name, like "From Tally" on payments (`SourceBadge`, from the step's `source`):
   **From site link** / **From signing** / **From DCR upload** (hover: when, and why); unticking one asks first
   (`okToUntick`, danger popup naming the step and who did it). Manage's own ticks have no badge.
@@ -630,8 +634,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - **Confirmation popups** (`components/ConfirmDialog.jsx` + `utils/useConfirm.jsx`: `const [confirm, dialog] =
   useConfirm()`, `await confirm({title, body, tone, confirmLabel, requireText?})`). Use it, never `window.confirm`,
   for anything important that can't be done by mistake; show what changes as old → new (`<Change>`). `tone="danger"`
-  focuses Cancel (Enter never confirms). Payment card (`PaymentCard.jsx`): every Save lists payments added / edited
-  (old → new) / removed and Received/Balance before → after; the bin on a saved row strikes it through with Undo until
+  focuses Cancel (Enter never confirms). Payment card (`PaymentCard.jsx`): every Save lists the Dealer / Total change
+  and payments added / edited (old → new) / removed and Received/Balance before → after; the bin on a saved row strikes it through with Undo until
   Save. The Installation window and the Dashboard's Payment Receipts window ask before closing (or switching customer)
   with unsaved edits. Server: `PUT /installations/{id}/payment` answers 409 if the save drops saved payments
   (`removed_payments` in `services/receipts.py`) unless `confirm_removals: true`. Tests: `test_receipts.py`.
