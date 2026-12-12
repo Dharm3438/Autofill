@@ -1,0 +1,383 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle, Camera, CheckCircle2, ClipboardCopy, HardHat, Link2, Loader2, RefreshCw, Search, Unlock, Wrench, X,
+} from 'lucide-react'
+import toast from 'react-hot-toast'
+import {
+  applySitePhoto, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, listSiteWork,
+} from '../api/site'
+import InstallationModal from '../components/InstallationModal'
+import SiteLinkModal from '../components/site/SiteLinkModal'
+import { useAuth } from '../context/AuthContext'
+import { PERM } from '../utils/access'
+import { filterBySearch } from '../utils/search'
+import { useConfirm } from '../utils/useConfirm'
+
+// Site work (admin, `site:review`): what workers sent from the site link,
+// grouped by worker. Sends are saved at once; here the office checks them,
+// reads serials sent as a label photo, corrects anything, copies the panel
+// serials for the portal (DCR) and sorts out conflicts. Backend: routers/site.py.
+
+const PARTS = { panels: 'Panels', wiring: 'Wiring', inverter: 'Inverter' }
+const SLOT_NAMES = {
+  installation: 'Installation photo', inverter: 'Inverter', label: 'Inverter label', gen_meter: 'Generation meter',
+  acdb: 'ACDB', dcdb: 'DCDB', earthing: 'Earthing', other_1: 'Other 1', other_2: 'Other 2', other_3: 'Other 3',
+}
+
+const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '')
+
+export default function SiteWorkPage() {
+  const { can } = useAuth()
+  const [rows, setRows] = useState(null)
+  const [filter, setFilter] = useState('attention')
+  const [worker, setWorker] = useState('')
+  const [search, setSearch] = useState('')
+  const [openId, setOpenId] = useState(null)
+
+  const load = useCallback(() => listSiteWork()
+    .then(({ data }) => setRows(data.data.rows))
+    .catch((e) => {
+      toast.error(e.response?.data?.detail || 'Could not load site work')
+      setRows([])
+    }), [])
+  useEffect(() => { load() }, [load])
+
+  const workers = useMemo(() => [...new Set((rows || []).flatMap((r) => r.workers))].sort(), [rows])
+  const shown = useMemo(() => {
+    let list = rows || []
+    if (filter === 'attention') list = list.filter((r) => r.attention.length)
+    if (worker) list = list.filter((r) => r.workers.includes(worker))
+    return filterBySearch(list, search, (r) => [r.name, r.phone, r.city, ...r.workers])
+  }, [rows, filter, worker, search])
+
+  // Grouped by worker (a customer two workers sent for is under both).
+  const groups = useMemo(() => {
+    const g = new Map()
+    for (const r of shown) {
+      for (const w of (worker ? [worker] : r.workers.length ? r.workers : ['—'])) {
+        if (!g.has(w)) g.set(w, [])
+        g.get(w).push(r)
+      }
+    }
+    return [...g.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+  }, [shown, worker])
+
+  const attentionCount = (rows || []).filter((r) => r.attention.length).length
+
+  return (
+    <div className="p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2"><HardHat className="w-5 h-5" /> Site work</h1>
+          <p className="text-sm text-gray-500">What workers sent from the site link. Saved into the customer at once; check and correct here.</p>
+        </div>
+        <button type="button" onClick={load} className="flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm"><RefreshCw className="w-4 h-4" /> Refresh</button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        {[['attention', `Needs a look (${attentionCount})`], ['all', `All (${rows?.length || 0})`]].map(([k, label]) => (
+          <button key={k} type="button" onClick={() => setFilter(k)}
+            className={`px-3 py-1.5 rounded-lg text-sm border ${filter === k ? 'bg-[#1a3a2a] text-white border-[#1a3a2a]' : 'bg-white dark:bg-transparent'}`}>{label}</button>
+        ))}
+        <select value={worker} onChange={(e) => setWorker(e.target.value)} className="px-3 py-1.5 rounded-lg border text-sm dark:bg-transparent">
+          <option value="">Every worker</option>
+          {workers.map((w) => <option key={w} value={w}>{w}</option>)}
+        </select>
+        <div className="relative">
+          <Search className="w-4 h-4 absolute left-2.5 top-2 text-gray-400" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search customer"
+            className="pl-8 pr-3 py-1.5 rounded-lg border text-sm dark:bg-transparent" />
+        </div>
+      </div>
+
+      {rows === null ? (
+        <div className="flex items-center gap-2 text-gray-500"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
+      ) : !groups.length ? (
+        <div className="text-gray-500 text-sm py-10 text-center">
+          {filter === 'attention' ? 'Nothing needs a look.' : 'Nothing sent from site yet. Send a worker the link from Installations → Manage → Site link.'}
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {groups.map(([name, list]) => (
+            <section key={name}>
+              <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">{name} <span className="text-gray-400 font-normal">· {list.length}</span></h2>
+              <div className="bg-white dark:bg-[#16201b] rounded-xl border divide-y dark:divide-white/10 dark:border-white/10">
+                {list.map((r) => (
+                  <button key={r.id} type="button" onClick={() => setOpenId(r.id)}
+                    className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/5 flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <div className="min-w-[180px] flex-1">
+                      <div className="font-medium text-gray-900 dark:text-gray-100">{r.name}</div>
+                      <div className="text-xs text-gray-500">{[r.city, r.phone].filter(Boolean).join(' · ')}</div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-xs">
+                      {Object.entries(PARTS).map(([p, label]) => {
+                        const s = r.parts[p]
+                        if (!s) return <span key={p} className="px-2 py-0.5 rounded bg-gray-100 dark:bg-white/5 text-gray-400">{label} —</span>
+                        const extra = p === 'panels' ? ` ${s.read}/${s.serials}` : p === 'inverter' ? (s.serial ? ' ✓' : ' photo') : ` ${s.photos} photos`
+                        return <span key={p} className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300" title={`${s.worker} · ${when(s.sent_at)}`}>{label}{extra}</span>
+                      })}
+                    </div>
+                    <div className="text-xs text-gray-500 w-28 text-right">{when(r.last_sent_at)}</div>
+                    {r.attention.length > 0 && (
+                      <div className="basis-full text-xs text-amber-700 dark:text-amber-400 flex items-start gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" /> {r.attention.join(' · ')}
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {openId && <ReviewPanel customerId={openId} canManage={can(PERM.INSTALLATIONS_READ)}
+        onClose={() => setOpenId(null)} onChanged={load} />}
+    </div>
+  )
+}
+
+function PhotoGrid({ photos, labels = {} }) {
+  const entries = Object.entries(photos || {})
+  if (!entries.length) return <div className="text-sm text-gray-400">No photos</div>
+  return (
+    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+      {entries.map(([slot, url]) => (
+        <a key={slot} href={url || undefined} target="_blank" rel="noreferrer" className="block">
+          {url ? <img src={url} alt="" className="w-full aspect-square object-cover rounded-lg bg-gray-100" /> : <div className="w-full aspect-square rounded-lg bg-gray-100" />}
+          <div className="text-[11px] text-gray-600 dark:text-gray-400 mt-0.5 truncate">{labels[slot] || SLOT_NAMES[slot] || slot.replace('label_', 'Panel label ')}</div>
+        </a>
+      ))}
+    </div>
+  )
+}
+
+function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
+  const [d, setD] = useState(null)
+  const [panelEdits, setPanelEdits] = useState(null)   // [value per slot]
+  const [inv, setInv] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [manage, setManage] = useState(false)
+  const [confirm, dialog] = useConfirm()
+
+  const show = useCallback((data) => {
+    setD(data)
+    setPanelEdits(data.panel_rows.map((r) => r.value || ''))
+    setInv(data.inverter?.value || '')
+  }, [])
+
+  const load = useCallback(() => getSiteWork(customerId)
+    .then(({ data }) => show(data.data))
+    .catch((e) => {
+      toast.error(e.response?.data?.detail || 'Could not load')
+      onClose()
+    }), [customerId, show, onClose])
+  useEffect(() => { load(true) }, [load])
+
+  useEffect(() => {
+    const esc = (e) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', esc)
+    return () => window.removeEventListener('keydown', esc)
+  }, [onClose])
+
+  async function act(fn, okText) {
+    setBusy(true)
+    try {
+      const { data } = await fn()
+      show(data.data)
+      toast.success(data.message || okText)
+      onChanged()
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Could not save')
+      if (e.response?.status === 409) load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!d) {
+    return <Drawer onClose={onClose}><div className="flex items-center gap-2 text-gray-500 p-6"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div></Drawer>
+  }
+
+  const { parts, customer: c } = d
+  const base = d.panel_rows.map((r) => r.value || null)
+  const changedSlots = d.panel_rows.filter((r, i) => (panelEdits[i] || '').trim().toUpperCase() !== (r.value || '')).map((r) => r.slot)
+
+  async function savePanels() {
+    const ok = await confirm({
+      title: 'Save panel serials?',
+      body: (
+        <ul className="text-sm space-y-1">
+          {changedSlots.map((slot) => (
+            <li key={slot}>Panel {slot}: <span className="font-mono">{base[slot - 1] || '—'}</span> → <span className="font-mono font-semibold">{(panelEdits[slot - 1] || '').toUpperCase() || '—'}</span></li>
+          ))}
+        </ul>
+      ),
+      confirmLabel: 'Save',
+    })
+    if (ok) act(() => editSitePanels(customerId, panelEdits.map((v) => v.trim() || null), base), 'Saved')
+  }
+
+  async function saveInverter() {
+    const ok = await confirm({
+      title: 'Save inverter serial?',
+      body: <span className="text-sm">Saved as the customer's inverter serial: <span className="font-mono">{c.inverter_sr_no || '—'}</span> → <span className="font-mono font-semibold">{inv.toUpperCase()}</span></span>,
+      confirmLabel: 'Save',
+    })
+    if (ok) act(() => editSiteInverter(customerId, inv, d.inverter?.value ?? null), 'Saved')
+  }
+
+  async function copySerials() {
+    const values = d.panel_rows.map((r) => r.value).filter(Boolean)
+    if (values.length < d.panel_rows.length) toast(`${d.panel_rows.length - values.length} still to read from photo`, { icon: '⚠️' })
+    try {
+      await navigator.clipboard.writeText(values.join('\n'))
+      toast.success(`${values.length} serials copied`)
+    } catch {
+      toast.error('Could not copy')
+    }
+  }
+
+  async function clearOwner(part) {
+    const ok = await confirm({
+      title: `Let anyone send ${PARTS[part]} again?`,
+      body: `${parts[part].worker} sent it. The next worker to send it from the link becomes its owner. What was sent stays until then.`,
+      confirmLabel: 'Allow', tone: 'danger',
+    })
+    if (ok) act(() => clearSiteOwner(customerId, part), 'Done')
+  }
+
+  const partHead = (p) => parts[p] && (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 mb-2">
+      <span>By <b className="text-gray-700 dark:text-gray-300">{parts[p].worker}</b> · {when(parts[p].sent_at)}{parts[p].send_count > 1 ? ` · sent ${parts[p].send_count} times` : ''}</span>
+      {!parts[p].owner_cleared && (
+        <button type="button" onClick={() => clearOwner(p)} className="flex items-center gap-1 text-gray-500 hover:text-gray-800"><Unlock className="w-3.5 h-3.5" /> Let someone else send</button>
+      )}
+    </div>
+  )
+
+  return (
+    <Drawer onClose={onClose}>
+      <div className="px-5 py-4 border-b dark:border-white/10 flex items-start justify-between gap-3">
+        <div>
+          <div className="text-lg font-bold text-gray-900 dark:text-gray-100">{c.name}</div>
+          <div className="text-xs text-gray-500">{[c.city, c.phone, c.panels && `${c.panels} panels`, c.panel_company, c.inverter_make].filter(Boolean).join(' · ')}</div>
+        </div>
+        <div className="flex items-center gap-1">
+          {canManage && <button type="button" onClick={() => setManage(true)} title="Open Manage" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><Wrench className="w-4 h-4" /></button>}
+          <button type="button" onClick={() => setLinkOpen(true)} title="Site link" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><Link2 className="w-4 h-4" /></button>
+          <button type="button" onClick={onClose} aria-label="Close" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><X className="w-5 h-5" /></button>
+        </div>
+      </div>
+
+      <div className="p-5 space-y-6 overflow-y-auto flex-1">
+        {d.attention.length > 0 && (
+          <div className="rounded-lg bg-amber-50 text-amber-900 dark:bg-amber-500/10 dark:text-amber-300 text-sm px-3 py-2">
+            {d.attention.map((a) => <div key={a} className="flex gap-1.5"><AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />{a}</div>)}
+          </div>
+        )}
+
+        <section>
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Panels</h3>
+          {!parts.panels ? <div className="text-sm text-gray-400">Not sent yet</div> : (
+            <>
+              {partHead('panels')}
+              <table className="w-full text-sm mb-2">
+                <tbody>
+                  {d.panel_rows.map((r, i) => (
+                    <tr key={r.slot} className="border-b last:border-0 dark:border-white/10 align-top">
+                      <td className="py-1.5 pr-2 text-gray-500 w-8">{r.slot}.</td>
+                      <td className="py-1.5 pr-2">
+                        <input value={panelEdits[i]} onChange={(e) => { const v = e.target.value; setPanelEdits((p) => p.map((x, j) => (j === i ? v : x))) }}
+                          placeholder={r.how === 'photo' ? 'Type from the label photo' : ''}
+                          className={`w-full font-mono px-2 py-1 rounded border text-sm dark:bg-transparent ${!r.value ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/10' : r.warnings.length ? 'border-amber-300' : ''}`} />
+                        {r.warnings.map((w) => <div key={w} className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">{w}</div>)}
+                      </td>
+                      <td className="py-1.5 w-24 text-xs text-gray-500">
+                        {r.how === 'photo' ? (
+                          parts.panels.photos[r.photo]
+                            ? <a href={parts.panels.photos[r.photo]} target="_blank" rel="noreferrer"><img src={parts.panels.photos[r.photo]} alt="label" className="w-20 h-14 object-cover rounded" /></a>
+                            : <span className="flex items-center gap-1"><Camera className="w-3.5 h-3.5" /> photo</span>
+                        ) : (
+                          <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="w-3.5 h-3.5" /> scanned{r.read_by_office ? ' · edited' : ''}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {d.dcr_missing.length > 0 && (
+                <div className="text-xs text-red-700 mb-2">In the DCR but not sent from site: {d.dcr_missing.join(', ')}</div>
+              )}
+              <div className="flex flex-wrap gap-2 mb-3">
+                <button type="button" onClick={copySerials} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm"><ClipboardCopy className="w-4 h-4" /> Copy serials for portal</button>
+                <button type="button" disabled={!changedSlots.length || busy} onClick={savePanels}
+                  className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save serials{changedSlots.length ? ` (${changedSlots.length})` : ''}</button>
+              </div>
+              <PhotoGrid photos={Object.fromEntries(Object.entries(parts.panels.photos).filter(([s]) => s === 'installation'))} />
+              {d.photo_waiting && (
+                <div className="mt-2 text-sm flex flex-wrap items-center gap-2">
+                  <span className="text-amber-700">The office had already uploaded an installation photo; it was kept.</span>
+                  <button type="button" disabled={busy} onClick={() => act(() => applySitePhoto(customerId), 'Replaced')}
+                    className="px-3 py-1.5 rounded-lg border text-sm">Use this one instead</button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+
+        <section>
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Inverter</h3>
+          {!parts.inverter ? <div className="text-sm text-gray-400">Not sent yet</div> : (
+            <>
+              {partHead('inverter')}
+              {d.inverter.conflict && (
+                <div className="text-sm text-amber-800 dark:text-amber-300 mb-2">
+                  The customer already had <span className="font-mono">{d.inverter.conflict}</span>; the site sent <span className="font-mono">{d.inverter.value}</span>. Save the right one below.
+                </div>
+              )}
+              <div className="flex gap-2 mb-1">
+                <input value={inv} onChange={(e) => setInv(e.target.value)} placeholder={d.inverter.how === 'photo' ? 'Type from the label photo' : ''}
+                  className={`flex-1 font-mono px-2 py-1.5 rounded border text-sm dark:bg-transparent ${!d.inverter.value ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/10' : ''}`} />
+                <button type="button" disabled={busy || !inv.trim() || (inv.trim().toUpperCase() === (d.inverter.value || '') && !d.inverter.conflict)} onClick={saveInverter}
+                  className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save</button>
+              </div>
+              <div className="text-xs text-gray-500 mb-2">Saved on the customer: <span className="font-mono">{c.inverter_sr_no || '—'}</span></div>
+              {d.inverter.warnings.map((w) => <div key={w} className="text-xs text-amber-700 mb-1">{w}</div>)}
+              <PhotoGrid photos={parts.inverter.photos} />
+            </>
+          )}
+        </section>
+
+        <section>
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Wiring</h3>
+          {!parts.wiring ? <div className="text-sm text-gray-400">Not sent yet</div> : (
+            <>
+              {partHead('wiring')}
+              <PhotoGrid photos={parts.wiring.photos} labels={parts.wiring.labels} />
+            </>
+          )}
+        </section>
+      </div>
+
+      {linkOpen && <SiteLinkModal customerId={customerId} onClose={() => setLinkOpen(false)} />}
+      {manage && (
+        <InstallationModal customer={{ id: customerId, CONSUMER_NAME: c.name, CONSUMER_PHONE: c.phone, INSTALLATION_CITY: c.city }}
+          onClose={() => setManage(false)} onChanged={() => { load(); onChanged() }} />
+      )}
+      {dialog}
+    </Drawer>
+  )
+}
+
+function Drawer({ children, onClose }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-black/30 flex justify-end" onClick={onClose}>
+      <div className="bg-white dark:bg-[#121a16] w-full max-w-2xl h-full flex flex-col shadow-2xl" onClick={(e) => e.stopPropagation()}
+        role="dialog" aria-modal="true">
+        {children}
+      </div>
+    </div>
+  )
+}

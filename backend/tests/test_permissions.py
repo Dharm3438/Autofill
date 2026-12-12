@@ -194,6 +194,10 @@ PUBLIC_ROUTES = {
     ("POST", "/api/signing/submit/{token}"),
     ("GET", "/api/signing/download/{token}"),
     ("GET", "/api/signing/download/{token}/links"),
+    # Site work link (routers/site.py): authorised by its unguessable token.
+    ("GET", "/api/site/{token}"),
+    ("POST", "/api/site/{token}/upload-urls"),
+    ("POST", "/api/site/{token}/send/{part}"),
 }
 
 
