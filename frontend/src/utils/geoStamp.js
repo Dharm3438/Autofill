@@ -1,7 +1,7 @@
 // Geo-tagged customer installation photo (site link, Panels part). Like a "GPS
 // map camera" app, drawn in the browser on the photo itself: a dark strip at
 // the bottom with a small street map + pin, the place and address, latitude /
-// longitude, date and time (IST) and the customer's name.
+// longitude, date and time (IST).
 //
 //   startLocating()   GPS starts when the camera opens, so a fix is ready by
 //                     the time the photo is taken (fix() waits a little more).
@@ -240,9 +240,8 @@ async function toJpeg(canvas) {
 }
 
 // photo: the raw JPEG/File. geo: {lat, lng, accuracy, error}. place: from
-// placeOf (or null). map: from mapOf (or null). takenAt: ms. footer: an
-// extra last line (the customer).
-export async function stampPhoto(photo, { geo, place, map, takenAt, footer }) {
+// placeOf (or null). map: from mapOf (or null). takenAt: ms.
+export async function stampPhoto(photo, { geo, place, map, takenAt }) {
   const img = await loadPhoto(photo)
   const k = Math.min(1, MAX_PX / Math.max(img.naturalWidth, img.naturalHeight))
   const W = Math.round(img.naturalWidth * k)
@@ -276,7 +275,6 @@ export async function stampPhoto(photo, { geo, place, map, takenAt, footer }) {
     lines.push(fitOne(g, geo?.error || 'GPS was off', textW))
   }
   lines.push(fitOne(g, stampTime(takenAt), textW))
-  if (footer) lines.push(fitOne(g, footer, textW))
 
   const textH = titleFs * gap + lines.length * fs * gap
   const boxH = Math.max(mapSize, textH) + 2 * pad
@@ -286,20 +284,6 @@ export async function stampPhoto(photo, { geo, place, map, takenAt, footer }) {
   g.fillStyle = 'rgba(0,0,0,0.58)'
   roundRect(g, m, boxY, W - 2 * m, boxH, 1.4 * u)
   g.fill()
-
-  // badge above it, right
-  const badgeFs = Math.round(2.1 * u)
-  g.font = `${badgeFs}px sans-serif`
-  const badge = 'Geo-tagged · Rajlaxmi Agency'
-  const bw = g.measureText(badge).width + badgeFs * 2.4
-  const bh = badgeFs * 1.8
-  g.fillStyle = 'rgba(0,0,0,0.58)'
-  roundRect(g, W - m - bw, boxY - bh - 0.6 * u, bw, bh, 0.8 * u)
-  g.fill()
-  drawPin(g, W - m - bw + badgeFs * 0.9, boxY - 0.6 * u - bh * 0.22, badgeFs * 0.32)
-  g.fillStyle = '#fff'
-  g.textBaseline = 'middle'
-  g.fillText(badge, W - m - bw + badgeFs * 1.7, boxY - 0.6 * u - bh / 2)
 
   // map
   const mapY = boxY + (boxH - mapSize) / 2
@@ -334,13 +318,11 @@ export async function stampPhoto(photo, { geo, place, map, takenAt, footer }) {
 // stamp. geo = {lat, lng, accuracy} or {error}, plus taken_at (ISO) and
 // whatever else the caller keeps. Returns {blob, geo} with the place added and
 // `pending` set when the place / map couldn't be fetched (stamp again later).
-export async function makeGeoPhoto(raw, geo, customerName) {
+export async function makeGeoPhoto(raw, geo) {
   let place = null
   let map = null
   if (geo.lat != null) [place, map] = await Promise.all([placeOf(geo.lat, geo.lng), mapOf(geo.lat, geo.lng)])
   const takenAt = geo.taken_at ? Date.parse(geo.taken_at) : Date.now()
-  const blob = await stampPhoto(raw, {
-    geo, place, map, takenAt, footer: customerName ? `Customer: ${customerName}` : '',
-  })
+  const blob = await stampPhoto(raw, { geo, place, map, takenAt })
   return { blob, geo: { ...geo, ...(place || {}), pending: geo.lat != null && (!place || !map) } }
 }
