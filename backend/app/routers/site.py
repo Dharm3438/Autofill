@@ -12,9 +12,14 @@ serial (services/site_capture.py has the parts and the checks).
     into INVERTER_SR_NO, the installation photo as the customer's installation
     photo document, and the part's steps ticked done (date = today, Done by =
     the worker). A step already done is left as it is.
-  • One link, many workers: the first worker to send a part owns it; only the
-    same name on the same phone (device key) may change it. The admin reviews
-    and corrects everything on the Site work page (`site:review`).
+  • One link per worker (`site.links[]`, made when the admin sends it to that
+    worker): the page shows that worker's name, fixed. The worker who sends a
+    part owns it (`owner`); only their link may change it until the admin lets
+    someone else send it. The admin reviews and corrects everything on the
+    Site work page (`site:review`).
+  • Links made before per-worker links (`site.link`, one shared link where the
+    worker picks their name) keep working until they expire: there a part
+    belongs to that name on that phone (device key).
 
 Everything is kept on the customer as `site` (never sent in customer answers,
 see routers/customers._INTERNAL_FIELDS) and `site_panel_serials` (the panel
@@ -45,6 +50,7 @@ router = APIRouter(prefix="/site", tags=["site"])
 admin_router = APIRouter(tags=["site-work"])
 
 SITE_LINK_DAYS = 7
+OLD_LINKS_KEPT = 10          # expired / cancelled links kept per customer (older ones dropped)
 SENDS_PER_HOUR = 60          # per link
 UPLOAD_URLS_PER_HOUR = 200   # per link
 REVIEW_LIST_MAX = 300
@@ -93,28 +99,59 @@ async def _first(cursor, n: int) -> list:
 
 # ── Link lookup ───────────────────────────────────────────────────────────────
 
-async def _link_customer(db, token: str) -> dict:
-    """The customer whose live link this is: 404 unknown, 410 cancelled/expired."""
+def _live(link: dict) -> bool:
+    return bool(link.get("token")) and not link.get("cancelled_at") and (link.get("expires_at") or "") > _iso(_now())
+
+
+async def _link_customer(db, token: str) -> tuple[dict, dict]:
+    """(customer, link) for a live link: 404 unknown, 410 cancelled/expired.
+    A worker's link carries `worker`; the old shared link has none."""
     if not token or len(token) > 100:
         raise HTTPException(status_code=404, detail="This link is not valid")
-    c = await db.customers.find_one({"site.link.token": token}, _SITE_READ)
-    if not c:
+    c = await db.customers.find_one({"$or": [{"site.links.token": token}, {"site.link.token": token}]}, _SITE_READ)
+    site = (c or {}).get("site") or {}
+    link = next((x for x in site.get("links") or [] if x.get("token") == token), None)
+    if link is None and (site.get("link") or {}).get("token") == token:
+        link = {**site["link"], "worker": None}
+    if not c or link is None:
         raise HTTPException(status_code=404, detail="This link is not valid. Ask the office for a new one.")
-    link = (c.get("site") or {}).get("link") or {}
     if link.get("cancelled_at"):
         raise HTTPException(status_code=410, detail="This link was cancelled. Ask the office for a new one.")
     if (link.get("expires_at") or "") <= _iso(_now()):
         raise HTTPException(status_code=410, detail="This link has expired. Ask the office for a new one.")
-    return c
+    return c, link
 
 
-def _owned_by_other(part_doc: dict | None, device: str, worker: Optional[str]) -> Optional[str]:
+def part_owner(part_doc: dict | None) -> Optional[str]:
+    """Who may change a sent part (None = anyone: nothing sent, or the admin
+    let someone else send it). Parts sent before `owner` existed belong to
+    their worker while their phone (device) is set."""
+    if not part_doc:
+        return None
+    if "owner" in part_doc:
+        return part_doc["owner"]
+    return part_doc.get("worker") if part_doc.get("device") else None
+
+
+def _owned_by_other(part_doc: dict | None, link: dict, device: str, worker: Optional[str]) -> Optional[str]:
     """The owner's name when someone else sent this part, else None."""
-    if not part_doc or not part_doc.get("device"):
+    owner = part_owner(part_doc)
+    if owner is None:
         return None
-    if part_doc["device"] == sc.device_hash(device) and (worker is None or part_doc.get("worker") == worker):
+    if link.get("worker"):
+        return None if owner == link["worker"] else owner
+    # Old shared link: the same name on the same phone.
+    if part_doc.get("device") == sc.device_hash(device) and (worker is None or owner == worker):
         return None
-    return part_doc.get("worker") or "someone else"
+    return owner
+
+
+def _mine(part_doc: dict | None, link: dict, device: Optional[str]) -> bool:
+    if not part_doc:
+        return False
+    if link.get("worker"):
+        return part_doc.get("worker") == link["worker"]
+    return bool(device) and part_doc.get("device") == sc.device_hash(device)
 
 
 def _check_device(device_key: str) -> str:
@@ -179,15 +216,17 @@ def _photo_links(cid: str, part: str, part_doc: dict) -> dict:
     return out
 
 
-def _part_out(cid: str, part: str, doc: dict | None, device: Optional[str]) -> Optional[dict]:
+def _part_out(cid: str, part: str, doc: dict | None, link: Optional[dict] = None,
+              device: Optional[str] = None) -> Optional[dict]:
     if not doc:
         return None
     return {
         "worker": doc.get("worker"),
         "sent_at": doc.get("sent_at"),
         "send_count": doc.get("send_count") or 0,
-        "mine": bool(device) and doc.get("device") == sc.device_hash(device),
-        "owner_cleared": not doc.get("device"),
+        "mine": _mine(doc, link or {}, device) if link else False,
+        "owner_cleared": part_owner(doc) is None,
+        "geo": doc.get("geo"),
         "serials": doc.get("serials"),
         "serial": doc.get("serial"),
         "photos": _photo_links(cid, part, doc),
@@ -215,18 +254,21 @@ def _customer_head(c: dict) -> dict:
 @router.get("/{token}")
 async def open_site_link(token: str, x_site_device: Optional[str] = Header(None)):
     db = get_db()
-    c = await _link_customer(db, token)
+    c, link = await _link_customer(db, token)
     cid = str(c["_id"])
     site = c.get("site") or {}
-    roster = await worker_roster(db)
+    shared = not link.get("worker")
+    roster = await worker_roster(db) if shared else None
     assigned = {part: (((c.get("today_assign") or {}).get(part) or {}).get("name")) for part in sc.PARTS}
     return {"success": True, "data": {
         "customer_id": cid,
         "customer": _customer_head(c),
-        "expires_at": site["link"]["expires_at"],
-        "workers": roster.site,
-        "assigned": assigned,
-        "parts": {p: _part_out(cid, p, site.get(p), x_site_device) for p in sc.PARTS},
+        "expires_at": link["expires_at"],
+        # A worker's link: their name, fixed. The old shared link: pick one.
+        "worker": link.get("worker"),
+        "workers": roster.site if shared else [],
+        "assigned": assigned if shared else {},
+        "parts": {p: _part_out(cid, p, site.get(p), link, x_site_device) for p in sc.PARTS},
         "shapes": await _shapes(db, c),
         "max_photo_kb": sc.MAX_PHOTO_BYTES // 1024,
         "wiring_slots": list(sc.WIRING_SLOTS),
@@ -245,15 +287,15 @@ async def site_upload_urls(token: str, body: UploadUrlsIn):
     """One-object R2 upload links for the part's photo slots (valid until the
     link expires)."""
     db = get_db()
-    c = await _link_customer(db, token)
+    c, link = await _link_customer(db, token)
     await _rate(db, token, "urls", UPLOAD_URLS_PER_HOUR)
     device = _check_device(body.device_key)
     if body.part not in sc.PARTS:
         raise HTTPException(status_code=400, detail="Unknown part")
-    owner = _owned_by_other((c.get("site") or {}).get(body.part), device, body.worker)
+    owner = _owned_by_other((c.get("site") or {}).get(body.part), link, device, link.get("worker") or body.worker)
     if owner:
         raise HTTPException(status_code=403, detail=f"Sent by {owner}. Ask the office to change it.")
-    expires_at = datetime.fromisoformat(c["site"]["link"]["expires_at"])
+    expires_at = datetime.fromisoformat(link["expires_at"])
     seconds = int((expires_at - _now()).total_seconds())
     cid = str(c["_id"])
     urls = {}
@@ -267,12 +309,13 @@ async def site_upload_urls(token: str, body: UploadUrlsIn):
 
 class SendIn(BaseModel):
     device_key: str
-    worker: str = Field(min_length=1, max_length=80)
+    worker: Optional[str] = Field(default=None, max_length=80)   # old shared link only
     serials: Optional[list[dict]] = Field(default=None, max_length=sc.MAX_PANELS)
     serial: Optional[dict] = None
     photos: dict[str, bool] = Field(default_factory=dict)
     labels: dict[str, str] = Field(default_factory=dict)
     panel_count: Optional[int] = None
+    geo: Optional[dict] = None
 
 
 async def _check_photos(cid: str, part: str, photos: dict) -> dict:
@@ -337,16 +380,20 @@ async def site_send(token: str, part: str, body: SendIn):
     if part not in sc.PARTS:
         raise HTTPException(status_code=404, detail="Unknown part")
     db = get_db()
-    c = await _link_customer(db, token)
+    c, link = await _link_customer(db, token)
     await _rate(db, token, "send", SENDS_PER_HOUR)
     device = _check_device(body.device_key)
-    worker = body.worker.strip()
-    roster = await worker_roster(db)
     site = c.get("site") or {}
     old = site.get(part) or {}
-    if roster.site and worker not in roster.site and worker != old.get("worker"):
-        raise HTTPException(status_code=422, detail=f"{worker} is not in the Workers list")
-    owner = _owned_by_other(old, device, worker)
+    worker = link.get("worker")
+    if not worker:   # old shared link: the name picked on the page
+        worker = (body.worker or "").strip()
+        if not worker:
+            raise HTTPException(status_code=422, detail="Pick your name first")
+        roster = await worker_roster(db)
+        if roster.site and worker not in roster.site and worker != old.get("worker"):
+            raise HTTPException(status_code=422, detail=f"{worker} is not in the Workers list")
+    owner = _owned_by_other(old, link, device, worker)
     if owner:
         raise HTTPException(status_code=403, detail=f"Sent by {owner}. Ask the office to change it.")
 
@@ -362,13 +409,15 @@ async def site_send(token: str, part: str, body: SendIn):
     doc = {
         **clean,
         "worker": worker,
+        "owner": worker,
         "device": sc.device_hash(device),
         "sent_at": now,
         "first_sent_at": old.get("first_sent_at") or now,
         "send_count": (old.get("send_count") or 0) + 1,
     }
     fields = {f"site.{part}": doc, "site.last_sent_at": now}
-    flt = {"_id": c["_id"], f"site.{part}.device": old.get("device")}
+    # Only if nobody sent this part since it was read.
+    flt = {"_id": c["_id"], f"site.{part}.sent_at": old.get("sent_at")}
 
     if part == "panels":
         # A label the office already read keeps its value while the worker
@@ -383,6 +432,8 @@ async def site_send(token: str, part: str, body: SendIn):
             v, name = next(iter(elsewhere.items()))
             raise HTTPException(status_code=409, detail=f"Panel {v} is already saved for {name}. Scan the right panel.")
         fields["site_panel_serials"] = values
+        if doc.get("geo") is None and old.get("geo"):
+            doc["geo"] = old["geo"]   # sent again without a new installation photo
         doc["photo_applied"] = bool(old.get("photo_applied"))
         office_photo = bool((c.get("uploads") or {}).get("installation")) and not old.get("photo_applied")
         doc["photo_waiting"] = office_photo
@@ -426,7 +477,7 @@ async def site_send(token: str, part: str, body: SendIn):
     await activity.record("site_part_sent", _site_user(worker), customer=c, detail=detail)
     fresh = await db.customers.find_one({"_id": c["_id"]}, {"site": 1})
     return {"success": True, "message": "Sent to office",
-            "data": {"part": _part_out(cid, part, (fresh.get("site") or {}).get(part), device)}}
+            "data": {"part": _part_out(cid, part, (fresh.get("site") or {}).get(part), link, device)}}
 
 
 # ── Admin: link ───────────────────────────────────────────────────────────────
@@ -436,46 +487,109 @@ async def _worker_phones(db) -> dict:
         {"type": "worker", "active": {"$ne": False}}, {"value": 1, "phone": 1})}
 
 
-@admin_router.post("/site-link/{customer_id}")
-async def make_site_link(customer_id: str, renew: bool = Query(False), user=Depends(require(P.SITE_REVIEW))):
-    """The customer's site link: the live one, or a new one (7 days) when there
-    is none, it expired / was cancelled, or `renew` (the old one stops working)."""
-    db = get_db()
-    oid = parse_object_id(customer_id)
-    c = await db.customers.find_one({"_id": oid}, {"CONSUMER_NAME": 1, "CONSUMER_ADDRESS": 1, "INSTALLATION_CITY": 1,
-                                                   "CONSUMER_PHONE": 1, "site.link": 1, "today_assign": 1})
-    if not c:
-        raise HTTPException(status_code=404, detail="Customer not found")
-    link = (c.get("site") or {}).get("link") or {}
-    live = link.get("token") and not link.get("cancelled_at") and (link.get("expires_at") or "") > _iso(_now())
-    if not live or renew:
-        now = _now()
-        link = {"token": secrets.token_urlsafe(24), "issued_at": _iso(now),
-                "expires_at": _iso(now + timedelta(days=SITE_LINK_DAYS)), "issued_by": str(user["_id"])}
-        await db.customers.update_one({"_id": oid}, {"$set": {"site.link": link}})
-        await activity.record("site_link_sent", user, customer=c, detail={"renew": bool(renew)})
+def _link_out(link: dict) -> dict:
+    return {"worker": link.get("worker"), "url": site_url(link["token"]), "issued_at": link.get("issued_at"),
+            "expires_at": link.get("expires_at")}
+
+
+async def _link_info(db, c: dict) -> dict:
+    """What the Site link window shows: the customer, the assigned and all
+    workers (with mobiles), and every live link."""
     phones = await _worker_phones(db)
     assigned = []
     for part in sc.PARTS:
         name = ((c.get("today_assign") or {}).get(part) or {}).get("name")
         if name and name not in [a["name"] for a in assigned]:
             assigned.append({"name": name, "phone": phones.get(name)})
-    return {"success": True, "data": {
-        "url": site_url(link["token"]), "expires_at": link["expires_at"], "issued_at": link.get("issued_at"),
+    site = c.get("site") or {}
+    old = site.get("link") or {}
+    return {
         "customer_name": c.get("CONSUMER_NAME"), "city": c.get("INSTALLATION_CITY"),
         "address": c.get("CONSUMER_ADDRESS"), "phone": c.get("CONSUMER_PHONE"),
         "assigned": assigned, "workers": [{"name": n, "phone": p} for n, p in sorted(phones.items())],
-    }}
+        "links": [_link_out(x) for x in site.get("links") or [] if _live(x)],
+        "shared_link": _link_out(old) if _live(old) else None,
+    }
+
+
+_LINK_READ = {"CONSUMER_NAME": 1, "CONSUMER_ADDRESS": 1, "INSTALLATION_CITY": 1, "CONSUMER_PHONE": 1,
+              "site.link": 1, "site.links": 1, "today_assign": 1}
+
+
+async def _link_target(db, customer_id: str) -> dict:
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _LINK_READ)
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return c
+
+
+@admin_router.get("/site-link/{customer_id}")
+async def site_link_info(customer_id: str, _user=Depends(require(P.SITE_REVIEW))):
+    db = get_db()
+    return {"success": True, "data": await _link_info(db, await _link_target(db, customer_id))}
+
+
+class SiteLinkIn(BaseModel):
+    worker: str = Field(min_length=1, max_length=80)
+    renew: bool = False
+
+
+@admin_router.post("/site-link/{customer_id}")
+async def make_site_link(customer_id: str, body: SiteLinkIn, user=Depends(require(P.SITE_REVIEW))):
+    """The worker's own link for this customer (7 days): their live one, or a
+    new one when there is none or `renew` (their old one stops working). The
+    page opened from it shows their name; what they send is saved as theirs."""
+    db = get_db()
+    worker = body.worker.strip()
+    if worker not in await _worker_phones(db):
+        raise HTTPException(status_code=422, detail=f"{worker} is not in the Workers list")
+    for _ in range(3):
+        c = await _link_target(db, customer_id)
+        links = list((c.get("site") or {}).get("links") or [])
+        live = next((x for x in reversed(links) if x.get("worker") == worker and _live(x)), None)
+        if live and not body.renew:
+            break
+        now = _now()
+        if body.renew:
+            links = [{**x, "cancelled_at": _iso(now)} if x.get("worker") == worker and _live(x) else x for x in links]
+        live = {"token": secrets.token_urlsafe(24), "worker": worker, "issued_at": _iso(now),
+                "expires_at": _iso(now + timedelta(days=SITE_LINK_DAYS)), "issued_by": str(user["_id"])}
+        links = [x for x in links if _live(x)] + [x for x in links if not _live(x)][-OLD_LINKS_KEPT:]
+        links.append(live)
+        res = await db.customers.update_one({"_id": c["_id"], "site.links": (c.get("site") or {}).get("links")},
+                                            {"$set": {"site.links": links}})
+        if res.matched_count == 1:
+            await activity.record("site_link_sent", user, customer=c, detail={"worker": worker, "renew": body.renew})
+            c = await _link_target(db, customer_id)
+            break
+    else:
+        raise HTTPException(status_code=409, detail="Someone else just changed the links. Please try again.")
+    return {"success": True, "data": {**await _link_info(db, c), "link": _link_out(live),
+                                      "worker_phone": (await _worker_phones(db)).get(worker)}}
 
 
 @admin_router.delete("/site-link/{customer_id}")
-async def cancel_site_link(customer_id: str, user=Depends(require(P.SITE_REVIEW))):
+async def cancel_site_link(customer_id: str, worker: Optional[str] = Query(None),
+                           user=Depends(require(P.SITE_REVIEW))):
+    """Cancel one worker's link (`worker`), or every link of the customer."""
     db = get_db()
-    res = await db.customers.update_one({"_id": parse_object_id(customer_id), "site.link.token": {"$exists": True}},
-                                        {"$set": {"site.link.cancelled_at": _iso(_now())}})
-    if res.matched_count != 1:
-        raise HTTPException(status_code=404, detail="No site link for this customer")
-    return {"success": True, "message": "Link cancelled"}
+    c = await _link_target(db, customer_id)
+    site = c.get("site") or {}
+    now = _iso(_now())
+    hit = False
+    links = []
+    for x in site.get("links") or []:
+        if _live(x) and (worker is None or x.get("worker") == worker):
+            x, hit = {**x, "cancelled_at": now}, True
+        links.append(x)
+    fields = {"site.links": links} if hit else {}
+    if worker is None and _live(site.get("link") or {}):
+        fields["site.link.cancelled_at"] = now
+    if not fields:
+        raise HTTPException(status_code=404, detail="No open site link")
+    await db.customers.update_one({"_id": c["_id"]}, {"$set": fields})
+    c = await _link_target(db, customer_id)
+    return {"success": True, "message": "Link cancelled", "data": await _link_info(db, c)}
 
 
 # ── Admin: review ─────────────────────────────────────────────────────────────
@@ -537,13 +651,11 @@ async def _review(db, c: dict) -> dict:
         serial_rows.append({**s, "slot": i, "warnings": warn})
     inv = site.get("inverter") or {}
     inv_serial = inv.get("serial") or {}
-    link = site.get("link") or {}
     return {
         "customer_id": cid,
-        "customer": {**_customer_head(c), "inverter_sr_no": c.get("INVERTER_SR_NO") or ""},
-        "link": {"url": site_url(link["token"]) if link.get("token") else None,
-                 "expires_at": link.get("expires_at"), "cancelled": bool(link.get("cancelled_at"))},
-        "parts": {p: _part_out(cid, p, site.get(p), None) for p in sc.PARTS},
+        "customer": {**_customer_head(c), "inverter_sr_no": c.get("INVERTER_SR_NO") or "", "pin": c.get("PIN_CODE")},
+        "links": [_link_out(x) for x in site.get("links") or [] if _live(x)],
+        "parts": {p: _part_out(cid, p, site.get(p)) for p in sc.PARTS},
         "panel_rows": serial_rows,
         "dcr_missing": sorted(dcr - set(values)) if dcr and values else [],
         "inverter": {**inv_serial, "conflict": inv.get("conflict"),
@@ -676,7 +788,7 @@ async def clear_part_owner(customer_id: str, part: str, user=Depends(require(P.S
     doc = (c.get("site") or {}).get(part)
     if not doc:
         raise HTTPException(status_code=404, detail="Nothing sent for this part")
-    await db.customers.update_one({"_id": c["_id"]}, {"$set": {f"site.{part}.device": None}})
+    await db.customers.update_one({"_id": c["_id"]}, {"$set": {f"site.{part}.device": None, f"site.{part}.owner": None}})
     await activity.record("site_owner_cleared", user, customer=c, detail={"part": part, "worker": doc.get("worker")})
     return {"success": True, "message": "Anyone can send it again now",
             "data": await _review(db, await _review_customer(db, customer_id))}

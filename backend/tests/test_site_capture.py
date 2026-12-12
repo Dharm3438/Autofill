@@ -1,6 +1,6 @@
-"""Site work link: workers send panel / wiring / inverter work from site; it is
-saved at once (serials, steps, installation photo) and only the sender may
-change it. Run: python -m unittest tests.test_site_capture (needs mongomock).
+"""Site work link: each worker gets their own link and sends panel / wiring /
+inverter work from site; it is saved at once (serials, steps, installation
+photo) and only the sender may change it. Run: python -m unittest tests.test_site_capture (needs mongomock).
 """
 import os
 import sys
@@ -67,6 +67,40 @@ class ShapeTest(unittest.TestCase):
         with self.assertRaisesRegex(sc.SiteError, "photo of the label"):
             sc.clean_panels({**ok, "photos": {"installation": True}}, 2)
 
+    def test_inverter_needs_its_photo(self):
+        with self.assertRaisesRegex(sc.SiteError, "inverter photo"):
+            sc.clean_inverter({"serial": {"how": "scan", "value": "OXUS13626ALJ208"}})
+        out = sc.clean_inverter({"serial": {"how": "scan", "value": "OXUS13626ALJ208"}, "photos": {"inverter": True}})
+        self.assertEqual(out["serial"]["value"], "OXUS13626ALJ208")
+
+    def test_wiring_slots(self):
+        out = sc.clean_wiring({"photos": {"gen_meter": True, "acdb_dcdb": True, "earthing": True, "other_2": True},
+                               "labels": {"other_2": "Pit 2"}})
+        self.assertEqual(set(out["photos"]), {"gen_meter", "acdb_dcdb", "earthing", "other_2"})
+        self.assertTrue(sc.slot_allowed("wiring", "acdb"))      # a draft from the first version
+        self.assertFalse(sc.slot_allowed("wiring", "other_9"))
+
+    def test_geo_is_cleaned_and_checked(self):
+        geo = sc.clean_geo({"lat": "20.4527011", "lng": 75.010418, "accuracy": 12.4, "place": " Kodgaon,  Maharashtra ",
+                            "postcode": "424101", "source": "camera", "taken_at": "2026-12-12T16:10:00+05:30", "x": 1})
+        self.assertEqual((geo["lat"], geo["lng"], geo["accuracy"], geo["place"]), (20.452701, 75.010418, 12, "Kodgaon, Maharashtra"))
+        self.assertNotIn("x", geo)
+        self.assertEqual(sc.geo_warnings(geo, "424101"), [])
+        self.assertEqual(sc.geo_warnings(geo, "411001"), ["Installation photo taken at PIN 424101 (customer: 411001)"])
+        self.assertEqual(sc.geo_warnings(geo, "424201"), [])     # a neighbouring PIN is fine
+        missing = sc.clean_geo({"lat": None, "reason": "Location is off"})
+        self.assertTrue(missing["missing"])
+        self.assertIn("no GPS", sc.geo_warnings(missing, "424101")[0])
+        self.assertIn("old photo", sc.geo_warnings({**geo, "fresh": False}, None)[0])
+        self.assertIsNone(sc.clean_geo(None))
+        picked = sc.clean_geo({"lat": None, "reason": "No GPS data in the picked photo", "source": "gallery"})
+        self.assertEqual(picked["source"], "gallery")
+        self.assertEqual(len(sc.geo_warnings(picked, "424101")), 1)
+        self.assertIn("gallery", sc.geo_warnings(picked, "424101")[0])
+        with_gps = sc.clean_geo({"lat": 20.45, "lng": 75.01, "source": "gallery", "postcode": "424101"})
+        self.assertEqual(len(sc.geo_warnings(with_gps, "424101")), 1)
+        self.assertTrue(sc.clean_geo({"lat": 120, "lng": 75})["missing"])
+
 
 @unittest.skipIf(mongomock is None, "pip install mongomock")
 class SiteLinkTest(unittest.TestCase):
@@ -99,7 +133,7 @@ class SiteLinkTest(unittest.TestCase):
         for p in self.patches:
             p.start()
         workers_service.forget_workers()
-        self.token = self.link()["url"].rsplit("/", 1)[-1]
+        self.token = self.token_for("Ramesh")
 
     def tearDown(self):
         for p in self.patches:
@@ -107,15 +141,23 @@ class SiteLinkTest(unittest.TestCase):
         workers_service.forget_workers()
 
     # helpers
-    def link(self, **kw):
-        return run(site.make_site_link(self.id, user=self.admin, **{"renew": False, **kw}))["data"]
+    def link(self, worker="Ramesh", renew=False):
+        return run(site.make_site_link(self.id, site.SiteLinkIn(worker=worker, renew=renew), user=self.admin))["data"]
+
+    def token_for(self, worker, renew=False):
+        return self.link(worker, renew)["link"]["url"].rsplit("/", 1)[-1]
 
     def upload(self, part, *slots):
         for s in slots:
             self.uploaded[sc.photo_key(self.id, part, s)] = 150 * 1024
 
     def send(self, part, worker="Ramesh", device=PHONE_A, **body):
-        return run(site.site_send(self.token, part, site.SendIn(device_key=device, worker=worker, **body)))
+        token = self.token if worker == "Ramesh" else self.token_for(worker)
+        return run(site.site_send(token, part, site.SendIn(device_key=device, **body)))
+
+    def send_inverter(self, value="OXUS13626ALJ208", **kw):
+        self.upload("inverter", "inverter")
+        return self.send("inverter", serial={"how": "scan", "value": value}, photos={"inverter": True}, **kw)
 
     def send_panels(self, serials=("41434022", "41434319"), **kw):
         self.upload("panels", "installation")
@@ -129,32 +171,72 @@ class SiteLinkTest(unittest.TestCase):
         return {s["key"]: s for s in self.stored().get("installation_steps") or [] if s["status"] == "done"}
 
     # tests
-    def test_link_is_reused_until_renewed(self):
-        self.assertEqual(self.link()["url"].rsplit("/", 1)[-1], self.token)
-        new = self.link(renew=True)["url"].rsplit("/", 1)[-1]
+    def test_each_worker_has_their_own_link_reused_until_renewed(self):
+        self.assertEqual(self.token_for("Ramesh"), self.token)
+        sunil = self.token_for("Sunil")
+        self.assertNotEqual(sunil, self.token)
+        self.assertEqual(run(site.open_site_link(sunil))["data"]["worker"], "Sunil")
+        info = run(site.site_link_info(self.id, self.admin))["data"]
+        self.assertEqual(sorted(x["worker"] for x in info["links"]), ["Ramesh", "Sunil"])
+        new = self.token_for("Ramesh", renew=True)
         self.assertNotEqual(new, self.token)
         with self.assertRaises(HTTPException) as e:
             run(site.open_site_link(self.token))
-        self.assertEqual(e.exception.status_code, 404)
+        self.assertEqual(e.exception.status_code, 410)
+        run(site.open_site_link(sunil))                      # Sunil's link is untouched
+        with self.assertRaises(HTTPException) as e:
+            self.link("Nobody")
+        self.assertEqual(e.exception.status_code, 422)
 
     def test_expired_and_cancelled_links_refused(self):
-        run(site.cancel_site_link(self.id, user=self.admin))
+        sunil = self.token_for("Sunil")
+        run(site.cancel_site_link(self.id, worker="Ramesh", user=self.admin))
         with self.assertRaises(HTTPException) as e:
             run(site.open_site_link(self.token))
         self.assertEqual(e.exception.status_code, 410)
-        token = self.link()["url"].rsplit("/", 1)[-1]
+        run(site.open_site_link(sunil))
+        run(site.cancel_site_link(self.id, worker=None, user=self.admin))
+        with self.assertRaises(HTTPException):
+            run(site.open_site_link(sunil))
+        token = self.token_for("Ramesh")
         past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"site.link.expires_at": past}})
+        links = self.stored()["site"]["links"]
+        links[-1]["expires_at"] = past
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"site.links": links}})
         with self.assertRaises(HTTPException) as e:
             run(site.open_site_link(token))
         self.assertEqual(e.exception.status_code, 410)
+        with self.assertRaises(HTTPException) as e:
+            run(site.open_site_link("nope"))
+        self.assertEqual(e.exception.status_code, 404)
 
-    def test_open_shows_customer_and_workers(self):
+    def test_open_shows_the_link_worker_fixed(self):
         data = run(site.open_site_link(self.token))["data"]
         self.assertEqual(data["customer"]["name"], "Amit Patil")
         self.assertEqual(data["customer"]["panels"], 2)
-        self.assertEqual(data["workers"], ["Ramesh", "Sunil"])
+        self.assertEqual(data["worker"], "Ramesh")
+        self.assertEqual(data["workers"], [])
         self.assertIsNone(data["parts"]["panels"])
+
+    def test_old_shared_link_still_works_with_a_picked_name(self):
+        future = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"site.link": {"token": "shared-1", "expires_at": future}}})
+        data = run(site.open_site_link("shared-1"))["data"]
+        self.assertIsNone(data["worker"])
+        self.assertEqual(data["workers"], ["Ramesh", "Sunil"])
+        self.upload("panels", "installation")
+        body = dict(serials=[{"how": "scan", "value": "41434022"}, {"how": "scan", "value": "41434319"}],
+                    photos={"installation": True})
+        with self.assertRaises(HTTPException) as e:          # no name picked
+            run(site.site_send("shared-1", "panels", site.SendIn(device_key=PHONE_A, **body)))
+        self.assertEqual(e.exception.status_code, 422)
+        run(site.site_send("shared-1", "panels", site.SendIn(device_key=PHONE_A, worker="Sunil", **body)))
+        self.assertEqual(self.stored()["site"]["panels"]["owner"], "Sunil")
+        with self.assertRaises(HTTPException):               # same name, other phone
+            run(site.site_send("shared-1", "panels", site.SendIn(device_key=PHONE_B, worker="Sunil", **body)))
+        with self.assertRaises(HTTPException):               # Ramesh's own link: not his part
+            self.send_panels()
+        self.send_panels(worker="Sunil", device=PHONE_B)     # Sunil's own link, any phone
 
     def test_panels_send_saves_serials_ticks_step_and_uses_photo(self):
         self.send_panels()
@@ -185,9 +267,9 @@ class SiteLinkTest(unittest.TestCase):
             self.send_panels(worker="Sunil", device=PHONE_B)
         self.assertEqual(e.exception.status_code, 403)
         self.assertIn("Ramesh", e.exception.detail)
-        with self.assertRaises(HTTPException):               # same name, other phone
-            self.send_panels(device=PHONE_B)
-        self.send_panels(serials=("41434022", "41446001"))   # the sender may change it
+        self.assertTrue(run(site.open_site_link(self.token))["data"]["parts"]["panels"]["mine"])
+        self.assertFalse(run(site.open_site_link(self.token_for("Sunil")))["data"]["parts"]["panels"]["mine"])
+        self.send_panels(serials=("41434022", "41446001"), device=PHONE_B)   # the sender, from any phone
         self.assertEqual(self.stored()["site_panel_serials"], ["41434022", "41446001"])
         self.assertEqual(self.stored()["site"]["panels"]["send_count"], 2)
         # The admin lets someone else send it.
@@ -226,14 +308,28 @@ class SiteLinkTest(unittest.TestCase):
         self.assertEqual(self.steps_done()["panels"]["completed_date"], "2026-11-01")
         self.assertEqual(self.steps_done()["panels"]["performed_by"], "Sunil")
 
+    def test_geo_is_kept_and_checked(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"PIN_CODE": "411001"}})
+        self.send_panels(geo={"lat": 20.45, "lng": 75.01, "accuracy": 9, "postcode": "424101", "source": "camera"})
+        self.assertEqual(self.stored()["site"]["panels"]["geo"]["postcode"], "424101")
+        rows = run(site.list_site_work(self.admin))["data"]["rows"]
+        self.assertIn("Installation photo taken at PIN 424101 (customer: 411001)", rows[0]["attention"])
+        self.send_panels(serials=("41434022", "41446001"))   # resent without a new photo: geo kept
+        self.assertEqual(self.stored()["site"]["panels"]["geo"]["lat"], 20.45)
+        review = run(site.get_site_work(self.id, self.admin))["data"]
+        self.assertEqual(review["parts"]["panels"]["geo"]["accuracy"], 9)
+
     def test_inverter_serial_saved_and_step_ticked(self):
-        self.send("inverter", worker="Sunil", device=PHONE_B, serial={"how": "scan", "value": "OXUS13626ALJ208"})
+        with self.assertRaises(HTTPException) as e:
+            self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"})
+        self.assertIn("inverter photo", e.exception.detail)
+        self.send_inverter(worker="Sunil", device=PHONE_B)
         self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
         self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Sunil")
 
     def test_inverter_label_photo_waits_for_the_office(self):
-        self.upload("inverter", "label")
-        self.send("inverter", serial={"how": "photo"}, photos={"label": True})
+        self.upload("inverter", "label", "inverter")
+        self.send("inverter", serial={"how": "photo"}, photos={"label": True, "inverter": True})
         self.assertNotIn("inverter", self.steps_done())
         self.assertIn("Inverter serial to read from photo", run(site.list_site_work(self.admin))["data"]["rows"][0]["attention"])
         run(site.edit_inverter_serial(self.id, site.InverterSerialEdit(value="oxus13626alj208", base=None), user=self.admin))
@@ -242,14 +338,14 @@ class SiteLinkTest(unittest.TestCase):
 
     def test_inverter_serial_never_overwrites_a_different_saved_one(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$set": {"INVERTER_SR_NO": "OFFICE123"}})
-        self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"})
+        self.send_inverter()
         c = self.stored()
         self.assertEqual(c["INVERTER_SR_NO"], "OFFICE123")
         self.assertEqual(c["site"]["inverter"]["conflict"], "OFFICE123")
         # The worker's own earlier value may be replaced by their resend.
         self.raw.customers.update_one({"_id": self.oid}, {"$set": {"INVERTER_SR_NO": ""}})
-        self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"})
-        self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ209"})
+        self.send_inverter()
+        self.send_inverter("OXUS13626ALJ209")
         self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ209")
 
     def test_admin_reads_a_label_photo_and_it_survives_a_resend(self):
@@ -279,8 +375,8 @@ class SiteLinkTest(unittest.TestCase):
                 device_key=PHONE_A, part="panels", slots=["../../x"])))
         self.send_panels()
         with self.assertRaises(HTTPException) as e:
-            run(site.site_upload_urls(self.token, site.UploadUrlsIn(
-                device_key=PHONE_B, worker="Sunil", part="panels", slots=["installation"])))
+            run(site.site_upload_urls(self.token_for("Sunil"), site.UploadUrlsIn(
+                device_key=PHONE_B, part="panels", slots=["installation"])))
         self.assertEqual(e.exception.status_code, 403)
 
     def test_review_list_and_learned_warning(self):

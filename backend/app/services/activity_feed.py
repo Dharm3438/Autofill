@@ -251,6 +251,9 @@ def describe(a: dict, created: dict | None = None) -> dict:
         job = JOB_LABELS.get(d.get("job"), GROUP_LABELS.get(d.get("job"), d.get("job") or "job"))
         w = (d.get("field_changes") or {}).get("worker") or {}
         changes = [{"label": f"Worker · {job}", "from": w.get("from") or DASH, "to": w.get("to") or DASH}]
+    elif action == "site_link_sent":
+        if d.get("worker"):
+            note = f"Link for {d['worker']}" + (" (new link)" if d.get("renew") else "")
     elif action == "site_part_sent":
         part = {"panels": "Panels", "wiring": "Wiring", "inverter": "Inverter"}.get(d.get("part"), d.get("part") or "")
         bits = [part]

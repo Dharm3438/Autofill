@@ -633,28 +633,45 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   whose app payments changed since the plan is skipped; each write is guarded on the list as read; activity
   `payments_imported` (left out of the digest's "payments entered"); `undo --report` takes a batch back out.
   Tests: `backend/tests/test_tally_payments.py`.
-- **Site work** (`docs/site-capture-architecture.md`): one link per customer, `/site/<token>` (7 days, no login,
-  `pages/SitePage.jsx`, `routers/site.py`, checks in `services/site_capture.py`), made by an admin (`site:review`) from
-  Installations → Manage → **Site link** (`components/site/SiteLinkModal.jsx`: WhatsApp to the assigned worker, copy,
-  new link, cancel). Three parts: **Panels** (one serial per `NO_OF_PANEL` slot, scanned — QR or barcode — or a photo of
-  the label when it won't scan, + the required customer installation photo), **Wiring** (optional photos) and
-  **Inverter** (serial scanned or label photo + optional photo). The worker picks their name (Workers list); the first
-  name + phone (random device key, `localStorage` `site.device`) to send a part owns it, and only they can change it while
-  the link is open (403 for anyone else; the admin's "Let someone else send" clears it). **No approval**: a send saves
-  at once — panel serials (`site.panels`, flat copy `site_panel_serials`, unique across customers by index; a serial on
-  another customer's site list or DCR is refused, 409), the inverter serial into INVERTER_SR_NO (never over a different
-  saved one: `conflict`), the installation photo as the installation photo document (not over an office upload:
-  `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels, Wiring → the wiring group,
-  Inverter → inverter only with a serial; date today, Done by = the worker; a done step is untouched). The phone keeps
+- **Site work** (`docs/site-capture-architecture.md`): **one link per worker** per customer, `/site/<token>` (7 days, no
+  login, `pages/SitePage.jsx`, `routers/site.py`, checks in `services/site_capture.py`), made by an admin (`site:review`)
+  from Installations → Manage → **Site link** (`components/site/SiteLinkModal.jsx`: pick a worker — assigned ones first —
+  → their link is made (or their open one reused, `site.links[]` {token, worker, issued_at, expires_at, cancelled_at})
+  → WhatsApp it to them / copy; New link and Cancel per worker, "Cancel every link"). The page shows that worker's name,
+  fixed (no picking, no Change). Links made before this (`site.link`, shared, the worker picks a name; ownership = name +
+  phone `device`) keep working until they expire. Two cards: **Panels** (one serial per `NO_OF_PANEL` slot, scanned — QR or
+  barcode — or a photo of the label when it won't scan, + the required **geo-tagged** customer installation photo) and
+  **Wiring & inverter**: section 1 **Inverter** (serial scanned or label photo + the inverter photo, both required; filled
+  when the inverter is up) and section 2 **Wiring** (optional for now: generation meter, ACDB + DCDB in one photo, earthing,
+  2 other), each with its own Send (internally still the parts `inverter` and `wiring`). The worker who sends a part owns it
+  (`owner`): only their link may change it (403 for anyone else; from any phone); the admin's "Let someone else send" clears
+  it. **No approval**: a send saves at once — panel serials (`site.panels`, flat copy `site_panel_serials`, unique across
+  customers by index; a serial on another customer's site list or DCR is refused, 409), the inverter serial into
+  INVERTER_SR_NO (never over a different saved one: `conflict`), the installation photo as the installation photo document
+  (not over an office upload: `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels,
+  Wiring → the wiring group, Inverter → inverter only with a serial; date today, Done by = the worker; a done step is
+  untouched). A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
+  the installation photo is taken with the camera; GPS starts when the camera opens; only after a photo came out with
+  no location does the page offer "Pick geo-tagged photo from gallery" (a photo already stamped by a GPS camera app: kept
+  as it is, its EXIF GPS + date read by `utils/exifGps.js` before shrinking, `source: gallery`, always "Needs a look"); the address comes from
+  OpenStreetMap Nominatim and a small street map from OpenStreetMap tiles (free, no key; "© OpenStreetMap" on the map), and
+  the photo gets a dark strip: map + pin, place, address, lat/long (± m), date-time IST, customer. No signal: stamped with
+  what the phone knows and stamped again (from the raw photo kept in the draft) before upload. `geo` {lat, lng, accuracy,
+  place, address, postcode, taken_at, source camera|camera_app|gallery, fresh} or {missing, reason} is stored on `site.panels`
+  (`clean_geo`; a resend without a new photo keeps it); "Needs a look" (`geo_warnings`): no GPS, rough (> 200 m), maybe an
+  old photo (phone camera app, file older than 10 min), PIN's first 3 digits ≠ the customer's PIN_CODE. The phone keeps
   everything in IndexedDB (`utils/siteStore.js`) and retries until sent; photos go straight to R2 with presigned PUT links
-  (`storage.presigned_put_url`; R2 CORS needs PUT: `scripts/configure_r2_cors.py`), the send is JSON and the server checks
-  each photo is in R2 and ≤ 400 KB. Scanning: `BarcodeDetector` (Android) or zxing-wasm (iPhone, loaded on demand,
-  `utils/barcodeScan.js`); an inverter QR code is refused unless it fits the make's learned shape (UTL's QR codes are the
-  WiFi codes). No per-make rules yet: `serial_shape` learns length + leading letters from earlier customers of the
-  make (warnings only). Review: `/site-work` (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look"
-  (`needs_attention`), type serials from label photos, correct, **Copy serials for portal**, DCR comparison. `site` is
-  internal (never in customer answers). Activity: `site_link_sent`, `site_part_sent`, `site_serials_edited`,
-  `site_photo_used`, `site_owner_cleared`. Tests: `backend/tests/test_site_capture.py`.
+  (`storage.presigned_put_url`; R2 CORS needs PUT for the frontend's origin: `scripts/configure_r2_cors.py --origin
+  https://<frontend>`), the send is JSON and the server checks each photo is in R2 and ≤ 400 KB. Scanning:
+  `BarcodeDetector` (Android) or zxing-wasm (iPhone, loaded on demand, `utils/barcodeScan.js`); an inverter QR code is
+  refused unless it fits the make's learned shape (UTL's QR codes are the WiFi codes). No per-make rules yet:
+  `serial_shape` learns length + leading letters from earlier customers of the make (warnings only). Review: `/site-work`
+  (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look" (`needs_attention`); a photo opens big on the page
+  (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →) with the serial box under label photos ("Read
+  label photos": type, Enter = next label, Save serials); correct, **Copy serials for portal**, DCR comparison, the
+  photo's location with an Open map link. `site` is internal (never in customer answers). Activity: `site_link_sent`
+  (detail.worker), `site_part_sent`, `site_serials_edited`, `site_photo_used`, `site_owner_cleared`.
+  Tests: `backend/tests/test_site_capture.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
   {invoice_no (admin-typed), date, total, customer_gstin, lines[{key, description, note, hsn, qty, unit, amount, gst_rate}],
@@ -838,7 +855,8 @@ submitted_at, ip_address
 ### Site work
 - `GET  /api/site/{token}` · `POST /api/site/{token}/upload-urls` · `POST /api/site/{token}/send/{part}` — the worker's
   link (public, token-authorised; `X-Site-Device` / `device_key` = the phone)
-- `POST|DELETE /api/site-link/{customer_id}` (`?renew=true` = new link) · `GET /api/site-work` · `GET /api/site-work/{id}` ·
+- `GET /api/site-link/{customer_id}` (workers, live links) · `POST /api/site-link/{customer_id}` `{worker, renew}` (that
+  worker's link) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` · `GET /api/site-work/{id}` ·
   `PUT /api/site-work/{id}/panels` `{serials, base}` · `PUT /api/site-work/{id}/inverter` `{value, base}` ·
   `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` — admin (`site:review`)
 

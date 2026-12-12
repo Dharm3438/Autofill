@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle, Camera, CheckCircle2, ClipboardCopy, HardHat, Link2, Loader2, RefreshCw, Search, Unlock, Wrench, X,
+  AlertTriangle, Camera, CheckCircle2, ClipboardCopy, HardHat, Link2, Loader2, MapPin, RefreshCw, ScanText, Search,
+  Unlock, Wrench, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   applySitePhoto, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, listSiteWork,
 } from '../api/site'
 import InstallationModal from '../components/InstallationModal'
+import PhotoViewer from '../components/site/PhotoViewer'
 import SiteLinkModal from '../components/site/SiteLinkModal'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
@@ -21,7 +23,7 @@ import { useConfirm } from '../utils/useConfirm'
 const PARTS = { panels: 'Panels', wiring: 'Wiring', inverter: 'Inverter' }
 const SLOT_NAMES = {
   installation: 'Installation photo', inverter: 'Inverter', label: 'Inverter label', gen_meter: 'Generation meter',
-  acdb: 'ACDB', dcdb: 'DCDB', earthing: 'Earthing', other_1: 'Other 1', other_2: 'Other 2', other_3: 'Other 3',
+  acdb_dcdb: 'ACDB + DCDB', acdb: 'ACDB', dcdb: 'DCDB', earthing: 'Earthing', other_1: 'Other 1', other_2: 'Other 2', other_3: 'Other 3',
 }
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '')
@@ -137,17 +139,43 @@ export default function SiteWorkPage() {
   )
 }
 
-function PhotoGrid({ photos, labels = {} }) {
+const slotName = (slot, labels = {}) => labels[slot] || SLOT_NAMES[slot] || slot.replace('label_', 'Panel label ')
+
+// Photos as tiles; a click opens them big on this page (PhotoViewer).
+function PhotoGrid({ photos, labels = {}, onOpen }) {
   const entries = Object.entries(photos || {})
   if (!entries.length) return <div className="text-sm text-gray-400">No photos</div>
+  const items = entries.map(([slot, url]) => ({ key: slot, url, label: slotName(slot, labels) }))
   return (
     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-      {entries.map(([slot, url]) => (
-        <a key={slot} href={url || undefined} target="_blank" rel="noreferrer" className="block">
-          {url ? <img src={url} alt="" className="w-full aspect-square object-cover rounded-lg bg-gray-100" /> : <div className="w-full aspect-square rounded-lg bg-gray-100" />}
-          <div className="text-[11px] text-gray-600 dark:text-gray-400 mt-0.5 truncate">{labels[slot] || SLOT_NAMES[slot] || slot.replace('label_', 'Panel label ')}</div>
-        </a>
+      {items.map((it, i) => (
+        <button key={it.key} type="button" onClick={() => onOpen(items, i)} className="block text-left">
+          {it.url ? <img src={it.url} alt="" className="w-full aspect-square object-cover rounded-lg bg-gray-100" /> : <div className="w-full aspect-square rounded-lg bg-gray-100" />}
+          <div className="text-[11px] text-gray-600 dark:text-gray-400 mt-0.5 truncate">{it.label}</div>
+        </button>
       ))}
+    </div>
+  )
+}
+
+// Where the installation photo was taken (sent with it from the site page).
+function GeoLine({ geo, pin }) {
+  if (!geo) return null
+  if (geo.lat == null) {
+    return <div className="text-xs text-amber-700 mt-1 flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {geo.source === 'gallery' ? 'Picked from the gallery (GPS camera app), no GPS data in the file: check the stamp on the photo' : `No location: ${geo.reason || 'GPS was off'}`}</div>
+  }
+  const map = `https://www.openstreetmap.org/?mlat=${geo.lat}&mlon=${geo.lng}#map=17/${geo.lat}/${geo.lng}`
+  return (
+    <div className="text-xs text-gray-600 dark:text-gray-400 mt-1 space-y-0.5">
+      <div className="flex items-start gap-1"><MapPin className="w-3.5 h-3.5 mt-px shrink-0" />
+        <span>{geo.address || geo.place || 'Location'}{geo.postcode ? ` · PIN ${geo.postcode}` : ''}{pin && geo.postcode && geo.postcode !== pin ? ` (customer ${pin})` : ''}</span>
+      </div>
+      <div className="pl-[18px]">
+        {geo.lat.toFixed(6)}, {geo.lng.toFixed(6)}{geo.accuracy ? ` · ±${geo.accuracy} m` : ''}
+        {geo.taken_at ? ` · ${when(geo.taken_at)}` : ''}
+        {' · '}<a href={map} target="_blank" rel="noreferrer" className="underline">Open map</a>
+        {geo.source === 'camera_app' ? ' · phone camera app' : geo.source === 'gallery' ? ' · picked from gallery (GPS camera app)' : ''}
+      </div>
     </div>
   )
 }
@@ -159,6 +187,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
   const [busy, setBusy] = useState(false)
   const [linkOpen, setLinkOpen] = useState(false)
   const [manage, setManage] = useState(false)
+  const [viewer, setViewer] = useState(null)   // {items, index, kind: 'panels' | 'inverter' | null}
   const [confirm, dialog] = useConfirm()
 
   const show = useCallback((data) => {
@@ -248,6 +277,57 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
     if (ok) act(() => clearSiteOwner(customerId, part), 'Done')
   }
 
+  // Panel label photos, big, with the serial box under each (type, Enter = next).
+  const labelItems = d.panel_rows
+    .map((r, idx) => ({ r, idx }))
+    .filter(({ r }) => r.how === 'photo' && parts.panels?.photos?.[r.photo])
+    .map(({ r, idx }) => ({ key: r.photo, url: parts.panels.photos[r.photo], label: `Panel ${r.slot} label`, idx }))
+  const unread = labelItems.filter((it) => !(panelEdits[it.idx] || '').trim())
+  const openLabels = (key) => {
+    const start = key ? labelItems.findIndex((it) => it.key === key) : labelItems.indexOf(unread[0] || labelItems[0])
+    setViewer({ items: labelItems, index: Math.max(start, 0), kind: 'panels' })
+  }
+  const inverterItems = parts.inverter
+    ? Object.entries(parts.inverter.photos || {}).sort(([a]) => (a === 'label' ? -1 : 1))
+      .map(([slot, url]) => ({ key: slot, url, label: slotName(slot) }))
+    : []
+
+  function viewerField(item, { next, last }) {
+    if (viewer?.kind === 'panels') {
+      const row = d.panel_rows[item.idx]
+      return (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-sm font-medium text-gray-700 dark:text-gray-300 w-20">Panel {row.slot}</label>
+          <input autoFocus key={item.key} value={panelEdits[item.idx]} placeholder="Type the serial on this label"
+            onChange={(e) => { const v = e.target.value; setPanelEdits((pe) => pe.map((x, j) => (j === item.idx ? v : x))) }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !last) next() }}
+            className="flex-1 min-w-[200px] font-mono px-3 py-2 rounded-lg border text-base uppercase dark:bg-transparent" />
+          <span className="text-xs text-gray-500">{last ? 'Last label' : 'Enter = next label'}</span>
+        </div>
+      )
+    }
+    if (viewer?.kind === 'inverter' && item.key === 'label') {
+      return (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Inverter serial</label>
+          <input autoFocus value={inv} onChange={(e) => setInv(e.target.value)} placeholder="Type the serial on this label"
+            className="flex-1 min-w-[200px] font-mono px-3 py-2 rounded-lg border text-base uppercase dark:bg-transparent" />
+          <button type="button" disabled={busy || !inv.trim() || inv.trim().toUpperCase() === (d.inverter.value || '')}
+            onClick={saveInverter} className="px-3 py-2 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save</button>
+        </div>
+      )
+    }
+    return null
+  }
+
+  const viewerFooter = viewer?.kind === 'panels' && (
+    <div className="flex items-center justify-between gap-2 text-sm">
+      <span className="text-gray-500">{labelItems.length - unread.length} of {labelItems.length} labels typed</span>
+      <button type="button" disabled={!changedSlots.length || busy} onClick={savePanels}
+        className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white disabled:opacity-40">Save serials{changedSlots.length ? ` (${changedSlots.length})` : ''}</button>
+    </div>
+  )
+
   const partHead = (p) => parts[p] && (
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 mb-2">
       <span>By <b className="text-gray-700 dark:text-gray-300">{parts[p].worker}</b> · {when(parts[p].sent_at)}{parts[p].send_count > 1 ? ` · sent ${parts[p].send_count} times` : ''}</span>
@@ -263,6 +343,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
         <div>
           <div className="text-lg font-bold text-gray-900 dark:text-gray-100">{c.name}</div>
           <div className="text-xs text-gray-500">{[c.city, c.phone, c.panels && `${c.panels} panels`, c.panel_company, c.inverter_make].filter(Boolean).join(' · ')}</div>
+          {d.links?.length > 0 && <div className="text-xs text-gray-500 mt-0.5">Links open: {d.links.map((l) => l.worker).join(', ')}</div>}
         </div>
         <div className="flex items-center gap-1">
           {canManage && <button type="button" onClick={() => setManage(true)} title="Open Manage" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><Wrench className="w-4 h-4" /></button>}
@@ -297,7 +378,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
                       <td className="py-1.5 w-24 text-xs text-gray-500">
                         {r.how === 'photo' ? (
                           parts.panels.photos[r.photo]
-                            ? <a href={parts.panels.photos[r.photo]} target="_blank" rel="noreferrer"><img src={parts.panels.photos[r.photo]} alt="label" className="w-20 h-14 object-cover rounded" /></a>
+                            ? <button type="button" onClick={() => openLabels(r.photo)} title="Open big and type the serial"><img src={parts.panels.photos[r.photo]} alt="label" className="w-20 h-14 object-cover rounded" /></button>
                             : <span className="flex items-center gap-1"><Camera className="w-3.5 h-3.5" /> photo</span>
                         ) : (
                           <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="w-3.5 h-3.5" /> scanned{r.read_by_office ? ' · edited' : ''}</span>
@@ -311,11 +392,16 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
                 <div className="text-xs text-red-700 mb-2">In the DCR but not sent from site: {d.dcr_missing.join(', ')}</div>
               )}
               <div className="flex flex-wrap gap-2 mb-3">
+                {labelItems.length > 0 && (
+                  <button type="button" onClick={() => openLabels()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm"><ScanText className="w-4 h-4" /> Read label photos{unread.length ? ` (${unread.length} to type)` : ''}</button>
+                )}
                 <button type="button" onClick={copySerials} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm"><ClipboardCopy className="w-4 h-4" /> Copy serials for portal</button>
                 <button type="button" disabled={!changedSlots.length || busy} onClick={savePanels}
                   className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save serials{changedSlots.length ? ` (${changedSlots.length})` : ''}</button>
               </div>
-              <PhotoGrid photos={Object.fromEntries(Object.entries(parts.panels.photos).filter(([s]) => s === 'installation'))} />
+              <PhotoGrid photos={Object.fromEntries(Object.entries(parts.panels.photos).filter(([s]) => s === 'installation'))}
+                onOpen={(items, index) => setViewer({ items, index, kind: null })} />
+              <GeoLine geo={parts.panels.geo} pin={c.pin} />
               {d.photo_waiting && (
                 <div className="mt-2 text-sm flex flex-wrap items-center gap-2">
                   <span className="text-amber-700">The office had already uploaded an installation photo; it was kept.</span>
@@ -328,7 +414,8 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
         </section>
 
         <section>
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Inverter</h3>
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-2">Wiring &amp; inverter</h3>
+          <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">Inverter</h4>
           {!parts.inverter ? <div className="text-sm text-gray-400">Not sent yet</div> : (
             <>
               {partHead('inverter')}
@@ -345,23 +432,26 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
               </div>
               <div className="text-xs text-gray-500 mb-2">Saved on the customer: <span className="font-mono">{c.inverter_sr_no || '—'}</span></div>
               {d.inverter.warnings.map((w) => <div key={w} className="text-xs text-amber-700 mb-1">{w}</div>)}
-              <PhotoGrid photos={parts.inverter.photos} />
+              <PhotoGrid photos={parts.inverter.photos}
+                onOpen={(items, index) => setViewer({ items: inverterItems, index: Math.max(inverterItems.findIndex((it) => it.key === items[index].key), 0), kind: 'inverter' })} />
             </>
           )}
-        </section>
-
-        <section>
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Wiring</h3>
+          <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mt-4 mb-1">Wiring</h4>
           {!parts.wiring ? <div className="text-sm text-gray-400">Not sent yet</div> : (
             <>
               {partHead('wiring')}
-              <PhotoGrid photos={parts.wiring.photos} labels={parts.wiring.labels} />
+              <PhotoGrid photos={parts.wiring.photos} labels={parts.wiring.labels}
+                onOpen={(items, index) => setViewer({ items, index, kind: null })} />
             </>
           )}
         </section>
       </div>
 
-      {linkOpen && <SiteLinkModal customerId={customerId} onClose={() => setLinkOpen(false)} />}
+      {viewer && (
+        <PhotoViewer items={viewer.items} index={viewer.index} onClose={() => setViewer(null)}
+          field={viewer.kind ? viewerField : null} footer={viewerFooter || null} />
+      )}
+      {linkOpen && <SiteLinkModal customerId={customerId} onClose={() => { setLinkOpen(false); load() }} />}
       {manage && (
         <InstallationModal customer={{ id: customerId, CONSUMER_NAME: c.name, CONSUMER_PHONE: c.phone, INSTALLATION_CITY: c.city }}
           onClose={() => setManage(false)} onChanged={() => { load(); onChanged() }} />

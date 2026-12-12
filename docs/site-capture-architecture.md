@@ -315,3 +315,18 @@ Not yet:
 - per-make serial rules on the Dropdown Lists
 
 **Setup before use:** run `python scripts/configure_r2_cors.py` once, so R2 accepts the photo uploads (it now allows PUT).
+
+
+## Version 2 (December 2026)
+
+- **One link per worker.** The admin picks the worker in the Site link window; the link is theirs (`site.links[]`),
+  the page shows their name and it can't be changed. Sending the customer to a different worker = making that worker's
+  link. Ownership of a part is by worker (`owner`), not by phone, so a worker can fix their own send from another phone.
+  The first version's shared link (`site.link`) still works until it expires.
+- **No separate Inverter card.** "Wiring & inverter" holds the Inverter section (serial + inverter photo, both
+  required; sent on its own when the inverter is up) and the Wiring section (optional photos: generation meter,
+  ACDB + DCDB in one photo, earthing, 2 other). On the server they stay the `inverter` and `wiring` parts.
+- **Geo-tagged installation photo**, drawn on the phone (`utils/geoStamp.js`): GPS + OpenStreetMap address and street
+  map, date-time, customer. Camera only. The raw location is stored (`site.panels.geo`) and checked against the
+  customer's PIN.
+- **Review**: photos open big on the page with the serial box under the label photos.

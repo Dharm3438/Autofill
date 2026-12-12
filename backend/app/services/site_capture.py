@@ -2,11 +2,15 @@
 Site work: what workers send from the site link (routers/site.py), checked
 here without touching the database so it can be tested on its own.
 
-A customer's link has three parts, each sent by one worker:
+A customer's work has three parts, each sent (and then owned) by one worker:
   panels    one serial per panel (scanned, or a photo of the label when it won't
-            scan) + the customer installation photo (required)
-  wiring    optional photos (generation meter, ACDB, DCDB, earthing, other)
-  inverter  the inverter serial (scanned, or a label photo) + an optional photo
+            scan) + the customer installation photo (required, geo-tagged:
+            taken with the camera, location stamped on it, `geo` kept)
+  inverter  the inverter serial (scanned, or a label photo) + the inverter
+            photo (both required)
+  wiring    optional photos (generation meter, ACDB + DCDB, earthing, 2 other)
+The worker's page shows two cards: Panels, and "Wiring & inverter" (the
+inverter section first, sent on its own when the inverter is up).
 
 Panel serials are what the office copies into the portal for the DCR, which
 can't be changed once filled, so every serial is checked: its shape, no
@@ -21,12 +25,15 @@ PART_LABELS = {"panels": "Panel installation", "wiring": "Wiring", "inverter": "
 
 # Photo slots per part (fixed file names, so a retried upload overwrites).
 # Panel label photos are "label_<n>" (slot n = 1..panel count).
-WIRING_SLOTS = ("gen_meter", "acdb", "dcdb", "earthing", "other_1", "other_2", "other_3")
+WIRING_SLOTS = ("gen_meter", "acdb_dcdb", "earthing", "other_1", "other_2")
+# Slots of the first version, still accepted (a phone may hold such a draft).
+OLD_WIRING_SLOTS = ("acdb", "dcdb", "other_3")
 SLOT_LABELS = {
     "installation": "Customer installation photo",
     "inverter": "Inverter photo",
     "label": "Inverter label",
     "gen_meter": "Generation meter",
+    "acdb_dcdb": "ACDB + DCDB",
     "acdb": "ACDB",
     "dcdb": "DCDB",
     "earthing": "Earthing",
@@ -72,7 +79,7 @@ def slot_allowed(part: str, slot: str, panel_count: int = MAX_PANELS) -> bool:
         m = _LABEL_SLOT_RE.match(slot or "")
         return bool(m) and 1 <= int(m.group(1)) <= min(panel_count, MAX_PANELS)
     if part == "wiring":
-        return slot in WIRING_SLOTS
+        return slot in WIRING_SLOTS or slot in OLD_WIRING_SLOTS
     if part == "inverter":
         return slot in ("inverter", "label")
     return False
@@ -147,6 +154,68 @@ def _serial_entry(raw: dict, slot_name: str, photos: dict, label: str) -> dict:
     raise SiteError(f"{label}: scan it or take a photo of the label")
 
 
+def _num(value, lo: float, hi: float):
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if lo <= v <= hi else None
+
+
+def _text(value, n: int):
+    t = " ".join(str(value or "").split())[:n]
+    return t or None
+
+
+def clean_geo(raw) -> dict | None:
+    """Where and when the installation photo was taken, as the phone saw it
+    (stamped on the photo too). None = not sent (an older page, or a resend
+    that kept the photo). {missing: True, reason} = no location."""
+    if not isinstance(raw, dict):
+        return None
+    lat, lng = _num(raw.get("lat"), -90, 90), _num(raw.get("lng"), -180, 180)
+    out = {
+        # gallery = a photo already stamped by a GPS camera app, picked when
+        # the phone gave no location (its EXIF GPS, if any, is sent as lat/lng).
+        "source": raw.get("source") if raw.get("source") in ("camera", "camera_app", "gallery") else "camera",
+        "fresh": raw.get("fresh") is not False,
+        "taken_at": _text(raw.get("taken_at"), 40),
+    }
+    if lat is None or lng is None:
+        return {**out, "missing": True, "reason": _text(raw.get("reason"), 120) or "No location"}
+    acc = _num(raw.get("accuracy"), 0, 100000)
+    return {
+        **out,
+        "lat": round(lat, 6), "lng": round(lng, 6),
+        "accuracy": round(acc) if acc is not None else None,
+        "place": _text(raw.get("place"), 120),
+        "address": _text(raw.get("address"), 300),
+        "postcode": _text(raw.get("postcode"), 12),
+    }
+
+
+def geo_warnings(geo: dict | None, customer_pin) -> list[str]:
+    """What the office should check about the installation photo's location."""
+    if not geo:
+        return []
+    out = []
+    gallery = geo.get("source") == "gallery"
+    if gallery:
+        out.append("Installation photo picked from the gallery (GPS camera app): check the stamp on it"
+                   + (", no GPS data in the file" if geo.get("missing") else ""))
+    elif geo.get("missing"):
+        out.append("Installation photo has no GPS location")
+    elif geo.get("accuracy") and geo["accuracy"] > 200:
+        out.append(f"Installation photo location is rough (±{geo['accuracy']} m)")
+    if not geo.get("fresh", True):
+        out.append("Installation photo may be an old photo (not just taken)")
+    pin = re.sub(r"\D", "", str(geo.get("postcode") or ""))
+    mine = re.sub(r"\D", "", str(customer_pin or ""))
+    if len(pin) == 6 and len(mine) == 6 and pin[:3] != mine[:3]:
+        out.append(f"Installation photo taken at PIN {pin} (customer: {mine})")
+    return out
+
+
 def clean_panels(body: dict, record_count: int | None) -> dict:
     """Check a Panels send. `body` = {serials: [{how, value, format}], photos:
     {slot: true}, panel_count?}. Returns what is stored."""
@@ -178,6 +247,7 @@ def clean_panels(body: dict, record_count: int | None) -> dict:
         "serials": entries,
         "photos": photos,
         "panel_count": count if count and count != record_count else None,
+        "geo": clean_geo(body.get("geo")),
     }
 
 
@@ -193,6 +263,8 @@ def clean_wiring(body: dict) -> dict:
 def clean_inverter(body: dict) -> dict:
     photos = _photos("inverter", body.get("photos"), 0)
     entry = _serial_entry(body.get("serial") or {}, "label", photos, "Inverter serial")
+    if "inverter" not in photos:
+        raise SiteError("Add the inverter photo")
     return {"serial": entry, "photos": photos}
 
 
@@ -220,6 +292,7 @@ def needs_attention(site: dict, customer: dict) -> list[str]:
         out.append(f"Site says {panels['panel_count']} panels (record: {customer.get('NO_OF_PANEL') or '—'})")
     if panels.get("photo_waiting"):
         out.append("Installation photo waiting (office photo kept)")
+    out += geo_warnings(panels.get("geo"), customer.get("PIN_CODE"))
     inv = site.get("inverter") or {}
     if inv and not (inv.get("serial") or {}).get("value"):
         out.append("Inverter serial to read from photo")

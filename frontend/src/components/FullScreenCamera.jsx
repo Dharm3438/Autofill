@@ -105,7 +105,7 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
   async function use() {
     const file = await canvasToJpegFile(shot.canvas)
     stop()
-    onCapture(file)
+    onCapture(file, { fallback: false })
   }
 
   return createPortal(
@@ -168,7 +168,8 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0]
-          if (file) onCapture(file)
+          // The phone's camera app (some let the user pick an old photo).
+          if (file) onCapture(file, { fallback: true })
           else onClose()
         }}
       />

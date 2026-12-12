@@ -1,45 +1,51 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
-  Camera, CheckCircle2, ChevronLeft, CloudOff, Image as ImageIcon, Loader2, Lock, MapPin, Phone,
+  AlertTriangle, Camera, CheckCircle2, ChevronLeft, CloudOff, Image as ImageIcon, Loader2, Lock, MapPin, Phone,
   ScanLine, Send, Trash2, UploadCloud, User,
 } from 'lucide-react'
 import { openSite, sendSitePart, siteUploadUrls } from '../api/site'
 import BarcodeScanner from '../components/site/BarcodeScanner'
 import FullScreenCamera from '../components/FullScreenCamera'
 import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
+import { readExifGps } from '../utils/exifGps'
+import { makeGeoPhoto, placeOf, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import {
   clearDraft, deviceKey, loadDraft, rememberWorker, rememberedWorker, saveDraft,
 } from '../utils/siteStore'
 
 // The worker's page for one customer: /site/<token>, no login (backend
-// routers/site.py). Three parts — Panels (serials + customer installation
-// photo), Wiring (optional photos), Inverter (serial + optional photo).
+// routers/site.py). The link is the worker's own (their name shows, fixed);
+// links made before per-worker links let them pick a name. Two cards:
+// Panels (serials + geo-tagged customer installation photo) and Wiring &
+// inverter: the Inverter section (serial + photo, sent when the inverter is
+// up) and the Wiring section (optional photos), each sent on its own.
 // Everything is kept on the phone first (utils/siteStore.js) and photos go
 // straight to R2, so a weak signal or a sleeping server loses nothing: Send
 // keeps retrying until the office has it.
 
 const PART_INFO = {
-  panels: { title: 'Panel installation', sub: 'Panel serial numbers + customer installation photo' },
-  wiring: { title: 'Wiring', sub: 'Generation meter, ACDB, DCDB, earthing photos (optional)' },
+  panels: { title: 'Panel installation', sub: 'Panel serial numbers + customer installation photo (with location)' },
+  wiring: { title: 'Wiring', sub: 'Generation meter, ACDB + DCDB, earthing photos (optional)' },
   inverter: { title: 'Inverter', sub: 'Inverter serial number + inverter photo' },
 }
+const WI = 'wiring_inverter'   // the card / screen holding the Inverter and Wiring sections
 const WIRING_SLOTS = [
-  ['gen_meter', 'Generation meter'], ['acdb', 'ACDB'], ['dcdb', 'DCDB'], ['earthing', 'Earthing'],
-  ['other_1', 'Other photo 1'], ['other_2', 'Other photo 2'], ['other_3', 'Other photo 3'],
+  ['gen_meter', 'Generation meter'], ['acdb_dcdb', 'ACDB + DCDB (one photo)'], ['earthing', 'Earthing'],
+  ['other_1', 'Other photo 1'], ['other_2', 'Other photo 2'],
 ]
 const RETRY_MS = 15000
 const cacheKey = (token) => `site.cache.${token}`
 
 // ── small pieces ─────────────────────────────────────────────────────────────
 
-function Thumb({ photo, className = '' }) {
+function Thumb({ photo, className = '', whole = false }) {
   const blobUrl = useMemo(() => (photo?.blob ? URL.createObjectURL(photo.blob) : null), [photo])
   useEffect(() => () => { if (blobUrl) URL.revokeObjectURL(blobUrl) }, [blobUrl])
   const url = blobUrl || photo?.url || null
   if (!url) return null
-  return <img src={url} alt="" className={`object-cover rounded-lg bg-gray-100 ${className}`} />
+  return <img src={url} alt="" className={`${whole ? 'object-contain' : 'object-cover'} rounded-lg bg-gray-100 ${className}`} />
 }
 
 function PhotoButtons({ onPhoto, camera = true, title }) {
@@ -149,8 +155,11 @@ function missing(part, draft, slots) {
     return out
   }
   if (part === 'inverter') {
-    if (!draft.serial) return ['Inverter serial (scan it, or a photo of the label)']
-    if (draft.serial.how === 'photo' && !draft.photos.label) return ['Photo of the inverter label']
+    const out = []
+    if (!draft.serial) out.push('Inverter serial (scan it, or a photo of the label)')
+    else if (draft.serial.how === 'photo' && !draft.photos.label) out.push('Photo of the inverter label')
+    if (!draft.photos.inverter) out.push('Inverter photo')
+    return out
   }
   return []
 }
@@ -163,15 +172,26 @@ function payload(part, draft, slots) {
       if (s.how === 'photo') { panelPhotos[`label_${i + 1}`] = true; return { how: 'photo' } }
       return { how: 'scan', value: s.value, format: s.format || null }
     })
-    return { serials, photos: panelPhotos, panel_count: draft.count || null }
+    return { serials, photos: panelPhotos, panel_count: draft.count || null, geo: geoPayload(draft.photos.installation) }
   }
   if (part === 'wiring') {
+    const known = new Set(WIRING_SLOTS.map(([slot]) => slot))
+    for (const slot of Object.keys(photos)) if (!known.has(slot)) delete photos[slot]
     const labels = Object.fromEntries(Object.entries(draft.labels || {}).filter(([k, v]) => photos[k] && v))
     return { photos, labels }
   }
   const p = { ...(draft.serial?.how === 'photo' && draft.photos.label ? { label: true } : {}),
     ...(draft.photos.inverter ? { inverter: true } : {}) }
   return { serial: draft.serial?.how === 'photo' ? { how: 'photo' } : draft.serial, photos: p }
+}
+
+// Where the installation photo was taken, for the office (only for a photo
+// taken here; a resend with the photo already sent keeps the stored one).
+function geoPayload(photo) {
+  const g = photo?.geo
+  if (!g) return undefined
+  const { pending, error, ...rest } = g   // eslint-disable-line no-unused-vars
+  return g.lat != null ? rest : { ...rest, lat: null, lng: null, reason: error || 'No location' }
 }
 
 // The photos a send uses (unused ones, e.g. a label photo for a slot scanned
@@ -188,7 +208,7 @@ export default function SitePage() {
   const [info, setInfo] = useState(null)
   const [loadError, setLoadError] = useState(null)   // {status, message}
   const [offline, setOffline] = useState(false)
-  const [worker, setWorker] = useState(rememberedWorker())
+  const [picked, setPicked] = useState(rememberedWorker())   // old shared links only
   const [part, setPart] = useState(null)
   const [drafts, setDrafts] = useState({})            // part -> draft
   const [sending, setSending] = useState({})          // part -> {state, message}
@@ -239,12 +259,14 @@ export default function SitePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerId])
 
+  // The worker's own link carries their name; an old shared link: picked here.
+  const worker = info?.worker || picked
   useEffect(() => {
-    if (!worker && info?.assigned) {
+    if (info && !info.worker && !picked && info.assigned) {
       const a = info.assigned.panels || info.assigned.wiring || info.assigned.inverter
-      if (a && info.workers.includes(a)) setWorker(a)
+      if (a && info.workers.includes(a)) setPicked(a)
     }
-  }, [info, worker])
+  }, [info, picked])
 
   const updateDraft = useCallback((p, fn) => {
     setDrafts((all) => {
@@ -268,6 +290,15 @@ export default function SitePage() {
     let d = { ...draft, pending: true, photos: { ...draft.photos } }
     persist(d)
     try {
+      // Installation photo taken without signal: add the address and map now.
+      const inst = d.photos.installation
+      if (p === 'panels' && inst && !inst.uploaded && inst.geo?.pending && inst.raw) {
+        const again = await makeGeoPhoto(inst.raw, inst.geo, info?.customer?.name).catch(() => null)
+        if (again && !again.geo.pending) {
+          d = { ...d, photos: { ...d.photos, installation: { ...inst, blob: again.blob, geo: again.geo } } }
+          persist(d)
+        }
+      }
       const need = photosToSend(p, d, n).filter((slot) => d.photos[slot] && !d.photos[slot].uploaded)
       if (need.length) {
         set('uploading', `Uploading photos 0/${need.length}`)
@@ -286,7 +317,7 @@ export default function SitePage() {
       }
       set('sending', 'Sending to office…')
       const { data } = await sendSitePart(token, p, { device_key: device, worker, ...payload(p, d, n) })
-      rememberWorker(worker)
+      if (!info?.worker) rememberWorker(worker)
       await clearDraft(customerId, p)
       const sent = data.data.part
       setInfo((i) => ({ ...i, parts: { ...i.parts, [p]: sent } }))
@@ -305,7 +336,7 @@ export default function SitePage() {
       clearTimeout(retryRef.current[p])
       retryRef.current[p] = setTimeout(() => trySendRef.current(p), RETRY_MS)
     }
-  }, [drafts, customerId, token, device, worker]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [drafts, customerId, token, device, worker, info]) // eslint-disable-line react-hooks/exhaustive-deps
   const trySendRef = useRef(trySend)
   useEffect(() => { trySendRef.current = trySend }, [trySend])
 
@@ -362,7 +393,7 @@ export default function SitePage() {
           <div className="font-semibold mb-2 flex items-center gap-2"><User className="w-4 h-4" /> Who are you?</div>
           <div className="grid grid-cols-2 gap-2">
             {info.workers.map((w) => (
-              <button key={w} type="button" onClick={() => { setWorker(w); rememberWorker(w) }}
+              <button key={w} type="button" onClick={() => { setPicked(w); rememberWorker(w) }}
                 className="py-3 rounded-lg border border-gray-300 font-medium">{w}</button>
             ))}
           </div>
@@ -372,22 +403,41 @@ export default function SitePage() {
     )
   }
 
+  const section = (p, inline) => {
+    const sent = info.parts[p]
+    if (sent && !sent.mine && !sent.owner_cleared) return <ReadOnlyPart part={p} sent={sent} />
+    return (
+      <PartEditor part={p} info={info} draft={drafts[p] || emptyDraft(p)} slots={slots(drafts[p])} inline={inline}
+        update={(fn) => updateDraft(p, fn)} status={sending[p]} onSend={() => trySend(p)} />
+    )
+  }
+
   if (part) {
-    const sent = info.parts[part]
-    const lockedBy = sent && !sent.mine && !sent.owner_cleared ? sent.worker : null
+    const back = (
+      <button type="button" onClick={() => setPart(null)} className="flex items-center gap-1 text-sm text-gray-700 mb-2">
+        <ChevronLeft className="w-4 h-4" /> Back
+      </button>
+    )
+    if (part === WI) {
+      return (
+        <Shell offline={offline}>
+          {back}
+          <div className="font-semibold text-lg">Wiring &amp; inverter</div>
+          <div className="text-sm text-gray-600 mb-3">{c.name}</div>
+          <h2 className="font-semibold mt-2 mb-1">1 · Inverter</h2>
+          <div className="text-sm text-gray-600 mb-2">Fill this when the inverter is installed. Sent on its own.</div>
+          {section('inverter', true)}
+          <h2 className="font-semibold mt-6 mb-1">2 · Wiring</h2>
+          {section('wiring', true)}
+        </Shell>
+      )
+    }
     return (
       <Shell offline={offline}>
-        <button type="button" onClick={() => setPart(null)} className="flex items-center gap-1 text-sm text-gray-700 mb-2">
-          <ChevronLeft className="w-4 h-4" /> Back
-        </button>
+        {back}
         <div className="font-semibold text-lg">{PART_INFO[part].title}</div>
         <div className="text-sm text-gray-600 mb-3">{c.name}</div>
-        {lockedBy ? (
-          <ReadOnlyPart part={part} sent={sent} />
-        ) : (
-          <PartEditor part={part} info={info} draft={drafts[part] || emptyDraft(part)} slots={slots(drafts[part])}
-            update={(fn) => updateDraft(part, fn)} status={sending[part]} onSend={() => trySend(part)} />
-        )}
+        {section(part, false)}
       </Shell>
     )
   }
@@ -396,13 +446,15 @@ export default function SitePage() {
     <Shell offline={offline}>
       {head}
       <div className="flex items-center justify-between mt-3 mb-2 text-sm">
-        <div>You: <b>{worker}</b></div>
-        <button type="button" className="text-[#1a3a2a] underline" onClick={() => setWorker('')}>Change</button>
+        <div className="flex items-center gap-1.5"><User className="w-4 h-4" /> You: <b>{worker}</b></div>
+        {!info.worker && <button type="button" className="text-[#1a3a2a] underline" onClick={() => setPicked('')}>Change</button>}
       </div>
       <div className="space-y-2">
-        {['panels', 'wiring', 'inverter'].map((p) => (
-          <PartCard key={p} part={p} sent={info.parts[p]} draft={drafts[p]} status={sending[p]} onOpen={() => setPart(p)} />
-        ))}
+        <PartCard title={PART_INFO.panels.title} sub={PART_INFO.panels.sub} onOpen={() => setPart('panels')}
+          rows={[[null, partState(info.parts.panels, drafts.panels, sending.panels)]]} />
+        <PartCard title="Wiring & inverter" sub="Inverter serial + photo when installed, and the wiring photos" onOpen={() => setPart(WI)}
+          rows={[['Inverter', partState(info.parts.inverter, drafts.inverter, sending.inverter)],
+            ['Wiring', partState(info.parts.wiring, drafts.wiring, sending.wiring)]]} />
       </div>
       <div className="text-xs text-gray-500 text-center mt-4">
         Link open until {new Date(info.expires_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
@@ -423,24 +475,36 @@ function Shell({ children, offline }) {
   )
 }
 
-function PartCard({ part, sent, draft, status, onOpen }) {
-  let state
+function partState(sent, draft, status) {
   if (status?.state === 'waiting' || status?.state === 'uploading' || status?.state === 'sending' || draft?.pending) {
-    state = <span className="text-amber-700 text-xs flex items-center gap-1"><UploadCloud className="w-3.5 h-3.5" /> Sending…</span>
-  } else if (sent && !sent.mine && !sent.owner_cleared) {
-    state = <span className="text-gray-600 text-xs flex items-center gap-1"><Lock className="w-3.5 h-3.5" /> Sent by {sent.worker}</span>
-  } else if (sent) {
-    state = <span className="text-green-700 text-xs flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Sent {new Date(sent.sent_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
-  } else {
-    state = <span className="text-gray-500 text-xs">Not sent</span>
+    return <span className="text-amber-700 text-xs flex items-center gap-1"><UploadCloud className="w-3.5 h-3.5" /> Sending…</span>
   }
+  if (sent && !sent.mine && !sent.owner_cleared) {
+    return <span className="text-gray-600 text-xs flex items-center gap-1"><Lock className="w-3.5 h-3.5" /> Sent by {sent.worker}</span>
+  }
+  if (sent) {
+    return <span className="text-green-700 text-xs flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Sent {new Date(sent.sent_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+  }
+  return <span className="text-gray-500 text-xs">Not sent</span>
+}
+
+// rows: [[label or null, state]]; a single unlabeled row sits beside the title.
+function PartCard({ title, sub, rows, onOpen }) {
+  const single = rows.length === 1 && !rows[0][0]
   return (
     <button type="button" onClick={onOpen} className="w-full text-left bg-white border border-gray-200 rounded-xl p-4 active:bg-gray-50">
       <div className="flex items-center justify-between gap-2">
-        <div className="font-semibold">{PART_INFO[part].title}</div>
-        {state}
+        <div className="font-semibold">{title}</div>
+        {single && rows[0][1]}
       </div>
-      <div className="text-sm text-gray-600 mt-0.5">{PART_INFO[part].sub}</div>
+      <div className="text-sm text-gray-600 mt-0.5">{sub}</div>
+      {!single && (
+        <div className="mt-2 space-y-1">
+          {rows.map(([label, state]) => (
+            <div key={label} className="flex items-center justify-between gap-2 text-sm"><span className="text-gray-700">{label}</span>{state}</div>
+          ))}
+        </div>
+      )}
     </button>
   )
 }
@@ -468,11 +532,12 @@ function ReadOnlyPart({ part, sent }) {
 
 // ── editing one part ─────────────────────────────────────────────────────────
 
-function SendBar({ part, draft, slots, status, onSend }) {
+function SendBar({ part, draft, slots, status, onSend, inline }) {
   const need = missing(part, draft, slots)
   const busy = ['uploading', 'sending'].includes(status?.state) || (draft.pending && status?.state !== 'error')
+  const label = inline ? `Send ${PART_INFO[part].title.toLowerCase()} to office` : 'Send to office'
   return (
-    <div className="fixed bottom-0 inset-x-0 bg-white border-t p-3">
+    <div className={inline ? 'mt-3' : 'fixed bottom-0 inset-x-0 bg-white border-t p-3'}>
       <div className="max-w-lg mx-auto">
         {status?.message && (
           <div className={`text-sm mb-2 ${status.state === 'error' ? 'text-red-700' : status.state === 'sent' ? 'text-green-700' : 'text-amber-800'}`}>{status.message}</div>
@@ -480,14 +545,14 @@ function SendBar({ part, draft, slots, status, onSend }) {
         {!status?.message && need.length > 0 && <div className="text-sm text-gray-600 mb-2">Still needed: {need.join(' · ')}</div>}
         <button type="button" disabled={need.length > 0 || busy} onClick={onSend}
           className="w-full py-3 rounded-xl bg-[#1a3a2a] text-white font-semibold flex items-center justify-center gap-2 disabled:opacity-40">
-          {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />} Send to office
+          {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />} {label}
         </button>
       </div>
     </div>
   )
 }
 
-function PartEditor({ part, info, draft, slots, update, status, onSend }) {
+function PartEditor({ part, info, draft, slots, update, status, onSend, inline }) {
   const editor = part === 'panels'
     ? <PanelsEditor info={info} draft={draft} slots={slots} update={update} />
     : part === 'wiring'
@@ -496,7 +561,7 @@ function PartEditor({ part, info, draft, slots, update, status, onSend }) {
   return (
     <>
       {editor}
-      <SendBar part={part} draft={draft} slots={slots} status={status} onSend={onSend} />
+      <SendBar part={part} draft={draft} slots={slots} status={status} onSend={onSend} inline={inline} />
     </>
   )
 }
@@ -514,6 +579,140 @@ function removePhoto(update, slot) {
     delete photos[slot]
     return { ...d, photos }
   })
+}
+
+// The customer installation photo: taken with the camera here and stamped
+// with where and when (utils/geoStamp.js), like a GPS camera app. Only when the
+// phone gives no location may the worker pick a photo already stamped by a GPS
+// camera app from the gallery (kept as it is; its EXIF GPS / date are read
+// when present, and the office is told it came from the gallery).
+function GeoPhotoSlot({ photo, customerName, update }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const locator = useRef(null)
+  const galleryRef = useRef(null)
+
+  useEffect(() => () => locator.current?.stop(), [])
+
+  function start() {
+    locator.current?.stop()
+    locator.current = startLocating()   // GPS warms up while the camera is open
+    setOpen(true)
+  }
+
+  function close() {
+    setOpen(false)
+    locator.current?.stop()
+    locator.current = null
+  }
+
+  async function onCapture(file, meta) {
+    setOpen(false)
+    setBusy(true)
+    try {
+      const fix = locator.current ? await locator.current.fix() : { error: 'Location not available (turn on GPS)' }
+      locator.current?.stop()
+      locator.current = null
+      const raw = await shrinkPhoto(file, 1600, 0.85)
+      const base = {
+        ...(fix.error ? { error: fix.error } : { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy }),
+        taken_at: new Date().toISOString(),
+        source: meta?.fallback ? 'camera_app' : 'camera',
+        // The phone's camera app may hand back an older photo.
+        fresh: !meta?.fallback || Date.now() - (file.lastModified || 0) < 10 * 60 * 1000,
+      }
+      const { blob, geo } = await makeGeoPhoto(raw, base, customerName)
+      update((d) => ({ ...d, photos: { ...d.photos, installation: { blob, raw, geo, uploaded: false, at: Date.now() } } }))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onGallery(file) {
+    setBusy(true)
+    try {
+      const exif = await readExifGps(file)   // before shrinking: that drops EXIF
+      const prepared = await prepPhoto(file, 'installation')
+      const takenMs = exif.taken_at ? Date.parse(exif.taken_at) : (file.lastModified || Date.now())
+      const place = exif.lat != null ? await placeOf(exif.lat, exif.lng) : null
+      const geo = {
+        ...(exif.lat != null ? { lat: exif.lat, lng: exif.lng, ...(place || {}) } : { error: 'No GPS data in the picked photo' }),
+        taken_at: new Date(takenMs).toISOString(),
+        source: 'gallery',
+        fresh: Date.now() - takenMs < 24 * 3600 * 1000,
+      }
+      update((d) => ({ ...d, photos: { ...d.photos, installation: { ...prepared, geo } } }))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const geo = photo?.geo
+  // The gallery is offered only once the phone gave no location.
+  const noLocation = geo && geo.lat == null && geo.source !== 'gallery'
+  return (
+    <div className="border border-gray-200 rounded-xl p-3 bg-white">
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <div className="font-medium text-sm">Customer installation photo <span className="text-red-600">*</span></div>
+        {photo && <UploadMark photo={photo} />}
+      </div>
+      <div className="text-xs text-gray-500 mb-2">
+        One clear photo showing all the panels, taken here with the camera. Turn on Location (GPS): the place, date
+        and time are printed on the photo.
+      </div>
+      {busy ? (
+        <div className="flex items-center gap-2 text-sm text-gray-600 py-4"><Loader2 className="w-4 h-4 animate-spin" /> Adding the location…</div>
+      ) : (
+        <>
+          {photo && <Thumb photo={photo} whole className="w-full max-h-80 mb-2" />}
+          {geo && geo.lat != null && (
+            <div className="text-xs text-green-800 flex items-start gap-1 mb-2">
+              <MapPin className="w-3.5 h-3.5 mt-px shrink-0" />
+              {geo.place || `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}`}{geo.accuracy ? ` · ±${Math.round(geo.accuracy)} m` : ''}
+              {geo.pending ? ' · address will be added when there is signal' : ''}
+            </div>
+          )}
+          {geo && geo.lat == null && (
+            <div className="text-xs text-amber-800 bg-amber-50 rounded-lg px-2 py-1.5 flex items-start gap-1 mb-2">
+              <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
+              {geo.source === 'gallery'
+                ? 'This gallery photo has no GPS data. The office will check the stamp on it.'
+                : `No location on this photo (${geo.error || 'GPS off'}). Turn on Location and take it again.`}
+            </div>
+          )}
+          {geo?.source === 'gallery' && geo.lat != null && (
+            <div className="text-xs text-gray-600 mb-2">Picked from the gallery (GPS camera photo).</div>
+          )}
+          {noLocation && (
+            <div className="rounded-lg border border-dashed border-gray-300 p-2 mb-2">
+              <div className="text-xs text-gray-700 mb-1.5">
+                Location still not working? Take the photo with a GPS camera app (like GPS Map Camera) and pick it here.
+              </div>
+              <button type="button" onClick={() => galleryRef.current?.click()}
+                className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-gray-300 text-sm font-medium">
+                <ImageIcon className="w-4 h-4" /> Pick geo-tagged photo from gallery
+              </button>
+              <input ref={galleryRef} type="file" accept="image/*" className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onGallery(f) }} />
+            </div>
+          )}
+          <div className="flex gap-2">
+            <button type="button" onClick={start}
+              className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[#1a3a2a] text-white text-sm font-medium">
+              <Camera className="w-4 h-4" /> {photo ? 'Take again' : 'Take photo'}
+            </button>
+            {photo && (
+              <button type="button" onClick={removePhoto(update, 'installation')}
+                className="flex items-center justify-center gap-1 px-3 py-2 text-sm text-red-700">
+                <Trash2 className="w-4 h-4" /> Remove
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {open && <FullScreenCamera title="Customer installation photo" onClose={close} onCapture={onCapture} />}
+    </div>
+  )
 }
 
 function PanelsEditor({ info, draft, slots, update }) {
@@ -617,10 +816,7 @@ function PanelsEditor({ info, draft, slots, update }) {
         </button>
       </div>
 
-      <PhotoSlot label="Customer installation photo" required photo={draft.photos.installation}
-        onPhoto={setPhoto(update, 'installation')} onRemove={removePhoto(update, 'installation')}>
-        <div className="text-xs text-gray-500 mb-2">One clear photo showing all the panels.</div>
-      </PhotoSlot>
+      <GeoPhotoSlot photo={draft.photos.installation} customerName={info.customer.name} update={update} />
 
       {scan && (
         <BarcodeScanner
@@ -656,7 +852,7 @@ function PanelsEditor({ info, draft, slots, update }) {
 function WiringEditor({ draft, update }) {
   return (
     <div className="space-y-3">
-      <div className="text-sm text-gray-600">All photos are optional. Sending marks the wiring work done.</div>
+      <div className="text-sm text-gray-600">All photos are optional for now. Sending marks the wiring work done.</div>
       {WIRING_SLOTS.map(([slot, label]) => (
         <PhotoSlot key={slot} label={label} photo={draft.photos[slot]}
           onPhoto={setPhoto(update, slot)} onRemove={removePhoto(update, slot)}>
@@ -717,7 +913,7 @@ function InverterEditor({ info, draft, update }) {
         </button>
         <div className="text-xs text-gray-500 mt-2">Scan the barcode under MODEL (not the WiFi QR codes). Won't scan? Tap “Can't scan” for a photo of the label.</div>
       </div>
-      <PhotoSlot label="Inverter photo" photo={draft.photos.inverter}
+      <PhotoSlot label="Inverter photo" required photo={draft.photos.inverter}
         onPhoto={setPhoto(update, 'inverter')} onRemove={removePhoto(update, 'inverter')}>
         <div className="text-xs text-gray-500 mb-2">The whole inverter, with its brand and model.</div>
       </PhotoSlot>

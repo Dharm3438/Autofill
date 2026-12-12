@@ -13,9 +13,13 @@ export const sendSitePart = (token, part, body) =>
   api.post(`/site/${encodeURIComponent(token)}/send/${part}`, body)
 
 // Admin (site:review)
-export const makeSiteLink = (customerId, renew = false) =>
-  api.post(`/site-link/${customerId}`, null, { params: renew ? { renew: true } : {} })
-export const cancelSiteLink = (customerId) => api.delete(`/site-link/${customerId}`)
+export const siteLinkInfo = (customerId) => api.get(`/site-link/${customerId}`)
+// One link per worker: the page opened from it shows their name.
+export const makeSiteLink = (customerId, worker, renew = false) =>
+  api.post(`/site-link/${customerId}`, { worker, renew })
+// worker = cancel that worker's link; none = every link of the customer.
+export const cancelSiteLink = (customerId, worker) =>
+  api.delete(`/site-link/${customerId}`, { params: worker ? { worker } : {} })
 export const listSiteWork = () => api.get('/site-work')
 export const getSiteWork = (customerId) => api.get(`/site-work/${customerId}`)
 export const editSitePanels = (customerId, serials, base) =>
