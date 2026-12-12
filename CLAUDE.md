@@ -393,7 +393,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   city, dealer, equipment (from the row that opened it, else `receipt_customer`), installation date. Left: the
   checklist in stages (`STAGES`: Site work, Office, Net meter & subsidy; an unknown step lands in Other), one
   compact row per step with date / Done by / Save on the same line; right: the Payment card and On hold. Each
-  side scrolls on its own; on phones they are two tabs. The footer names the steps not saved yet.
+  side scrolls on its own; on phones they are two tabs. The footer names the steps not saved yet. A step the app
+  ticked carries a badge under its name, like "From Tally" on payments (`SourceBadge`, from the step's `source`):
+  **From site link** / **From signing** / **From DCR upload** (hover: when, and why); unticking one asks first
+  (`okToUntick`, danger popup naming the step and who did it). Manage's own ticks have no badge.
 - `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
   Print's `all=true` rows run separately to stay under the 16 MB document limit). The summary counts
   follow every filter except `status` (the status strip splits the filtered list by status; clicking one
@@ -693,9 +696,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   2 other), with **one Send** for both (`WiSendBar` / `wiPlan` in `SitePage.jsx`): it sends each section that has
   something new on the phone and is complete — the inverter once it has a serial or a photo (a label-photo serial needs its label
   photo; until then it stays on the phone and the bar says so while the wiring goes), the wiring once it has at least one photo (internally still the
-  parts `inverter` and `wiring`, sent one after the other). The worker who sends a part owns it
-  (`owner`): only their link may change it (403 for anyone else; from any phone); the admin's "Let someone else send" clears
-  it. **No approval**: a send saves at once — panel serials (`site.panels`, flat copy `site_panel_serials`, unique across
+  parts `inverter` and `wiring`, sent one after the other). **No owner lock**: who may send is decided only by
+  the Today assignment and the step (`link_view`); a send ticks the step, so the part leaves everyone's list, and to have
+  it redone the office unticks it in Manage and assigns someone (no unlock button). An old all-parts link can't send over
+  another worker's part (`locked`). **No approval**: a send saves at once — panel serials (`site.panels`, flat copy `site_panel_serials`, unique across
   customers by index; a serial on another customer's site list or DCR is refused, 409), the inverter serial into
   INVERTER_SR_NO (never over a different saved one: `conflict`), the installation photo as the installation photo document
   (not over an office upload: `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels,
@@ -736,7 +740,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   with the worker as "Done by" and the admin as `ticked_by`. "Everything" also cancels every link. Guarded on each part's
   `sent_at`; later steps (Documents ready … Subsidy) are never touched, only warned about. `site` is internal (never in
   customer answers). Activity: `site_link_sent` (detail.worker), `site_part_sent`, `site_serials_edited`, `site_photo_used`,
-  `site_owner_cleared`, `site_reset` (what was deleted).
+  `site_owner_cleared` (old records only), `site_reset` (what was deleted).
   Tests: `backend/tests/test_site_capture.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
@@ -946,7 +950,7 @@ submitted_at, ip_address
   assigned to them; + `worker_phone`) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` (one row per
   customer, `jobs` = a line per part: worker, status sent / opened / link_sent / assigned / none, step done) · `GET /api/site-work/{id}` ·
   `PUT /api/site-work/{id}/panels` `{serials, base}` · `PUT /api/site-work/{id}/inverter` `{value, base}` ·
-  `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` ·
+  `POST /api/site-work/{id}/panels/use-photo` ·
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
 
 ### Bank letter

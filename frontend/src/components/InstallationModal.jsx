@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import {
-  X, Check, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
+  X, Check, Link2, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
 } from 'lucide-react'
 import {
   getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationSerials,
@@ -128,6 +128,28 @@ function equipmentLine(c) {
   const watt = c.PANEL_WATT ? (/^\d+(\.\d+)?$/.test(String(c.PANEL_WATT).trim()) ? `${String(c.PANEL_WATT).trim()} W` : c.PANEL_WATT) : ''
   const panels = [c.PANEL_COMPANY, c.NO_OF_PANEL && watt ? `${c.NO_OF_PANEL} × ${watt}` : watt].filter(Boolean).join(' ')
   return [inverter, panels].filter(Boolean).join(' · ')
+}
+
+// Steps the app ticked by itself carry a badge (like "From Tally" on
+// payments), so nobody unticks them by mistake; unticking asks first.
+const AUTO_SOURCES = {
+  site: { label: 'From site link', why: 'photos sent from the worker\'s site link' },
+  signing: { label: 'From signing', why: 'the customer signing the documents' },
+  dcr: { label: 'From DCR upload', why: 'the DCR being uploaded' },
+}
+const autoSource = (st) => (st?.status === 'done' ? AUTO_SOURCES[st.source] : null)
+
+function SourceBadge({ step }) {
+  const src = autoSource(step)
+  if (!src) return null
+  // ticked_at is UTC: show the local (India) day.
+  const when = step.ticked_at ? new Date(step.ticked_at).toLocaleDateString('en-GB').replaceAll('/', '-') : ''
+  return (
+    <span title={`Ticked by the app${when ? ` on ${when}` : ''}: ${src.why}`}
+      className="inline-flex items-center gap-1 rounded-full bg-sky-50 text-sky-700 ring-1 ring-sky-200 px-2 py-0.5 text-[10.5px] font-semibold dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/30">
+      <Link2 className="w-3 h-3" /> {src.label}
+    </span>
+  )
 }
 
 export default function InstallationModal({ customer, canPayments = false, canHold = false, onClose, onChanged }) {
@@ -288,7 +310,29 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     if (markingDone && !groupEdits[gkey]?.completed_date) patchGroup(gkey, 'completed_date', today())
   }
 
+  // Unticking a step the app ticked (site link, signing, DCR) asks first.
+  async function okToUntick(stepsGoing) {
+    const auto = stepsGoing.filter(autoSource)
+    if (!auto.length) return true
+    return confirm({
+      title: 'Untick a step the app ticked?',
+      tone: 'danger',
+      confirmLabel: 'Untick',
+      body: (
+        <div>
+          <ul className="list-disc pl-5 space-y-0.5">
+            {auto.map((st) => (
+              <li key={st.key}><b>{st.label}</b>: {autoSource(st).label.toLowerCase()}{st.performed_by ? ` (${st.performed_by})` : ''}</li>
+            ))}
+          </ul>
+          <p className="mt-2">It was ticked because of {autoSource(auto[0]).why}. Untick only if that work is really not done.</p>
+        </div>
+      ),
+    })
+  }
+
   async function saveGroup(item) {
+    if (!(await okToUntick(item.steps.filter((m) => m.status === 'done' && edits[m.key]?.status !== 'done')))) return
     const g = groupEdits[item.key] || {}
     const anyDone = item.steps.some((m) => edits[m.key]?.status === 'done')
     const dateProblem = anyDone ? workDayProblem(g.completed_date, groupShared(item.steps).completed_date) : ''
@@ -341,6 +385,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   async function save(key) {
     const e = edits[key]
     const step = steps.find((st) => st.key === key)
+    if (e.status !== 'done' && !(await okToUntick([step]))) return
     const stepDirty =
       e.status !== step?.status ||
       (e.completed_date || '') !== (step?.completed_date || '') ||
@@ -455,6 +500,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         <div className="min-w-[8rem] flex-1">
           <p className={`text-[13.5px] font-semibold ${done ? 'text-gray-900 dark:text-gray-100' : 'text-gray-700 dark:text-gray-200'}`}>{step.label}</p>
           {!done && <p className="text-[11.5px] text-gray-400 dark:text-gray-500">Pending</p>}
+          {done && autoSource(step) && <div className="mt-0.5"><SourceBadge step={step} /></div>}
         </div>
 
         {done && (
@@ -520,6 +566,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
             <p className="text-[11.5px] text-gray-400 dark:text-gray-500">
               {allDone ? 'All done' : `${doneMembers.length} of ${item.steps.length} done · tick each part below`}
             </p>
+            {item.steps.some(autoSource) && <div className="mt-0.5"><SourceBadge step={item.steps.find(autoSource)} /></div>}
           </div>
           {anyDone && (
             <div className="flex flex-wrap items-center gap-2">

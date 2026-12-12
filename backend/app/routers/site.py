@@ -20,10 +20,11 @@ serials + customer installation photo, inverter serial, wiring photos
     photo document, and the part's steps ticked done (date = today, Done by =
     the worker). A step already done is left as it is.
   • One link per worker (`site.links[]`, made when the admin sends it to that
-    worker): the page shows that worker's name, fixed. The worker who sends a
-    part owns it (`owner`); only their link may change it until the admin lets
-    someone else send it. The admin reviews and corrects everything on the
-    Site work page (`site:review`).
+    worker): the page shows that worker's name, fixed. Who may send a part is
+    decided only by the Today page (`link_view`): a sent part ticks its step,
+    which takes it off everyone's list; to have it redone the office unticks
+    it in Manage and assigns someone. The admin reviews and corrects
+    everything on the Site work page (`site:review`).
   • Links made before per-worker links (`site.link`, one shared link where the
     worker picked their name) no longer open (410: ask the office for your own
     link). Parts sent from them stay; their worker owns them.
@@ -135,10 +136,12 @@ def link_view(c: dict, link: dict) -> tuple[list, dict]:
     Nothing else: a part ticked in Manage, given to someone else, or sent
     but un-ticked in Manage since (no longer done), is gone from the link. Links made before links came from the Today page (no
     `scoped`) show every part."""
-    if not link.get("scoped"):
-        return list(sc.PARTS), {}
     worker = link.get("worker")
     site = c.get("site") or {}
+    if not link.get("scoped"):
+        # An old all-parts link: everything, but not over another worker's send.
+        return list(sc.PARTS), {p: {"why": "sent", "by": (site.get(p) or {}).get("worker")} for p in sc.PARTS
+                                if (site.get(p) or {}).get("worker") not in (None, worker)}
     work = Work(merge_steps(c.get("installation_steps")))
     mine = {p for p in sc.PARTS if _assigned(c, p) == worker}
     scope, locked = [], {}
@@ -176,8 +179,11 @@ def _in_scope(c: dict, link: dict, part: str) -> None:
         return
     who = _assigned(c, part)
     label = sc.PART_LABELS[part]
+    by = (locked.get(part) or {}).get("by")
     if who and who != link.get("worker"):
         detail = f"{label} was given to {who}. Ask the office."
+    elif by and by != link.get("worker"):
+        detail = f"{label} was sent by {by}. Ask the office."
     elif part in scope:
         detail = f"{label} is already done. Ask the office if something needs changing."
     else:
@@ -202,23 +208,6 @@ async def _link_customer(db, token: str) -> tuple[dict, dict]:
     if (link.get("expires_at") or "") <= _iso(_now()):
         raise HTTPException(status_code=410, detail="This link has expired. Ask the office for a new one.")
     return c, link
-
-
-def part_owner(part_doc: dict | None) -> Optional[str]:
-    """Who may change a sent part (None = anyone: nothing sent, or the admin
-    let someone else send it). Parts sent before `owner` existed belong to
-    their worker while their phone (device) is set."""
-    if not part_doc:
-        return None
-    if "owner" in part_doc:
-        return part_doc["owner"]
-    return part_doc.get("worker") if part_doc.get("device") else None
-
-
-def _owned_by_other(part_doc: dict | None, link: dict) -> Optional[str]:
-    """The owner's name when someone else sent this part, else None."""
-    owner = part_owner(part_doc)
-    return None if owner is None or owner == link["worker"] else owner
 
 
 def _mine(part_doc: dict | None, link: dict) -> bool:
@@ -295,7 +284,6 @@ def _part_out(cid: str, part: str, doc: dict | None, link: Optional[dict] = None
         "sent_at": doc.get("sent_at"),
         "send_count": doc.get("send_count") or 0,
         "mine": _mine(doc, link) if link else False,
-        "owner_cleared": part_owner(doc) is None,
         "geo": doc.get("geo"),
         "serials": doc.get("serials"),
         "serial": doc.get("serial"),
@@ -365,9 +353,6 @@ async def site_upload_urls(token: str, body: UploadUrlsIn):
     if body.part not in sc.PARTS:
         raise HTTPException(status_code=400, detail="Unknown part")
     _in_scope(c, link, body.part)
-    owner = _owned_by_other((c.get("site") or {}).get(body.part), link)
-    if owner:
-        raise HTTPException(status_code=403, detail=f"Sent by {owner}. Ask the office to change it.")
     expires_at = datetime.fromisoformat(link["expires_at"])
     seconds = int((expires_at - _now()).total_seconds())
     cid = str(c["_id"])
@@ -469,9 +454,6 @@ async def site_send(token: str, part: str, body: SendIn):
     site = c.get("site") or {}
     old = site.get(part) or {}
     worker = link["worker"]
-    owner = _owned_by_other(old, link)
-    if owner:
-        raise HTTPException(status_code=403, detail=f"Sent by {owner}. Ask the office to change it.")
 
     try:
         clean = sc.CLEANERS[part](body.model_dump(), c)
@@ -485,7 +467,6 @@ async def site_send(token: str, part: str, body: SendIn):
     doc = {
         **clean,
         "worker": worker,
-        "owner": worker,
         "device": sc.device_hash(device),
         "sent_at": now,
         "first_sent_at": old.get("first_sent_at") or now,
@@ -895,23 +876,6 @@ async def use_site_photo(customer_id: str, user=Depends(require(P.SITE_REVIEW)))
         raise HTTPException(status_code=502, detail="Could not use the photo. Please try again.")
     await activity.record("site_photo_used", user, customer=c, detail={})
     return {"success": True, "message": "Installation photo replaced",
-            "data": await _review(db, await _review_customer(db, customer_id))}
-
-
-@admin_router.post("/site-work/{customer_id}/{part}/clear-owner")
-async def clear_part_owner(customer_id: str, part: str, user=Depends(require(P.SITE_REVIEW))):
-    """Let anyone send this part again (the next sender owns it): for a lost
-    phone or the wrong worker. What was sent stays until then."""
-    if part not in sc.PARTS:
-        raise HTTPException(status_code=404, detail="Unknown part")
-    db = get_db()
-    c = await _review_customer(db, customer_id)
-    doc = (c.get("site") or {}).get(part)
-    if not doc:
-        raise HTTPException(status_code=404, detail="Nothing sent for this part")
-    await db.customers.update_one({"_id": c["_id"]}, {"$set": {f"site.{part}.device": None, f"site.{part}.owner": None}})
-    await activity.record("site_owner_cleared", user, customer=c, detail={"part": part, "worker": doc.get("worker")})
-    return {"success": True, "message": "Anyone can send it again now",
             "data": await _review(db, await _review_customer(db, customer_id))}
 
 

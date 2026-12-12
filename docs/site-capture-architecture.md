@@ -87,8 +87,9 @@ There are no logins for workers, so entries are protected **per phone + name**:
 - **Ownership is per part** (Panels / Wiring / Inverter). The first person to send a part owns it. Each
   photo slot in the Wiring part is owned separately, so a second worker can add the earthing photo without
   touching the first worker's ACDB photo.
-- **Only the same name on the same phone** can change an owned part or photo. Anyone else gets "Sent by
-  Ramesh, ask the office to change it".
+- **No owner lock (as built):** who may send a part is decided by the Today assignment and the step only. A
+  send ticks the step, which takes the part off every link; to have it redone the office unticks it in Manage
+  and assigns a worker. (The first version locked a sent part to its sender until the admin cleared it.)
 - **The admin can change anything** from the review page, and can **lock** a part (no one can change it
   from the link any more) or **reassign** it to another worker.
 - If a phone is lost or changed, the admin edits on the worker's behalf, or clears the owner.

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle, Camera, Check, CheckCircle2, ChevronRight, ClipboardCopy, HardHat, Link2, Loader2, MapPin, RefreshCw,
-  ScanText, Search, Trash2, Unlock, Wrench, X,
+  ScanText, Search, Trash2, Wrench, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
-  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, listSiteWork,
+  applySitePhoto, cancelSiteLink, editSiteInverter, editSitePanels, getSiteWork, listSiteWork,
 } from '../api/site'
 import InstallationModal from '../components/InstallationModal'
 import PhotoViewer from '../components/site/PhotoViewer'
@@ -342,15 +342,6 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
     }
   }
 
-  async function clearOwner(part) {
-    const ok = await confirm({
-      title: `Let anyone send ${PARTS[part]} again?`,
-      body: `${parts[part].worker} sent it. The next worker to send it from the link becomes its owner. What was sent stays until then.`,
-      confirmLabel: 'Allow', tone: 'danger',
-    })
-    if (ok) act(() => clearSiteOwner(customerId, part), 'Done')
-  }
-
   // Every panel's label photo, big, with the serial box under each (type or
   // correct, Enter = next): label photos to read, and the frame each scanned
   // serial was read from, to check the scan against the label.
@@ -414,9 +405,6 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
   const partHead = (p) => parts[p] && (
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 mb-2">
       <span>By <b className="text-gray-700 dark:text-gray-300">{parts[p].worker}</b> · {when(parts[p].sent_at)}{parts[p].send_count > 1 ? ` · sent ${parts[p].send_count} times` : ''}</span>
-      {!parts[p].owner_cleared && (
-        <button type="button" onClick={() => clearOwner(p)} className="flex items-center gap-1 text-gray-500 hover:text-gray-800"><Unlock className="w-3.5 h-3.5" /> Let someone else send</button>
-      )}
     </div>
   )
 
