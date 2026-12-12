@@ -651,11 +651,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (not over an office upload: `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels,
   Wiring → the wiring group, Inverter → inverter only with a serial; date today, Done by = the worker; a done step is
   untouched). A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
-  the installation photo is camera only (no gallery); GPS starts when the camera opens; the address comes from
+  the installation photo is taken with the camera; GPS starts when the camera opens; only after a photo came out with
+  no location does the page offer "Pick geo-tagged photo from gallery" (a photo already stamped by a GPS camera app: kept
+  as it is, its EXIF GPS + date read by `utils/exifGps.js` before shrinking, `source: gallery`, always "Needs a look"); the address comes from
   OpenStreetMap Nominatim and a small street map from OpenStreetMap tiles (free, no key; "© OpenStreetMap" on the map), and
   the photo gets a dark strip: map + pin, place, address, lat/long (± m), date-time IST, customer. No signal: stamped with
   what the phone knows and stamped again (from the raw photo kept in the draft) before upload. `geo` {lat, lng, accuracy,
-  place, address, postcode, taken_at, source camera|camera_app, fresh} or {missing, reason} is stored on `site.panels`
+  place, address, postcode, taken_at, source camera|camera_app|gallery, fresh} or {missing, reason} is stored on `site.panels`
   (`clean_geo`; a resend without a new photo keeps it); "Needs a look" (`geo_warnings`): no GPS, rough (> 200 m), maybe an
   old photo (phone camera app, file older than 10 min), PIN's first 3 digits ≠ the customer's PIN_CODE. The phone keeps
   everything in IndexedDB (`utils/siteStore.js`) and retries until sent; photos go straight to R2 with presigned PUT links

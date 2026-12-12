@@ -162,7 +162,7 @@ function PhotoGrid({ photos, labels = {}, onOpen }) {
 function GeoLine({ geo, pin }) {
   if (!geo) return null
   if (geo.lat == null) {
-    return <div className="text-xs text-amber-700 mt-1 flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> No location: {geo.reason || 'GPS was off'}</div>
+    return <div className="text-xs text-amber-700 mt-1 flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {geo.source === 'gallery' ? 'Picked from the gallery (GPS camera app), no GPS data in the file: check the stamp on the photo' : `No location: ${geo.reason || 'GPS was off'}`}</div>
   }
   const map = `https://www.openstreetmap.org/?mlat=${geo.lat}&mlon=${geo.lng}#map=17/${geo.lat}/${geo.lng}`
   return (
@@ -174,7 +174,7 @@ function GeoLine({ geo, pin }) {
         {geo.lat.toFixed(6)}, {geo.lng.toFixed(6)}{geo.accuracy ? ` · ±${geo.accuracy} m` : ''}
         {geo.taken_at ? ` · ${when(geo.taken_at)}` : ''}
         {' · '}<a href={map} target="_blank" rel="noreferrer" className="underline">Open map</a>
-        {geo.source === 'camera_app' ? ' · phone camera app' : ''}
+        {geo.source === 'camera_app' ? ' · phone camera app' : geo.source === 'gallery' ? ' · picked from gallery (GPS camera app)' : ''}
       </div>
     </div>
   )

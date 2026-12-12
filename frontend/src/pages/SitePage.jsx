@@ -8,7 +8,8 @@ import { openSite, sendSitePart, siteUploadUrls } from '../api/site'
 import BarcodeScanner from '../components/site/BarcodeScanner'
 import FullScreenCamera from '../components/FullScreenCamera'
 import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
-import { makeGeoPhoto, startLocating } from '../utils/geoStamp'
+import { readExifGps } from '../utils/exifGps'
+import { makeGeoPhoto, placeOf, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import {
   clearDraft, deviceKey, loadDraft, rememberWorker, rememberedWorker, saveDraft,
@@ -580,12 +581,16 @@ function removePhoto(update, slot) {
   })
 }
 
-// The customer installation photo: camera only (never the gallery), stamped
-// with where and when it was taken (utils/geoStamp.js), like a GPS camera app.
+// The customer installation photo: taken with the camera here and stamped
+// with where and when (utils/geoStamp.js), like a GPS camera app. Only when the
+// phone gives no location may the worker pick a photo already stamped by a GPS
+// camera app from the gallery (kept as it is; its EXIF GPS / date are read
+// when present, and the office is told it came from the gallery).
 function GeoPhotoSlot({ photo, customerName, update }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const locator = useRef(null)
+  const galleryRef = useRef(null)
 
   useEffect(() => () => locator.current?.stop(), [])
 
@@ -623,7 +628,28 @@ function GeoPhotoSlot({ photo, customerName, update }) {
     }
   }
 
+  async function onGallery(file) {
+    setBusy(true)
+    try {
+      const exif = await readExifGps(file)   // before shrinking: that drops EXIF
+      const prepared = await prepPhoto(file, 'installation')
+      const takenMs = exif.taken_at ? Date.parse(exif.taken_at) : (file.lastModified || Date.now())
+      const place = exif.lat != null ? await placeOf(exif.lat, exif.lng) : null
+      const geo = {
+        ...(exif.lat != null ? { lat: exif.lat, lng: exif.lng, ...(place || {}) } : { error: 'No GPS data in the picked photo' }),
+        taken_at: new Date(takenMs).toISOString(),
+        source: 'gallery',
+        fresh: Date.now() - takenMs < 24 * 3600 * 1000,
+      }
+      update((d) => ({ ...d, photos: { ...d.photos, installation: { ...prepared, geo } } }))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const geo = photo?.geo
+  // The gallery is offered only once the phone gave no location.
+  const noLocation = geo && geo.lat == null && geo.source !== 'gallery'
   return (
     <div className="border border-gray-200 rounded-xl p-3 bg-white">
       <div className="flex items-center justify-between gap-2 mb-1">
@@ -649,7 +675,25 @@ function GeoPhotoSlot({ photo, customerName, update }) {
           {geo && geo.lat == null && (
             <div className="text-xs text-amber-800 bg-amber-50 rounded-lg px-2 py-1.5 flex items-start gap-1 mb-2">
               <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
-              No location on this photo ({geo.error || 'GPS off'}). Turn on Location and take it again.
+              {geo.source === 'gallery'
+                ? 'This gallery photo has no GPS data. The office will check the stamp on it.'
+                : `No location on this photo (${geo.error || 'GPS off'}). Turn on Location and take it again.`}
+            </div>
+          )}
+          {geo?.source === 'gallery' && geo.lat != null && (
+            <div className="text-xs text-gray-600 mb-2">Picked from the gallery (GPS camera photo).</div>
+          )}
+          {noLocation && (
+            <div className="rounded-lg border border-dashed border-gray-300 p-2 mb-2">
+              <div className="text-xs text-gray-700 mb-1.5">
+                Location still not working? Take the photo with a GPS camera app (like GPS Map Camera) and pick it here.
+              </div>
+              <button type="button" onClick={() => galleryRef.current?.click()}
+                className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-gray-300 text-sm font-medium">
+                <ImageIcon className="w-4 h-4" /> Pick geo-tagged photo from gallery
+              </button>
+              <input ref={galleryRef} type="file" accept="image/*" className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onGallery(f) }} />
             </div>
           )}
           <div className="flex gap-2">

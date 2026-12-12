@@ -175,7 +175,9 @@ def clean_geo(raw) -> dict | None:
         return None
     lat, lng = _num(raw.get("lat"), -90, 90), _num(raw.get("lng"), -180, 180)
     out = {
-        "source": raw.get("source") if raw.get("source") in ("camera", "camera_app") else "camera",
+        # gallery = a photo already stamped by a GPS camera app, picked when
+        # the phone gave no location (its EXIF GPS, if any, is sent as lat/lng).
+        "source": raw.get("source") if raw.get("source") in ("camera", "camera_app", "gallery") else "camera",
         "fresh": raw.get("fresh") is not False,
         "taken_at": _text(raw.get("taken_at"), 40),
     }
@@ -197,7 +199,11 @@ def geo_warnings(geo: dict | None, customer_pin) -> list[str]:
     if not geo:
         return []
     out = []
-    if geo.get("missing"):
+    gallery = geo.get("source") == "gallery"
+    if gallery:
+        out.append("Installation photo picked from the gallery (GPS camera app): check the stamp on it"
+                   + (", no GPS data in the file" if geo.get("missing") else ""))
+    elif geo.get("missing"):
         out.append("Installation photo has no GPS location")
     elif geo.get("accuracy") and geo["accuracy"] > 200:
         out.append(f"Installation photo location is rough (±{geo['accuracy']} m)")

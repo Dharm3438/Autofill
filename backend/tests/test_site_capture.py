@@ -93,6 +93,12 @@ class ShapeTest(unittest.TestCase):
         self.assertIn("no GPS", sc.geo_warnings(missing, "424101")[0])
         self.assertIn("old photo", sc.geo_warnings({**geo, "fresh": False}, None)[0])
         self.assertIsNone(sc.clean_geo(None))
+        picked = sc.clean_geo({"lat": None, "reason": "No GPS data in the picked photo", "source": "gallery"})
+        self.assertEqual(picked["source"], "gallery")
+        self.assertEqual(len(sc.geo_warnings(picked, "424101")), 1)
+        self.assertIn("gallery", sc.geo_warnings(picked, "424101")[0])
+        with_gps = sc.clean_geo({"lat": 20.45, "lng": 75.01, "source": "gallery", "postcode": "424101"})
+        self.assertEqual(len(sc.geo_warnings(with_gps, "424101")), 1)
         self.assertTrue(sc.clean_geo({"lat": 120, "lng": 75})["missing"])
 
 
