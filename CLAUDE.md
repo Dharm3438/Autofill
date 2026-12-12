@@ -643,7 +643,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   barcode — or a photo of the label when it won't scan, + the required **geo-tagged** customer installation photo) and
   **Wiring & inverter**: section 1 **Inverter** (serial scanned or label photo + the inverter photo, both required; filled
   when the inverter is up) and section 2 **Wiring** (optional for now: generation meter, ACDB + DCDB in one photo, earthing,
-  2 other), each with its own Send (internally still the parts `inverter` and `wiring`). The worker who sends a part owns it
+  2 other), with **one Send** for both (`WiSendBar` / `wiPlan` in `SitePage.jsx`): it sends each section that has
+  something new on the phone and is complete — the inverter only with serial + photo (otherwise it stays on the phone and
+  the bar says what it needs while the wiring goes), the wiring once it has at least one photo (internally still the
+  parts `inverter` and `wiring`, sent one after the other). The worker who sends a part owns it
   (`owner`): only their link may change it (403 for anyone else; from any phone); the admin's "Let someone else send" clears
   it. **No approval**: a send saves at once — panel serials (`site.panels`, flat copy `site_panel_serials`, unique across
   customers by index; a serial on another customer's site list or DCR is refused, 409), the inverter serial into
@@ -655,7 +658,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   no location does the page offer "Pick geo-tagged photo from gallery" (a photo already stamped by a GPS camera app: kept
   as it is, its EXIF GPS + date read by `utils/exifGps.js` before shrinking, `source: gallery`, always "Needs a look"); the address comes from
   OpenStreetMap Nominatim and a small street map from OpenStreetMap tiles (free, no key; "© OpenStreetMap" on the map), and
-  the photo gets a dark strip: map + pin, place, address, lat/long (± m), date-time IST, customer. No signal: stamped with
+  the photo gets a dark strip: map + pin, place, address, lat/long (± m), date-time IST (no badge, no customer name). No signal: stamped with
   what the phone knows and stamped again (from the raw photo kept in the draft) before upload. `geo` {lat, lng, accuracy,
   place, address, postcode, taken_at, source camera|camera_app|gallery, fresh} or {missing, reason} is stored on `site.panels`
   (`clean_geo`; a resend without a new photo keeps it); "Needs a look" (`geo_warnings`): no GPS, rough (> 200 m), maybe an

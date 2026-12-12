@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   AlertTriangle, Camera, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, Image as ImageIcon, Loader2, Lock,
-  MapPin, Navigation, Phone, RotateCcw, ScanLine, Send, SolarPanel, Trash2, UploadCloud, Zap,
+  MapPin, Phone, RotateCcw, ScanLine, Send, SolarPanel, Trash2, UploadCloud, Zap,
 } from 'lucide-react'
 import { openSite, sendSitePart, siteUploadUrls } from '../api/site'
 import BarcodeScanner from '../components/site/BarcodeScanner'
@@ -276,6 +276,33 @@ function photosToSend(part, draft, slots) {
   return Object.keys(payload(part, draft, slots).photos || {})
 }
 
+// The Wiring & inverter screen has one Send for both sections: it sends each
+// section that has something new on this phone and is complete. An inverter
+// with only its serial or only its photo stays on the phone (and says what it
+// still needs) while the wiring photos go.
+const WI_PARTS = ['inverter', 'wiring']
+
+function hasContent(part, draft) {
+  if (!draft) return false
+  if (part === 'inverter') return !!draft.serial || Object.keys(draft.photos || {}).length > 0
+  return Object.keys(payload(part, draft, 0).photos).length > 0
+}
+
+function wiPlan(info, drafts) {
+  const ready = []
+  const waiting = []
+  for (const p of WI_PARTS) {
+    const sent = info.parts[p]
+    if (sent && !sent.mine && !sent.owner_cleared) continue   // someone else's: read-only
+    const d = drafts[p]
+    if (!d?.changed || !hasContent(p, d)) continue
+    const need = missing(p, d, 0)
+    if (need.length) waiting.push(...need)
+    else ready.push(p)
+  }
+  return { ready, waiting }
+}
+
 // ── page ─────────────────────────────────────────────────────────────────────
 
 export default function SitePage() {
@@ -324,7 +351,8 @@ export default function SitePage() {
       for (const p of ['panels', 'wiring', 'inverter']) {
         const saved = await loadDraft(customerId, p)
         const sent = info.parts[p]
-        if (saved) out[p] = saved
+        // A draft kept on the phone is unsent work (a sent one is cleared).
+        if (saved) out[p] = { changed: true, ...saved }
         else if (sent?.mine) out[p] = draftFromServer(p, sent)
         else out[p] = emptyDraft(p)
       }
@@ -342,6 +370,7 @@ export default function SitePage() {
     setDrafts((all) => {
       const next = fn(all[p] || emptyDraft(p))
       next.pending = false
+      next.changed = true
       if (customerId) saveDraft(customerId, p, next)
       return { ...all, [p]: next }
     })
@@ -363,7 +392,7 @@ export default function SitePage() {
       // Installation photo taken without signal: add the address and map now.
       const inst = d.photos.installation
       if (p === 'panels' && inst && !inst.uploaded && inst.geo?.pending && inst.raw) {
-        const again = await makeGeoPhoto(inst.raw, inst.geo, info?.customer?.name).catch(() => null)
+        const again = await makeGeoPhoto(inst.raw, inst.geo).catch(() => null)
         if (again && !again.geo.pending) {
           d = { ...d, photos: { ...d.photos, installation: { ...inst, blob: again.blob, geo: again.geo } } }
           persist(d)
@@ -458,11 +487,11 @@ export default function SitePage() {
     { key: 'wiring', label: 'Wiring', sent: !!info.parts.wiring },
   ]
 
-  const section = (p, inline) => {
+  const section = (p, bar = true) => {
     const sent = info.parts[p]
     if (sent && !sent.mine && !sent.owner_cleared) return <ReadOnlyPart part={p} sent={sent} />
     return (
-      <PartEditor part={p} info={info} draft={drafts[p] || emptyDraft(p)} slots={slots(drafts[p])} inline={inline}
+      <PartEditor part={p} info={info} draft={drafts[p] || emptyDraft(p)} slots={slots(drafts[p])} bar={bar}
         update={(fn) => updateDraft(p, fn)} status={sending[p]} onSend={() => trySend(p)} />
     )
   }
@@ -473,19 +502,21 @@ export default function SitePage() {
       return (
         <Shell offline={offline} onBack={back} steps={steps} active={['inverter', 'wiring']}>
           <Heading eyebrow="Wiring & inverter" title={c.name}
-            sub="Two sections, each sent on its own: the inverter when it is up, the wiring photos when the wiring is done." />
+            sub="Fill in whatever is done and tap Send once: the inverter when it is up, the wiring photos you have." />
           <SectionTitle n={1} title="Inverter" sub="Fill this when the inverter is installed." state={partState(info.parts.inverter, drafts.inverter, sending.inverter)} />
-          {section('inverter', true)}
+          {section('inverter', false)}
           <div className="h-8" />
-          <SectionTitle n={2} title="Wiring" sub="Photos are optional for now. Sending marks the wiring work done." state={partState(info.parts.wiring, drafts.wiring, sending.wiring)} />
-          {section('wiring', true)}
+          <SectionTitle n={2} title="Wiring" sub="Add the wiring photos you have. Sending them marks the wiring work done." state={partState(info.parts.wiring, drafts.wiring, sending.wiring)} />
+          {section('wiring', false)}
+          <WiSendBar plan={wiPlan(info, drafts)} drafts={drafts} statuses={sending}
+            onSend={async () => { for (const p of wiPlan(info, drafts).ready) await trySend(p) }} />
         </Shell>
       )
     }
     return (
       <Shell offline={offline} onBack={back} steps={steps} active={[part]}>
         <Heading eyebrow={PART_INFO[part].title} title={c.name} sub={PART_INFO[part].sub} />
-        {section(part, false)}
+        {section(part)}
       </Shell>
     )
   }
@@ -500,15 +531,7 @@ export default function SitePage() {
       <div className={`${CARD} p-4 mb-4`}>
         <div className="grid grid-cols-2 gap-2.5">
           <InfoField label="Site address" wide>
-            <div className="flex items-start justify-between gap-3">
-              <span>{place || '—'}</span>
-              {place && (
-                <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`} target="_blank" rel="noreferrer"
-                  className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-[#2d6647]">
-                  <Navigation className="w-3.5 h-3.5" /> Map
-                </a>
-              )}
-            </div>
+            {place || '—'}
           </InfoField>
           <InfoField label="Phone">
             {c.phone ? <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1.5 text-[#2d6647]"><Phone className="w-3.5 h-3.5" />{c.phone}</a> : '—'}
@@ -715,14 +738,24 @@ function SlotNumber({ n, done }) {
 
 // ── editing one part ─────────────────────────────────────────────────────────
 
-function SendBar({ part, draft, slots, status, onSend, inline }) {
+const BOTTOM_BAR = 'fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur border-t border-[#dddbd8] shadow-[0_-4px_20px_rgba(0,0,0,0.06)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+
+function statusTone(state) {
+  return state === 'error' ? 'text-[#c0392b] bg-[#fde8e6]' : state === 'sent' ? 'text-[#2d6647] bg-[#e6f4ed]' : 'text-amber-900 bg-amber-50'
+}
+
+function isBusy(draft, status) {
+  return ['uploading', 'sending'].includes(status?.state) || (!!draft?.pending && status?.state !== 'error')
+}
+
+function SendBar({ part, draft, slots, status, onSend }) {
   const need = missing(part, draft, slots)
-  const busy = ['uploading', 'sending'].includes(status?.state) || (draft.pending && status?.state !== 'error')
-  const label = inline ? `Send ${PART_INFO[part].title.toLowerCase()} to office` : 'Send to office'
+  const busy = isBusy(draft, status)
+  const label = 'Send to office'
   const blocked = need.length > 0 || busy
-  const tone = status?.state === 'error' ? 'text-[#c0392b] bg-[#fde8e6]' : status?.state === 'sent' ? 'text-[#2d6647] bg-[#e6f4ed]' : 'text-amber-900 bg-amber-50'
+  const tone = statusTone(status?.state)
   return (
-    <div className={inline ? 'mt-4' : 'fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur border-t border-[#dddbd8] shadow-[0_-4px_20px_rgba(0,0,0,0.06)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'}>
+    <div className={BOTTOM_BAR}>
       <div className="max-w-xl mx-auto">
         {status?.message && <div className={`text-sm mb-2.5 rounded-lg px-3 py-2 ${tone}`}>{status.message}</div>}
         {!status?.message && need.length > 0 && (
@@ -742,7 +775,46 @@ function SendBar({ part, draft, slots, status, onSend, inline }) {
   )
 }
 
-function PartEditor({ part, info, draft, slots, update, status, onSend, inline }) {
+// One Send for the Inverter and Wiring sections (see wiPlan).
+function WiSendBar({ plan, drafts, statuses, onSend }) {
+  const busy = WI_PARTS.some((p) => isBusy(drafts[p], statuses[p]))
+  const titles = { inverter: 'Inverter', wiring: 'Wiring' }
+  const messages = WI_PARTS.filter((p) => statuses[p]?.message)
+  const what = plan.ready.map((p) => (p === 'wiring' ? 'wiring photos' : 'inverter')).join(' + ')
+  const blocked = !plan.ready.length || busy
+  return (
+    <div className={BOTTOM_BAR}>
+      <div className="max-w-xl mx-auto">
+        {messages.map((p) => (
+          <div key={p} className={`text-sm mb-2.5 rounded-lg px-3 py-2 ${statusTone(statuses[p].state)}`}>
+            <span className="font-semibold">{titles[p]}:</span> {statuses[p].message}
+          </div>
+        ))}
+        {!busy && plan.waiting.length > 0 && (
+          <div className="text-[0.8rem] text-[#5a5f72] mb-2.5 flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
+            <span>
+              <span className="font-semibold text-[#0f1117]">Inverter still needs:</span> {plan.waiting.join(' · ')}
+              {plan.ready.length ? '. It stays on this phone; the rest goes now.' : ''}
+            </span>
+          </div>
+        )}
+        {!busy && !messages.length && !plan.ready.length && !plan.waiting.length && (
+          <div className="text-[0.8rem] text-[#5a5f72] mb-2.5">Nothing new to send. Add the inverter details or wiring photos.</div>
+        )}
+        <button type="button" disabled={blocked} onClick={onSend}
+          className={blocked && !busy
+            ? `${BTN} w-full py-3.5 bg-[#eeecea] text-[#9399aa] cursor-not-allowed`
+            : `${BTN_PRIMARY} w-full py-3.5 disabled:cursor-wait`}>
+          {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+          {what ? ` Send ${what} to office` : ' Send to office'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function PartEditor({ part, info, draft, slots, update, status, onSend, bar = true }) {
   const editor = part === 'panels'
     ? <PanelsEditor info={info} draft={draft} slots={slots} update={update} />
     : part === 'wiring'
@@ -751,7 +823,7 @@ function PartEditor({ part, info, draft, slots, update, status, onSend, inline }
   return (
     <>
       {editor}
-      <SendBar part={part} draft={draft} slots={slots} status={status} onSend={onSend} inline={inline} />
+      {bar && <SendBar part={part} draft={draft} slots={slots} status={status} onSend={onSend} />}
     </>
   )
 }
@@ -776,7 +848,7 @@ function removePhoto(update, slot) {
 // phone gives no location may the worker pick a photo already stamped by a GPS
 // camera app from the gallery (kept as it is; its EXIF GPS / date are read
 // when present, and the office is told it came from the gallery).
-function GeoPhotoSlot({ photo, customerName, update }) {
+function GeoPhotoSlot({ photo, update }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const locator = useRef(null)
@@ -811,7 +883,7 @@ function GeoPhotoSlot({ photo, customerName, update }) {
         // The phone's camera app may hand back an older photo.
         fresh: !meta?.fallback || Date.now() - (file.lastModified || 0) < 10 * 60 * 1000,
       }
-      const { blob, geo } = await makeGeoPhoto(raw, base, customerName)
+      const { blob, geo } = await makeGeoPhoto(raw, base)
       update((d) => ({ ...d, photos: { ...d.photos, installation: { blob, raw, geo, uploaded: false, at: Date.now() } } }))
     } finally {
       setBusy(false)
@@ -1015,7 +1087,7 @@ function PanelsEditor({ info, draft, slots, update }) {
         </button>
       </div>
 
-      <GeoPhotoSlot photo={draft.photos.installation} customerName={info.customer.name} update={update} />
+      <GeoPhotoSlot photo={draft.photos.installation} update={update} />
 
       {scan && (
         <BarcodeScanner
