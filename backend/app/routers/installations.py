@@ -77,6 +77,7 @@ _OVERVIEW_FIELDS = (
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
+    "SOLAR_CAPACITY",
 )
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
@@ -286,6 +287,10 @@ def _overview_row(c: dict, user: dict) -> dict:
         "PANEL_WATT": c.get("PANEL_WATT"),
         "NO_OF_PANEL": c.get("NO_OF_PANEL"),
         "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
+        "SOLAR_CAPACITY": c.get("SOLAR_CAPACITY"),
+        # The registered date (portal date, else app date, else day added):
+        # the dealer-wise pending printout shows it and counts days from it.
+        "REGISTERED_DATE": c.get("REGISTERED_DATE"),
         # Missing counts as new (category_query); on hold is shown from on_hold.
         "customer_category": "old" if c.get("customer_category") == "old" else "new",
         "missing_fields": c.get("_missing") or [],
