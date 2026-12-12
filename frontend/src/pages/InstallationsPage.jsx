@@ -12,6 +12,7 @@ import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
 import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
+import { printPendingByDealer } from '../utils/printPendingByDealer'
 import toast from 'react-hot-toast'
 
 // Rows per page — same choices as the Customers page (20 by default).
@@ -266,6 +267,7 @@ export default function InstallationsPage() {
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(loadLimit)
   const [printing, setPrinting] = useState(false)
+  const [printingPending, setPrintingPending] = useState(false)
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
   const [search, setSearch] = useState('')
@@ -296,7 +298,7 @@ export default function InstallationsPage() {
   // The Filters menu (dealer, pending step, payment, missing, portal dates).
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersRef = useRef(null)
-  const { values: catalogValues } = useCatalog()
+  const { values: catalogValues, items: catalogItems } = useCatalog()
   const { can } = useAuth()
   // Payments (amounts, the ₹ chip, payment filter, money sort) are admin-only.
   const canPayments = can(PERM.PAYMENTS_MANAGE)
@@ -516,6 +518,35 @@ export default function InstallationsPage() {
     }
   }
 
+  // Pending work by dealer: every new customer (not on hold) with a step
+  // before Subsidy Received still to do, one page per dealer. Follows only
+  // the Dealer filter (to print one dealer's pages); the other filters don't apply.
+  async function handlePrintPending() {
+    const win = openPrintWindow()
+    if (!win) {
+      toast.error('Allow pop-ups to print the report')
+      return
+    }
+    setPrintingPending(true)
+    try {
+      const res = await getInstallationOverview({
+        category: 'new', dealer: dealerFilter, sort: 'registered_asc', all: true, summary: false, meta: false,
+      })
+      const dealerPhones = Object.fromEntries(
+        (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
+      )
+      const ok = printPendingByDealer(res.data.data, {
+        win, dealerPhones, showMoney: canPayments, dealerFilter,
+      })
+      if (!ok) toast.error('The print window was closed')
+    } catch {
+      win.close()
+      toast.error('Failed to load customers for printing')
+    } finally {
+      setPrintingPending(false)
+    }
+  }
+
   const tabLabel = categoryTabs.find((t) => t.key === categoryFilter)?.label || 'All'
   const grid = canPayments ? GRID_PAY : GRID_NOPAY
   const s = summary || {}
@@ -543,6 +574,17 @@ export default function InstallationsPage() {
           >
             {printing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             Print list
+          </button>
+        )}
+        {canPrint && (
+          <button
+            onClick={handlePrintPending}
+            disabled={printingPending}
+            title="Print the work still to do (before subsidy) for new customers, one page per dealer"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {printingPending ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            Pending by dealer
           </button>
         )}
       </div>
