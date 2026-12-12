@@ -337,3 +337,18 @@ Not yet:
   entered: the part records and photos, the panel serials, the inverter serial and the installation photo document only
   while they are still the site's, and the steps the site ticked (recorded per send in `ticked`; the admin can keep any).
   Steps further on are only warned about. The Activity log keeps what was deleted (`site_reset`).
+
+## Changes: panel photos for every serial, faster sending
+
+- **Every scanned panel brings its picture.** The scanner keeps the camera frame each code was read from
+  (the label around the guide frame) as that panel's `label_<n>` photo; the serial carries `photo`. The review's
+  "Check panel photos" opens every panel's photo with its serial under it, to check scans against the labels
+  (bad QR / barcode reads) and type the label-photo ones.
+- **Installation photo**: the stamp ends with "Note : <customer name>"; "Pick geo-tagged photo from gallery" is
+  always offered (a GPS camera app's photo is kept as it is).
+- **Faster Send**: photos upload in the background as soon as they are taken (4 at a time, upload links fetched
+  once and cached), so tapping Send is mostly one small request. A zip was considered and not used: R2 can't
+  unzip, so Render would have to unpack and re-upload every photo (slow on its CPU, and it counts against
+  Render's outbound bandwidth). The server checks the photos with one LIST of the part's folder and turns the
+  installation photo into its PDF document after answering.
+

@@ -1,7 +1,7 @@
 // Geo-tagged customer installation photo (site link, Panels part). Like a "GPS
 // map camera" app, drawn in the browser on the photo itself: a dark strip at
 // the bottom with a small street map + pin, the place and address, latitude /
-// longitude, date and time (IST).
+// longitude, date and time (IST) and "Note : <customer name>".
 //
 //   startLocating()   GPS starts when the camera opens, so a fix is ready by
 //                     the time the photo is taken (fix() waits a little more).
@@ -240,8 +240,9 @@ async function toJpeg(canvas) {
 }
 
 // photo: the raw JPEG/File. geo: {lat, lng, accuracy, error}. place: from
-// placeOf (or null). map: from mapOf (or null). takenAt: ms.
-export async function stampPhoto(photo, { geo, place, map, takenAt }) {
+// placeOf (or null). map: from mapOf (or null). takenAt: ms. note: the
+// customer's name, printed as "Note : <name>".
+export async function stampPhoto(photo, { geo, place, map, takenAt, note }) {
   const img = await loadPhoto(photo)
   const k = Math.min(1, MAX_PX / Math.max(img.naturalWidth, img.naturalHeight))
   const W = Math.round(img.naturalWidth * k)
@@ -275,6 +276,7 @@ export async function stampPhoto(photo, { geo, place, map, takenAt }) {
     lines.push(fitOne(g, geo?.error || 'GPS was off', textW))
   }
   lines.push(fitOne(g, stampTime(takenAt), textW))
+  if (note) lines.push(fitOne(g, `Note : ${note}`, textW))
 
   const textH = titleFs * gap + lines.length * fs * gap
   const boxH = Math.max(mapSize, textH) + 2 * pad
@@ -316,13 +318,14 @@ export async function stampPhoto(photo, { geo, place, map, takenAt }) {
 
 // The whole job for one photo: address + map when there is signal, then the
 // stamp. geo = {lat, lng, accuracy} or {error}, plus taken_at (ISO) and
-// whatever else the caller keeps. Returns {blob, geo} with the place added and
-// `pending` set when the place / map couldn't be fetched (stamp again later).
-export async function makeGeoPhoto(raw, geo) {
+// whatever else the caller keeps. note = the customer's name. Returns {blob,
+// geo} with the place added and `pending` set when the place / map couldn't be
+// fetched (stamp again later).
+export async function makeGeoPhoto(raw, geo, note) {
   let place = null
   let map = null
   if (geo.lat != null) [place, map] = await Promise.all([placeOf(geo.lat, geo.lng), mapOf(geo.lat, geo.lng)])
   const takenAt = geo.taken_at ? Date.parse(geo.taken_at) : Date.now()
-  const blob = await stampPhoto(raw, { geo, place, map, takenAt })
+  const blob = await stampPhoto(raw, { geo, place, map, takenAt, note })
   return { blob, geo: { ...geo, ...(place || {}), pending: geo.lat != null && (!place || !map) } }
 }

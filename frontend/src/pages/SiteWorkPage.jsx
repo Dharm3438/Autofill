@@ -280,12 +280,18 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
     if (ok) act(() => clearSiteOwner(customerId, part), 'Done')
   }
 
-  // Panel label photos, big, with the serial box under each (type, Enter = next).
+  // Every panel's label photo, big, with the serial box under each (type or
+  // correct, Enter = next): label photos to read, and the frame each scanned
+  // serial was read from, to check the scan against the label.
   const labelItems = d.panel_rows
     .map((r, idx) => ({ r, idx }))
-    .filter(({ r }) => r.how === 'photo' && parts.panels?.photos?.[r.photo])
-    .map(({ r, idx }) => ({ key: r.photo, url: parts.panels.photos[r.photo], label: `Panel ${r.slot} label`, idx }))
+    .filter(({ r }) => r.photo && parts.panels?.photos?.[r.photo])
+    .map(({ r, idx }) => ({
+      key: r.photo, url: parts.panels.photos[r.photo], idx,
+      label: `Panel ${r.slot} · ${r.how === 'scan' ? `scanned ${r.value || ''}${r.read_by_office ? ' (edited)' : ''}` : 'label photo'}`,
+    }))
   const unread = labelItems.filter((it) => !(panelEdits[it.idx] || '').trim())
+  const scannedWithPhoto = d.panel_rows.filter((r) => r.how === 'scan' && r.photo).length
   const openLabels = (key) => {
     const start = key ? labelItems.findIndex((it) => it.key === key) : labelItems.indexOf(unread[0] || labelItems[0])
     setViewer({ items: labelItems, index: Math.max(start, 0), kind: 'panels' })
@@ -302,6 +308,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-sm font-medium text-gray-700 dark:text-gray-300 w-20">Panel {row.slot}</label>
           <input autoFocus key={item.key} value={panelEdits[item.idx]} placeholder="Type the serial on this label"
+            onFocus={(e) => e.target.select()}
             onChange={(e) => { const v = e.target.value; setPanelEdits((pe) => pe.map((x, j) => (j === item.idx ? v : x))) }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !last) next() }}
             className="flex-1 min-w-[200px] font-mono px-3 py-2 rounded-lg border text-base uppercase dark:bg-transparent" />
@@ -325,7 +332,9 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
 
   const viewerFooter = viewer?.kind === 'panels' && (
     <div className="flex items-center justify-between gap-2 text-sm">
-      <span className="text-gray-500">{labelItems.length - unread.length} of {labelItems.length} labels typed</span>
+      <span className="text-gray-500">
+        {unread.length ? `${unread.length} still to type · ` : ''}check each serial against its label
+      </span>
       <button type="button" disabled={!changedSlots.length || busy} onClick={savePanels}
         className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white disabled:opacity-40">Save serials{changedSlots.length ? ` (${changedSlots.length})` : ''}</button>
     </div>
@@ -379,10 +388,13 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
                         {r.warnings.map((w) => <div key={w} className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">{w}</div>)}
                       </td>
                       <td className="py-1.5 w-24 text-xs text-gray-500">
+                        {r.photo && parts.panels.photos[r.photo] && (
+                          <button type="button" onClick={() => openLabels(r.photo)} title={r.how === 'scan' ? 'Open big: check the scan against the label' : 'Open big and type the serial'}>
+                            <img src={parts.panels.photos[r.photo]} alt="label" className="w-20 h-14 object-cover rounded" />
+                          </button>
+                        )}
                         {r.how === 'photo' ? (
-                          parts.panels.photos[r.photo]
-                            ? <button type="button" onClick={() => openLabels(r.photo)} title="Open big and type the serial"><img src={parts.panels.photos[r.photo]} alt="label" className="w-20 h-14 object-cover rounded" /></button>
-                            : <span className="flex items-center gap-1"><Camera className="w-3.5 h-3.5" /> photo</span>
+                          !parts.panels.photos[r.photo] && <span className="flex items-center gap-1"><Camera className="w-3.5 h-3.5" /> photo</span>
                         ) : (
                           <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="w-3.5 h-3.5" /> scanned{r.read_by_office ? ' · edited' : ''}</span>
                         )}
@@ -396,7 +408,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
               )}
               <div className="flex flex-wrap gap-2 mb-3">
                 {labelItems.length > 0 && (
-                  <button type="button" onClick={() => openLabels()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm"><ScanText className="w-4 h-4" /> Read label photos{unread.length ? ` (${unread.length} to type)` : ''}</button>
+                  <button type="button" onClick={() => openLabels()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm"><ScanText className="w-4 h-4" /> {scannedWithPhoto ? 'Check panel photos' : 'Read label photos'}{unread.length ? ` (${unread.length} to type)` : ` (${labelItems.length})`}</button>
                 )}
                 <button type="button" onClick={copySerials} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm"><ClipboardCopy className="w-4 h-4" /> Copy serials for portal</button>
                 <button type="button" disabled={!changedSlots.length || busy} onClick={savePanels}

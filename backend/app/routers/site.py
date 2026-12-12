@@ -53,7 +53,7 @@ admin_router = APIRouter(tags=["site-work"])
 SITE_LINK_DAYS = 7
 OLD_LINKS_KEPT = 10          # expired / cancelled links kept per customer (older ones dropped)
 SENDS_PER_HOUR = 60          # per link
-UPLOAD_URLS_PER_HOUR = 200   # per link
+UPLOAD_URLS_PER_HOUR = 300   # per link (the page asks while the worker works)
 REVIEW_LIST_MAX = 300
 VIEW_LINK_SECONDS = 3600
 
@@ -300,10 +300,22 @@ class SendIn(BaseModel):
 
 
 async def _check_photos(cid: str, part: str, photos: dict) -> dict:
-    """{slot: bytes} after checking every photo is really in R2 and small."""
+    """{slot: bytes} after checking every photo is really in R2 and small.
+    One LIST of the part's folder (a send can carry 25+ photos), a HEAD only
+    for a photo the list doesn't show."""
     sizes = {}
+    listed = {}
+    if photos:
+        prefix = sc.photo_key(cid, part, "x")[:-len("x.jpg")]
+        try:
+            listed = {o["key"]: o["size"] for o in await asyncio.to_thread(storage.list_objects, prefix)}
+        except Exception as e:
+            print(f"site: list of {prefix} failed, checking each photo: {e}")
     for slot in photos:
-        size = await asyncio.to_thread(storage.object_size, sc.photo_key(cid, part, slot))
+        key = sc.photo_key(cid, part, slot)
+        size = listed.get(key)
+        if size is None:
+            size = await asyncio.to_thread(storage.object_size, key)
         label = sc.SLOT_LABELS.get(slot) or slot.replace("label_", "Panel label ")
         if size is None:
             raise HTTPException(status_code=422, detail=f"{label} hasn't finished uploading yet")
@@ -351,6 +363,16 @@ async def _tick_steps(db, cid: str, part: str, keys, worker: str) -> None:
     if done:
         await db.customers.update_one({"_id": parse_object_id(cid), f"site.{part}": {"$type": "object"}},
                                       {"$addToSet": {f"site.{part}.ticked": {"$each": done}}})
+
+
+_background: set = set()
+
+
+def _later(coro) -> None:
+    """Run after the answer is sent (a reference is kept so it isn't collected)."""
+    task = asyncio.get_running_loop().create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
 
 async def _apply_installation_photo(db, cid: str) -> bool:
@@ -449,7 +471,9 @@ async def site_send(token: str, part: str, body: SendIn):
         raise HTTPException(status_code=409, detail="Someone else just saved this part. Reload the page.")
 
     if part == "panels" and not doc["photo_waiting"]:
-        await _apply_installation_photo(db, cid)
+        # Turning the photo into the PDF document takes a few seconds on
+        # Render: done after answering, so the worker isn't kept waiting.
+        _later(_apply_installation_photo(db, cid))
     keys = PART_STEPS[part]
     if part == "inverter" and not (doc["serial"] or {}).get("value"):
         keys = ()   # the Inverter step waits for its serial (the office reads it from the photo)

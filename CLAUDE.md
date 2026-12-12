@@ -648,7 +648,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   → WhatsApp it to them / copy; New link and Cancel per worker, "Cancel every link"). The page shows that worker's name,
   fixed (no picking, no Change). The page has the signing page's look (green header with Panels / Inverter / Wiring progress dots, serif titles, cards, pills; always light, even in night mode). The first version's shared link (`site.link`, the worker picked a name) no longer opens (410 "ask the
   office for your own link"); parts sent from it stay and belong to their worker. Two cards: **Panels** (one serial per `NO_OF_PANEL` slot, scanned — QR or
-  barcode — or a photo of the label when it won't scan, + the required **geo-tagged** customer installation photo) and
+  barcode — or a photo of the label when it won't scan; **every scan also keeps the camera frame it read** (`snap()` from
+  `BarcodeScanner.jsx`, the label around the guide frame, ~20-100 KB) as that panel's `label_<n>` photo, stored on the serial as
+  `photo` so the office checks every serial against its label — + the required **geo-tagged** customer installation photo) and
   **Wiring & inverter**: section 1 **Inverter** (serial scanned or label photo, and the inverter photo — both optional for now, either one is enough; filled
   when the inverter is up) and section 2 **Wiring** (optional for now: generation meter, ACDB + DCDB in one photo, earthing,
   2 other), with **one Send** for both (`WiSendBar` / `wiPlan` in `SitePage.jsx`): it sends each section that has
@@ -662,24 +664,30 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (not over an office upload: `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels,
   Wiring → the wiring group, Inverter → inverter only with a serial; date today, Done by = the worker; a done step is
   untouched). A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
-  the installation photo is taken with the camera; GPS starts when the camera opens; only after a photo came out with
-  no location does the page offer "Pick geo-tagged photo from gallery" (a photo already stamped by a GPS camera app: kept
+  the installation photo is taken with the camera; GPS starts when the camera opens; "Pick geo-tagged photo from gallery"
+  is always offered beside it (a photo already stamped by a GPS camera app: kept
   as it is, its EXIF GPS + date read by `utils/exifGps.js` before shrinking, `source: gallery`, always "Needs a look"); the address comes from
   OpenStreetMap Nominatim and a small street map from OpenStreetMap tiles (free, no key; "© OpenStreetMap" on the map), and
-  the photo gets a dark strip: map + pin, place, address, lat/long (± m), date-time IST (no badge, no customer name). No signal: stamped with
+  the photo gets a dark strip: map + pin, place, address, lat/long (± m), date-time IST, "Note : <customer name>" (a gallery photo
+  keeps its own stamp, nothing added). No signal: stamped with
   what the phone knows and stamped again (from the raw photo kept in the draft) before upload. `geo` {lat, lng, accuracy,
   place, address, postcode, taken_at, source camera|camera_app|gallery, fresh} or {missing, reason} is stored on `site.panels`
   (`clean_geo`; a resend without a new photo keeps it); "Needs a look" (`geo_warnings`): no GPS, rough (> 200 m), maybe an
   old photo (phone camera app, file older than 10 min), PIN's first 3 digits ≠ the customer's PIN_CODE. The phone keeps
-  everything in IndexedDB (`utils/siteStore.js`) and retries until sent; photos go straight to R2 with presigned PUT links
+  everything in IndexedDB (`utils/siteStore.js`) and retries until sent. **Speed**: a photo is shrunk when taken and starts
+  uploading in the background ~1 s later (one `upload-urls` call for all new slots, links cached for the link's life, 4 PUTs at a
+  time; `putPhoto` / `uploadSlots` in `SitePage.jsx`, drafts changed only through `commit()` so a finishing upload never undoes an
+  edit; a retaken photo is uploaded again), so Send is mostly one JSON request; the server checks the photos with one LIST of the
+  part's folder (not a HEAD each) and makes the installation photo document after answering (`_later`). Photos go straight to R2 with presigned PUT links
   (`storage.presigned_put_url`; R2 CORS needs PUT for the frontend's origin: `scripts/configure_r2_cors.py --origin
   https://<frontend>`), the send is JSON and the server checks each photo is in R2 and ≤ 400 KB. Scanning:
   `BarcodeDetector` (Android) or zxing-wasm (iPhone, loaded on demand, `utils/barcodeScan.js`); an inverter QR code is
   refused unless it fits the make's learned shape (UTL's QR codes are the WiFi codes). No per-make rules yet:
   `serial_shape` learns length + leading letters from earlier customers of the make (warnings only). Review: `/site-work`
   (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look" (`needs_attention`); a photo opens big on the page
-  (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →) with the serial box under label photos ("Read
-  label photos": type, Enter = next label, Save serials); correct, **Copy serials for portal**, DCR comparison, the
+  (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →) with the serial box under every panel photo ("Check panel
+  photos": label photos to type, scanned ones to check / correct; Enter = next, Save serials). The confirm popup
+  (`ConfirmDialog`) is drawn on `document.body`, so it shows above that viewer; correct, **Copy serials for portal**, DCR comparison, the
   photo's location with an Open map link. **Reset** (bottom of the review: Reset panels only / Reset wiring & inverter only /
   Reset everything; `components/site/ResetSiteModal.jsx`, type DELETE): `GET /api/site-work/{id}/reset` lists what would go,
   `POST` deletes the part records + their R2 photos (`customers/<id>/site/<part>/`), `site_panel_serials`, INVERTER_SR_NO only
