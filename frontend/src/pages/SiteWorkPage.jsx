@@ -428,7 +428,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
                 </div>
               )}
               <div className="flex gap-2 mb-1">
-                <input value={inv} onChange={(e) => setInv(e.target.value)} placeholder={d.inverter.how === 'photo' ? 'Type from the label photo' : ''}
+                <input value={inv} onChange={(e) => setInv(e.target.value)} placeholder={d.inverter.how === 'photo' ? 'Type from the label photo' : !d.inverter.value ? 'No serial sent from site' : ''}
                   className={`flex-1 font-mono px-2 py-1.5 rounded border text-sm dark:bg-transparent ${!d.inverter.value ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/10' : ''}`} />
                 <button type="button" disabled={busy || !inv.trim() || (inv.trim().toUpperCase() === (d.inverter.value || '') && !d.inverter.conflict)} onClick={saveInverter}
                   className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save</button>

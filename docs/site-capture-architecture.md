@@ -325,9 +325,9 @@ Not yet:
   The first version's shared link (`site.link`) no longer opens (410: ask the office for your own link), and the
   page has no name picker; parts sent from a shared link stay and belong to their worker.
 - **No separate Inverter card.** "Wiring & inverter" holds the Inverter section (serial + inverter photo, both
-  required) and the Wiring section (optional photos: generation meter, ACDB + DCDB in one photo, earthing, 2 other).
-  One Send for the screen: it sends whatever is new and complete (an unfinished inverter stays on the phone while the
-  wiring photos go; wiring needs at least one photo). On the server they stay the `inverter` and `wiring` parts.
+  optional for now: either one is enough; no serial = the Inverter step waits for the office) and the Wiring section (optional photos: generation meter, ACDB + DCDB in one photo, earthing, 2 other).
+  One Send for the screen: it sends whatever is new and complete (a label-photo serial without its label photo stays on the
+  phone while the wiring photos go; wiring needs at least one photo). On the server they stay the `inverter` and `wiring` parts.
 - **Geo-tagged installation photo**, drawn on the phone (`utils/geoStamp.js`): GPS + OpenStreetMap address and street
   map, date-time (no badge or customer name on the photo). Camera only. The raw location is stored (`site.panels.geo`) and checked against the
   customer's PIN.

@@ -641,11 +641,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   fixed (no picking, no Change). The page has the signing page's look (green header with Panels / Inverter / Wiring progress dots, serif titles, cards, pills; always light, even in night mode). The first version's shared link (`site.link`, the worker picked a name) no longer opens (410 "ask the
   office for your own link"); parts sent from it stay and belong to their worker. Two cards: **Panels** (one serial per `NO_OF_PANEL` slot, scanned — QR or
   barcode — or a photo of the label when it won't scan, + the required **geo-tagged** customer installation photo) and
-  **Wiring & inverter**: section 1 **Inverter** (serial scanned or label photo + the inverter photo, both required; filled
+  **Wiring & inverter**: section 1 **Inverter** (serial scanned or label photo, and the inverter photo — both optional for now, either one is enough; filled
   when the inverter is up) and section 2 **Wiring** (optional for now: generation meter, ACDB + DCDB in one photo, earthing,
   2 other), with **one Send** for both (`WiSendBar` / `wiPlan` in `SitePage.jsx`): it sends each section that has
-  something new on the phone and is complete — the inverter only with serial + photo (otherwise it stays on the phone and
-  the bar says what it needs while the wiring goes), the wiring once it has at least one photo (internally still the
+  something new on the phone and is complete — the inverter once it has a serial or a photo (a label-photo serial needs its label
+  photo; until then it stays on the phone and the bar says so while the wiring goes), the wiring once it has at least one photo (internally still the
   parts `inverter` and `wiring`, sent one after the other). The worker who sends a part owns it
   (`owner`): only their link may change it (403 for anyone else; from any phone); the admin's "Let someone else send" clears
   it. **No approval**: a send saves at once — panel serials (`site.panels`, flat copy `site_panel_serials`, unique across
