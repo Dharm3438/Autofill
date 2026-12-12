@@ -218,28 +218,27 @@ class SiteLinkTest(_SiteBase):
         self.assertEqual(data["customer"]["name"], "Amit Patil")
         self.assertEqual(data["customer"]["panels"], 2)
         self.assertEqual(data["worker"], "Ramesh")
-        self.assertEqual(data["workers"], [])
+        self.assertNotIn("workers", data)
         self.assertIsNone(data["parts"]["panels"])
 
-    def test_old_shared_link_still_works_with_a_picked_name(self):
+    def test_old_shared_link_is_refused_but_its_work_stays(self):
         future = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
         self.raw.customers.update_one({"_id": self.oid}, {"$set": {"site.link": {"token": "shared-1", "expires_at": future}}})
-        data = run(site.open_site_link("shared-1"))["data"]
-        self.assertIsNone(data["worker"])
-        self.assertEqual(data["workers"], ["Ramesh", "Sunil"])
-        self.upload("panels", "installation")
-        body = dict(serials=[{"how": "scan", "value": "41434022"}, {"how": "scan", "value": "41434319"}],
-                    photos={"installation": True})
-        with self.assertRaises(HTTPException) as e:          # no name picked
+        with self.assertRaises(HTTPException) as e:
+            run(site.open_site_link("shared-1"))
+        self.assertEqual(e.exception.status_code, 410)
+        self.assertIn("your own link", e.exception.detail)
+        body = dict(serials=[{"how": "scan", "value": "41434022"}], photos={"installation": True})
+        with self.assertRaises(HTTPException) as e:
             run(site.site_send("shared-1", "panels", site.SendIn(device_key=PHONE_A, **body)))
-        self.assertEqual(e.exception.status_code, 422)
-        run(site.site_send("shared-1", "panels", site.SendIn(device_key=PHONE_A, worker="Sunil", **body)))
-        self.assertEqual(self.stored()["site"]["panels"]["owner"], "Sunil")
-        with self.assertRaises(HTTPException):               # same name, other phone
-            run(site.site_send("shared-1", "panels", site.SendIn(device_key=PHONE_B, worker="Sunil", **body)))
-        with self.assertRaises(HTTPException):               # Ramesh's own link: not his part
+        self.assertEqual(e.exception.status_code, 410)
+        # A part sent from a shared link before (no `owner`, a device) belongs to
+        # its worker: their own link may change it, nobody else's.
+        self.send_panels(worker="Sunil", device=PHONE_B)
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site.panels.owner": ""}})
+        with self.assertRaises(HTTPException):
             self.send_panels()
-        self.send_panels(worker="Sunil", device=PHONE_B)     # Sunil's own link, any phone
+        self.send_panels(worker="Sunil", device=PHONE_A)
 
     def test_panels_send_saves_serials_ticks_step_and_uses_photo(self):
         self.send_panels()
@@ -371,7 +370,7 @@ class SiteLinkTest(_SiteBase):
 
     def test_upload_urls_only_for_the_owner_and_known_slots(self):
         urls = run(site.site_upload_urls(self.token, site.UploadUrlsIn(
-            device_key=PHONE_A, worker="Ramesh", part="panels", slots=["installation", "label_1"])))["data"]["urls"]
+            device_key=PHONE_A, part="panels", slots=["installation", "label_1"])))["data"]["urls"]
         self.assertEqual(urls["installation"], "put:" + sc.photo_key(self.id, "panels", "installation"))
         with self.assertRaises(HTTPException):
             run(site.site_upload_urls(self.token, site.UploadUrlsIn(

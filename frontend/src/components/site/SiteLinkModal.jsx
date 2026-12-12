@@ -168,12 +168,7 @@ export default function SiteLinkModal({ customerId, onClose }) {
               </div>
             )}
 
-            {info.shared_link && (
-              <div className="text-xs text-gray-500 mb-2">
-                An older shared link (workers pick their name) is open until {day(info.shared_link.expires_at)}.
-              </div>
-            )}
-            {(info.links.length > 0 || info.shared_link) && (
+            {info.links.length > 0 && (
               <button type="button" onClick={() => cancel(null)} className="text-xs text-red-700 underline">Cancel every link of this customer</button>
             )}
           </>

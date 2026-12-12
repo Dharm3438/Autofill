@@ -18,8 +18,8 @@ serial (services/site_capture.py has the parts and the checks).
     someone else send it. The admin reviews and corrects everything on the
     Site work page (`site:review`).
   • Links made before per-worker links (`site.link`, one shared link where the
-    worker picks their name) keep working until they expire: there a part
-    belongs to that name on that phone (device key).
+    worker picked their name) no longer open (410: ask the office for your own
+    link). Parts sent from them stay; their worker owns them.
 
 Everything is kept on the customer as `site` (never sent in customer answers,
 see routers/customers._INTERNAL_FIELDS) and `site_panel_serials` (the panel
@@ -30,7 +30,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
@@ -105,15 +105,15 @@ def _live(link: dict) -> bool:
 
 
 async def _link_customer(db, token: str) -> tuple[dict, dict]:
-    """(customer, link) for a live link: 404 unknown, 410 cancelled/expired.
-    A worker's link carries `worker`; the old shared link has none."""
+    """(customer, link) for a worker's live link: 404 unknown, 410 cancelled,
+    expired, or an old shared link (retired: every link is now one worker's)."""
     if not token or len(token) > 100:
         raise HTTPException(status_code=404, detail="This link is not valid")
     c = await db.customers.find_one({"$or": [{"site.links.token": token}, {"site.link.token": token}]}, _SITE_READ)
     site = (c or {}).get("site") or {}
     link = next((x for x in site.get("links") or [] if x.get("token") == token), None)
     if link is None and (site.get("link") or {}).get("token") == token:
-        link = {**site["link"], "worker": None}
+        raise HTTPException(status_code=410, detail="This is an old shared link. Ask the office to send you your own link.")
     if not c or link is None:
         raise HTTPException(status_code=404, detail="This link is not valid. Ask the office for a new one.")
     if link.get("cancelled_at"):
@@ -134,25 +134,14 @@ def part_owner(part_doc: dict | None) -> Optional[str]:
     return part_doc.get("worker") if part_doc.get("device") else None
 
 
-def _owned_by_other(part_doc: dict | None, link: dict, device: str, worker: Optional[str]) -> Optional[str]:
+def _owned_by_other(part_doc: dict | None, link: dict) -> Optional[str]:
     """The owner's name when someone else sent this part, else None."""
     owner = part_owner(part_doc)
-    if owner is None:
-        return None
-    if link.get("worker"):
-        return None if owner == link["worker"] else owner
-    # Old shared link: the same name on the same phone.
-    if part_doc.get("device") == sc.device_hash(device) and (worker is None or owner == worker):
-        return None
-    return owner
+    return None if owner is None or owner == link["worker"] else owner
 
 
-def _mine(part_doc: dict | None, link: dict, device: Optional[str]) -> bool:
-    if not part_doc:
-        return False
-    if link.get("worker"):
-        return part_doc.get("worker") == link["worker"]
-    return bool(device) and part_doc.get("device") == sc.device_hash(device)
+def _mine(part_doc: dict | None, link: dict) -> bool:
+    return bool(part_doc) and part_doc.get("worker") == link.get("worker")
 
 
 def _check_device(device_key: str) -> str:
@@ -217,15 +206,14 @@ def _photo_links(cid: str, part: str, part_doc: dict) -> dict:
     return out
 
 
-def _part_out(cid: str, part: str, doc: dict | None, link: Optional[dict] = None,
-              device: Optional[str] = None) -> Optional[dict]:
+def _part_out(cid: str, part: str, doc: dict | None, link: Optional[dict] = None) -> Optional[dict]:
     if not doc:
         return None
     return {
         "worker": doc.get("worker"),
         "sent_at": doc.get("sent_at"),
         "send_count": doc.get("send_count") or 0,
-        "mine": _mine(doc, link or {}, device) if link else False,
+        "mine": _mine(doc, link) if link else False,
         "owner_cleared": part_owner(doc) is None,
         "geo": doc.get("geo"),
         "serials": doc.get("serials"),
@@ -253,23 +241,17 @@ def _customer_head(c: dict) -> dict:
 
 
 @router.get("/{token}")
-async def open_site_link(token: str, x_site_device: Optional[str] = Header(None)):
+async def open_site_link(token: str):
     db = get_db()
     c, link = await _link_customer(db, token)
     cid = str(c["_id"])
     site = c.get("site") or {}
-    shared = not link.get("worker")
-    roster = await worker_roster(db) if shared else None
-    assigned = {part: (((c.get("today_assign") or {}).get(part) or {}).get("name")) for part in sc.PARTS}
     return {"success": True, "data": {
         "customer_id": cid,
         "customer": _customer_head(c),
         "expires_at": link["expires_at"],
-        # A worker's link: their name, fixed. The old shared link: pick one.
-        "worker": link.get("worker"),
-        "workers": roster.site if shared else [],
-        "assigned": assigned if shared else {},
-        "parts": {p: _part_out(cid, p, site.get(p), link, x_site_device) for p in sc.PARTS},
+        "worker": link["worker"],   # the link's own worker, fixed
+        "parts": {p: _part_out(cid, p, site.get(p), link) for p in sc.PARTS},
         "shapes": await _shapes(db, c),
         "max_photo_kb": sc.MAX_PHOTO_BYTES // 1024,
         "wiring_slots": list(sc.WIRING_SLOTS),
@@ -278,7 +260,6 @@ async def open_site_link(token: str, x_site_device: Optional[str] = Header(None)
 
 class UploadUrlsIn(BaseModel):
     device_key: str
-    worker: Optional[str] = None
     part: str
     slots: list[str] = Field(default_factory=list, max_length=70)
 
@@ -290,10 +271,10 @@ async def site_upload_urls(token: str, body: UploadUrlsIn):
     db = get_db()
     c, link = await _link_customer(db, token)
     await _rate(db, token, "urls", UPLOAD_URLS_PER_HOUR)
-    device = _check_device(body.device_key)
+    _check_device(body.device_key)
     if body.part not in sc.PARTS:
         raise HTTPException(status_code=400, detail="Unknown part")
-    owner = _owned_by_other((c.get("site") or {}).get(body.part), link, device, link.get("worker") or body.worker)
+    owner = _owned_by_other((c.get("site") or {}).get(body.part), link)
     if owner:
         raise HTTPException(status_code=403, detail=f"Sent by {owner}. Ask the office to change it.")
     expires_at = datetime.fromisoformat(link["expires_at"])
@@ -310,7 +291,6 @@ async def site_upload_urls(token: str, body: UploadUrlsIn):
 
 class SendIn(BaseModel):
     device_key: str
-    worker: Optional[str] = Field(default=None, max_length=80)   # old shared link only
     serials: Optional[list[dict]] = Field(default=None, max_length=sc.MAX_PANELS)
     serial: Optional[dict] = None
     photos: dict[str, bool] = Field(default_factory=dict)
@@ -397,15 +377,8 @@ async def site_send(token: str, part: str, body: SendIn):
     device = _check_device(body.device_key)
     site = c.get("site") or {}
     old = site.get(part) or {}
-    worker = link.get("worker")
-    if not worker:   # old shared link: the name picked on the page
-        worker = (body.worker or "").strip()
-        if not worker:
-            raise HTTPException(status_code=422, detail="Pick your name first")
-        roster = await worker_roster(db)
-        if roster.site and worker not in roster.site and worker != old.get("worker"):
-            raise HTTPException(status_code=422, detail=f"{worker} is not in the Workers list")
-    owner = _owned_by_other(old, link, device, worker)
+    worker = link["worker"]
+    owner = _owned_by_other(old, link)
     if owner:
         raise HTTPException(status_code=403, detail=f"Sent by {owner}. Ask the office to change it.")
 
@@ -492,7 +465,7 @@ async def site_send(token: str, part: str, body: SendIn):
     await activity.record("site_part_sent", _site_user(worker), customer=c, detail=detail)
     fresh = await db.customers.find_one({"_id": c["_id"]}, {"site": 1})
     return {"success": True, "message": "Sent to office",
-            "data": {"part": _part_out(cid, part, (fresh.get("site") or {}).get(part), link, device)}}
+            "data": {"part": _part_out(cid, part, (fresh.get("site") or {}).get(part), link)}}
 
 
 # ── Admin: link ───────────────────────────────────────────────────────────────
@@ -517,18 +490,16 @@ async def _link_info(db, c: dict) -> dict:
         if name and name not in [a["name"] for a in assigned]:
             assigned.append({"name": name, "phone": phones.get(name)})
     site = c.get("site") or {}
-    old = site.get("link") or {}
     return {
         "customer_name": c.get("CONSUMER_NAME"), "city": c.get("INSTALLATION_CITY"),
         "address": c.get("CONSUMER_ADDRESS"), "phone": c.get("CONSUMER_PHONE"),
         "assigned": assigned, "workers": [{"name": n, "phone": p} for n, p in sorted(phones.items())],
         "links": [_link_out(x) for x in site.get("links") or [] if _live(x)],
-        "shared_link": _link_out(old) if _live(old) else None,
     }
 
 
 _LINK_READ = {"CONSUMER_NAME": 1, "CONSUMER_ADDRESS": 1, "INSTALLATION_CITY": 1, "CONSUMER_PHONE": 1,
-              "site.link": 1, "site.links": 1, "today_assign": 1}
+              "site.links": 1, "today_assign": 1}
 
 
 async def _link_target(db, customer_id: str) -> dict:
@@ -597,12 +568,9 @@ async def cancel_site_link(customer_id: str, worker: Optional[str] = Query(None)
         if _live(x) and (worker is None or x.get("worker") == worker):
             x, hit = {**x, "cancelled_at": now}, True
         links.append(x)
-    fields = {"site.links": links} if hit else {}
-    if worker is None and _live(site.get("link") or {}):
-        fields["site.link.cancelled_at"] = now
-    if not fields:
+    if not hit:
         raise HTTPException(status_code=404, detail="No open site link")
-    await db.customers.update_one({"_id": c["_id"]}, {"$set": fields})
+    await db.customers.update_one({"_id": c["_id"]}, {"$set": {"site.links": links}})
     c = await _link_target(db, customer_id)
     return {"success": True, "message": "Link cancelled", "data": await _link_info(db, c)}
 
@@ -861,7 +829,7 @@ def _reset_plan(c: dict) -> dict:
     links = [x for x in site.get("links") or [] if _live(x)]
     return {
         "parts": parts,
-        "links": [x.get("worker") for x in links] + (["shared link"] if _live(site.get("link") or {}) else []),
+        "links": [x.get("worker") for x in links],
         "later_done": [_step_brief(s) for s in steps if s["key"] in LATER_STEPS and s["status"] == "done"],
     }
 
@@ -941,9 +909,6 @@ async def reset_site_work(customer_id: str, body: ResetIn, user=Depends(require(
         if links_cancelled:
             sets["site.links"] = links
             flt["site.links"] = site.get("links")
-        if _live(site.get("link") or {}):
-            sets["site.link.cancelled_at"] = now
-            links_cancelled.append("shared link")
     update = {k: v for k, v in (("$set", sets), ("$unset", unset)) if v}
     if update:
         res = await db.customers.update_one(flt, update)
