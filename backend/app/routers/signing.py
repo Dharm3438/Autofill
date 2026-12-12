@@ -546,7 +546,7 @@ async def signed_docs_links(token: str):
     """
     customer = await _signed_customer(token)
     from ..services.doc_generation import bundle_links
-    files = await bundle_links(customer["r2_prefix"])
+    files = await bundle_links(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not files:
         raise HTTPException(status_code=404, detail="No finalized documents available")
     return {"success": True, "data": {"files": files}}
@@ -558,7 +558,7 @@ async def signed_docs_links(token: str):
 async def download_signed_docs(token: str):
     customer = await _signed_customer(token)
     from ..services.doc_generation import build_customer_bundle, zip_bundle
-    bundle = await build_customer_bundle(customer["r2_prefix"])
+    bundle = await build_customer_bundle(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not bundle:
         raise HTTPException(status_code=404, detail="No finalized documents available")
 
@@ -570,7 +570,7 @@ async def download_signed_docs(token: str):
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename={safe_name}_signed_docs.zip"},
+        headers={"Content-Disposition": f"attachment; filename={safe_name}_documents.zip"},
     )
 
 

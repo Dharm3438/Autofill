@@ -881,7 +881,10 @@ submitted_at, ip_address
   Agreement (pdf-lib) and zips them (fflate) — `utils/directDownload.js`. The first page is the
   stamped upload, or the generated (unstamped) first page until one is uploaded (`bundle_plan`), so
   Download right after Generate gives the whole agreement (bank / loan papers). Never both. The server-built `/zip`
-  is only the fallback. Upload previews (`/uploads/{id}/{kind}/link`) open R2 links too.
+  is only the fallback. **Every file is a PDF named customer name + document**: `<Name>_Annexure_1.pdf`,
+  `<Name>_Annexure_3.pdf`, `<Name>_NP_Agreement.pdf`, `<Name>_WCR_Aadhar.pdf`, and when uploaded
+  `<Name>_Installation_Photo.pdf`, `<Name>_DCR.pdf` (`upload_out_names`; `bundle_plan` takes the name); the zip is
+  `<Name>_documents.zip`. The signing page's download (after "Signed") is the same bundle (`bundle_plan`). Upload previews (`/uploads/{id}/{kind}/link`) open R2 links too.
 - `GET  /api/documents/download/{customer_id}/np-agreement/links` — the Customers page's Print button: the
   **whole** filled, unsigned NP Agreement (`{name, url, first_page_url}`: the generated first page, never the
   stamped upload, + pages 2+); the browser joins them (`npAgreementFromLinks`) and opens the PDF in a tab

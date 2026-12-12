@@ -67,9 +67,21 @@ INSTALLATION_UPLOAD_KEY = UPLOAD_PREFIX + "installation.pdf"
 DCR_UPLOAD_KEY          = UPLOAD_PREFIX + "dcr.pdf"
 NP_STAMP_UPLOAD_KEY     = UPLOAD_PREFIX + "np_first_page_stamped.pdf"
 
-# Friendly filenames for uploaded extras in the delivered bundle.
+# Filenames for the uploaded extras in the delivered bundle: the customer's
+# name first, like the generated ones ("Ramesh Patil_DCR.pdf"); the bare names
+# only when the name is unknown.
 INSTALLATION_OUT_NAME = "Customer_Installation_Photo.pdf"
 DCR_OUT_NAME          = "DCR.pdf"
+INSTALLATION_OUT_SUFFIX = "_Installation_Photo.pdf"
+DCR_OUT_SUFFIX          = "_DCR.pdf"
+
+
+def upload_out_names(customer_name=None) -> tuple[str, str]:
+    """(installation photo, DCR) file names in the bundle for this customer."""
+    name = sanitize(customer_name or "")
+    if not name:
+        return INSTALLATION_OUT_NAME, DCR_OUT_NAME
+    return name + INSTALLATION_OUT_SUFFIX, name + DCR_OUT_SUFFIX
 
 # WCR and Aadhaar declaration are delivered as a single combined PDF (WCR pages
 # first, then the Aadhaar declaration). They are filled and converted as separate
@@ -1081,21 +1093,23 @@ async def fetch_signing_document(prefix: str, customer: dict, key: str,
     return item["label"], data
 
 
-def list_customer_documents(prefix: str, objects: list[dict]) -> list[dict]:
+def list_customer_documents(prefix: str, objects: list[dict], customer_name=None) -> list[dict]:
     """Logical document list (name/size) for the admin panel — no downloads."""
     docs = [
         {"name": o["name"], "size": o["size"], "type": "pdf"}
         for o in objects if _is_deliverable(prefix, o)
     ]
     by_key = {o["key"]: o for o in objects}
+    install_name, dcr_name = upload_out_names(customer_name)
     if prefix + INSTALLATION_UPLOAD_KEY in by_key:
-        docs.append({"name": INSTALLATION_OUT_NAME, "size": by_key[prefix + INSTALLATION_UPLOAD_KEY]["size"], "type": "pdf"})
+        docs.append({"name": install_name, "size": by_key[prefix + INSTALLATION_UPLOAD_KEY]["size"], "type": "pdf"})
     if prefix + DCR_UPLOAD_KEY in by_key:
-        docs.append({"name": DCR_OUT_NAME, "size": by_key[prefix + DCR_UPLOAD_KEY]["size"], "type": "pdf"})
+        docs.append({"name": dcr_name, "size": by_key[prefix + DCR_UPLOAD_KEY]["size"], "type": "pdf"})
     return sorted(docs, key=lambda d: d["name"])
 
 
-def bundle_plan(prefix: str, objects: list[dict]) -> tuple[list[tuple[str, str, bool]], str | None]:
+def bundle_plan(prefix: str, objects: list[dict],
+                customer_name=None) -> tuple[list[tuple[str, str, bool]], str | None]:
     """
     What the delivered bundle holds, without downloading anything:
     ([(output name, R2 key, needs the first page in front)], first-page key
@@ -1113,8 +1127,9 @@ def bundle_plan(prefix: str, objects: list[dict]) -> tuple[list[tuple[str, str, 
         if not _is_deliverable(prefix, o):
             continue
         plan.append((o["name"], o["key"], o["name"].endswith(NP_AGREEMENT_SUFFIX)))
-    for upload_key, out_name in ((prefix + INSTALLATION_UPLOAD_KEY, INSTALLATION_OUT_NAME),
-                                 (prefix + DCR_UPLOAD_KEY, DCR_OUT_NAME)):
+    install_name, dcr_name = upload_out_names(customer_name)
+    for upload_key, out_name in ((prefix + INSTALLATION_UPLOAD_KEY, install_name),
+                                 (prefix + DCR_UPLOAD_KEY, dcr_name)):
         if upload_key in keys:
             plan.append((out_name, upload_key, False))
     stamp_key = prefix + NP_STAMP_UPLOAD_KEY
@@ -1133,7 +1148,7 @@ def bundle_plan(prefix: str, objects: list[dict]) -> tuple[list[tuple[str, str, 
 DOWNLOAD_LINK_SECONDS = 600
 
 
-async def bundle_links(prefix: str) -> list[dict]:
+async def bundle_links(prefix: str, customer_name=None) -> list[dict]:
     """
     The delivered bundle as short-lived direct R2 links, for the browser to
     download and zip itself (R2 downloads are free; streaming them through
@@ -1144,7 +1159,7 @@ async def bundle_links(prefix: str) -> list[dict]:
     """
     loop = asyncio.get_event_loop()
     objects = await loop.run_in_executor(None, storage.list_objects, prefix)
-    plan, stamp_key = bundle_plan(prefix, objects)
+    plan, stamp_key = bundle_plan(prefix, objects, customer_name)
     sign = lambda key: storage.presigned_url(key, DOWNLOAD_LINK_SECONDS)  # noqa: E731
     stamp_url = sign(stamp_key) if stamp_key else None
     links = []
@@ -1156,7 +1171,7 @@ async def bundle_links(prefix: str) -> list[dict]:
     return links
 
 
-async def build_customer_bundle(prefix: str) -> list[tuple[str, bytes]]:
+async def build_customer_bundle(prefix: str, customer_name=None) -> list[tuple[str, bytes]]:
     """
     Assemble the final set of PDFs delivered to the customer:
       • generated docs (Annexure, Aadhar, WCR, etc.)
@@ -1167,7 +1182,7 @@ async def build_customer_bundle(prefix: str) -> list[tuple[str, bytes]]:
     """
     loop = asyncio.get_event_loop()
     objects = await loop.run_in_executor(None, storage.list_objects, prefix)
-    plan, stamp_key = bundle_plan(prefix, objects)
+    plan, stamp_key = bundle_plan(prefix, objects, customer_name)
 
     stamp_bytes = None
     if stamp_key:

@@ -92,14 +92,20 @@ class BundleLinksTests(unittest.TestCase):
         blobs[PREFIX + dg.NP_STAMP_UPLOAD_KEY] = _pdf(1, "stamp")
         blobs[PREFIX + f"{NAME}_NP_Agreement.pdf"] = _pdf(3, "agreement")
         with FakeStorage(FULL_FOLDER, blobs):
-            links = run(dg.bundle_links(PREFIX))
-            bundle = run(dg.build_customer_bundle(PREFIX))
+            links = run(dg.bundle_links(PREFIX, NAME))
+            bundle = run(dg.build_customer_bundle(PREFIX, NAME))
+            unnamed = run(dg.bundle_links(PREFIX))
 
         self.assertEqual([f["name"] for f in links], [name for name, _ in bundle])
+        # Every file: the customer's name, then the document; all PDFs.
         self.assertEqual([f["name"] for f in links], [
             f"{NAME}_Annexure_1.pdf", f"{NAME}_NP_Agreement.pdf", f"{NAME}_WCR_Aadhar.pdf",
-            dg.INSTALLATION_OUT_NAME, dg.DCR_OUT_NAME,
+            f"{NAME}_Installation_Photo.pdf", f"{NAME}_DCR.pdf",
         ])
+        self.assertEqual([f["name"] for f in unnamed][-2:], [dg.INSTALLATION_OUT_NAME, dg.DCR_OUT_NAME])
+        # The admin's document list names them the same way.
+        self.assertEqual(sorted(d["name"] for d in dg.list_customer_documents(PREFIX, FULL_FOLDER, NAME)),
+                         sorted(f["name"] for f in links))
         stamped = [f for f in links if "stamp_url" in f]
         self.assertEqual([f["name"] for f in stamped], [f"{NAME}_NP_Agreement.pdf"])
         self.assertEqual(stamped[0]["stamp_url"], fake_link(PREFIX + dg.NP_STAMP_UPLOAD_KEY, dg.DOWNLOAD_LINK_SECONDS))

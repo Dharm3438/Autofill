@@ -92,12 +92,12 @@ async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
 @router.get("/list/{customer_id}")
 async def list_documents(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE))):
     db = get_db()
-    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"r2_prefix": 1})
+    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"r2_prefix": 1, "CONSUMER_NAME": 1})
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
 
     objects = await asyncio.to_thread(storage.list_objects, customer["r2_prefix"])
-    files = list_customer_documents(customer["r2_prefix"], objects)
+    files = list_customer_documents(customer["r2_prefix"], objects, customer.get("CONSUMER_NAME"))
     return {"success": True, "data": files}
 
 
@@ -195,11 +195,11 @@ async def download_links(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     files `/zip` builds here, without the bytes passing through this server.
     """
     db = get_db()
-    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"r2_prefix": 1})
+    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"r2_prefix": 1, "CONSUMER_NAME": 1})
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
 
-    files = await bundle_links(customer["r2_prefix"])
+    files = await bundle_links(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not files:
         raise HTTPException(status_code=404, detail="No documents found")
     return {"success": True, "data": {"files": files}}
@@ -214,7 +214,7 @@ async def download_zip(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)))
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
 
-    bundle = await build_customer_bundle(customer["r2_prefix"])
+    bundle = await build_customer_bundle(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not bundle:
         raise HTTPException(status_code=404, detail="No documents found")
 
@@ -226,5 +226,5 @@ async def download_zip(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)))
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename={safe_name}_docs.zip"}
+        headers={"Content-Disposition": f"attachment; filename={safe_name}_documents.zip"}
     )
