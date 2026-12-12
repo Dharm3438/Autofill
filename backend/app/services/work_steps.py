@@ -1,8 +1,8 @@
 """The ONLY code that changes a customer's installation checklist.
 
-Every tick and un-tick — Installations → Manage, the Today page, the site-work
-links, the customer signing (Documents Ready), the DCR upload (DCR Ready), and
-anything added later — goes through one of the functions below. Nothing else
+Every tick and un-tick — Installations → Manage, the site-work links, the
+customer signing (Documents Ready), the DCR upload (DCR Ready), and anything
+added later — goes through one of the functions below. Nothing else
 may write `installation_steps` (tests/test_work_steps.py fails if it does).
 Read docs/INSTALLATION_STEPS.md before changing this file.
 
@@ -10,13 +10,12 @@ The rules, in one place:
 
 1. Tick = "mark done IF STILL PENDING" (`tick`). A step that is already done
    is left exactly as it is — date, "Done by", everything — and the answer
-   says who did it (`already`). The first tick wins, so a page showing an old
-   copy of the checklist, a double tap, or two automatic ticks can never
+   says who did it (`already`). The first tick wins, so a site link sent
+   after a Manage tick, a double tap, or two automatic ticks can never
    overwrite a tick made elsewhere.
 2. Every change stamps the changed steps: `tick_id` (new random id per save),
-   `source` (manage / today / site / signing / dcr / system), `ticked_at`,
-   `ticked_by`. Undo (`undo`) takes back only the steps that still carry
-   ITS tick_id; if anyone changed them since, nothing is undone (409).
+   `source` (manage / site / signing / dcr / system; "today" on ticks made
+   before the Today page lost its Mark done), `ticked_at`, `ticked_by`.
 3. An edit from Manage (`set_step`, `set_group`: untick, new date, new
    "Done by") sends `base` = the step as the window showed it. If the step was
    changed since by someone else, the edit is refused (409) with the step as
@@ -55,7 +54,8 @@ from ..models.work_rules import JOB_STEPS, Work
 from . import activity
 from .workers import worker_roster
 
-SOURCES = ("manage", "today", "site", "signing", "dcr", "system")
+# "today" is still found on ticks made by the Today page's old Mark done.
+SOURCES = ("manage", "site", "signing", "dcr", "system")
 
 # What is stored per step. Labels, groups and worker lists live in code.
 STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
@@ -205,7 +205,7 @@ async def answer(db, customer_id: str, steps: list, **extra) -> dict:
     }
 
 
-# ── Tick / undo (Today, site links, signing, DCR, anything automatic) ─────────
+# ── Tick (site links, signing, DCR, anything automatic) ───────────────────────
 
 async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: Optional[dict] = None,
                performed_by=UNSET, by_if_allowed: bool = False, completed_date: Optional[str] = None) -> dict:
@@ -255,24 +255,6 @@ async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: 
     out = await _write(db, customer_id, change, source=source, user=user)
     return {"ticked": out["changed"], "already": out["result"], "tick_id": out["tick_id"],
             "steps": out["steps"], "before": out["before"]}
-
-
-async def undo(db, customer_id: str, tick_id: str, *, source: str, user: Optional[dict] = None) -> dict:
-    """Take back one save: un-tick the steps that still carry `tick_id`. If
-    none do (someone changed them since), nothing changes and it's a 409."""
-    if not tick_id:
-        raise HTTPException(status_code=400, detail="Nothing to undo")
-
-    async def change(_c, steps):
-        mine = [s for s in steps if s.get("tick_id") == tick_id and s["status"] == "done"]
-        if not mine:
-            raise StepConflict("This was changed since, so it can't be undone here. "
-                               "Check it in Installations → Manage.", steps)
-        for s in mine:
-            s["status"] = "pending"
-
-    out = await _write(db, customer_id, change, source=source, user=user)
-    return {"unticked": out["changed"], "steps": out["steps"]}
 
 
 async def untick(db, customer_id: str, keys: Iterable[str], *, source: str, user: Optional[dict] = None,

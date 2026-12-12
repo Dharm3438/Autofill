@@ -27,7 +27,7 @@ from fastapi import HTTPException  # noqa: E402
 from app.core import database  # noqa: E402
 from app.core.errors import Conflict  # noqa: E402
 from app.models.installation import (  # noqa: E402
-    InstallationGroupUpdate, InstallationStepUpdate, StepTick, StepUndo, merge_steps,
+    InstallationGroupUpdate, InstallationStepUpdate, merge_steps,
 )
 from app.models.work_rules import Work  # noqa: E402
 from app.routers import installations  # noqa: E402
@@ -52,7 +52,6 @@ class _Base(unittest.TestCase):
             {"type": "worker", "value": "Suresh", "active": True},
         ])
         self.admin = make_user("admin")
-        self.today_user = make_user("installation")
         self.oid = self.raw.customers.insert_one(
             {"CONSUMER_NAME": "Amit", "INVERTER_SR_NO": "INV1"}).inserted_id
         self.id = str(self.oid)
@@ -66,11 +65,9 @@ class _Base(unittest.TestCase):
             self.id, key, InstallationStepUpdate(**body), user=user or self.admin))["data"]
 
     def mark_done(self, keys, by=None):
-        return run(installations.tick_installation_steps(
-            self.id, StepTick(keys=keys, performed_by=by), user=self.today_user))["data"]
-
-    def undo(self, tick_id):
-        return run(installations.undo_installation_tick(self.id, StepUndo(tick_id=tick_id), user=self.today_user))
+        """A site link's send: tick if still pending, the worker as "Done by"."""
+        return run(work_steps.tick(database.db, self.id, keys, source="site",
+                                   performed_by=by or work_steps.UNSET, by_if_allowed=True))
 
     @staticmethod
     def seen(s):
@@ -82,12 +79,12 @@ class TickTest(_Base):
         out = self.mark_done(["structure"], by="Ramesh")
         self.assertEqual(out["ticked"], ["structure"])
         s = self.step("structure")
-        self.assertEqual((s["status"], s["performed_by"], s["source"]), ("done", "Ramesh", "today"))
+        self.assertEqual((s["status"], s["performed_by"], s["source"]), ("done", "Ramesh", "site"))
         self.assertEqual(s["tick_id"], out["tick_id"])
 
     def test_tick_of_a_step_done_elsewhere_changes_nothing(self):
-        """The Today page still shows the step pending: Mark done must not
-        replace Manage's date and "Done by"."""
+        """A late tick (a site link sent after Manage ticked the step) must
+        not replace Manage's date and "Done by"."""
         self.manage("inverter", status="done", completed_date="2026-12-01", performed_by="Suresh")
         before = self.step("inverter")
         out = self.mark_done(["inverter"], by="Ramesh")
@@ -96,24 +93,12 @@ class TickTest(_Base):
         self.assertEqual(out["already"][0]["by"], "Suresh")
         self.assertEqual(self.step("inverter"), before)
 
-    def test_undo_takes_back_only_its_own_tick(self):
-        out = self.mark_done(["structure"], by="Ramesh")
-        self.undo(out["tick_id"])
-        self.assertEqual(self.step("structure")["status"], "pending")
-
-    def test_undo_never_unticks_a_manage_tick(self):
-        """The bug: Mark done on a stale row, then Undo, removed Manage's tick."""
+    def test_tick_never_overwrites_a_manage_tick(self):
+        """A site link sent after a Manage tick: the tick stays Manage's."""
         self.manage("panels", status="done", completed_date="2026-12-01", performed_by="Suresh")
-        out = self.mark_done(["panels"], by="Ramesh")   # already done: nothing to undo
+        out = self.mark_done(["panels"], by="Ramesh")
         self.assertIsNone(out["tick_id"])
-        self.assertEqual(self.step("panels")["status"], "done")
-
-    def test_undo_after_someone_changed_the_step_is_refused(self):
-        out = self.mark_done(["structure"], by="Ramesh")
-        self.manage("structure", status="done", completed_date="2026-12-02", performed_by="Suresh")
-        with self.assertRaises(Conflict):
-            self.undo(out["tick_id"])
-        self.assertEqual(self.step("structure")["performed_by"], "Suresh")
+        self.assertEqual(self.step("panels")["performed_by"], "Suresh")
 
     def test_wiring_tick_fills_only_the_missing_parts(self):
         run(installations.update_installation_group(self.id, "wiring", InstallationGroupUpdate(
@@ -122,8 +107,6 @@ class TickTest(_Base):
         self.assertEqual(sorted(out["ticked"]), sorted(WIRING[3:]))
         for k in WIRING:   # the group keeps one date and one "Done by"
             self.assertEqual((self.step(k)["completed_date"], self.step(k)["performed_by"]), ("2026-12-01", "Suresh"))
-        self.undo(out["tick_id"])
-        self.assertEqual([self.step(k)["status"] for k in WIRING], ["done"] * 3 + ["pending"] * 2)
 
     def test_auto_tick_leaves_a_done_step_alone(self):
         self.manage("dcr_ready", status="done", completed_date="2026-12-01")
@@ -141,7 +124,7 @@ class TickTest(_Base):
 class ManageTest(_Base):
     def test_edit_with_a_stale_view_is_refused(self):
         seen = self.seen(self.step("structure"))           # Manage opened: pending
-        self.mark_done(["structure"], by="Ramesh")        # Today ticks it meanwhile
+        self.mark_done(["structure"], by="Ramesh")        # a site link ticks it meanwhile
         with self.assertRaises(Conflict) as cm:            # Manage changes the date from its old view
             self.manage("structure", status="done", completed_date="2026-12-01", performed_by="Suresh", base=seen)
         self.assertEqual(cm.exception.extra["conflict"], "steps")

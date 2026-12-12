@@ -6,7 +6,7 @@ import {
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker, lookupToday } from '../api/today'
 import { getCustomer } from '../api/customers'
-import { tickInstallationSteps, undoInstallationTick, updateInstallationHold, updateInstallationSerials } from '../api/installations'
+import { updateInstallationHold } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
@@ -49,7 +49,7 @@ const TEAMS = [
     rule: 'Structure done, inverter not installed. Longest waiting first.',
     since: 'since structure' },
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be marked done. Wiring and inverter can come before or after.',
+    rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be assigned. Wiring and inverter can come before or after.',
     since: 'since structure' },
   // Office papers: two assignments (ASSIGN_JOBS): Documents ready, and DCR
   // ready + RTS upload. One flat list (no payment split, no Hold).
@@ -124,31 +124,26 @@ function jobsOf(team, allWorkers) {
     .map((j) => ({ ...j, workers: allWorkers?.[j.job] || null }))
     .filter((j) => j.workers)
 }
-// The assignment an action belongs to: its assigned worker is saved as
-// "Done by", and Mark done waits for one.
-const jobFor = (jobs, action) => jobs.find((j) => !j.actions || j.actions.includes(action)) || null
-
 // Row layout: every row of a list (and of its Done table) has the same
 // fixed-width action slots, empty where that row has nothing, so the days,
-// the Assign box, the buttons and the icons sit in one straight column
-// whatever each row holds. From xl the actions get their own column; below
-// that (and always on Office papers, which has three buttons) their own line.
-const SHORT_LABEL = { document_upload: 'Docs ready' }   // Office papers' buttons are narrower
-const SLOT_W = { assign: 'md:w-40', assignOffice: 'md:w-36', button: 'md:w-[9.75rem]', office: 'md:w-[7.5rem]', icon: 'md:w-8' }
+// the Assign box and the icons sit in one straight column whatever each row
+// holds. From xl the actions get their own column; below that their own line.
+// No tick buttons: steps are ticked by the worker's site link (or the
+// customer signing / the DCR upload), and corrected in Installations → Manage.
+const SLOT_W = { assign: 'md:w-40', assignOffice: 'md:w-36', icon: 'md:w-8' }
 // Slots in order: per assignment (Office papers: Documents, then DCR & RTS)
-// its Assign box, its Mark done button(s) and its Send; then Hold, Edit, Open.
+// its Assign box and its Send; then Hold, Edit, Open.
 function rowSlots(team, jobs, canWrite, canHold, canEdit) {
   const office = team.id === 'office'
-  const act = canWrite && !team.stuck
   const groups = office
     ? ASSIGN_JOBS.office.map((j) => {
       const has = jobs.some((x) => x.job === j.job)
-      return { job: j.job, assign: has && canWrite, buttons: act ? j.actions : [], send: has }
+      return { job: j.job, assign: has && canWrite, send: has }
     })
-    : [{ job: jobs[0]?.job || null, assign: jobs.length > 0 && canWrite, buttons: act ? ['main'] : [], send: jobs.length > 0 }]
+    : [{ job: jobs[0]?.job || null, assign: jobs.length > 0 && canWrite, send: jobs.length > 0 }]
   return {
     edit: canEdit,   // Edit customer details (the customer form), on every row
-    below: office,
+    below: false,
     assignW: office ? SLOT_W.assignOffice : SLOT_W.assign,
     groups,
     hold: jobs.length > 0 && !team.noSplit && canHold,
@@ -178,7 +173,6 @@ function EmptySlots({ slots }) {
       {slots.groups.map((g) => (
         <Fragment key={g.job || 'main'}>
           {g.assign && <Slot w={slots.assignW} />}
-          {g.buttons.map((k) => <Slot key={k} w={k === 'main' ? SLOT_W.button : SLOT_W.office} />)}
           {g.send && <Slot w={SLOT_W.icon} />}
         </Fragment>
       ))}
@@ -249,7 +243,7 @@ function workerText(team, worker, ids, people, today) {
 const newestFirst = (a, b) => (b.registered || '').localeCompare(a.registered || '')
 // Assigned: rows with a worker for this job, grouped by worker (A–Z), each
 // worker's in the same order as the two tables below. Assigning moves a row
-// there at once; Mark done takes it off the board.
+// there at once; once the step is ticked (site link, Manage) the row leaves.
 // With a chosen sort (`sorted`), the rows come in already in that order and
 // each table keeps it.
 function splitByPayment(rows, people, job, sorted = false) {
@@ -383,10 +377,6 @@ export default function TodayPage() {
       await load()
     }
   }, [load])
-  const afterChange = useCallback(
-    (id) => refreshCustomer(id),
-    [refreshCustomer],
-  )
 
   function pickTeam(id) { setTeam(id); setShowMessage(false); save('today.team', id) }
 
@@ -503,59 +493,6 @@ export default function TodayPage() {
   const doneKey = `${current.id}|done`
   const doneOpen = searching || openTables.has(doneKey)
 
-  // Mark done = "tick if still pending" on the server (services/work_steps.py):
-  // today's date and, on lists with workers, the assigned worker as "Done by".
-  // A step someone already ticked elsewhere is left exactly as it is. Undo
-  // takes back only this tick (its tick_id), never someone else's.
-  // The inverter also needs its serial number, saved first.
-  async function markDone(row, action, { serial } = {}) {
-    const p = people[row.id]
-    const name = p?.name
-    const job = jobFor(jobs, action)
-    const worker = (job && p?.assigned?.[job.job]) || null
-    setBusy(`${row.id}:${action}`)
-    let res
-    try {
-      if (action === 'inverter' && serial != null && serial !== (p?.inverter_sr || '')) {
-        await updateInstallationSerials(row.id, { INVERTER_SR_NO: serial })
-      }
-      const keys = action === 'group:wiring' ? (row.wiring_left || data.wiring_keys) : [action]
-      res = (await tickInstallationSteps(row.id, { keys, ...(worker ? { performed_by: worker } : {}) })).data.data
-    } catch (err) {
-      toast.error(err?.response?.data?.detail || "Couldn't save. Try again.")
-      setBusy(null)
-      return
-    }
-    setBusy(null)
-    await afterChange(row.id, [action])
-    if (!res.tick_id) {
-      // Ticked elsewhere meanwhile (Manage, a site link, …): nothing changed.
-      const a = res.already?.[0]
-      toast(`Already done${a?.by ? ` by ${a.by}` : ''}${a?.date ? ` on ${a.date.split('-').reverse().join('-')}` : ''}. Nothing changed.`,
-        { duration: 5000 })
-      return
-    }
-    const tickId = res.tick_id
-    const undo = () => undoInstallationTick(row.id, tickId)
-    toast((tt) => (
-      <span className="flex items-center gap-3 text-sm">
-        <span>{ACTION_LABEL[action]} for {name}.</span>
-        <button
-          className="font-semibold underline"
-          onClick={async () => {
-            toast.dismiss(tt.id)
-            try { await undo(); toast.success('Undone'); afterChange(row.id, [action]) } catch (err) {
-              toast.error(err?.response?.data?.detail || "Couldn't undo. Fix it on the Installations page.")
-              afterChange(row.id, [action])
-            }
-          }}
-        >
-          Undo
-        </button>
-      </span>
-    ), { duration: 6000 })
-  }
-
   const counts = (t) => {
     const list = rowsFor(t.id)
     return { all: list.length, ready: list.filter((r) => r.ready).length, notReady: list.filter((r) => !r.ready).length }
@@ -665,8 +602,8 @@ export default function TodayPage() {
   const slots = rowSlots(current, jobs, canWrite, can(PERM.CUSTOMERS_HOLD) && !!split, canEditCustomers)
   const rowProps = {
     since: current.since, team: current, target: data?.target_days, canWrite, busy, jobs, slots,
-    canHold: can(PERM.CUSTOMERS_HOLD), canSkipSerial: can(PERM.INVERTER_NO_SERIAL),
-    onDone: markDone, onAssign: assign, onHold: hold,
+    canHold: can(PERM.CUSTOMERS_HOLD),
+    onAssign: assign, onHold: hold,
     onSend: (r, worker) => sendToWorker(worker, [r.id]),
     openingEdit,
   }
@@ -1122,13 +1059,9 @@ function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
 
 // One customer on a list: who (name, size, dealer; phone, consumer no,
 // equipment), what's in the way (chips), how long they've waited, and the
-// actions (Mark done, Assign, Send, Hold, Open).
-function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, canSkipSerial, openingEdit, onDone, onAssign, onHold, onSend, onOpen, onEdit }) {
+// actions (Assign, Send, Hold, Edit, Open).
+function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, openingEdit, onAssign, onHold, onSend, onOpen, onEdit }) {
   const assignedTo = (job) => p.assigned?.[job] || ''
-  const [serial, setSerial] = useState(null)   // inverter serial being entered (null = closed)
-  // On lists with workers, Done stays off until someone is assigned for that
-  // part (Office papers: Documents ready, and DCR ready + RTS upload, each).
-  const needsWorker = (a) => { const j = jobFor(jobs, a); return !!j && !assignedTo(j.job) }
   // Office papers: assigning a part only matters while it is pending.
   const canAssign = (j) => !j.actions || j.actions.some((a) => r.actions.includes(a)) || !!assignedTo(j.job)
   // Assigned workers not shown in an Assign box (no box for this user / part): chips.
@@ -1237,25 +1170,6 @@ function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, 
                   )}
                 </Slot>
               )}
-              {g.buttons.map((key) => {
-                // Office papers: each button keeps its own place (Documents, DCR, RTS).
-                const a = key === 'main' ? r.actions[0] : (r.actions.includes(key) ? key : null)
-                const office = key !== 'main'
-                return (
-                  <Slot key={key} w={office ? SLOT_W.office : SLOT_W.button}>
-                    {a && (
-                      <button
-                        disabled={!!busy || needsWorker(a)}
-                        onClick={() => (a === 'inverter' ? setSerial(p.inverter_sr || '') : onDone(r, a))}
-                        className={`${btnPrimary} ${office ? '!px-2' : ''} h-8 w-full inline-flex items-center justify-center gap-1`}
-                        title={needsWorker(a) ? 'Assign a worker first' : ACTION_LABEL[a]}
-                      >
-                        {busy === `${r.id}:${a}` ? 'Saving…' : <><Check className="w-3.5 h-3.5 shrink-0" />{(office && SHORT_LABEL[a]) || ACTION_LABEL[a]}</>}
-                      </button>
-                    )}
-                  </Slot>
-                )
-              })}
               {g.send && (
                 <Slot w={SLOT_W.icon}>
                   {open && who && (
@@ -1284,38 +1198,6 @@ function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, 
           </button>
         </Slot>
       </div>
-      {serial != null && (
-        <div className="col-span-full flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 dark:bg-white/5 p-2">
-          <input
-            autoFocus
-            value={serial}
-            onChange={(e) => setSerial(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && serial.trim()) { onDone(r, 'inverter', { serial: serial.trim() }); setSerial(null) } }}
-            placeholder="Inverter serial number (e.g. A1, A2)"
-            aria-label={`Inverter serial number for ${p.name}`}
-            className="flex-1 min-w-[12rem] h-8 px-2.5 text-xs rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200"
-          />
-          <button
-            disabled={!serial.trim() || !!busy}
-            onClick={() => { onDone(r, 'inverter', { serial: serial.trim() }); setSerial(null) }}
-            className={`${btnPrimary} h-8`}
-          >
-            Save &amp; mark installed
-          </button>
-          {/* Admins may mark it installed now and add the serial later. */}
-          {canSkipSerial && (
-            <button
-              disabled={!!busy}
-              onClick={() => { onDone(r, 'inverter'); setSerial(null) }}
-              className={`${btnPlain} h-8`}
-              title="Mark the inverter installed now; add its serial number later"
-            >
-              Mark installed without serial
-            </button>
-          )}
-          <button onClick={() => setSerial(null)} className={`${btnPlain} h-8`}>Cancel</button>
-        </div>
-      )}
     </li>
   )
 }

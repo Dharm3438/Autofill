@@ -41,7 +41,7 @@ own idea of dates, "Done by" and "already done".
          WRITE (only here)                     READ (only through here)
   ┌───────────────────────────────┐     ┌──────────────────────────────────┐
   │ services/work_steps.py        │     │ models/work_rules.py  (Work)     │
-  │  tick / undo / untick /       │     │  done · reached · date ·         │
+  │  tick / untick /              │     │  done · reached · date ·         │
   │  auto_tick / set_step /       │     │  not_ticked · job_finished ·     │
   │  set_group                    │     │  wiring_left                     │
   └──────────────┬────────────────┘     └───────────────▲──────────────────┘
@@ -71,8 +71,6 @@ flags. `INSTALLATION_DATE` is derived from the steps in the same write.
 |---|---|
 | Installations → Manage, one step | `set_step(..., base=step as shown)` via `PUT /installations/{id}/steps/{key}` |
 | Installations → Manage, wiring group | `set_group(..., base={key: step as shown})` via `PUT /installations/{id}/groups/{key}` |
-| Today page Mark done | `tick(keys, source="today")` via `POST /installations/{id}/tick` |
-| Today page Undo | `undo(tick_id)` via `POST /installations/{id}/untick` |
 | Site-work links (structure, grouting, wiring, inverter, panels, …) | `tick(keys, source="site", performed_by=worker, by_if_allowed=True)` |
 | Site reset (admin) | `untick(keys, source="site")` |
 | Customer signed → Documents Ready | `auto_tick("document_upload", source="signing")` |
@@ -85,10 +83,6 @@ The rules it enforces, so no caller has to:
   exactly as it is: date, "Done by", everything. The answer lists it in
   `already` (who and when). The first tick wins. A stale page, a double tap
   or two automatic ticks can never overwrite a tick.
-- **Undo removes only its own tick.** `tick` returns a `tick_id`, and `undo`
-  un-ticks only the steps still carrying it. If anyone changed them since,
-  it's a 409 and nothing changes. When `tick` changed nothing, there is no
-  `tick_id`, so there is no Undo.
 - **Manage edits are checked against what the window showed (`base`).** If
   someone else changed that step meanwhile, the save is refused (409
   `{conflict: "steps", steps}`). The window then shows the step as it is now
@@ -132,7 +126,7 @@ Who uses it:
 - **Today** (`routers/today.py`): a job is open while its step isn't
   *reached*. A reached-but-unticked step shows a **"Not ticked in Manage: …"**
   chip on the row instead of putting the customer back on that list. Wiring
-  shows "3 of 5 done — left: …", and Mark done ticks only the missing parts.
+  shows "3 of 5 done — left: …". Today has no tick buttons (see below).
 - **Request payments** (`routers/payments.py`, `payment_due`): the stage comes
   from *reached* panels / structure.
 - **Inventory & Orders** (`routers/inventory.py`): demand = structure
@@ -175,16 +169,15 @@ undo a tick.
   `work_steps.tick(source="site")`. Keep it that way.
 - **Documents Ready** and **DCR Ready** are ticked automatically
   (`source="signing"` / `"dcr"`).
-- Once the links are in use, **Mark done on the Today page will be removed**,
-  and Manage stays for corrections. Removing it is only deleting the button
-  and `POST /installations/{id}/tick`'s Today use. Nothing else depends on it.
+- **Mark done on the Today page was removed** (with `POST /installations/{id}/tick`
+  / `untick` and `work_steps.undo`). Today assigns and sends; steps are ticked
+  by site links, signing and the DCR upload, and corrected in Manage. Older
+  ticks may still carry `source: "today"`.
 
 ## Tests
 
 `backend/tests/test_work_steps.py`:
-- a stale Mark done changes nothing;
-- Undo never removes a Manage tick, and is refused after someone changed the
-  step;
+- a late tick (a site link sent after Manage ticked the step) changes nothing;
 - a Manage edit from a stale view is refused;
 - wiring ticks only the missing parts;
 - a finished job's assignment is cleared;
