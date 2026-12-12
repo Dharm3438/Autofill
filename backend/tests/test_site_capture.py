@@ -24,7 +24,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from app.core import rate_limit  # noqa: E402
 from app.routers import site  # noqa: E402
-from app.services import activity, storage  # noqa: E402
+from app.services import activity, storage, work_steps  # noqa: E402
 from app.services.doc_generation import INSTALLATION_UPLOAD_KEY  # noqa: E402
 from app.services import site_capture as sc  # noqa: E402
 from app.services import workers as workers_service  # noqa: E402
@@ -503,6 +503,9 @@ class SiteLinkTest(_SiteBase):
         run(site.edit_inverter_serial(self.id, site.InverterSerialEdit(value="oxus13626alj208", base=None), user=self.admin))
         self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
         self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Ramesh")
+        # Done by the worker, ticked by the admin who typed the serial.
+        step = next(x for x in self.stored()["installation_steps"] if x["key"] == "inverter")
+        self.assertEqual(step["ticked_by"], self.admin["name"])
 
     def test_inverter_label_photo_waits_for_the_office(self):
         self.upload("inverter", "label", "inverter")
@@ -674,6 +677,20 @@ class SiteResetTest(_SiteBase):
         self.assertTrue(self.stored()["site"]["panels"]["ticks_unknown"])
         self.reset(["panels"], untick=[])                        # the admin un-checked it
         self.assertIn("panels", self.steps_done())
+
+    def test_a_step_the_office_ticked_again_stays(self):
+        self.send_panels()
+        plan = self.plan()                                       # the popup offers Panels (the site's tick)
+        # The office unticks and ticks Panels again in Manage meanwhile.
+        run(work_steps.set_step(self.db, self.id, "panels", status="pending", completed_date=None, user=self.admin))
+        run(work_steps.set_step(self.db, self.id, "panels", status="done", completed_date="2026-12-01",
+                                user=self.admin))
+        run(site.reset_site_work(self.id, site.ResetIn(parts=["panels"], untick=["panels"],
+                                                       base={"panels": plan["parts"]["panels"]["sent_at"]}),
+                                 user=self.admin))
+        self.assertEqual(self.steps_done()["panels"]["completed_date"], "2026-12-01")
+        self.send_panels()                                       # sent again: Panels already done, not the site's
+        self.assertEqual(self.plan()["parts"]["panels"]["steps"], [])
 
     def test_stale_or_wrong_requests_refused(self):
         self.send_panels()

@@ -14,6 +14,7 @@ import HoldSection from './HoldSection'
 import PaymentCard from './PaymentCard'
 import { useConfirm } from '../utils/useConfirm'
 import { EARLIEST_WORK_DAY, localToday, workDayProblem } from '../utils/workDay'
+import { adoptSteps as adoptStepsPlan, groupShared, toItems } from '../utils/stepEdits'
 
 // The checklist step that carries the inverter serial number box.
 const INVERTER_STEP = 'inverter'
@@ -23,28 +24,6 @@ const today = localToday
 
 // Shorter chip labels inside a group ("ACDB Installation" → "ACDB").
 const chipLabel = (label) => label.replace(/ Installation$/, '')
-
-// Steps → render items: ungrouped steps stay single, consecutive steps sharing
-// a `group` become one group item (they share a date and "done by").
-function toItems(steps) {
-  const items = []
-  steps.forEach((step) => {
-    if (!step.group) {
-      items.push({ type: 'step', key: step.key, step })
-      return
-    }
-    const last = items[items.length - 1]
-    if (last?.type === 'group' && last.key === step.group) last.steps.push(step)
-    else items.push({ type: 'group', key: step.group, label: step.group_label || step.group, steps: [step] })
-  })
-  return items
-}
-
-// A group's shared date / person, read from its first done member.
-function groupShared(members) {
-  const d = members.find((m) => m.status === 'done')
-  return { completed_date: d?.completed_date || '', performed_by: d?.performed_by || '' }
-}
 
 // The checklist's stages, by step key (a group goes by its own key). A step
 // not listed here (a future addition) lands under "Other" so nothing is lost.
@@ -173,6 +152,8 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const changedRef = useRef(false)
   const backdropDownRef = useRef(false)        // the mouse went down on the backdrop
   const savedSerialsRef = useRef('')           // JSON snapshot of last-saved serials
+  const latestRef = useRef({ steps: [], edits: {}, groupEdits: {} })
+  latestRef.current = { steps, edits, groupEdits }
 
   async function load() {
     setLoading(true)
@@ -267,29 +248,35 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     tick_id: st?.tick_id || null,
   })
 
+  // Take the server's checklist after a save or a 409 without losing anyone's
+  // work (utils/stepEdits.js). Read now, after the server answered, not when
+  // Save was pressed: other rows may have been edited meanwhile.
+  function adoptSteps(fresh, taken = []) {
+    const out = adoptStepsPlan(latestRef.current, fresh, taken)
+    setSteps(fresh)
+    setEdits(out.edits)
+    setGroupEdits(out.groupEdits)
+    return out.dropped
+  }
+
+  function sayDropped(dropped) {
+    if (dropped.length) {
+      toast.error(`Changed by someone else while you had it open, shown as it is now: ${dropped.join(', ')}. Check and save again.`,
+        { duration: 8000 })
+    }
+  }
+
   // 409 {conflict: "steps", steps}: someone else changed these steps. Show
   // them as they are now (other unsaved edits stay) and say so.
   function showLatest(err, keys) {
     const fresh = err?.response?.data?.steps
     if (err?.response?.status !== 409 || !Array.isArray(fresh)) return false
     const byKey = Object.fromEntries(fresh.map((st) => [st.key, st]))
-    const merged = steps.map((st) => (byKey[st.key] ? { ...st, ...byKey[st.key] } : st))
-    setSteps(merged)
-    setEdits((prev) => {
-      const next = { ...prev }
-      keys.forEach((k) => {
-        const st = byKey[k]
-        if (st) next[k] = { status: st.status, completed_date: st.completed_date || '', performed_by: st.performed_by || '' }
-      })
-      return next
-    })
-    toItems(merged).forEach((it) => {
-      if (it.type === 'group' && it.steps.some((m) => keys.includes(m.key))) {
-        setGroupEdits((prev) => ({ ...prev, [it.key]: groupShared(it.steps) }))
-      }
-    })
+    const merged = latestRef.current.steps.map((st) => (byKey[st.key] ? { ...st, ...byKey[st.key] } : st))
+    const dropped = adoptSteps(merged, keys)
     changedRef.current = true
     toast.error(err.response.data.detail, { duration: 7000 })
+    sayDropped(dropped)
     return true
   }
 
@@ -325,18 +312,8 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       })
       changedRef.current = true
       setInstallationDate(res.data.data.INSTALLATION_DATE || '')
-      // Other cards may hold unsaved edits; keep them, refresh only this group.
-      const fresh = res.data.data.steps
-      setSteps(fresh)
-      const members = fresh.filter((st) => st.group === item.key)
-      setEdits((prev) => {
-        const next = { ...prev }
-        members.forEach((m) => {
-          next[m.key] = { status: m.status, completed_date: m.completed_date || '', performed_by: m.performed_by || '' }
-        })
-        return next
-      })
-      setGroupEdits((prev) => ({ ...prev, [item.key]: groupShared(members) }))
+      // Other cards may hold unsaved edits: kept, unless changed elsewhere.
+      sayDropped(adoptSteps(res.data.data.steps, item.steps.map((m) => m.key)))
       toast.success(`${item.label} updated`)
     } catch (err) {
       if (showLatest(err, item.steps.map((m) => m.key))) return
@@ -404,23 +381,12 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         base: seen(step),
       })
       changedRef.current = true
-      const fresh = res.data.data.steps
-      setSteps(fresh)
       // Marking the Inverter / Solar Panel Installation steps done (or clearing
       // their dates) re-derives the installation date server-side.
       setInstallationDate(res.data.data.INSTALLATION_DATE || '')
-      // Re-sync this row from server (e.g. cleared fields when set back to pending).
-      const updated = fresh.find((s) => s.key === key)
-      if (updated) {
-        setEdits((prev) => ({
-          ...prev,
-          [key]: {
-            status: updated.status,
-            completed_date: updated.completed_date || '',
-            performed_by: updated.performed_by || '',
-          },
-        }))
-      }
+      // This row as the server has it; other rows keep unsaved edits unless
+      // someone else changed them meanwhile.
+      sayDropped(adoptSteps(res.data.data.steps, [key]))
       toast.success('Step updated')
     } catch (err) {
       if (showLatest(err, [key])) return

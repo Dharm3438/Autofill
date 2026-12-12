@@ -378,13 +378,14 @@ async def _check_photos(cid: str, part: str, photos: dict) -> dict:
     return sizes
 
 
-async def _tick_steps(db, cid: str, part: str, keys, worker: str) -> None:
+async def _tick_steps(db, cid: str, part: str, keys, worker: str, user: Optional[dict] = None) -> None:
     """Tick the part's steps (only those still pending, services/work_steps)
     with the worker as "Done by" where the Workers list allows it, and
     remember on the part which ones the site ticked (`ticked`), so a reset
-    unticks exactly those."""
+    unticks exactly those. `user` = who did it when it isn't the worker's own
+    send (an admin correcting the serial in review); the worker by default."""
     try:
-        out = await work_steps.tick(db, cid, keys, source="site", user=_site_user(worker),
+        out = await work_steps.tick(db, cid, keys, source="site", user=user or _site_user(worker),
                                     performed_by=worker or work_steps.UNSET, by_if_allowed=True)
     except HTTPException as e:  # never fail a send that is already saved
         print(f"site: steps not ticked for {cid}: {e.detail}")
@@ -841,7 +842,7 @@ async def edit_inverter_serial(customer_id: str, body: InverterSerialEdit, user=
         raise HTTPException(status_code=409, detail="The serial changed meanwhile. Reload to see it.")
     await activity.record("site_serials_edited", user, customer=c, detail={
         "part": "inverter", "changes": [{"from": c.get("INVERTER_SR_NO") or None, "to": value}]})
-    await _tick_steps(db, customer_id, "inverter", ("inverter",), inv.get("worker") or "")
+    await _tick_steps(db, customer_id, "inverter", ("inverter",), inv.get("worker") or "", user=user)
     return {"success": True, "message": "Inverter serial saved",
             "data": await _review(db, await _review_customer(db, customer_id))}
 
@@ -895,11 +896,20 @@ def _untick_choices(part: str, doc: dict, steps: list) -> list:
         if s["key"] not in PART_STEPS[part] or s["status"] != "done":
             continue
         if s["key"] in ticked:
-            out.append({**_step_brief(s), "sure": True, "checked": True})
+            # The office ticked it again itself since (Manage): not the
+            # site's tick any more, so a reset leaves it.
+            if _site_tick_holds(s):
+                out.append({**_step_brief(s), "sure": True, "checked": True})
         elif unknown:
             out.append({**_step_brief(s), "sure": False,
                         "checked": bool(doc.get("worker")) and s.get("performed_by") == doc.get("worker")})
     return out
+
+
+def _site_tick_holds(s: dict) -> bool:
+    """The step's tick is still the site's (ticks from before steps carried a
+    source have none and count as the site's)."""
+    return s.get("source") in ("site", None)
 
 
 def _step_brief(s: dict) -> dict:
@@ -973,10 +983,13 @@ async def reset_site_work(customer_id: str, body: ResetIn, user=Depends(require(
     for part in parts:
         if (site.get(part) or {}).get("sent_at") != body.base.get(part):
             raise HTTPException(status_code=409, detail=stale)
-    allowed = {s["key"] for p in parts for s in (plan["parts"][p] or {}).get("steps") or []}
     untick = list(dict.fromkeys(body.untick))
-    if any(k not in allowed for k in untick):
+    if any(not any(k in PART_STEPS[q] for q in parts) for k in untick):
         raise HTTPException(status_code=422, detail="Those steps can't be unticked here")
+    # A step the popup offered that is no longer the site's (the office ticked
+    # it again since) is left alone.
+    allowed = {s["key"] for p in parts for s in (plan["parts"][p] or {}).get("steps") or []}
+    untick = [k for k in untick if k in allowed]
     sent = [p for p in parts if site.get(p)]
     if not sent and not body.cancel_links:
         raise HTTPException(status_code=404, detail="Nothing sent from site to reset")
@@ -1035,7 +1048,12 @@ async def reset_site_work(customer_id: str, body: ResetIn, user=Depends(require(
             problems.append(f"the {part} photos")
     if untick:
         try:
-            await work_steps.untick(db, cid, untick, source="site", user=user)
+            # A step the site ticked goes only while that tick still holds:
+            # one the office ticked again in Manage since stays. (A part sent
+            # before ticks were recorded: the admin picked each step.)
+            sure = {k for p in sent for k in site[p].get("ticked") or []}
+            await work_steps.untick(db, cid, untick, source="site", user=user,
+                                    only=lambda s: s["key"] not in sure or _site_tick_holds(s))
         except HTTPException as e:
             print(f"site reset: steps not unticked for {cid}: {e.detail}")
             problems.append("the steps")
