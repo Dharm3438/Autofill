@@ -174,14 +174,21 @@ async def upload_dcr(customer_id: str, file: UploadFile = File(...), user=Depend
 
     await activity.record("file_uploaded", user, customer=customer,
                           detail={"kind": "dcr", "panel_serials": len((dcr or {}).get("serials") or [])})
+    # The DCR is in: tick DCR Ready (Done by = the worker set to do DCR on the
+    # Workers list). Never unticked when the file is removed.
+    from .installations import auto_tick_step
+    dcr_ready = await auto_tick_step(db, customer_id, "dcr_ready", user)
     found = len((dcr or {}).get("serials") or [])
     message = f"DCR document uploaded ({_kb(len(pdf))})"
     if found:
         message += f" — {found} panel serial number{'s' if found != 1 else ''} read"
+    if dcr_ready:
+        message += " — DCR Ready ticked"
     return {"success": True, "message": message, "data": {
         "size": len(pdf),
         "serials": (dcr or {}).get("serials") or [],
         "warnings": warnings,
+        "dcr_ready_ticked": dcr_ready,
     }}
 
 

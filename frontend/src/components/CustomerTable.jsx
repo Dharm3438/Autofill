@@ -32,7 +32,9 @@ const DOC_STATUS_STYLES = {
 const SIGN_STATUS_STYLES = {
   none:   'bg-gray-100 text-gray-500 border border-gray-200 dark:bg-white/5 dark:text-gray-400 dark:border-white/10',
   sent:   'bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/10 dark:text-blue-300 dark:border-blue-500/20',
+  finalizing: 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/20',
   signed: 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20',
+  incomplete: 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-500/10 dark:text-red-300 dark:border-red-500/20',
 }
 
 const STATUS_LABELS = {
@@ -43,10 +45,15 @@ const STATUS_LABELS = {
 }
 
 // Signing has its own "none": no link sent yet (not "not generated").
+// "Signed" only once the server has made the documents with the customer's
+// signature and both Aadhaar photos on them; until then "Finalizing…", and
+// "Signing incomplete" (reason on hover) when that didn't work.
 const SIGN_LABELS = {
-  none:   'Not sent',
-  sent:   'Link sent',
-  signed: 'Signed',
+  none:       'Not sent',
+  sent:       'Link sent',
+  finalizing: 'Finalizing…',
+  signed:     'Signed',
+  incomplete: 'Signing incomplete',
 }
 
 // How often to ask whether document generation has finished. Generation takes
@@ -129,10 +136,10 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
         inFlight = true
         try {
           const res = await getDocStatus(c.id)
-          const status = res.data.data.doc_status
+          const { doc_status: status, signing_status, signing_problem } = res.data.data
           if (status !== 'generating') {
             stop()
-            onRowPatchRef.current(c.id, { doc_status: status })
+            onRowPatchRef.current(c.id, { doc_status: status, signing_status, signing_problem })
             if (status === 'complete') toast.success(`Docs ready for ${c.CONSUMER_NAME}`)
             if (status === 'failed')   toast.error(`Doc generation failed for ${c.CONSUMER_NAME}`)
           }
@@ -285,7 +292,8 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
   function signBadge(c) {
     return (
       <span
-        title={c.signing_link_sent_at ? `Link sent ${fmtLocalDay(c.signing_link_sent_at)}${c.signing_link_sent_via === 'copy' ? ' (copied)' : ' on WhatsApp'}` : undefined}
+        title={c.signing_status === 'incomplete' && c.signing_problem ? c.signing_problem
+          : c.signing_link_sent_at ? `Link sent ${fmtLocalDay(c.signing_link_sent_at)}${c.signing_link_sent_via === 'copy' ? ' (copied)' : ' on WhatsApp'}` : undefined}
         className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${SIGN_STATUS_STYLES[c.signing_status] || SIGN_STATUS_STYLES.none}`}
       >
         {SIGN_LABELS[c.signing_status] || 'Not sent'}
@@ -570,6 +578,9 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
                 <span className="text-xs text-gray-500 dark:text-gray-400 mr-1">Documents</span>
                 {docBadge(open)}
                 {signBadge(open)}
+                {open.signing_status === 'incomplete' && open.signing_problem && (
+                  <p className="w-full text-xs text-red-600 dark:text-red-300">{open.signing_problem}</p>
+                )}
               </div>
             )}
             <dl className="flex-1 overflow-y-auto px-5 py-4 grid grid-cols-2 gap-x-5 gap-y-3.5 content-start">

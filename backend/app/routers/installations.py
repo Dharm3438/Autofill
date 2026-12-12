@@ -888,3 +888,35 @@ async def _steps_answer(db, customer_id: str, steps: list,
             **_summarize(steps),
         },
     }
+
+
+async def auto_tick_step(db, customer_id: str, step_key: str, user: Optional[dict]) -> bool:
+    """Mark an office step done today because the app saw the work happen (the
+    customer signed -> Documents Ready; the DCR was uploaded -> DCR Ready).
+    "Done by" = the one worker the Workers list sets to do that step, blank
+    when nobody or several are. A step already done is left as it is, and an
+    unticked one is never unticked here. Best effort: never raises (the upload
+    or signing that called it is already saved). True = it ticked the step."""
+    from ..models.installation import workers_for
+    ticked = []
+    by = None
+
+    async def change(_c, steps):
+        ticked.clear()
+        for s in steps:
+            if s["key"] == step_key and s["status"] != "done":
+                s.update(status="done", completed_date=local_today().isoformat(), performed_by=by)
+                ticked.append(step_key)
+
+    try:
+        c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"installation_steps": 1})
+        if not c or any(s.get("key") == step_key and s.get("status") == "done"
+                        for s in c.get("installation_steps") or []):
+            return False
+        names = workers_for(step_key, await worker_roster(db)) or []
+        by = names[0] if len(names) == 1 else None
+        await _change_steps(db, customer_id, change, user)
+    except Exception as e:  # never fail what already happened
+        print(f"auto tick {step_key} failed for {customer_id}: {e!r}")
+        return False
+    return bool(ticked)

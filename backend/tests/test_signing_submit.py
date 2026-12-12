@@ -33,6 +33,19 @@ def _data_url(size, fmt="JPEG", mime="image/jpeg"):
     return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode()
 
 
+def _signature():
+    """A drawn line on a transparent pad (a blank one is refused)."""
+    img = Image.new("RGBA", (400, 200), (0, 0, 0, 0))
+    for x in range(50, 350):
+        img.putpixel((x, 100), (0, 0, 0, 255))
+    buf = io.BytesIO(); img.save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _all_images():
+    return {"signature": _signature(), "aadhar_front": _data_url((800, 500)), "aadhar_back": _data_url((800, 500))}
+
+
 class SubmitTests(unittest.TestCase):
     def setUp(self):
         self.db = FakeDB()
@@ -81,8 +94,9 @@ class SubmitTests(unittest.TestCase):
         self.assertEqual(front_mime, "image/jpeg")
         self.assertEqual(max(Image.open(io.BytesIO(front)).size), signing.AADHAAR_PHOTO_MAX_PX)
 
+        # "signed" only once the documents carry them (services/signed_docs.py).
         c = run(self.db.customers.find_one({"_id": self.cid}))
-        self.assertEqual(c["signing_status"], "signed")
+        self.assertEqual(c["signing_status"], "finalizing")
 
     def test_regen_gets_the_submitted_images(self):
         """The signed documents are built from the images just submitted, not
@@ -128,8 +142,7 @@ class SubmitTests(unittest.TestCase):
         buf = io.BytesIO(); noisy.save(buf, "JPEG", quality=95)
         photo = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
         with mock.patch.object(uploads, "get_db", lambda: self.db):
-            res, _ = self._submit(signing.SubmitBody(
-                signature=_data_url((400, 200), "PNG", "image/png"), installation_photo=photo))
+            res, _ = self._submit(signing.SubmitBody(installation_photo=photo, **_all_images()))
         self.assertTrue(res["success"])
         pdf = self.uploaded[storage.customer_prefix(str(self.cid)) + uploads.INSTALLATION_UPLOAD_KEY][0]
         self.assertTrue(pdf.startswith(b"%PDF"))
@@ -137,16 +150,18 @@ class SubmitTests(unittest.TestCase):
 
     def test_bad_installation_photo_does_not_stop_the_signing(self):
         res, _ = self._submit(signing.SubmitBody(
-            signature=_data_url((400, 200), "PNG", "image/png"),
-            installation_photo="data:image/jpeg;base64," + base64.b64encode(b"not an image").decode()))
+            installation_photo="data:image/jpeg;base64," + base64.b64encode(b"not an image").decode(),
+            **_all_images()))
         self.assertTrue(res["success"])
-        self.assertEqual(len(self.uploaded), 1)
-        self.assertEqual(run(self.db.customers.find_one({"_id": self.cid}))["signing_status"], "signed")
+        self.assertEqual(len(self.uploaded), 3)
+        self.assertEqual(run(self.db.customers.find_one({"_id": self.cid}))["signing_status"], "finalizing")
 
     def test_missing_images_upload_nothing(self):
-        res, _ = self._submit(signing.SubmitBody(signature=_data_url((400, 200), "PNG", "image/png")))
-        self.assertTrue(res["success"])
-        self.assertEqual(len(self.uploaded), 1)
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as e:
+            self._submit(signing.SubmitBody(signature=_data_url((400, 200), "PNG", "image/png")))
+        self.assertEqual(e.exception.status_code, 422)
+        self.assertEqual(len(self.uploaded), 0)
 
 
 if __name__ == "__main__":

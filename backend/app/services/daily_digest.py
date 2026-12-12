@@ -31,7 +31,7 @@ from .mailer import layout, send_email
 TREND_DAYS = 7
 
 # Actions that count as "doing work" (signing in alone doesn't).
-WORK_ACTIONS = frozenset(ACTIONS) - {"login", "account_created", "customer_signed"}
+WORK_ACTIONS = frozenset(ACTIONS) - {"login", "account_created", "customer_signed", "signing_incomplete"}
 
 PAYMENT_MODES = {"cash": "Cash", "online": "Online", "cheque": "Cheque", "unknown": "No mode"}
 UPLOAD_KINDS = {"installation": "installation photo", "np_stamp": "stamped NP page", "dcr": "DCR"}

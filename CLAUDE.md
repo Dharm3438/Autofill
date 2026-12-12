@@ -320,7 +320,8 @@ installation_steps[], received_payments[] (each {amount: int rupees, date: "YYYY
   only old entries saved without a date may stay so), cheque_no, cheque_bank (required for cheque, cleared otherwise), receipt_no,
   receipt_sent_at (both server-owned, see Payment receipts); payments brought in from Tally also carry
   source "tally", tally_ref, tally {...} and may be negative — see Tally payments}; admin only),
-doc_status (none/generating/complete), signing_status (none/sent/signed),
+doc_status (none/generating/complete), signing_status (none/sent/finalizing/signed/incomplete — see "Signed
+status"), signing_problem (why incomplete), signed_docs_at,
 signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_at
 ```
 - `customer_category`: every customer has one. "new" = registered on or after `NEW_FROM` = 1 April 2026
@@ -779,6 +780,24 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   a new DCR upload); without either, `portal.panel_serials` (MIS import) is used. `dcr` is document-only
   (`_DOCUMENT_FIELDS`). Letterhead (Pachora address) is `LETTERHEAD` in `bankLetterPdf.js`; the signed stamp is `frontend/src/assets/vendor_stamp.png` (a copy of `backend/DOCS/vendor_stamp.png`: change both); the customer's
   own PIN_CODE prints in the site address. Laid out for up to `MAX_SERIALS` = 20 serials (the grid tightens); the stamp is always `STAMP_PT` = 80 pt. Tests: `backend/tests/test_dcr_extract.py`.
+- **Signed status** (`services/signed_docs.py`): "Signed" means the stored documents carry the customer's
+  signature **and** both Aadhaar photos — never only "the page was submitted". The submit refuses (422) a request
+  without all three readable images (a blank signature counts as missing) and sets `finalizing`; `make_documents`
+  sets `signed` (+ `signed_docs_at`) only after `generate_for_customer(signed=True)` made every document with them.
+  Strict mode raises `SignedDocsNotMade` **before R2 is touched** when an image can't be read (storage error), a
+  document fails to fill or an image won't draw; images really not in R2 make the documents without them and the
+  customer `incomplete`. Anything else that fails sets `incomplete` + `signing_problem` (missing details, a failed
+  run), except a customer already `signed`, whose signed files stay (a failed run changed nothing). A `finalizing`
+  whose generation stopped reads as `incomplete` (`effective_signing_status`, used by customer answers, the status
+  poll and the customer's signed download, which needs `signed`). **Every generation goes through `make_documents`**
+  (Generate, send-link refresh, signing submit), so a later Generate for a signed customer keeps the signature.
+  Customers page badge: Not sent / Link sent / Finalizing… / Signed / Signing incomplete (reason on hover and in
+  the details panel). Activity `signing_incomplete`. Existing data: `python scripts/check_signed_docs.py list|fix`
+  (fix: asks FIX, db_backup first, remakes each one). Tests: `backend/tests/test_signed_docs.py`.
+- **Office steps ticked by the app** (`auto_tick_step` in `routers/installations.py`): going `signed` ticks
+  **Documents Ready**; a DCR upload ticks **DCR Ready**. Date = India's today, "Done by" = the one worker the Workers
+  list sets to do that task (blank when none or several — a name is never in the code). A done step is left alone,
+  nothing is ever unticked (removing the DCR keeps the tick). Best effort: never fails the signing / upload.
 - **Printing** (`utils/print.js`, `printCanvases`): canvases → PNGs in a print-only block, `@media print` hides the
   rest, `window.print()`. Works on phones too (printing an iframe or a PDF blob doesn't). `@page` margin 0 keeps the
   browser's URL/date off the paper; sheets stay 296 mm tall so nothing spills onto a second page.
@@ -870,7 +889,10 @@ submitted_at, ip_address
   Agreement (pdf-lib) and zips them (fflate) — `utils/directDownload.js`. The first page is the
   stamped upload, or the generated (unstamped) first page until one is uploaded (`bundle_plan`), so
   Download right after Generate gives the whole agreement (bank / loan papers). Never both. The server-built `/zip`
-  is only the fallback. Upload previews (`/uploads/{id}/{kind}/link`) open R2 links too.
+  is only the fallback. **Every file is a PDF named customer name + document**: `<Name>_Annexure_1.pdf`,
+  `<Name>_Annexure_3.pdf`, `<Name>_NP_Agreement.pdf`, `<Name>_WCR_Aadhar.pdf`, and when uploaded
+  `<Name>_Installation_Photo.pdf`, `<Name>_DCR.pdf` (`upload_out_names`; `bundle_plan` takes the name); the zip is
+  `<Name>_documents.zip`. The signing page's download (after "Signed") is the same bundle (`bundle_plan`). Upload previews (`/uploads/{id}/{kind}/link`) open R2 links too.
 - `GET  /api/documents/download/{customer_id}/np-agreement/links` — the Customers page's Print button: the
   **whole** filled, unsigned NP Agreement (`{name, url, first_page_url}`: the generated first page, never the
   stamped upload, + pages 2+); the browser joins them (`npAgreementFromLinks`) and opens the PDF in a tab
@@ -919,7 +941,8 @@ submitted_at, ip_address
   working), 60 s between sends (429), at most 5 sends per link per hour; a page reload doesn't email again
 - `POST /api/signing/verify-otp/{token}`        — verify OTP: each guess counted atomically (`otp_attempts`); after 5
   wrong ones the code is thrown away (Resend). Tests: `backend/tests/test_signing_otp.py`
-- `POST /api/signing/submit/{token}`            — submit signature + Aadhaar (front/back) and an optional
+- `POST /api/signing/submit/{token}`            — submit signature + Aadhaar (front/back; all three required, 422
+  otherwise; `finalizing` until the signed documents exist, see "Signed status") and an optional
   `installation_photo` (the Aadhaar step's "Solar installation photo" card: full-screen camera — what the
   screen shows is kept, Retake / Use photo — or Upload; shrunk in the page to ≤1600 px / ≤280 KB, kept in
   the saved progress). It becomes the customer's installation photo document (`store_installation_photo`

@@ -15,6 +15,7 @@ from ..models.customer import (
 )
 from ..core.errors import Conflict, who_when
 from ..services.doc_status import effective_doc_status
+from ..services.signed_docs import effective_signing_status, signing_problem
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
 from ..services.catalog_rules import Catalog, check_choices
 from ..models.installation import default_installation_steps, hold_query
@@ -40,7 +41,8 @@ _INSTALLATION_FIELDS = ("installation_steps",)
 # Only for users who may see payments (admin).
 _PAYMENT_FIELDS = ("received_payments", "payments_saved", "invoice")
 # Only for users who work on documents.
-_DOCUMENT_FIELDS = ("doc_status", "signing_status", "signing_link_sent_at", "signing_link_sent_via",
+_DOCUMENT_FIELDS = ("doc_status", "signing_status", "signing_problem", "signed_docs_at",
+                    "signing_link_sent_at", "signing_link_sent_via",
                     "uploads", "AGREEMENT_SYSTEM_COST", "dcr")
 # Customer data fields that only document users may write. Silently dropped for
 # everyone else so a form sending "" for them can't blank or set the value.
@@ -70,8 +72,13 @@ def customer_to_out(c: dict, user: dict) -> dict:
     if P.DOCUMENTS_MANAGE not in perms:
         for f in _DOCUMENT_FIELDS:
             out.pop(f, None)
-    elif "doc_status" in out:
-        out["doc_status"] = effective_doc_status(c)  # a generation cut off by a restart = failed
+    else:
+        if "doc_status" in out:
+            out["doc_status"] = effective_doc_status(c)  # a generation cut off by a restart = failed
+        if "signing_status" in out:
+            # "signed" only once the documents carry the signature (services/signed_docs.py).
+            out["signing_status"] = effective_signing_status(c)
+            out["signing_problem"] = signing_problem(c)
     out.pop("doc_started_at", None)
     # Everyone sees whether a customer is on hold; who / when / why only admins
     # (same as the installations answers).
