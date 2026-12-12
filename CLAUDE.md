@@ -264,12 +264,15 @@ documents / dcr_rts; none = site worker), active, added_from_customer_form?, cre
 ### Installation steps — READ `docs/INSTALLATION_STEPS.md` FIRST
 - One field: `installation_steps` on the customer (what Manage shows; each step stamped with
   `tick_id`, `source`, `ticked_at`, `ticked_by`). **Only `services/work_steps.py` writes it**
-  (`tick` / `undo` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
-  pending" (never overwrites), Undo removes only its own `tick_id`, Manage edits carry `base` and
+  (`tick` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
+  pending" (never overwrites), Manage edits carry `base` and
   get a 409 `{conflict: "steps", steps}` if someone else changed the step. **Only
   `models/work_rules.py` (`Work`) decides progress** (`done`, `reached` = ticked or proven by a later
   tick, `not_ticked`, `job_finished`) — Today, Request payments and Inventory use it. New
   automatic ticks (site/signing links, uploads) call `work_steps.tick`/`auto_tick` with a `source`.
+- **Who ticks**: site steps — the worker's site link (`source="site"`); Documents Ready — the customer signing;
+  DCR Ready — the DCR upload; everything (and every correction) — Installations → Manage. The Today page has
+  **no tick buttons** (it assigns and sends; `POST /installations/{id}/tick` / `untick` were removed).
   `tests/test_work_steps.py` fails on any other write or on a page testing `status == "done"` itself.
 
 ### Customer (typed fields + metadata)
@@ -315,10 +318,10 @@ PIN_CODE, ZONE, BANK_LOAN and NAME_CHANGE print only on the Customer Details she
   DEALER_NAME prints there as "Attended By:".
 INVERTER_SR_NO                                 — comma-separated text ("A1, A2, A3"); set on the customer
   form (Solar System), the Installations page (a box under the ticked Inverter Installation step) or the
-  Today page (a box that opens on "Inverter done"). The server refuses to mark the Inverter step done
+  inverter's site link. The server refuses to mark the Inverter step done
   (pending → done) until a serial is saved (422), so the page saves `/serials` first, then the step —
-  except for admins (`installations:inverter_no_serial`): Manage lets them save the step with the box empty
-  and Today's box has "Mark installed without serial"; the serial can be added later. Panel serial numbers are no longer collected
+  except for admins (`installations:inverter_no_serial`): Manage lets them save the step with the box empty;
+  the serial can be added later. Panel serial numbers are no longer collected
   (old customers may still carry PANEL_SR_NO; nothing reads it).
 Derived by the server on every save (never sent by the client):
   TOTAL_PANEL_CAPACITY (W = watt × panels), INVERTER_GUARANTEE / PANEL_GUARANTEE (years, from the make's catalog warranty),
@@ -513,17 +516,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   wiring team or anyone) → Subsidy follow-up (net meter done). Grouting/colour/wiring/inverter never block panels, only warn.
   Panels has its own list: everyone with the structure up and panels not in; ready once their own share
   (SYSTEM_COST − subsidy) is fully received — otherwise "Not ready" with what is missing. Not-ready rows
-  are never locked: they still get Mark done and Assign. Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
+  are never locked: they can still be assigned. Waits turn red after `LATE_DAYS` (7 site/office, 14 net meter, 60 subsidy); Stuck =
   work started, no step done in more than `STUCK_DAYS` = 10 days, net meter not in; "Day N of 30" counts
   from the structure (`TARGET_DAYS`). (No Order today / Collect before panels cards any more: ordering is
   the Inventory & Orders tab, collecting is Request payments.) Without
   `payments:manage` no amounts are sent ("Waiting for office to clear payment"). Each customer carries
   `left` (`work_left`: the work still to do before the subsidy, wiring group as one), shown as a "Left:"
-  line on every row (from `work_rules`: proven-but-unticked steps show "Not ticked in Manage: …"). Mark done =
-  `POST /api/installations/{id}/tick` `{keys, performed_by}` (ticks only steps still pending; wiring only its
-  missing parts; a step done elsewhere is left alone and the toast says who did it), Undo =
-  `POST /api/installations/{id}/untick` `{tick_id}` (only this tick, else 409). The board reloads when the
-  page comes back on screen and every 2 min. After Mark done / Undo only that
+  line on every row (from `work_rules`: proven-but-unticked steps show "Not ticked in Manage: …"). **No Mark
+  done**: a row leaves its list once the step is ticked (site link, signing, DCR upload, or Manage). The board
+  reloads when the page comes back on screen and every 2 min. After a hold or an edit only that
   customer is refreshed: `GET /api/today/customer/{id}` (`customer_slice`) returns their rows with
   their position in each list and the page splices them in (`applySlice` in `TodayPage.jsx`).
   Manage reloads the whole board. Tests: `backend/tests/test_today.py`.
@@ -533,12 +534,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
   structure, grouting, colour, wiring, inverter, panels, net meter (every worker), and two on Office papers:
   `office` = Documents ready and `dcr_rts` = DCR ready + RTS upload together, each offered to the workers set to do
-  that task (a task nobody does is left out of `workers`: no Assign box, Mark done needs no worker). An Office papers
-  row has an Assign box + Send for each part next to its buttons (`ASSIGN_JOBS` in `TodayPage.jsx`; each Mark done
-  waits for its part's worker and saves them as "Done by") and stays one flat list with no Hold) — the site jobs
+  that task (a task nobody does is left out of `workers`: no Assign box). An Office papers
+  row has an Assign box + Send for each part (`ASSIGN_JOBS` in `TodayPage.jsx`) and stays one flat list with no Hold) — the site jobs
   (and net meter) are split into **Assigned** (on top, open at first: rows with a worker assigned for that
-  job, grouped by worker; assigning moves a row there at once, un-assigning moves it back, Mark done takes it
-  off), **Payment received** (any
+  job, grouped by worker; assigning moves a row there at once, un-assigning moves it back, ticking the step
+  takes it off), **Payment received** (any
   payment > ₹0, most received first, ties newest registered first) and **No payment** (newest
   registered first; registered = the registered date, see above); the last two start folded (`splitByPayment` in `TodayPage.jsx`).
   Screen: one filter bar (search, District, Dealer, Sort select; a filter in use is tinted amber, Clear resets
@@ -562,7 +562,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Not-ready rows stay in their table. Each row: Assign (site workers for site jobs and net meter, the workers set to do Documents ready / DCR & RTS
   for those — `job_workers`; `PUT /api/today/assign` `{customer_id, job, worker}`
   stored as `today_assign.<job>` on the customer, activity `worker_assigned`), Send (WhatsApp to the
-  assigned worker; mobile from the Workers dropdown list), Mark done (off until a worker is assigned),
+  assigned worker; mobile from the Workers dropdown list),
   Hold (customers with no payment only, so the No payment table and those rows in Assigned; a `useConfirm` popup asks first (danger tone, Cancel focused), no reason asked; once confirmed the row leaves every list at once
   and the save runs behind it — no reload, nothing reorders; Undo in the toast). The list header has
   one WhatsApp button per assigned worker with all their customers on that list. Messages carry
@@ -602,7 +602,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
     `base` (other callers) nothing is compared. The Payment card's Total / Dealer edits send `base` too.
   - **Installation steps**: `services/work_steps.py` re-reads and re-applies the change when the stored checklist
     changed between read and write (`STEP_SAVE_TRIES`), so ticks on different steps both stay. The same step: a
-    tick never overwrites a done step, Undo only takes back its own `tick_id`, and a Manage edit whose `base` no
+    tick never overwrites a done step, and a Manage edit whose `base` no
     longer matches is refused (see docs/INSTALLATION_STEPS.md).
   - **Payments**: the card sends `base_payments` (the entries it shows); if the stored ones differ (form fields only —
     `payments_changed`; receipt sent / printed marks don't count) → 409 `{conflict: "payments", ...payment_info}`,

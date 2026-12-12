@@ -252,16 +252,6 @@ class InstallationGroupUpdate(BaseModel):
     base: Optional[dict[str, StepSeen]] = None
 
 
-class StepTick(BaseModel):
-    """Today page: mark these steps done (only the ones still pending)."""
-    keys: List[str] = Field(min_length=1, max_length=20)
-    performed_by: Text = None
-
-
-class StepUndo(BaseModel):
-    tick_id: str = Field(min_length=1, max_length=40)
-
-
 # Work and payment dates must be real days for this business: not in the
 # future (India's today) and not before it started using the app's records.
 # A typo such as 2062 or 1926 would otherwise print as the installation date on

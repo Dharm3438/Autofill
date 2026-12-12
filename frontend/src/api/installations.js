@@ -41,15 +41,6 @@ export const updateInstallationSerials = (customerId, data) =>
 export const updateInstallationGroup = (customerId, groupKey, data) =>
   api.put(`/installations/${customerId}/groups/${groupKey}`, data)
 
-// Today page's Mark done: ticks only the steps still pending.
-// data: { keys: string[], performed_by } → { ticked, already, tick_id, steps }
-export const tickInstallationSteps = (customerId, data) =>
-  api.post(`/installations/${customerId}/tick`, data)
-
-// Undo one Mark done: un-ticks only the steps still carrying its tick_id (else 409).
-export const undoInstallationTick = (customerId, tickId) =>
-  api.post(`/installations/${customerId}/untick`, { tick_id: tickId })
-
 // Payment receipts (admin). Gives receipt numbers to payments saved before
 // receipts existed; returns the payment data like updateInstallationPayment.
 export const numberPaymentReceipts = (customerId) =>

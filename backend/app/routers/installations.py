@@ -17,8 +17,6 @@ from ..models.installation import (
     compute_serials_update,
     InstallationStepUpdate,
     InstallationGroupUpdate,
-    StepTick,
-    StepUndo,
     PaymentUpdate,
     ReceiptSent,
     SerialsUpdate,
@@ -750,32 +748,3 @@ async def update_installation_group(
         user=user,
     )
     return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"])}
-
-
-@router.post("/{customer_id}/tick")
-async def tick_installation_steps(
-    customer_id: str,
-    body: StepTick,
-    user=Depends(require(P.INSTALLATIONS_WRITE)),
-):
-    """Today page's Mark done: tick these steps if still pending (a step
-    already done is left as it is and listed in `already`). The answer's
-    `tick_id` is what Undo sends back."""
-    db = get_db()
-    out = await work_steps.tick(db, customer_id, body.keys, source="today", user=user,
-                                performed_by=body.performed_by or work_steps.UNSET)
-    return {"success": True, "data": await work_steps.answer(
-        db, customer_id, out["steps"], ticked=out["ticked"], already=out["already"], tick_id=out["tick_id"])}
-
-
-@router.post("/{customer_id}/untick")
-async def undo_installation_tick(
-    customer_id: str,
-    body: StepUndo,
-    user=Depends(require(P.INSTALLATIONS_WRITE)),
-):
-    """Undo one Mark done: un-tick only the steps that still carry its
-    tick_id. If someone changed them since, nothing is undone (409)."""
-    db = get_db()
-    out = await work_steps.undo(db, customer_id, body.tick_id, source="today", user=user)
-    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"], unticked=out["unticked"])}
