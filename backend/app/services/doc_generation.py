@@ -506,6 +506,18 @@ class TemplateNotReady(RuntimeError):
     pass
 
 
+# The customer's images every signed document set must carry (the signing page
+# collects all three; services/signed_docs.py decides "signed" from them).
+SIGNING_IMAGES = ("signature", "aadhar_front", "aadhar_back")
+
+
+class SignedDocsNotMade(RuntimeError):
+    """A signed generation (`signed=True`) that couldn't put the customer's
+    signature and Aadhaar photos on every document: an image couldn't be read,
+    a document failed to fill, or an image wouldn't draw. Raised before
+    anything in R2 is touched, so the stored documents stay as they were."""
+
+
 def fill_pdf_document(doc_type: str, customer: dict, images: dict,
                       draw_boxes: bool = False) -> tuple[bytes, list[str]]:
     """
@@ -648,14 +660,16 @@ CUSTOMER_IMAGE_FILES = {
 }
 
 
-async def generate_for_customer(customer: dict, image_bytes: dict | None = None) -> str:
+async def generate_for_customer(customer: dict, image_bytes: dict | None = None, *,
+                                signed: bool = False, report: dict | None = None) -> str:
     """At most DOCGEN_MAX_PARALLEL generations run at once; others wait here
     (services/pdf_work.py). See _generate_for_customer."""
     async with generation_slot():
-        return await _generate_for_customer(customer, image_bytes)
+        return await _generate_for_customer(customer, image_bytes, signed=signed, report=report)
 
 
-async def _generate_for_customer(customer: dict, image_bytes: dict | None = None) -> str:
+async def _generate_for_customer(customer: dict, image_bytes: dict | None = None, *,
+                                 signed: bool = False, report: dict | None = None) -> str:
     """
     Generate all documents for a customer in a temp dir, then upload the
     resulting PDFs to R2 under customers/{id}/. Returns the R2 prefix.
@@ -664,7 +678,16 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
     caller already holds — the signing submit passes the ones it just saved, so
     the signed documents never depend on reading them back from R2. Any image
     not given is fetched from R2.
+
+    `signed=True` (a customer who has signed): every document must come out
+    with the signature and both Aadhaar photos, or SignedDocsNotMade is raised
+    before R2 is touched. One exception: images that are simply not in R2 (the
+    customer never really signed) — the documents are made without them and
+    `report["missing_images"]` names them, so the caller can say so.
     """
+    if report is None:
+        report = {}
+    report["missing_images"] = []
     customer_id = str(customer.get("_id", "unknown"))
     safe_name = sanitize(customer.get("CONSUMER_NAME", "customer"))
     prefix = storage.customer_prefix(customer_id)
@@ -706,17 +729,24 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
                 # logged, so a signature missing from a document is traceable.
                 if not _is_missing_object(e):
                     print(f"Image {fname} for {customer_id} could not be loaded: {e!r}")
-                return img_key, None
-            return img_key, local
+                    return img_key, None, "error"
+                return img_key, None, "missing"
+            return img_key, local, None
 
         fetched = await asyncio.gather(*(
             _fetch_image(k, f) for k, f in CUSTOMER_IMAGE_FILES.items()
         ))
-        images = {k: v for k, v in fetched}
-        if customer.get("signing_status") == "signed":
-            absent = [k for k in ("signature", "aadhar_front", "aadhar_back") if not images.get(k)]
-            if absent:
-                print(f"Signed customer {customer_id}: generating without {', '.join(absent)}")
+        images = {k: v for k, v, _ in fetched}
+        if signed:
+            # A storage error is not "never signed": stop, keep the signed files.
+            unread = [k for k, _, problem in fetched if problem == "error" and k in SIGNING_IMAGES]
+            if unread:
+                raise SignedDocsNotMade(f"couldn't read {', '.join(unread)} from storage")
+            report["missing_images"] = [k for k in SIGNING_IMAGES if not images.get(k)]
+            if report["missing_images"]:
+                print(f"Signed customer {customer_id}: no {', '.join(report['missing_images'])} on file")
+        # Every document must carry the images: only when they all exist.
+        strict = signed and not report["missing_images"]
 
         # The previous generation's PDFs (never the admin uploads under
         # uploads/). They stay in place until the new set is uploaded, so a
@@ -740,6 +770,8 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
             await loop.run_in_executor(None, fill_template, template_path, docx_path, replacements, images)
             docx_paths.append(docx_path)
 
+        problems: list[str] = []   # what a signed generation got wrong
+
         def _fill_pdfs() -> set[Path]:
             # One after another in a single worker: PyMuPDF isn't safe to use
             # from several threads at once, and each fill is only milliseconds.
@@ -749,9 +781,12 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
                     data, warnings = fill_pdf_document(doc_type, customer, images)
                 except Exception as e:
                     print(f"PDF fill failed for {doc_type}: {e}")
+                    problems.append(f"{doc_type} couldn't be made")
                     continue
                 for w in warnings:
                     print(f"{doc_type}: {w}")
+                    if "image not embedded" in w:
+                        problems.append(f"{doc_type}: {w}")
                 out = work_dir / f"{safe_name}_{doc_type}.pdf"
                 out.write_bytes(data)
                 out_paths.add(out)
@@ -762,6 +797,10 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
         # returns immediately when there are none).
         produced = await run_pdf(_fill_pdfs)
         produced |= await loop.run_in_executor(None, convert_docx_batch, docx_paths, work_dir)
+        made = {p.stem for p in produced}
+        problems.extend(f"{p.stem} couldn't be made" for p in docx_paths if p.stem not in made)
+        if strict and problems:
+            raise SignedDocsNotMade("; ".join(problems))
 
         # Phase 2.5 — merge WCR + Aadhaar declaration into one combined PDF so the
         # customer (and admin download) get a single document instead of two.

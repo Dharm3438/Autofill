@@ -1,7 +1,7 @@
 import base64
 import io
 import asyncio
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from fastapi.responses import StreamingResponse
@@ -167,8 +167,9 @@ async def mark_signing_link_sent(customer_id: str, body: LinkSentBody,
         "signing_link_sent_by": user.get("name"),
         "signing_link_sent_via": body.via,
     }
-    # A customer who has already signed stays "signed".
-    if customer.get("signing_status") != "signed":
+    # A customer who has already signed stays "signed" (and one whose signed
+    # documents are being made stays "finalizing").
+    if customer.get("signing_status") not in ("signed", "finalizing"):
         update["signing_status"] = "sent"
     await db.customers.update_one({"_id": oid}, {"$set": update})
     await db.signing_submissions.update_one({"token": body.token}, {"$set": {"sent_at": now, "sent_via": body.via}})
@@ -452,8 +453,15 @@ async def _submit(db, token: str, submission: dict, body: "SubmitBody", backgrou
     # Decoding and resizing the images is CPU work: done on the event loop it
     # would hold up every other request while it runs (Render's free plan has
     # a tenth of a CPU). Do it in a worker thread, then upload all three at once.
+    # No signing without all three: a document is "signed" only with the
+    # customer's signature and both sides of their Aadhaar on it.
     prefix = storage.customer_prefix(customer_id)
     images = await asyncio.to_thread(_prepare_signing_images, body)
+    absent = [label for key, label in REQUIRED_IMAGES if key not in {k for _d, k, _m in images}]
+    if absent:
+        raise HTTPException(status_code=422, detail=(
+            f"Your {' and '.join(absent)} didn't come through. Please add {'it' if len(absent) == 1 else 'them'} "
+            "again and tap Sign All Documents."))
     await asyncio.gather(*(
         asyncio.to_thread(storage.upload_bytes, data, prefix + key, mime)
         for data, key, mime in images
@@ -484,7 +492,8 @@ async def _submit(db, token: str, submission: dict, body: "SubmitBody", backgrou
     )
     await db.customers.update_one(
         {"_id": parse_object_id(customer_id)},
-        {"$set": {"signing_status": "signed", **generating_set()}}
+        # "signed" only once the documents carry the signature (_regen_after_signing).
+        {"$set": {"signing_status": "finalizing", **generating_set()}, "$unset": {"signing_problem": ""}}
     )
 
     # Regenerate docs so they embed the freshly-saved signature & Aadhaar. The
@@ -520,7 +529,8 @@ async def _signed_customer(token: str) -> dict:
 
     if generation_running(customer):
         raise HTTPException(status_code=425, detail="Your documents are still being finalized. Please try again in a few seconds.")
-    if effective_doc_status(customer) == "failed":
+    from ..services.signed_docs import effective_signing_status
+    if effective_doc_status(customer) == "failed" or effective_signing_status(customer) != "signed":
         # The rebuild with the signature failed (or was cut off): don't hand out the old files.
         raise HTTPException(status_code=503, detail="We couldn't finish your signed documents. Please contact us and we'll send them to you.")
     return customer
@@ -569,25 +579,18 @@ IMAGE_FOR_KEY = {SIGNATURE_KEY: "signature", AADHAR_FRONT_KEY: "aadhar_front", A
 
 
 async def _regen_after_signing(customer_id: str, image_bytes: dict | None = None):
-    from ..services.doc_generation import DOCS_VERSION, generate_for_customer, manifest_refresh
+    """Make the signed documents; "signed" only if every one carries the
+    signature and both Aadhaar photos (services/signed_docs.py)."""
+    from ..services.signed_docs import make_documents
     db = get_db()
-    try:
-        customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
-        if not customer:
-            return
-        prefix = await generate_for_customer(customer, image_bytes)
-        await db.customers.update_one(
-            {"_id": parse_object_id(customer_id)},
-            {"$set": {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION,
-                      **await manifest_refresh(prefix, customer)}}
-        )
-        print(f"Re-generated signed docs for {customer_id}")
-    except Exception as e:
-        print(f"Regen after signing failed for {customer_id}: {e}")
-        await db.customers.update_one(
-            {"_id": parse_object_id(customer_id)},
-            {"$set": {"doc_status": "failed"}}
-        )
+    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)})
+    if customer:
+        await make_documents(db, customer, image_bytes or {})
+
+
+# What the submit must carry: (image key, what the customer is told is missing).
+REQUIRED_IMAGES = ((SIGNATURE_KEY, "signature"), (AADHAR_FRONT_KEY, "Aadhaar front photo"),
+                   (AADHAR_BACK_KEY, "Aadhaar back photo"))
 
 
 def _prepare_signing_images(body: "SubmitBody") -> list[tuple[bytes, str, str]]:
@@ -600,8 +603,12 @@ def _prepare_signing_images(body: "SubmitBody") -> list[tuple[bytes, str, str]]:
         (body.aadhar_back, AADHAR_BACK_KEY, "image/jpeg", _compress_photo),
     ):
         raw = _decode_base64_image(data_url)
-        if raw:
+        if not raw:
+            continue
+        try:
             out.append((compress(raw), key, mime))
+        except Exception as e:  # not a picture: left out, so the submit asks again
+            print(f"Signing image {key} unreadable: {e!r}")
     return out
 
 
@@ -616,9 +623,19 @@ def _decode_base64_image(data_url: str) -> bytes | None:
         return None
 
 
+def has_ink(img: Image.Image) -> bool:
+    """Any visible dark stroke (an empty pad gives a blank / transparent image)."""
+    grey, alpha = img.convert("LA").split()
+    seen = alpha.point(lambda a: 255 if a > 32 else 0)
+    dark = grey.point(lambda v: 255 if v < 200 else 0)
+    return ImageChops.multiply(seen, dark).getbbox() is not None
+
+
 def _compress_signature(raw: bytes, max_bytes: int = 5 * 1024 * 1024) -> bytes:
     """Resize signature to max 800×400 px and re-encode as PNG."""
     img = Image.open(io.BytesIO(raw)).convert("RGBA")
+    if not has_ink(img):
+        raise ValueError("blank signature")
     img.thumbnail((800, 400), Image.LANCZOS)
     out = io.BytesIO()
     img.save(out, format="PNG", optimize=True)

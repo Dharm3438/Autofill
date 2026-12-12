@@ -297,7 +297,14 @@ class SigningLinksTests(unittest.TestCase):
                 run(signing.signed_docs_links("tok"))
             self.assertEqual(failed.exception.status_code, 503)
 
-            run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"doc_status": "complete"}}))
+            # Made, but without the signature on them: still not handed out.
+            run(self.db.customers.update_one({"_id": self.cid}, {"$set": {
+                "doc_status": "complete", "signing_status": "incomplete"}}))
+            with self.assertRaises(HTTPException) as incomplete:
+                run(signing.signed_docs_links("tok"))
+            self.assertEqual(incomplete.exception.status_code, 503)
+
+            run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"signing_status": "signed"}}))
             files = run(signing.signed_docs_links("tok"))["data"]["files"]
         self.assertEqual(len(files), 5)
         self.assertEqual(sum("stamp_url" in f for f in files), 1)

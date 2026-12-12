@@ -64,23 +64,11 @@ async def generate_documents(
 
 
 async def _generate_task(customer_id: str, customer: dict):
-    from ..services.doc_generation import DOCS_VERSION, generate_for_customer, manifest_refresh
+    # A customer who signed gets documents with their signature and Aadhaar, or
+    # the run fails / says why (services/signed_docs.py).
+    from ..services.signed_docs import make_documents
     from ..core.database import get_db
-    db = get_db()
-    try:
-        prefix = await generate_for_customer(customer)
-        await db.customers.update_one(
-            {"_id": parse_object_id(customer_id)},
-            {"$set": {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION,
-                      **await manifest_refresh(prefix, customer)}}
-        )
-        print(f"Docs complete for {customer_id}")
-    except Exception as e:
-        print(f"Doc generation failed for {customer_id}: {e}")
-        await db.customers.update_one(
-            {"_id": parse_object_id(customer_id)},
-            {"$set": {"doc_status": "failed"}}
-        )
+    await make_documents(get_db(), customer)
 
 
 @router.get("/status/{customer_id}")
@@ -88,13 +76,16 @@ async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     db = get_db()
     customer = await db.customers.find_one(
         {"_id": parse_object_id(customer_id)},
-        {"doc_status": 1, "doc_started_at": 1, "r2_prefix": 1}
+        {"doc_status": 1, "doc_started_at": 1, "r2_prefix": 1, "signing_status": 1, "signing_problem": 1}
     )
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    from ..services.signed_docs import effective_signing_status, signing_problem
     return {"success": True, "data": {
         "doc_status": effective_doc_status(customer),
         "r2_prefix": customer.get("r2_prefix"),
+        "signing_status": effective_signing_status(customer),
+        "signing_problem": signing_problem(customer),
     }}
 
 

@@ -57,6 +57,7 @@ ACTION_CATEGORY = {
     "file_deleted": "doc",
     "signing_link_sent": "doc",
     "customer_signed": "doc",
+    "signing_incomplete": "doc",
     "quotation_created": "quo",
     "quotation_updated": "quo",
     "quotation_deleted": "quo",
@@ -91,6 +92,7 @@ VERBS = {
     "file_deleted": "removed an uploaded file for",
     "signing_link_sent": "sent a signing link to",
     "customer_signed": "signed their documents",
+    "signing_incomplete": "couldn't finish the signed documents of",
     "quotation_created": "made a quotation for",
     "quotation_updated": "edited a quotation for",
     "quotation_deleted": "deleted a quotation for",
@@ -357,6 +359,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
     verb = VERBS.get(action) or (ACTIONS.get(action) or action or "").lower()
     if action == "customer_signed":
         subject = ""
+    if action == "signing_incomplete":
+        note = d.get("problem") or note
     return {"verb": verb, "subject": subject, "changes": changes, "note": note}
 
 
@@ -375,7 +379,8 @@ def build_feed(acts: list[dict], users: list[dict], created: dict | None = None)
     for a in acts:
         action = a.get("action")
         cat = ACTION_CATEGORY.get(action, "acc")
-        who = a.get("user_name") or ("The customer" if action == "customer_signed" else "Someone")
+        who = a.get("user_name") or {"customer_signed": "The customer",
+                                     "signing_incomplete": "The app"}.get(action, "Someone")
         entries.append({
             "id": str(a.get("_id") or ""),
             "at": _iso(a.get("at")),

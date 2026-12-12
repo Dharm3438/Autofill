@@ -156,7 +156,7 @@ class GenerationLimitTest(unittest.TestCase):
     def test_at_most_max_parallel_run_at_once(self):
         running = peak = 0
 
-        async def fake_generate(customer, image_bytes=None):
+        async def fake_generate(customer, image_bytes=None, **_kw):
             nonlocal running, peak
             running += 1
             peak = max(peak, running)

@@ -42,6 +42,7 @@ ACTIONS = {
     "file_uploaded": "Uploaded a file",
     "signing_link_sent": "Sent a signing link",
     "customer_signed": "Customer signed",
+    "signing_incomplete": "Signed documents not made",
     "quotation_created": "Made a quotation",
     "quotation_updated": "Edited a quotation",
     "quotation_deleted": "Deleted a quotation",
