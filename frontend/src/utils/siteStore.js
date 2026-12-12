@@ -67,5 +67,3 @@ export function deviceKey() {
   return k
 }
 
-export const rememberedWorker = () => localStorage.getItem('site.worker') || ''
-export const rememberWorker = (name) => localStorage.setItem('site.worker', name || '')

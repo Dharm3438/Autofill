@@ -322,7 +322,8 @@ Not yet:
 - **One link per worker.** The admin picks the worker in the Site link window; the link is theirs (`site.links[]`),
   the page shows their name and it can't be changed. Sending the customer to a different worker = making that worker's
   link. Ownership of a part is by worker (`owner`), not by phone, so a worker can fix their own send from another phone.
-  The first version's shared link (`site.link`) still works until it expires.
+  The first version's shared link (`site.link`) no longer opens (410: ask the office for your own link), and the
+  page has no name picker; parts sent from a shared link stay and belong to their worker.
 - **No separate Inverter card.** "Wiring & inverter" holds the Inverter section (serial + inverter photo, both
   required; sent on its own when the inverter is up) and the Wiring section (optional photos: generation meter,
   ACDB + DCDB in one photo, earthing, 2 other). On the server they stay the `inverter` and `wiring` parts.

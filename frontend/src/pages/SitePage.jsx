@@ -12,12 +12,12 @@ import { readExifGps } from '../utils/exifGps'
 import { makeGeoPhoto, placeOf, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import {
-  clearDraft, deviceKey, loadDraft, rememberWorker, rememberedWorker, saveDraft,
+  clearDraft, deviceKey, loadDraft, saveDraft,
 } from '../utils/siteStore'
 
 // The worker's page for one customer: /site/<token>, no login (backend
-// routers/site.py). The link is the worker's own (their name shows, fixed);
-// links made before per-worker links let them pick a name. Two cards:
+// routers/site.py). The link is the worker's own (their name shows, fixed;
+// old shared links no longer open). Two cards:
 // Panels (serials + geo-tagged customer installation photo) and Wiring &
 // inverter: the Inverter section (serial + photo, sent when the inverter is
 // up) and the Wiring section (optional photos), each sent on its own.
@@ -284,7 +284,6 @@ export default function SitePage() {
   const [info, setInfo] = useState(null)
   const [loadError, setLoadError] = useState(null)   // {status, message}
   const [offline, setOffline] = useState(false)
-  const [picked, setPicked] = useState(rememberedWorker())   // old shared links only
   const [part, setPart] = useState(null)
   const [drafts, setDrafts] = useState({})            // part -> draft
   const [sending, setSending] = useState({})          // part -> {state, message}
@@ -336,14 +335,8 @@ export default function SitePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerId])
 
-  // The worker's own link carries their name; an old shared link: picked here.
-  const worker = info?.worker || picked
-  useEffect(() => {
-    if (info && !info.worker && !picked && info.assigned) {
-      const a = info.assigned.panels || info.assigned.wiring || info.assigned.inverter
-      if (a && info.workers.includes(a)) setPicked(a)
-    }
-  }, [info, picked])
+  // The link is one worker's: their name comes with it.
+  const worker = info?.worker || null
 
   const updateDraft = useCallback((p, fn) => {
     setDrafts((all) => {
@@ -379,7 +372,7 @@ export default function SitePage() {
       const need = photosToSend(p, d, n).filter((slot) => d.photos[slot] && !d.photos[slot].uploaded)
       if (need.length) {
         set('uploading', `Uploading photos 0/${need.length}`)
-        const { data } = await siteUploadUrls(token, { device_key: device, worker, part: p, slots: need })
+        const { data } = await siteUploadUrls(token, { device_key: device, part: p, slots: need })
         let done = 0
         for (const slot of need) {
           const res = await fetch(data.data.urls[slot], {
@@ -393,8 +386,7 @@ export default function SitePage() {
         }
       }
       set('sending', 'Sending to office…')
-      const { data } = await sendSitePart(token, p, { device_key: device, worker, ...payload(p, d, n) })
-      if (!info?.worker) rememberWorker(worker)
+      const { data } = await sendSitePart(token, p, { device_key: device, ...payload(p, d, n) })
       await clearDraft(customerId, p)
       const sent = data.data.part
       setInfo((i) => ({ ...i, parts: { ...i.parts, [p]: sent } }))
@@ -465,25 +457,6 @@ export default function SitePage() {
     { key: 'inverter', label: 'Inverter', sent: !!info.parts.inverter },
     { key: 'wiring', label: 'Wiring', sent: !!info.parts.wiring },
   ]
-
-  if (!worker) {
-    return (
-      <Shell offline={offline} steps={steps}>
-        <Heading eyebrow="Site work" title="Who are you?" sub={`Pick your name to start on ${c.name}'s site.`} />
-        <div className={`${CARD} p-4`}>
-          <div className="grid grid-cols-2 gap-2">
-            {info.workers.map((w) => (
-              <button key={w} type="button" onClick={() => { setPicked(w); rememberWorker(w) }}
-                className="flex items-center gap-2 px-3 py-3 rounded-xl border border-[#dddbd8] bg-[#f7f7f5] hover:border-[#2d6647] font-medium text-left">
-                <Avatar name={w} small /> <span className="truncate">{w}</span>
-              </button>
-            ))}
-          </div>
-          {!info.workers.length && <div className="text-sm text-[#5a5f72]">No workers in the list yet. Ask the office.</div>}
-        </div>
-      </Shell>
-    )
-  }
 
   const section = (p, inline) => {
     const sent = info.parts[p]
@@ -556,7 +529,6 @@ export default function SitePage() {
           <div className="text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-[#9399aa]">Working as</div>
           <div className="font-semibold text-[#0f1117] truncate">{worker}</div>
         </div>
-        {!info.worker && <button type="button" className={`${BTN_SECONDARY} px-3 py-1.5 text-sm`} onClick={() => setPicked('')}>Change</button>}
       </div>
 
       <div className={`${EYEBROW} mb-2.5`}>Work to send</div>
