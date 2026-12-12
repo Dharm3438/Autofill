@@ -7,10 +7,11 @@ serials + customer installation photo, inverter serial, wiring photos
   • The link (/site/<token>, SITE_LINK_DAYS) needs no login: the token is the
     key. It is made (or the worker's open one renewed) only when the admin
     taps Send for that worker on the Today page (POST /site-links).
-  • It shows only the parts given to that worker (`link_scope`): the Today
+  • It shows only the parts given to that worker (`link_view`): the Today
     page's Assign (`today_assign.<part>`) is read every time the link opens,
     so giving a job to someone else takes it off this link at once, and
-    giving it back brings it back. Parts the worker already sent stay on it.
+    giving it back brings it back. Wiring and inverter go together (either
+    one shows both). Parts the worker already sent stay on it, to look at.
   • Photos never pass through Render: the page asks for one-object R2 upload
     links (presigned PUT) and uploads straight to R2; a send carries only text
     and is checked against what is really in R2 (exists, ≤ MAX_PHOTO_BYTES).
@@ -116,36 +117,72 @@ def _assigned(c: dict, part: str) -> Optional[str]:
     return ((c.get("today_assign") or {}).get(part) or {}).get("name")
 
 
-def link_scope(c: dict, link: dict) -> list:
-    """The parts this worker's link shows, in page order:
-      • the parts assigned to them now on the Today page;
-      • the parts they sent themselves (to see or correct them);
-      • the parts they were sent the link for whose work is now finished and
-        no one else is assigned (the assignment is cleared when a job is
-        done, e.g. ticked in Manage before they sent the photos).
-    A part given to someone else is not shown. Links made before links came
-    from the Today page (no `scoped`) show every part."""
+# Wiring and the inverter are one visit when the inverter is in stock, so a
+# worker given either one sees both (the other one to send too, or to see
+# that it is done). Every other part is one to one.
+PAIRED = {"wiring": "inverter", "inverter": "wiring"}
+
+
+def link_view(c: dict, link: dict) -> tuple[list, dict]:
+    """(scope, locked) for a worker's link. `scope` = the parts the page
+    shows, in page order; `locked` = those of them it may only look at, part →
+    {why: sent | done | given, …}. One to one with the Today page:
+      • a part assigned to this worker now: they send it;
+      • its pair (wiring ↔ inverter): shown too, and sent by them as well
+        unless it is done or given to someone else (then locked);
+      • a part they sent earlier and is no longer theirs to do: locked, so
+        they can see it went through.
+    Nothing else: a part ticked in Manage, or given to someone else, is gone
+    from the link. Links made before links came from the Today page (no
+    `scoped`) show every part."""
     if not link.get("scoped"):
-        return list(sc.PARTS)
+        return list(sc.PARTS), {}
     worker = link.get("worker")
     site = c.get("site") or {}
     work = Work(merge_steps(c.get("installation_steps")))
-    out = []
+    mine = {p for p in sc.PARTS if _assigned(c, p) == worker}
+    scope, locked = [], {}
     for p in sc.PARTS:
-        who = _assigned(c, p)
-        if who == worker or (site.get(p) or {}).get("worker") == worker:
-            out.append(p)
-        elif not who and p in (link.get("jobs") or []) and work.job_finished(p):
-            out.append(p)
-    return out
+        doc = site.get(p) or {}
+        if p in mine:
+            scope.append(p)
+        elif PAIRED.get(p) in mine:
+            scope.append(p)
+            who = _assigned(c, p)
+            if who:
+                locked[p] = {"why": "given", "to": who}
+            elif work.job_finished(p):
+                locked[p] = {"why": "sent", "by": doc.get("worker")} if doc else {"why": "done", **_done_by(work, p)}
+        elif doc.get("worker") == worker:
+            scope.append(p)
+            locked[p] = {"why": "sent", "by": worker}
+    return scope, locked
+
+
+def _done_by(work: Work, part: str) -> dict:
+    s = next((work.by_key[k] for k in PART_STEPS[part] if work.is_done(k)), None) or {}
+    return {"date": s.get("completed_date"), "by": s.get("performed_by")}
+
+
+def link_scope(c: dict, link: dict) -> list:
+    """The parts this worker's link shows (see link_view)."""
+    return link_view(c, link)[0]
 
 
 def _in_scope(c: dict, link: dict, part: str) -> None:
-    if part not in link_scope(c, link):
-        who = _assigned(c, part)
-        raise HTTPException(status_code=403, detail=(
-            f"{sc.PART_LABELS[part]} was given to {who}. Ask the office." if who
-            else f"{sc.PART_LABELS[part]} is not on your list for this customer. Ask the office."))
+    """403 unless this link may send the part now."""
+    scope, locked = link_view(c, link)
+    if part in scope and part not in locked:
+        return
+    who = _assigned(c, part)
+    label = sc.PART_LABELS[part]
+    if who and who != link.get("worker"):
+        detail = f"{label} was given to {who}. Ask the office."
+    elif part in scope:
+        detail = f"{label} is already done. Ask the office if something needs changing."
+    else:
+        detail = f"{label} is not on your list for this customer. Ask the office."
+    raise HTTPException(status_code=403, detail=detail)
 
 
 async def _link_customer(db, token: str) -> tuple[dict, dict]:
@@ -295,13 +332,14 @@ async def open_site_link(token: str):
         await db.customers.update_one(
             {"_id": c["_id"], "site.links": {"$elemMatch": {"token": token, "opened_at": None}}},
             {"$set": {"site.links.$.opened_at": _iso(_now())}})
-    scope = link_scope(c, link)
+    scope, locked = link_view(c, link)
     return {"success": True, "data": {
         "customer_id": cid,
         "customer": _customer_head(c),
         "expires_at": link["expires_at"],
         "worker": link["worker"],   # the link's own worker, fixed
         "scope": scope,             # the parts this worker sees
+        "locked": locked,           # those they may only look at: part → {why, …}
         "parts": {p: _part_out(cid, p, site.get(p), link) for p in scope},
         "shapes": await _shapes(db, c),
         "max_photo_kb": sc.MAX_PHOTO_BYTES // 1024,
