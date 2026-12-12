@@ -43,6 +43,7 @@ ACTION_CATEGORY = {
     "site_serials_edited": "step",
     "site_photo_used": "step",
     "site_owner_cleared": "step",
+    "site_reset": "step",
     "payment_saved": "pay",
     "payments_imported": "pay",
     "payments_import_undone": "pay",
@@ -76,6 +77,7 @@ VERBS = {
     "site_serials_edited": "corrected site serials for",
     "site_photo_used": "used the site installation photo for",
     "site_owner_cleared": "let a site part be sent again for",
+    "site_reset": "reset the site work of",
     "payment_saved": "saved payments for",
     "payments_imported": "imported Tally payments for",
     "payments_import_undone": "undid the Tally payment import for",
@@ -264,6 +266,26 @@ def describe(a: dict, created: dict | None = None) -> dict:
         if (d.get("send") or 1) > 1:
             bits.append(f"sent {d['send']} times")
         note = " · ".join(b for b in bits if b)
+    elif action == "site_reset":
+        names = {"panels": "Panels", "wiring": "Wiring", "inverter": "Inverter"}
+        for p in d.get("parts") or []:
+            sent = (d.get("sent") or {}).get(p) or {}
+            bits = [f"sent by {sent['worker']}" if sent.get("worker") else "", f"{sent.get('photos') or 0} photos"]
+            if p == "panels":
+                bits.append(f"{sent.get('serials') or 0} serials")
+            if p == "inverter" and sent.get("serial"):
+                bits.append(f"serial {sent['serial']}")
+            changes.append({"label": f"{names.get(p, p)} (site)", "from": ", ".join(b for b in bits if b), "to": DASH})
+        if d.get("inverter_cleared"):
+            changes.append({"label": "Inverter serial", "from": d["inverter_cleared"], "to": DASH})
+        bits = []
+        if d.get("unticked"):
+            bits.append("Un-ticked: " + ", ".join(STEP_LABELS.get(k, k) for k in d["unticked"]))
+        if d.get("photo_doc_removed"):
+            bits.append("installation photo removed")
+        if d.get("links_cancelled"):
+            bits.append(f"{len(d['links_cancelled'])} link(s) cancelled")
+        note = "; ".join(bits)
     elif action == "site_serials_edited":
         what = "Inverter serial" if d.get("part") == "inverter" else "Panel"
         for ch in d.get("changes") or []:

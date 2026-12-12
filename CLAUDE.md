@@ -669,8 +669,16 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look" (`needs_attention`); a photo opens big on the page
   (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →) with the serial box under label photos ("Read
   label photos": type, Enter = next label, Save serials); correct, **Copy serials for portal**, DCR comparison, the
-  photo's location with an Open map link. `site` is internal (never in customer answers). Activity: `site_link_sent`
-  (detail.worker), `site_part_sent`, `site_serials_edited`, `site_photo_used`, `site_owner_cleared`.
+  photo's location with an Open map link. **Reset** (bottom of the review: Reset panels only / Reset wiring & inverter only /
+  Reset everything; `components/site/ResetSiteModal.jsx`, type DELETE): `GET /api/site-work/{id}/reset` lists what would go,
+  `POST` deletes the part records + their R2 photos (`customers/<id>/site/<part>/`), `site_panel_serials`, INVERTER_SR_NO only
+  while it is still the site's (`applied`), the installation photo document only while it is the site's (`photo_applied`; any
+  other `store_installation_photo` sets it False), and unticks the steps the admin keeps checked from those the site ticked
+  (each send records them in `site.<part>.ticked`; parts sent before that carry `ticks_unknown` and the popup offers every done
+  step of the part, pre-checked when "Done by" is the worker). "Everything" also cancels every link. Guarded on each part's
+  `sent_at`; later steps (Documents ready … Subsidy) are never touched, only warned about. `site` is internal (never in
+  customer answers). Activity: `site_link_sent` (detail.worker), `site_part_sent`, `site_serials_edited`, `site_photo_used`,
+  `site_owner_cleared`, `site_reset` (what was deleted).
   Tests: `backend/tests/test_site_capture.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
@@ -858,7 +866,8 @@ submitted_at, ip_address
 - `GET /api/site-link/{customer_id}` (workers, live links) · `POST /api/site-link/{customer_id}` `{worker, renew}` (that
   worker's link) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` · `GET /api/site-work/{id}` ·
   `PUT /api/site-work/{id}/panels` `{serials, base}` · `PUT /api/site-work/{id}/inverter` `{value, base}` ·
-  `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` — admin (`site:review`)
+  `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` ·
+  `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
 
 ### Bank letter
 - `GET /api/bank-letter/{customer_id}`          — the letter's values + panel serials (+ source, warnings)
