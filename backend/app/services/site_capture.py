@@ -1,0 +1,228 @@
+"""
+Site work: what workers send from the site link (routers/site.py), checked
+here without touching the database so it can be tested on its own.
+
+A customer's link has three parts, each sent by one worker:
+  panels    one serial per panel (scanned, or a photo of the label when it won't
+            scan) + the customer installation photo (required)
+  wiring    optional photos (generation meter, ACDB, DCDB, earthing, other)
+  inverter  the inverter serial (scanned, or a label photo) + an optional photo
+
+Panel serials are what the office copies into the portal for the DCR, which
+can't be changed once filled, so every serial is checked: its shape, no
+duplicate on the customer, never on another customer (routers/site.py).
+"""
+import hashlib
+import re
+from collections import Counter
+
+PARTS = ("panels", "wiring", "inverter")
+PART_LABELS = {"panels": "Panel installation", "wiring": "Wiring", "inverter": "Inverter"}
+
+# Photo slots per part (fixed file names, so a retried upload overwrites).
+# Panel label photos are "label_<n>" (slot n = 1..panel count).
+WIRING_SLOTS = ("gen_meter", "acdb", "dcdb", "earthing", "other_1", "other_2", "other_3")
+SLOT_LABELS = {
+    "installation": "Customer installation photo",
+    "inverter": "Inverter photo",
+    "label": "Inverter label",
+    "gen_meter": "Generation meter",
+    "acdb": "ACDB",
+    "dcdb": "DCDB",
+    "earthing": "Earthing",
+    "other_1": "Other 1", "other_2": "Other 2", "other_3": "Other 3",
+}
+MAX_PANELS = 60
+MAX_PHOTO_BYTES = 400 * 1024   # the page shrinks photos to ~150-280 KB
+MAX_LABEL_CHARS = 40
+
+# A serial after cleaning: letters / digits (and - or /), 5 to 30 long.
+SERIAL_RE = re.compile(r"^[A-Z0-9][A-Z0-9/\-]{4,29}$")
+_LABEL_SLOT_RE = re.compile(r"^label_(\d{1,2})$")
+
+
+class SiteError(ValueError):
+    """A send the server refuses (422), with a sentence for the worker."""
+
+
+def clean_serial(value) -> str:
+    """What a scanner or a worker gave, as stored: control characters (codes
+    end with \\r) and spaces removed, upper case."""
+    text = "".join(ch for ch in str(value or "") if ch.isprintable())
+    return re.sub(r"\s+", "", text).upper()
+
+
+def device_hash(device_key: str) -> str:
+    """The phone's random key, as kept on a part (never the key itself)."""
+    return hashlib.sha256(f"site-device:{device_key}".encode()).hexdigest()[:32]
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(f"site-link:{token}".encode()).hexdigest()
+
+
+def photo_key(customer_id: str, part: str, slot: str) -> str:
+    return f"customers/{customer_id}/site/{part}/{slot}.jpg"
+
+
+def slot_allowed(part: str, slot: str, panel_count: int = MAX_PANELS) -> bool:
+    if part == "panels":
+        if slot == "installation":
+            return True
+        m = _LABEL_SLOT_RE.match(slot or "")
+        return bool(m) and 1 <= int(m.group(1)) <= min(panel_count, MAX_PANELS)
+    if part == "wiring":
+        return slot in WIRING_SLOTS
+    if part == "inverter":
+        return slot in ("inverter", "label")
+    return False
+
+
+def serial_problem(value: str) -> str | None:
+    if not value:
+        return "Serial number is empty"
+    if not SERIAL_RE.match(value):
+        return f"“{value}” doesn't look like a serial number (5–30 letters and digits)"
+    return None
+
+
+# ── Learned shapes ────────────────────────────────────────────────────────────
+# There are no per-make rules typed in yet: the shape of a make's serials is
+# learned from what earlier customers with that make carry (same length, same
+# leading letters). A serial that doesn't fit is a warning, never a refusal.
+
+def serial_shape(values, *, min_samples: int = 3) -> dict | None:
+    """{length, prefix, samples} when most known serials share a length
+    (prefix = their common leading letters, may be ""); None if too few."""
+    vals = [clean_serial(v) for v in values or [] if clean_serial(v)]
+    if len(vals) < min_samples:
+        return None
+    length, n = Counter(len(v) for v in vals).most_common(1)[0]
+    if n / len(vals) < 0.8:
+        return None
+    same = [v for v in vals if len(v) == length]
+    prefix = same[0]
+    for v in same[1:]:
+        while prefix and not v.startswith(prefix):
+            prefix = prefix[:-1]
+    prefix = re.match(r"^[A-Z]*", prefix).group(0)[:6]
+    return {"length": length, "prefix": prefix, "samples": len(vals)}
+
+
+def shape_warning(value: str, shape: dict | None) -> str | None:
+    if not shape or not value:
+        return None
+    if len(value) != shape["length"] or (shape["prefix"] and not value.startswith(shape["prefix"])):
+        start = f"start with {shape['prefix']}, " if shape["prefix"] else ""
+        return f"Other serials of this make {start}{shape['length']} characters long"
+    return None
+
+
+# ── Sends ─────────────────────────────────────────────────────────────────────
+
+def _photos(part: str, photos, panel_count: int) -> dict:
+    out = {}
+    for slot, on in (photos or {}).items():
+        if not on:
+            continue
+        if not slot_allowed(part, slot, panel_count):
+            raise SiteError(f"Unknown photo: {slot}")
+        out[slot] = True
+    return out
+
+
+def _serial_entry(raw: dict, slot_name: str, photos: dict, label: str) -> dict:
+    how = (raw or {}).get("how")
+    value = clean_serial((raw or {}).get("value"))
+    if how == "scan":
+        problem = serial_problem(value)
+        if problem:
+            raise SiteError(f"{label}: {problem}")
+        return {"value": value, "how": "scan", "format": str(raw.get("format") or "")[:20] or None}
+    if how == "photo":
+        if slot_name not in photos:
+            raise SiteError(f"{label}: take a photo of the label")
+        # A photo-only entry has no value until the office reads it.
+        return {"value": None, "how": "photo", "photo": slot_name}
+    raise SiteError(f"{label}: scan it or take a photo of the label")
+
+
+def clean_panels(body: dict, record_count: int | None) -> dict:
+    """Check a Panels send. `body` = {serials: [{how, value, format}], photos:
+    {slot: true}, panel_count?}. Returns what is stored."""
+    count = body.get("panel_count")
+    if count is not None:
+        if not isinstance(count, int) or not 1 <= count <= MAX_PANELS:
+            raise SiteError(f"Panel count must be 1 to {MAX_PANELS}")
+    expected = count or record_count
+    serials = body.get("serials") or []
+    if not serials:
+        raise SiteError("Scan the panel serial numbers")
+    if len(serials) > MAX_PANELS:
+        raise SiteError(f"At most {MAX_PANELS} panels")
+    if expected and len(serials) != expected:
+        raise SiteError(f"{len(serials)} serials for {expected} panels: fill every panel, "
+                        "or change the panel count")
+    photos = _photos("panels", body.get("photos"), len(serials))
+    if "installation" not in photos:
+        raise SiteError("Add the customer installation photo")
+    entries, seen = [], {}
+    for i, raw in enumerate(serials, start=1):
+        e = _serial_entry(raw, f"label_{i}", photos, f"Panel {i}")
+        if e["value"]:
+            if e["value"] in seen:
+                raise SiteError(f"Panel {i} is the same as panel {seen[e['value']]} ({e['value']})")
+            seen[e["value"]] = i
+        entries.append(e)
+    return {
+        "serials": entries,
+        "photos": photos,
+        "panel_count": count if count and count != record_count else None,
+    }
+
+
+def clean_wiring(body: dict) -> dict:
+    photos = _photos("wiring", body.get("photos"), 0)
+    labels = {}
+    for slot, text in (body.get("labels") or {}).items():
+        if slot.startswith("other_") and slot in photos and str(text or "").strip():
+            labels[slot] = str(text).strip()[:MAX_LABEL_CHARS]
+    return {"photos": photos, "labels": labels}
+
+
+def clean_inverter(body: dict) -> dict:
+    photos = _photos("inverter", body.get("photos"), 0)
+    entry = _serial_entry(body.get("serial") or {}, "label", photos, "Inverter serial")
+    return {"serial": entry, "photos": photos}
+
+
+CLEANERS = {
+    "panels": lambda body, c: clean_panels(body, c.get("NO_OF_PANEL")),
+    "wiring": lambda body, c: clean_wiring(body),
+    "inverter": lambda body, c: clean_inverter(body),
+}
+
+
+def panel_values(panels: dict | None) -> list[str]:
+    """The panel serials known so far (photo-only slots the office hasn't read
+    yet are left out)."""
+    return [s["value"] for s in (panels or {}).get("serials") or [] if s.get("value")]
+
+
+def needs_attention(site: dict, customer: dict) -> list[str]:
+    """Short reasons the review page lists a customer under "Needs a look"."""
+    out = []
+    panels = site.get("panels") or {}
+    todo = sum(1 for s in panels.get("serials") or [] if not s.get("value"))
+    if todo:
+        out.append(f"{todo} panel serial{'s' if todo != 1 else ''} to read from photo")
+    if panels.get("panel_count"):
+        out.append(f"Site says {panels['panel_count']} panels (record: {customer.get('NO_OF_PANEL') or '—'})")
+    if panels.get("photo_waiting"):
+        out.append("Installation photo waiting (office photo kept)")
+    inv = site.get("inverter") or {}
+    if inv and not (inv.get("serial") or {}).get("value"):
+        out.append("Inverter serial to read from photo")
+    if inv.get("conflict"):
+        out.append("Inverter serial differs from the one saved")
+    return out

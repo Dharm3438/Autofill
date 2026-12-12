@@ -46,6 +46,12 @@ INDEXES = [
     ("customers", "SUBSIDY_APP_NO", {"unique": True, **_PARTIAL_STR("SUBSIDY_APP_NO")}),
     # Tax invoice numbers are typed by the admin: never two the same.
     ("customers", "invoice.invoice_no", {"unique": True, **_PARTIAL_STR("invoice.invoice_no")}),
+    # Site work (routers/site.py): the link is looked up by its token; a panel
+    # serial sent from site is on one customer only; the review page lists the
+    # latest sends first.
+    ("customers", "site.link.token", {"unique": True, **_PARTIAL_STR("site.link.token")}),
+    ("customers", "site_panel_serials", {"unique": True, **_PARTIAL_STR("site_panel_serials")}),
+    ("customers", "site.last_sent_at", {"sparse": True}),
     # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
     ("catalog_items", [("type", 1), ("key", 1)], {"unique": True}),
     ("quotations", "created_at", {}),                      # admin: everyone's, newest first

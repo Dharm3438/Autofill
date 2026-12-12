@@ -38,6 +38,11 @@ ACTION_CATEGORY = {
     "steps_changed": "step",
     "serials_saved": "step",
     "worker_assigned": "step",
+    "site_link_sent": "step",
+    "site_part_sent": "step",
+    "site_serials_edited": "step",
+    "site_photo_used": "step",
+    "site_owner_cleared": "step",
     "payment_saved": "pay",
     "payments_imported": "pay",
     "payments_import_undone": "pay",
@@ -66,6 +71,11 @@ VERBS = {
     "steps_changed": "updated installation steps for",
     "serials_saved": "saved inverter serials for",
     "worker_assigned": "assigned a worker for",
+    "site_link_sent": "made the site link for",
+    "site_part_sent": "sent site work for",
+    "site_serials_edited": "corrected site serials for",
+    "site_photo_used": "used the site installation photo for",
+    "site_owner_cleared": "let a site part be sent again for",
     "payment_saved": "saved payments for",
     "payments_imported": "imported Tally payments for",
     "payments_import_undone": "undid the Tally payment import for",
@@ -241,6 +251,21 @@ def describe(a: dict, created: dict | None = None) -> dict:
         job = JOB_LABELS.get(d.get("job"), GROUP_LABELS.get(d.get("job"), d.get("job") or "job"))
         w = (d.get("field_changes") or {}).get("worker") or {}
         changes = [{"label": f"Worker · {job}", "from": w.get("from") or DASH, "to": w.get("to") or DASH}]
+    elif action == "site_part_sent":
+        part = {"panels": "Panels", "wiring": "Wiring", "inverter": "Inverter"}.get(d.get("part"), d.get("part") or "")
+        bits = [part]
+        if d.get("serials"):
+            bits.append(f"{d['serials']} panel serials" + (f" ({d['from_photo']} as photo)" if d.get("from_photo") else ""))
+        if d.get("serial"):
+            bits.append(f"serial {d['serial']}")
+        if (d.get("send") or 1) > 1:
+            bits.append(f"sent {d['send']} times")
+        note = " · ".join(b for b in bits if b)
+    elif action == "site_serials_edited":
+        what = "Inverter serial" if d.get("part") == "inverter" else "Panel"
+        for ch in d.get("changes") or []:
+            label = what if d.get("part") == "inverter" else f"Panel {ch.get('slot')}"
+            changes.append({"label": label, "from": ch.get("from") or DASH, "to": ch.get("to") or DASH})
     elif action in ("payments_imported", "payments_import_undone"):
         for p in d.get("added") or []:
             changes.append({"label": "Payment added (Tally)", "from": DASH, "to": _payment_text(p)})

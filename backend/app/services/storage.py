@@ -69,6 +69,30 @@ def object_exists(key: str) -> bool:
         raise
 
 
+def object_size(key: str) -> int | None:
+    """The object's size in bytes, or None when it isn't there (a real 404).
+    Other R2 failures raise, like object_exists."""
+    try:
+        head = _client().head_object(Bucket=settings.R2_BUCKET_NAME, Key=key)
+        return int(head.get("ContentLength") or 0)
+    except ClientError as e:
+        if is_missing(e):
+            return None
+        raise
+
+
+def presigned_put_url(key: str, expires_seconds: int, content_type: str = "image/jpeg") -> str:
+    """A link that lets a browser PUT this one object straight into R2 until it
+    expires (at most 7 days). The site-work page uploads photos this way, so
+    they never pass through Render. The browser must send the same
+    Content-Type. Signing is local (no request to R2)."""
+    return _client().generate_presigned_url(
+        "put_object",
+        Params={"Bucket": settings.R2_BUCKET_NAME, "Key": key, "ContentType": content_type},
+        ExpiresIn=max(60, min(int(expires_seconds), 7 * 24 * 3600)),
+    )
+
+
 def list_objects(prefix: str) -> list[dict]:
     """Returns [{key, name, size}] for every object under prefix."""
     paginator = _client().get_paginator("list_objects_v2")

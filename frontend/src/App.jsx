@@ -24,6 +24,10 @@ import { PERM, CUSTOMERS_VIEW } from './utils/access'
 // Admin-only page that draws PDFs with pdf-lib: loaded on first visit so its
 // code (and pdf-lib) stays out of the bundle every user downloads.
 const QuotationsPage = lazy(() => import('./pages/QuotationsPage'))
+// The worker's site link (no login) and the admin's review page: loaded on
+// first visit, so the scanner stays out of the main bundle.
+const SitePage = lazy(() => import('./pages/SitePage'))
+const SiteWorkPage = lazy(() => import('./pages/SiteWorkPage'))
 
 function Page({ perm, children }) {
   return (
@@ -44,6 +48,8 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              {/* Workers open this from WhatsApp: no login, no app chrome. */}
+              <Route path="/site/:token" element={<Suspense fallback={null}><SitePage /></Suspense>} />
               {/* No Layout: pending users get no navbar or tabs at all. */}
               <Route path="/welcome" element={<ProtectedRoute><WelcomePage /></ProtectedRoute>} />
               {/* Standalone too, so pending users can manage their account without app chrome. */}
@@ -55,6 +61,7 @@ export default function App() {
               <Route path="/payments" element={<Page perm={PERM.PAYMENTS_MANAGE}><PaymentsPage /></Page>} />
               <Route path="/today" element={<Page perm={PERM.TODAY_VIEW}><TodayPage /></Page>} />
               <Route path="/quotations" element={<Page perm={PERM.QUOTATIONS_MANAGE}><Suspense fallback={null}><QuotationsPage /></Suspense></Page>} />
+              <Route path="/site-work" element={<Page perm={PERM.SITE_REVIEW}><Suspense fallback={null}><SiteWorkPage /></Suspense></Page>} />
               <Route path="/activity" element={<Page perm={PERM.ACTIVITY_VIEW}><ActivityPage /></Page>} />
               <Route path="/users" element={<Page perm={PERM.USERS_MANAGE}><UsersPage /></Page>} />
               <Route path="*" element={<HomeRedirect />} />

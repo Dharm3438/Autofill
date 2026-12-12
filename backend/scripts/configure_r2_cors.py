@@ -44,8 +44,9 @@ def cors_configuration() -> dict:
         "CORSRules": [
             {
                 "AllowedOrigins": allowed_origins(),
-                # GET to fetch the PDF, HEAD for PDF.js range/size probes.
-                "AllowedMethods": ["GET", "HEAD"],
+                # GET to fetch the PDF, HEAD for PDF.js range/size probes,
+                # PUT for the site-work page's photo uploads (presigned links).
+                "AllowedMethods": ["GET", "HEAD", "PUT"],
                 "AllowedHeaders": ["*"],
                 # PDF.js reads these to do partial (range) loading.
                 "ExposeHeaders": ["Content-Length", "Content-Range", "Accept-Ranges", "ETag"],

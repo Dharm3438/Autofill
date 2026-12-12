@@ -633,6 +633,28 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   whose app payments changed since the plan is skipped; each write is guarded on the list as read; activity
   `payments_imported` (left out of the digest's "payments entered"); `undo --report` takes a batch back out.
   Tests: `backend/tests/test_tally_payments.py`.
+- **Site work** (`docs/site-capture-architecture.md`): one link per customer, `/site/<token>` (7 days, no login,
+  `pages/SitePage.jsx`, `routers/site.py`, checks in `services/site_capture.py`), made by an admin (`site:review`) from
+  Installations → Manage → **Site link** (`components/site/SiteLinkModal.jsx`: WhatsApp to the assigned worker, copy,
+  new link, cancel). Three parts: **Panels** (one serial per `NO_OF_PANEL` slot, scanned — QR or barcode — or a photo of
+  the label when it won't scan, + the required customer installation photo), **Wiring** (optional photos) and
+  **Inverter** (serial scanned or label photo + optional photo). The worker picks their name (Workers list); the first
+  name + phone (random device key, `localStorage` `site.device`) to send a part owns it, and only they can change it while
+  the link is open (403 for anyone else; the admin's "Let someone else send" clears it). **No approval**: a send saves
+  at once — panel serials (`site.panels`, flat copy `site_panel_serials`, unique across customers by index; a serial on
+  another customer's site list or DCR is refused, 409), the inverter serial into INVERTER_SR_NO (never over a different
+  saved one: `conflict`), the installation photo as the installation photo document (not over an office upload:
+  `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels, Wiring → the wiring group,
+  Inverter → inverter only with a serial; date today, Done by = the worker; a done step is untouched). The phone keeps
+  everything in IndexedDB (`utils/siteStore.js`) and retries until sent; photos go straight to R2 with presigned PUT links
+  (`storage.presigned_put_url`; R2 CORS needs PUT: `scripts/configure_r2_cors.py`), the send is JSON and the server checks
+  each photo is in R2 and ≤ 400 KB. Scanning: `BarcodeDetector` (Android) or zxing-wasm (iPhone, loaded on demand,
+  `utils/barcodeScan.js`); an inverter QR code is refused unless it fits the make's learned shape (UTL's QR codes are the
+  WiFi codes). No per-make rules yet: `serial_shape` learns length + leading letters from earlier customers of the
+  make (warnings only). Review: `/site-work` (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look"
+  (`needs_attention`), type serials from label photos, correct, **Copy serials for portal**, DCR comparison. `site` is
+  internal (never in customer answers). Activity: `site_link_sent`, `site_part_sent`, `site_serials_edited`,
+  `site_photo_used`, `site_owner_cleared`. Tests: `backend/tests/test_site_capture.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
   {invoice_no (admin-typed), date, total, customer_gstin, lines[{key, description, note, hsn, qty, unit, amount, gst_rate}],
@@ -812,6 +834,13 @@ submitted_at, ip_address
   `.../np-agreement` = the server-joined fallback. `.../np-first-page[/link]` (first page only) stay for
   pages opened before; the app no longer calls them. Why: Render bills every byte the API sends out;
   R2 downloads are free. Keep new file downloads on links, never streamed through the API.
+
+### Site work
+- `GET  /api/site/{token}` · `POST /api/site/{token}/upload-urls` · `POST /api/site/{token}/send/{part}` — the worker's
+  link (public, token-authorised; `X-Site-Device` / `device_key` = the phone)
+- `POST|DELETE /api/site-link/{customer_id}` (`?renew=true` = new link) · `GET /api/site-work` · `GET /api/site-work/{id}` ·
+  `PUT /api/site-work/{id}/panels` `{serials, base}` · `PUT /api/site-work/{id}/inverter` `{value, base}` ·
+  `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` — admin (`site:review`)
 
 ### Bank letter
 - `GET /api/bank-letter/{customer_id}`          — the letter's values + panel serials (+ source, warnings)

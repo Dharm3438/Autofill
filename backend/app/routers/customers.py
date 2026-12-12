@@ -27,7 +27,9 @@ router = APIRouter(prefix="/customers", tags=["customers"])
 _INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest", "r2_prefix",
                     # Portal import data (timeline, panel serials, loan, undo history):
                     # kept for the backend, not used by the UI, and large.
-                    "portal", "loan", "import_history")
+                    "portal", "loan", "import_history",
+                    # Site work (routers/site.py): the link's token and what workers sent.
+                    "site")
 # Left out of the customer list query altogether: never sent (_INTERNAL_FIELDS)
 # or not shown on the Customers page (steps and payments live on Installations).
 # Atlas then sends only what the page uses, and nothing big sits in memory.

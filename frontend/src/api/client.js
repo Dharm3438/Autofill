@@ -10,7 +10,7 @@ const api = axios.create({
 })
 
 // Pages that work signed-out, where a 401 must not bounce to /login.
-const PUBLIC_PATHS = ['/login', '/forgot-password', '/sign']
+const PUBLIC_PATHS = ['/login', '/forgot-password', '/sign', '/site/']
 
 api.interceptors.request.use((config) => {
   const token = getToken()

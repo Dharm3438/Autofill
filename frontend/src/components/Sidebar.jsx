@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, ListChecks, Users, Wrench, FileText, HandCoins, TrendingUp, History, ShieldCheck,
+  LayoutDashboard, ListChecks, Users, Wrench, FileText, HandCoins, TrendingUp, History, ShieldCheck, HardHat,
   Sun, Moon, LogOut, PanelLeftClose, PanelLeftOpen, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -19,6 +19,7 @@ const GROUPS = [
   { label: 'Customers', links: [
     { path: '/customers', Icon: Users, label: 'Customers', perm: CUSTOMERS_VIEW },
     { path: '/installations', Icon: Wrench, label: 'Installations', perm: PERM.INSTALLATIONS_READ },
+    { path: '/site-work', Icon: HardHat, label: 'Site work', perm: PERM.SITE_REVIEW },
     { path: '/quotations', Icon: FileText, label: 'Quotations', perm: PERM.QUOTATIONS_MANAGE },
   ] },
   { label: 'Money', links: [

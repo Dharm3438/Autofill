@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import {
-  X, Check, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
+  Link2, X, Check, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
 } from 'lucide-react'
 import {
   getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationSerials,
@@ -11,6 +11,7 @@ import { PERM } from '../utils/access'
 
 import { fmtDate } from '../utils/format'
 import HoldSection from './HoldSection'
+import SiteLinkModal from './site/SiteLinkModal'
 import PaymentCard from './PaymentCard'
 import { useConfirm } from '../utils/useConfirm'
 import { EARLIEST_WORK_DAY, localToday, workDayProblem } from '../utils/workDay'
@@ -168,6 +169,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [pane, setPane] = useState('checklist')  // phones: which half shows (checklist / payment + hold)
   const [confirm, confirmDialog] = useConfirm()
   const { can } = useAuth()
+  const [siteLinkOpen, setSiteLinkOpen] = useState(false)
   // Admins may save the Inverter step without its serial number (added later).
   const serialRequired = !can(PERM.INVERTER_NO_SERIAL)
   const changedRef = useRef(false)
@@ -656,6 +658,16 @@ export default function InstallationModal({ customer, canPayments = false, canHo
               </p>
             )}
           </div>
+          {can(PERM.SITE_REVIEW) && (
+            <button
+              type="button"
+              onClick={() => setSiteLinkOpen(true)}
+              title="Send workers the site link (scan serials, add photos)"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-white/10 text-[12.5px] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5"
+            >
+              <Link2 className="w-3.5 h-3.5" /> Site link
+            </button>
+          )}
           <button
             onClick={handleClose}
             aria-label="Close"
@@ -774,6 +786,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       </div>
     </div>
     {confirmDialog}
+    {siteLinkOpen && <SiteLinkModal customerId={customer.id} onClose={() => setSiteLinkOpen(false)} />}
     </>
   )
 }
