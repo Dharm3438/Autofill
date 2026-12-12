@@ -6,11 +6,12 @@ import {
 import toast from 'react-hot-toast'
 import { getToday, getTodayCustomer, assignWorker, lookupToday } from '../api/today'
 import { getCustomer } from '../api/customers'
+import { sendSiteLinks } from '../api/site'
 import { updateInstallationHold } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
-import { openWhatsApp } from '../utils/share'
+import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
 import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import { useConfirm } from '../utils/useConfirm'
 import InstallationModal from '../components/InstallationModal'
@@ -231,11 +232,35 @@ function withoutCustomer(prev, id) {
   return next
 }
 
-// The message for one worker: their customers on this job's list.
-function workerText(team, worker, ids, people, today) {
+// The message for one worker: their customers on this job's list, each with
+// the worker's own site link (`links`: id → url) where there is one.
+function workerText(team, worker, ids, people, today, links = {}) {
   const lines = [`*${team.name} · ${dateLine(today)}*`, `${worker}: ${ids.length} customer${ids.length === 1 ? '' : 's'}`]
-  ids.forEach((id, i) => lines.push('', ...customerLines(people[id], i + 1)))
+  ids.forEach((id, i) => {
+    lines.push('', ...customerLines(people[id], i + 1))
+    if (links[id]) lines.push(`Send photos here: ${links[id]}`)
+  })
   return lines.join('\n')
+}
+
+// Today's site jobs that have a site link (the job and the link part share a
+// name: backend routers/site.link_scope). Sending one of these lists makes the
+// worker's link; Office papers and Net meter are sent without one.
+const SITE_LINK_JOBS = new Set(['structure', 'grouting', 'painting', 'wiring', 'inverter', 'panels'])
+const JOB_NAME = { structure: 'Structure', grouting: 'Cement grouting', painting: 'Colour', wiring: 'Wiring', inverter: 'Inverter', panels: 'Panels' }
+function copyLink(url) {
+  navigator.clipboard.writeText(url).then(() => toast.success('Link copied'), () => toast.error(url, { duration: 10000 }))
+}
+const shortDay = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '')
+// A row's site-link status for its job's worker: photos sent / link sent
+// (opened or not) / not sent yet. Null when the list has no site link.
+function linkStatus(p, job, who) {
+  if (!SITE_LINK_JOBS.has(job) || !who) return null
+  const sent = p.site_sent?.[job]
+  if (sent && sent[1] === who) return { tone: 'ok', text: `Photos sent ${shortDay(sent[0])}` }
+  const link = p.links?.[who]
+  if (!link) return { tone: 'plain', text: 'Link not sent' }
+  return { tone: 'acc', text: `Link sent ${shortDay(link.sent_at)} · ${link.opened_at ? 'opened' : 'not opened yet'}`, url: link.url }
 }
 
 // Payment received: most received first; No payment: newest registered first.
@@ -518,6 +543,25 @@ export default function TodayPage() {
   }
 
   async function assign(row, job, worker) {
+    // Changing the worker after their link went out: the old link stops
+    // showing this job at once (it reads the assignment), and nothing goes to
+    // the new worker until Send. Ask first.
+    const p = people[row.id]
+    const old = p?.assigned?.[job]
+    const oldLink = old && old !== worker && SITE_LINK_JOBS.has(job) && !p.site_sent?.[job] ? p.links?.[old] : null
+    if (oldLink) {
+      const ok = await confirm({
+        title: worker ? `Give ${JOB_NAME[job]} to ${worker}?` : `Take ${JOB_NAME[job]} off ${old}?`,
+        body: (
+          <div className="space-y-2">
+            <p>{old}&apos;s link was sent {shortDay(oldLink.sent_at)}{oldLink.opened_at ? ' and opened' : ''}. It stops showing <b>{JOB_NAME[job]}</b> for {p.name} at once.</p>
+            {worker && <p>Nothing is sent to {worker} until you tap Send.</p>}
+          </div>
+        ),
+        confirmLabel: worker ? `Give to ${worker}` : 'Unassign',
+      })
+      if (!ok) return
+    }
     setBusy(`${row.id}:assign`)
     try {
       await assignWorker({ customer_id: row.id, job, worker: worker || null })
@@ -535,10 +579,36 @@ export default function TodayPage() {
     }
   }
 
-  function sendToWorker(worker, ids) {
+  // Send: on a site job, the worker's own link for each customer is made (or
+  // renewed) now, on this tap, and goes in the message. Never before Send.
+  async function sendToWorker(worker, ids) {
     const phone = data?.worker_phones?.[worker]
-    openWhatsApp(phone, workerText(current, worker, ids, people, data.today))
+    const team = current
     if (!phone) toast(`No mobile saved for ${worker}. Pick the chat in WhatsApp, or add it in Dropdown Lists → Workers.`, { duration: 6000 })
+    if (!SITE_LINK_JOBS.has(team.id)) {
+      openWhatsApp(phone, workerText(team, worker, ids, people, data.today))
+      return
+    }
+    let made = {}
+    try {
+      await openWhatsAppWhenReady(phone, async () => {
+        made = (await sendSiteLinks(worker, ids)).data.data.links
+        const urls = Object.fromEntries(Object.entries(made).filter(([, l]) => l).map(([id, l]) => [id, l.url]))
+        return workerText(team, worker, ids, people, data.today, urls)
+      })
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Couldn't make the link. Try again.")
+      return
+    }
+    // Show "Link sent" on the rows at once.
+    setData((prev) => {
+      if (!prev) return prev
+      const customers = { ...prev.customers }
+      for (const [id, link] of Object.entries(made)) {
+        if (link && customers[id]) customers[id] = { ...customers[id], links: { ...(customers[id].links || {}), [worker]: link } }
+      }
+      return { ...prev, customers }
+    })
   }
 
   // Put on hold: the customer leaves every list at once and the save runs
@@ -1069,7 +1139,16 @@ function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, 
   const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
   const equipment = [p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')
   const showLeft = p.left?.length > 0 && team.id !== 'structure'
+  const link = jobs.length === 1 ? linkStatus(p, jobs[0].job, assignedTo(jobs[0].job)) : null
   const chips = [
+    link && (link.url
+      ? (
+        <button key="ln" type="button" onClick={() => copyLink(link.url)} className={`${chip} ${TONE[link.tone]} hover:underline`}
+          title={`Copy ${assignedTo(jobs[0].job)}'s link`}>
+          {link.text}
+        </button>
+      )
+      : <span key="ln" className={`${chip} ${TONE[link.tone]}`}>{link.text}</span>),
     !r.ready && <span key="nr" className={`${chip} ${TONE.warn}`}>Not ready</span>,
     jobs.length > 0 && !team.noSplit && p.received > 0 && <span key="rc" className={`${chip} ${TONE.ok}`}>{fmtINR(p.received)} received</span>,
     jobs.length > 0 && !team.noSplit && p.balance != null && (
@@ -1173,7 +1252,7 @@ function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, 
               {g.send && (
                 <Slot w={SLOT_W.icon}>
                   {open && who && (
-                    <button onClick={() => onSend(r, who)} className={`${iconBtn} text-[#128C7E] dark:text-[#25D366]`} title={`Send ${p.name}'s details to ${who} on WhatsApp`} aria-label={`Send ${p.name}'s details to ${who} on WhatsApp`}>
+                    <button onClick={() => onSend(r, who)} className={`${iconBtn} text-[#128C7E] dark:text-[#25D366]`} title={SITE_LINK_JOBS.has(j.job) ? `Send ${who} their photo link for ${p.name} on WhatsApp` : `Send ${p.name}'s details to ${who} on WhatsApp`} aria-label={`Send ${p.name} to ${who} on WhatsApp`}>
                       <MessageCircle className="w-4 h-4" />
                     </button>
                   )}

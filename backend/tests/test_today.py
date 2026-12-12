@@ -227,6 +227,35 @@ class DoneRecordTest(unittest.TestCase):
         self.assertNotIn("rts", done)
 
 
+class SiteLinkStatusTest(unittest.TestCase):
+    def test_live_scoped_links_and_sent_parts(self):
+        from datetime import datetime, timedelta, timezone
+        t = datetime.now(timezone.utc)
+        iso = lambda d: d.isoformat()   # stored as ISO text, like the site router writes
+        now = iso(t)
+        c = customer("Ravi", {**on("2026-11-20", "structure")})
+        c["site"] = {
+            "links": [
+                {"token": "a", "worker": "Firoz", "scoped": True, "jobs": ["structure"],
+                 "issued_at": now, "sent_at": now, "opened_at": now, "expires_at": iso(t + timedelta(days=30))},
+                {"token": "b", "worker": "Vaibhav", "scoped": True, "jobs": ["wiring"],
+                 "issued_at": now, "expires_at": iso(t - timedelta(days=1))},   # expired: left out
+                {"token": "c", "worker": "Old", "issued_at": now, "expires_at": iso(t + timedelta(days=3))},  # unscoped
+            ],
+            "structure": {"sent_at": now, "worker": "Firoz"},
+        }
+        p = next(iter(board([c])["customers"].values()))
+        self.assertEqual(set(p["links"]), {"Firoz"})
+        self.assertTrue(p["links"]["Firoz"]["url"].endswith("/site/a"))
+        self.assertEqual(p["links"]["Firoz"]["opened_at"], now)
+        self.assertEqual(p["site_sent"], {"structure": [now, "Firoz"]})
+
+    def test_nothing_without_links(self):
+        p = next(iter(board([customer("Asha")])["customers"].values()))
+        self.assertNotIn("links", p)
+        self.assertNotIn("site_sent", p)
+
+
 class RoleTest(unittest.TestCase):
     def test_installation_team_sees_no_money(self):
         d = board([customer("Short", SITE_DONE, received=10_000),
