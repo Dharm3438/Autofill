@@ -358,9 +358,11 @@ Not yet:
 - **Made on Send, not in Manage.** Installations → Manage no longer has a Site link button. When an admin taps Send
   (WhatsApp) for a site job on the Today page, `POST /api/site-links` makes or renews that worker's link for each customer
   in the message and the link goes in the WhatsApp text. A link lasts 30 days and is renewed on every Send.
-- **Each link shows only that worker's work** (`link_scope`): parts assigned to them on Today now, parts they already
-  sent, and parts on the link whose job finished with nobody else assigned (so a structure still shows after its
-  assignment clears). Reassigning moves the part to the new worker's link; the old link answers 403 for it.
+- **Each link shows only that worker's work, one to one with Today** (`link_view`): the parts assigned to them now.
+  Wiring and inverter are a pair (one visit when the inverter is in stock): either one assigned shows both, and the
+  other can be sent too unless it is done or assigned to someone else, in which case it is `locked` (shown, not
+  sendable). Parts they sent earlier stay, locked, so they see it went through. A part ticked in Manage, or given to
+  someone else, leaves the link. Reassigning moves the part to the new worker's link; the old link answers 403 for it.
 - **Structure, cement grouting and colour** are site parts too: photos only (2 / 1 / 1 required + up to 2 optional,
   no geo-tag). Sending ticks the step like the other parts (first tick wins; a Manage tick is never overwritten).
 - **Status everywhere**: each link records `sent_at`, `sends` and `opened_at` (first open). Today shows a chip per site

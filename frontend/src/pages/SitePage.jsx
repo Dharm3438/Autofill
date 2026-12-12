@@ -343,6 +343,7 @@ function wiPlan(info, drafts) {
   const waiting = []
   for (const p of WI_PARTS) {
     const sent = info.parts[p]
+    if (info.locked?.[p]) continue                          // done / someone else's: look only
     if (sent && !sent.mine && !sent.owner_cleared) continue   // someone else's: read-only
     const d = drafts[p]
     if (!d?.changed || !hasContent(p, d)) continue
@@ -517,6 +518,7 @@ export default function SitePage() {
       let failed = false
       for (const p of info.scope || OLD_SCOPE) {
         const sent = info.parts[p]
+        if (info.locked?.[p]) continue                             // look only
         if (sent && !sent.mine && !sent.owner_cleared) continue   // someone else's
         const d = draftsRef.current[p]
         if (!d?.changed || d.pending) continue                     // Send is on it
@@ -623,11 +625,14 @@ export default function SitePage() {
   const scope = PARTS.filter((p) => (info.scope || OLD_SCOPE).includes(p))
   const has = (p) => scope.includes(p)
   const STEP_LABEL = { structure: 'Structure', grouting: 'Grouting', painting: 'Colour', panels: 'Panels', inverter: 'Inverter', wiring: 'Wiring' }
-  const steps = scope.map((p) => ({ key: p, label: STEP_LABEL[p], sent: !!info.parts[p] }))
+  const steps = scope.map((p) => ({ key: p, label: STEP_LABEL[p], sent: !!info.parts[p] || info.locked?.[p]?.why === 'done' }))
   const wiParts = WI_PARTS.filter(has)
 
+  const locked = info.locked || {}
+  const stateOf = (p) => partState(info.parts[p], drafts[p], sending[p], locked[p], worker)
   const section = (p, bar = true) => {
     const sent = info.parts[p]
+    if (locked[p]) return <LockedPart part={p} sent={sent} lock={locked[p]} worker={worker} />
     if (sent && !sent.mine && !sent.owner_cleared) return <ReadOnlyPart part={p} sent={sent} />
     return (
       <PartEditor part={p} info={info} draft={drafts[p] || emptyDraft(p)} slots={slots(drafts[p])} bar={bar}
@@ -648,19 +653,19 @@ export default function SitePage() {
                 : 'Add the wiring photos you have. Sending them marks the wiring work done.'} />
           {has('inverter') && (
             <>
-              {both && <SectionTitle n={1} title="Inverter" sub="Fill this when the inverter is installed. Serial and photo are optional: send what you have." state={partState(info.parts.inverter, drafts.inverter, sending.inverter)} />}
+              {both && <SectionTitle n={1} title="Inverter" sub={locked.inverter ? null : 'Fill this when the inverter is installed. Serial and photo are optional: send what you have.'} state={stateOf('inverter')} />}
               {section('inverter', false)}
             </>
           )}
           {both && <div className="h-8" />}
           {has('wiring') && (
             <>
-              {both && <SectionTitle n={2} title="Wiring" sub="Add the wiring photos you have. Sending them marks the wiring work done." state={partState(info.parts.wiring, drafts.wiring, sending.wiring)} />}
+              {both && <SectionTitle n={2} title="Wiring" sub={locked.wiring ? null : 'Add the wiring photos you have. Sending them marks the wiring work done.'} state={stateOf('wiring')} />}
               {section('wiring', false)}
             </>
           )}
-          <WiSendBar plan={wiPlan(info, drafts)} drafts={drafts} statuses={sending}
-            onSend={() => Promise.all(wiPlan(info, drafts).ready.map((p) => trySend(p)))} />
+          {wiParts.some((p) => !locked[p]) && <WiSendBar plan={wiPlan(info, drafts)} open={wiParts.filter((p) => !locked[p])} drafts={drafts} statuses={sending}
+            onSend={() => Promise.all(wiPlan(info, drafts).ready.map((p) => trySend(p)))} />}
         </Shell>
         </InFlight.Provider>
       )
@@ -712,27 +717,27 @@ export default function SitePage() {
       {!scope.length ? (
         <div className={`${CARD} p-5 text-center`}>
           <div className="font-semibold text-[#0f1117] mb-1">Nothing to send here right now</div>
-          <div className="text-sm text-[#5a5f72]">This job was given to someone else. Ask the office.</div>
+          <div className="text-sm text-[#5a5f72]">This job is done or was given to someone else. Ask the office.</div>
         </div>
       ) : (
         <div className="space-y-3">
           {PHOTO_PARTS.filter(has).map((p) => (
             <PartCard key={p} icon={p === 'structure' ? Construction : p === 'grouting' ? Layers : Paintbrush} title={PART_INFO[p].title} sub={PART_INFO[p].sub}
-              onOpen={() => setPart(p)} rows={[[null, partState(info.parts[p], drafts[p], sending[p])]]} />
+              onOpen={() => setPart(p)} rows={[[null, stateOf(p)]]} />
           ))}
           {has('panels') && (
             <PartCard icon={SolarPanel} title={PART_INFO.panels.title} sub={PART_INFO.panels.sub} onOpen={() => setPart('panels')}
-              rows={[[null, partState(info.parts.panels, drafts.panels, sending.panels)]]} />
+              rows={[[null, stateOf('panels')]]} />
           )}
           {wiParts.length === 2 && (
             <PartCard icon={Zap} title="Wiring & inverter" sub="Inverter serial + photo when installed, and the wiring photos" onOpen={() => setPart(WI)}
-              rows={[['Inverter', partState(info.parts.inverter, drafts.inverter, sending.inverter)],
-                ['Wiring', partState(info.parts.wiring, drafts.wiring, sending.wiring)]]} />
+              rows={[['Inverter', stateOf('inverter')],
+                ['Wiring', stateOf('wiring')]]} />
           )}
           {wiParts.length === 1 && (
             <PartCard icon={Zap} title={PART_INFO[wiParts[0]].title}
               sub={wiParts[0] === 'inverter' ? 'Inverter serial + photo when installed' : 'Generation meter, ACDB + DCDB, earthing photos'}
-              onOpen={() => setPart(WI)} rows={[[null, partState(info.parts[wiParts[0]], drafts[wiParts[0]], sending[wiParts[0]])]]} />
+              onOpen={() => setPart(WI)} rows={[[null, stateOf(wiParts[0])]]} />
           )}
         </div>
       )}
@@ -837,9 +842,16 @@ function SectionTitle({ n, title, sub, state }) {
   )
 }
 
-function partState(sent, draft, status) {
+const shortDay = (iso) => new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+
+function partState(sent, draft, status, lock, worker) {
   if (status?.state === 'waiting' || status?.state === 'uploading' || status?.state === 'sending' || draft?.pending) {
     return <Pill tone="busy" icon={UploadCloud}>Sending</Pill>
+  }
+  if (lock?.why === 'given') return <Pill tone="locked" icon={Lock}>Given to {lock.to}</Pill>
+  if (lock?.why === 'done') return <Pill tone="done" icon={CheckCircle2}>Done</Pill>
+  if (lock && sent) {
+    return <Pill tone="done" icon={CheckCircle2}>{sent.worker && sent.worker !== worker ? `Sent by ${sent.worker}` : `Sent ${shortDay(sent.sent_at)}`}</Pill>
   }
   if (sent && !sent.mine && !sent.owner_cleared) {
     return <Pill tone="locked" icon={Lock}>Sent by {sent.worker}</Pill>
@@ -878,11 +890,33 @@ function PartCard({ icon, title, sub, rows, onOpen }) {
   )
 }
 
-function ReadOnlyPart({ part, sent }) {
+// A part this link may only look at (server `locked`): sent already, done in
+// the office, or given to someone else.
+function LockedPart({ part, sent, lock, worker }) {
+  if (lock.why === 'sent' && sent) {
+    const own = !sent.worker || sent.worker === worker
+    return <ReadOnlyPart part={part} sent={sent}
+      note={own ? 'You sent this and the office has it. Ask the office if something needs changing.'
+        : `Already done: sent by ${sent.worker}. Only the office can change it.`} />
+  }
+  const text = lock.why === 'given'
+    ? `This was given to ${lock.to}. Ask the office if you should do it.`
+    : `Already done${lock.date ? ` on ${fmtDay(lock.date)}` : ''}${lock.by ? ` by ${lock.by}` : ''}. Nothing to send here.`
+  return (
+    <div className="rounded-xl border border-[#dddbd8] bg-[#eeecea] text-[#0f1117] text-sm px-3.5 py-2.5 flex items-center gap-2">
+      {lock.why === 'given' ? <Lock className="w-4 h-4 text-[#5a5f72] shrink-0" /> : <CheckCircle2 className="w-4 h-4 text-[#2d6647] shrink-0" />}
+      {text}
+    </div>
+  )
+}
+
+const fmtDay = (ymd) => ymd.split('-').reverse().join('-')
+
+function ReadOnlyPart({ part, sent, note }) {
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-[#dddbd8] bg-[#eeecea] text-[#0f1117] text-sm px-3.5 py-2.5 flex items-center gap-2">
-        <Lock className="w-4 h-4 text-[#5a5f72] shrink-0" /> Sent by {sent.worker}. Only they (or the office) can change it.
+        <Lock className="w-4 h-4 text-[#5a5f72] shrink-0" /> {note || `Sent by ${sent.worker}. Only they (or the office) can change it.`}
       </div>
       {part === 'panels' && (
         <ol className={`${CARD} divide-y divide-[#eeecea]`}>
@@ -950,7 +984,7 @@ function SendBar({ part, draft, slots, status, onSend }) {
 }
 
 // One Send for the Inverter and Wiring sections (see wiPlan).
-function WiSendBar({ plan, drafts, statuses, onSend }) {
+function WiSendBar({ plan, open = WI_PARTS, drafts, statuses, onSend }) {
   const busy = WI_PARTS.some((p) => isBusy(drafts[p], statuses[p]))
   const titles = { inverter: 'Inverter', wiring: 'Wiring' }
   const messages = WI_PARTS.filter((p) => statuses[p]?.message)
@@ -974,7 +1008,7 @@ function WiSendBar({ plan, drafts, statuses, onSend }) {
           </div>
         )}
         {!busy && !messages.length && !plan.ready.length && !plan.waiting.length && (
-          <div className="text-[0.8rem] text-[#5a5f72] mb-2.5">Nothing new to send. Add the inverter details or wiring photos.</div>
+          <div className="text-[0.8rem] text-[#5a5f72] mb-2.5">Nothing new to send. Add {open.length === 1 ? (open[0] === 'inverter' ? 'the inverter details' : 'the wiring photos') : 'the inverter details or wiring photos'}.</div>
         )}
         <button type="button" disabled={blocked} onClick={onSend}
           className={blocked && !busy
