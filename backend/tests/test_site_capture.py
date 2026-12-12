@@ -24,6 +24,7 @@ from fastapi import HTTPException  # noqa: E402
 from app.core import rate_limit  # noqa: E402
 from app.routers import site  # noqa: E402
 from app.services import activity, storage  # noqa: E402
+from app.services.doc_generation import INSTALLATION_UPLOAD_KEY  # noqa: E402
 from app.services import site_capture as sc  # noqa: E402
 from app.services import workers as workers_service  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
@@ -102,8 +103,7 @@ class ShapeTest(unittest.TestCase):
         self.assertTrue(sc.clean_geo({"lat": 120, "lng": 75})["missing"])
 
 
-@unittest.skipIf(mongomock is None, "pip install mongomock")
-class SiteLinkTest(unittest.TestCase):
+class _SiteBase(unittest.TestCase):
     def setUp(self):
         self.raw = mongomock.MongoClient().db
         self.db = type("DB", (), {
@@ -170,7 +170,10 @@ class SiteLinkTest(unittest.TestCase):
     def steps_done(self):
         return {s["key"]: s for s in self.stored().get("installation_steps") or [] if s["status"] == "done"}
 
-    # tests
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class SiteLinkTest(_SiteBase):
     def test_each_worker_has_their_own_link_reused_until_renewed(self):
         self.assertEqual(self.token_for("Ramesh"), self.token)
         sunil = self.token_for("Sunil")
@@ -393,3 +396,119 @@ class SiteLinkTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class SiteResetTest(_SiteBase):
+    """Resetting site work undoes only what the site link did."""
+
+    def setUp(self):
+        super().setUp()
+        self.deleted = []
+        for p in (mock.patch.object(storage, "list_objects",
+                                    lambda prefix: [{"key": k} for k in self.uploaded if k.startswith(prefix)]),
+                  mock.patch.object(storage, "delete_keys", lambda keys: self.deleted.extend(keys))):
+            p.start()
+            self.patches.append(p)
+
+    def plan(self):
+        return run(site.site_reset_plan(self.id, self.admin))["data"]
+
+    def reset(self, parts, untick=None, cancel_links=False, base=None):
+        plan = self.plan()
+        if base is None:
+            base = {p: (plan["parts"][p] or {}).get("sent_at") for p in parts}
+        if untick is None:
+            untick = [s["key"] for p in parts for s in (plan["parts"][p] or {}).get("steps") or [] if s["checked"]]
+        return run(site.reset_site_work(self.id, site.ResetIn(parts=parts, untick=untick, base=base,
+                                                                cancel_links=cancel_links), user=self.admin))
+
+    def test_send_records_the_steps_it_ticked(self):
+        self.send_panels()
+        self.send("wiring")
+        site_doc = self.stored()["site"]
+        self.assertEqual(site_doc["panels"]["ticked"], ["panels"])
+        self.assertEqual(set(site_doc["wiring"]["ticked"]), set(site.PART_STEPS["wiring"]))
+        self.send_panels()                                   # a resend keeps the record
+        self.assertEqual(self.stored()["site"]["panels"]["ticked"], ["panels"])
+
+    def test_full_reset_clears_everything_the_site_did(self):
+        self.send_panels()
+        self.send("wiring")
+        self.send_inverter()
+        self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
+        sunil = self.token_for("Sunil")
+        out = self.reset(list(sc.PARTS), cancel_links=True)["data"]
+        c = self.stored()
+        self.assertFalse(out["anything_left"])
+        for p in sc.PARTS:
+            self.assertNotIn(p, c["site"])
+        self.assertNotIn("last_sent_at", c["site"])
+        self.assertNotIn("site_panel_serials", c)
+        self.assertIsNone(c["INVERTER_SR_NO"])
+        self.assertEqual(self.steps_done(), {})
+        self.assertFalse(c["uploads"]["installation"])
+        self.assertIn(sc.photo_key(self.id, "panels", "installation"), self.deleted)
+        for token in (self.token, sunil):
+            with self.assertRaises(HTTPException) as e:
+                run(site.open_site_link(token))
+            self.assertEqual(e.exception.status_code, 410)
+        self.assertEqual(self.recorded.await_args_list[-1].args[0], "site_reset")
+        self.send_panels(worker="Sunil")                     # a new link starts afresh
+        self.assertEqual(self.stored()["site"]["panels"]["worker"], "Sunil")
+
+    def test_office_work_is_kept(self):
+        # The office ticked Panels by hand and typed its own inverter serial first.
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"INVERTER_SR_NO": "OFFICE1",
+            "installation_steps": [{"key": "panels", "status": "done", "completed_date": "2026-12-01",
+                                    "performed_by": "Sunil"}]}})
+        self.send_panels()
+        self.send_inverter()
+        self.assertEqual(self.stored()["site"]["inverter"]["conflict"], "OFFICE1")
+        plan = self.plan()
+        self.assertEqual(plan["parts"]["panels"]["steps"], [])   # not ticked by the site
+        self.assertIsNone(plan["parts"]["inverter"]["clears_serial"])
+        self.reset(["panels", "inverter"])
+        c = self.stored()
+        self.assertEqual(c["INVERTER_SR_NO"], "OFFICE1")
+        self.assertIn("panels", self.steps_done())
+        self.assertNotIn("inverter", self.steps_done())          # ticked by the site: unticked
+
+    def test_a_part_alone_and_an_office_photo_kept(self):
+        self.send_panels()
+        self.send("wiring")
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"site.panels.photo_applied": False}})  # office upload since
+        self.reset(["wiring"])
+        c = self.stored()
+        self.assertIn("panels", c["site"])
+        self.assertNotIn("wiring", c["site"])
+        self.assertEqual(c["site"]["last_sent_at"], c["site"]["panels"]["sent_at"])
+        self.assertEqual(set(self.steps_done()), {"panels"})
+        run(site.open_site_link(self.token))                    # links stay
+        self.reset(["panels"])
+        self.assertNotIn("uploads", self.stored())               # office photo untouched
+        self.assertNotIn(storage.customer_prefix(self.id) + INSTALLATION_UPLOAD_KEY, self.deleted)
+        self.assertIn(sc.photo_key(self.id, "panels", "installation"), self.deleted)
+
+    def test_parts_sent_before_ticks_were_recorded_are_guessed(self):
+        self.send_panels()
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site.panels.ticked": ""}})
+        steps = self.plan()["parts"]["panels"]["steps"]
+        self.assertEqual([(s["key"], s["sure"], s["checked"]) for s in steps], [("panels", False, True)])
+        self.send_panels()                                       # a resend keeps it "unknown"
+        self.assertTrue(self.stored()["site"]["panels"]["ticks_unknown"])
+        self.reset(["panels"], untick=[])                        # the admin un-checked it
+        self.assertIn("panels", self.steps_done())
+
+    def test_stale_or_wrong_requests_refused(self):
+        self.send_panels()
+        with self.assertRaises(HTTPException) as e:
+            self.reset(["panels"], base={"panels": "2020-01-01"})
+        self.assertEqual(e.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as e:
+            self.reset(["panels"], untick=["net_meter"])
+        self.assertEqual(e.exception.status_code, 422)
+        with self.assertRaises(HTTPException) as e:
+            self.reset(["wiring"])
+        self.assertEqual(e.exception.status_code, 404)
+        self.assertIn("panels", self.stored()["site"])

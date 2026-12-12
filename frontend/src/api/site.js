@@ -28,3 +28,6 @@ export const editSiteInverter = (customerId, value, base) =>
   api.put(`/site-work/${customerId}/inverter`, { value, base })
 export const applySitePhoto = (customerId) => api.post(`/site-work/${customerId}/panels/use-photo`)
 export const clearSiteOwner = (customerId, part) => api.post(`/site-work/${customerId}/${part}/clear-owner`)
+// Reset (undo what the site link did): what it would clear, then do it.
+export const resetSitePlan = (customerId) => api.get(`/site-work/${customerId}/reset`)
+export const resetSiteWork = (customerId, body) => api.post(`/site-work/${customerId}/reset`, body)
