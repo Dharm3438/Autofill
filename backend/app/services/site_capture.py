@@ -261,10 +261,14 @@ def clean_wiring(body: dict) -> dict:
 
 
 def clean_inverter(body: dict) -> dict:
+    """Serial and inverter photo are both optional for now: either one is
+    enough. Without a serial the Inverter step waits (the office can type it
+    from the inverter photo on the review page)."""
     photos = _photos("inverter", body.get("photos"), 0)
-    entry = _serial_entry(body.get("serial") or {}, "label", photos, "Inverter serial")
-    if "inverter" not in photos:
-        raise SiteError("Add the inverter photo")
+    raw = body.get("serial") or {}
+    entry = _serial_entry(raw, "label", photos, "Inverter serial") if raw.get("how") else None
+    if entry is None and "inverter" not in photos:
+        raise SiteError("Scan the inverter serial or add the inverter photo")
     return {"serial": entry, "photos": photos}
 
 
@@ -294,7 +298,9 @@ def needs_attention(site: dict, customer: dict) -> list[str]:
         out.append("Installation photo waiting (office photo kept)")
     out += geo_warnings(panels.get("geo"), customer.get("PIN_CODE"))
     inv = site.get("inverter") or {}
-    if inv and not (inv.get("serial") or {}).get("value"):
+    if inv and not inv.get("serial"):
+        out.append("Inverter serial not sent")
+    elif inv and not inv["serial"].get("value"):
         out.append("Inverter serial to read from photo")
     if inv.get("conflict"):
         out.append("Inverter serial differs from the one saved")

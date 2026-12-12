@@ -231,11 +231,10 @@ function missing(part, draft, slots) {
     return out
   }
   if (part === 'inverter') {
-    const out = []
-    if (!draft.serial) out.push('Inverter serial (scan it, or a photo of the label)')
-    else if (draft.serial.how === 'photo' && !draft.photos.label) out.push('Photo of the inverter label')
-    if (!draft.photos.inverter) out.push('Inverter photo')
-    return out
+    // Serial and inverter photo are optional for now: either one is enough.
+    if (draft.serial?.how === 'photo' && !draft.photos.label) return ['Photo of the inverter label']
+    if (!draft.serial && !draft.photos.inverter) return ['Inverter serial or inverter photo']
+    return []
   }
   return []
 }
@@ -503,7 +502,7 @@ export default function SitePage() {
         <Shell offline={offline} onBack={back} steps={steps} active={['inverter', 'wiring']}>
           <Heading eyebrow="Wiring & inverter" title={c.name}
             sub="Fill in whatever is done and tap Send once: the inverter when it is up, the wiring photos you have." />
-          <SectionTitle n={1} title="Inverter" sub="Fill this when the inverter is installed." state={partState(info.parts.inverter, drafts.inverter, sending.inverter)} />
+          <SectionTitle n={1} title="Inverter" sub="Fill this when the inverter is installed. Serial and photo are optional: send what you have." state={partState(info.parts.inverter, drafts.inverter, sending.inverter)} />
           {section('inverter', false)}
           <div className="h-8" />
           <SectionTitle n={2} title="Wiring" sub="Add the wiring photos you have. Sending them marks the wiring work done." state={partState(info.parts.wiring, drafts.wiring, sending.wiring)} />
@@ -1163,7 +1162,7 @@ function InverterEditor({ info, draft, update }) {
     <div className="space-y-3">
       <div className={`${CARD} p-4`}>
         <div className="flex items-center justify-between gap-2 mb-3">
-          <div className="font-semibold text-[0.95rem] text-[#0f1117]">Inverter serial number <Required /></div>
+          <div className="font-semibold text-[0.95rem] text-[#0f1117]">Inverter serial number</div>
           {s && <Pill tone="done" icon={CheckCircle2}>{s.how === 'scan' ? 'Scanned' : 'Label photo'}</Pill>}
         </div>
         {s?.how === 'scan' && (
@@ -1185,7 +1184,7 @@ function InverterEditor({ info, draft, update }) {
         </button>
         <div className="text-xs text-[#5a5f72] mt-3 leading-relaxed">Scan the barcode under MODEL (not the WiFi QR codes). Won&apos;t scan? Tap “Can&apos;t scan” for a photo of the label.</div>
       </div>
-      <PhotoSlot label="Inverter photo" hint="The whole inverter, with its brand and model." required photo={draft.photos.inverter}
+      <PhotoSlot label="Inverter photo" hint="The whole inverter, with its brand and model." photo={draft.photos.inverter}
         onPhoto={setPhoto(update, 'inverter')} onRemove={removePhoto(update, 'inverter')} />
       {scanning && (
         <BarcodeScanner title="Scan inverter serial" hint="Hold close and straight to the barcode under MODEL"

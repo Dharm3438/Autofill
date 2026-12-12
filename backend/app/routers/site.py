@@ -427,7 +427,7 @@ async def site_send(token: str, part: str, body: SendIn):
         doc["photo_waiting"] = office_photo
 
     if part == "inverter":
-        value = doc["serial"]["value"]
+        value = (doc["serial"] or {}).get("value")
         current = c.get("INVERTER_SR_NO") or ""
         applied = old.get("applied") or ""
         doc["applied"], doc["conflict"] = applied or None, None
@@ -451,7 +451,7 @@ async def site_send(token: str, part: str, body: SendIn):
     if part == "panels" and not doc["photo_waiting"]:
         await _apply_installation_photo(db, cid)
     keys = PART_STEPS[part]
-    if part == "inverter" and not doc["serial"]["value"]:
+    if part == "inverter" and not (doc["serial"] or {}).get("value"):
         keys = ()   # the Inverter step waits for its serial (the office reads it from the photo)
     if keys:
         await _tick_steps(db, cid, part, keys, worker)
@@ -461,7 +461,7 @@ async def site_send(token: str, part: str, body: SendIn):
         detail["serials"] = len(doc["serials"])
         detail["from_photo"] = sum(1 for s in doc["serials"] if s["how"] == "photo")
     if part == "inverter":
-        detail["serial"] = doc["serial"]["value"]
+        detail["serial"] = (doc["serial"] or {}).get("value")
     await activity.record("site_part_sent", _site_user(worker), customer=c, detail=detail)
     fresh = await db.customers.find_one({"_id": c["_id"]}, {"site": 1})
     return {"success": True, "message": "Sent to office",
@@ -733,9 +733,12 @@ async def edit_inverter_serial(customer_id: str, body: InverterSerialEdit, user=
     old_value = (inv.get("serial") or {}).get("value")
     if old_value != body.base:
         raise HTTPException(status_code=409, detail="The serial changed meanwhile. Reload to see it.")
+    # The site may have sent only the inverter photo (no serial at all).
+    sent_serial = inv.get("serial")
+    unchanged = {"site.inverter.serial.value": old_value} if sent_serial else {"site.inverter.serial": None}
     res = await db.customers.update_one(
-        {"_id": c["_id"], "site.inverter.serial.value": old_value},
-        {"$set": {"site.inverter.serial": {**(inv.get("serial") or {}), "value": value, "read_by_office": True},
+        {"_id": c["_id"], **unchanged},
+        {"$set": {"site.inverter.serial": {**(sent_serial or {"how": "office"}), "value": value, "read_by_office": True},
                   "site.inverter.applied": value, "site.inverter.conflict": None, "INVERTER_SR_NO": value}})
     if res.matched_count != 1:
         raise HTTPException(status_code=409, detail="The serial changed meanwhile. Reload to see it.")

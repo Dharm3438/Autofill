@@ -68,11 +68,15 @@ class ShapeTest(unittest.TestCase):
         with self.assertRaisesRegex(sc.SiteError, "photo of the label"):
             sc.clean_panels({**ok, "photos": {"installation": True}}, 2)
 
-    def test_inverter_needs_its_photo(self):
-        with self.assertRaisesRegex(sc.SiteError, "inverter photo"):
-            sc.clean_inverter({"serial": {"how": "scan", "value": "OXUS13626ALJ208"}})
-        out = sc.clean_inverter({"serial": {"how": "scan", "value": "OXUS13626ALJ208"}, "photos": {"inverter": True}})
+    def test_inverter_serial_and_photo_each_optional(self):
+        with self.assertRaisesRegex(sc.SiteError, "serial or add the inverter photo"):
+            sc.clean_inverter({})
+        out = sc.clean_inverter({"serial": {"how": "scan", "value": "OXUS13626ALJ208"}})
         self.assertEqual(out["serial"]["value"], "OXUS13626ALJ208")
+        out = sc.clean_inverter({"photos": {"inverter": True}})
+        self.assertIsNone(out["serial"])
+        with self.assertRaisesRegex(sc.SiteError, "photo of the label"):
+            sc.clean_inverter({"serial": {"how": "photo"}})
 
     def test_wiring_slots(self):
         out = sc.clean_wiring({"photos": {"gen_meter": True, "acdb_dcdb": True, "earthing": True, "other_2": True},
@@ -323,11 +327,27 @@ class SiteLinkTest(_SiteBase):
 
     def test_inverter_serial_saved_and_step_ticked(self):
         with self.assertRaises(HTTPException) as e:
-            self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"})
-        self.assertIn("inverter photo", e.exception.detail)
+            self.send("inverter")
+        self.assertIn("serial or add the inverter photo", e.exception.detail)
         self.send_inverter(worker="Sunil", device=PHONE_B)
         self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
         self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Sunil")
+
+    def test_inverter_serial_without_photo(self):
+        self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"})
+        self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
+        self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Ramesh")
+
+    def test_inverter_photo_without_serial_waits_for_the_office(self):
+        self.upload("inverter", "inverter")
+        self.send("inverter", photos={"inverter": True})
+        self.assertNotIn("inverter", self.steps_done())
+        self.assertIsNone(self.stored().get("INVERTER_SR_NO"))
+        self.assertIn("Inverter serial not sent", run(site.list_site_work(self.admin))["data"]["rows"][0]["attention"])
+        # The office types it from the inverter photo: saved and the step ticked.
+        run(site.edit_inverter_serial(self.id, site.InverterSerialEdit(value="oxus13626alj208", base=None), user=self.admin))
+        self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
+        self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Ramesh")
 
     def test_inverter_label_photo_waits_for_the_office(self):
         self.upload("inverter", "label", "inverter")
