@@ -42,6 +42,7 @@ from ..core.permissions import P, parse_object_id, require
 from ..models.installation import group_step_keys, merge_steps, workers_for
 from ..services import activity, storage
 from ..services import site_capture as sc
+from ..services.doc_generation import INSTALLATION_UPLOAD_KEY
 from ..services.workers import worker_roster
 from . import installations
 from .uploads import store_installation_photo
@@ -332,11 +333,13 @@ async def _check_photos(cid: str, part: str, photos: dict) -> dict:
     return sizes
 
 
-def _tick(steps: list, keys, worker: str, roster) -> None:
+def _tick(steps: list, keys, worker: str, roster) -> list:
     """Mark these pending steps done today with the worker as "Done by" (when
     the Workers list allows them). Done steps keep their date and worker;
-    a group's newly ticked members take the group's existing date / worker."""
+    a group's newly ticked members take the group's existing date / worker.
+    Returns the keys it ticked."""
     today = local_today().isoformat()
+    ticked = []
     for s in steps:
         if s["key"] not in keys or s["status"] == "done":
             continue
@@ -347,25 +350,34 @@ def _tick(steps: list, keys, worker: str, roster) -> None:
             if done:
                 date, by = done["completed_date"] or today, done.get("performed_by")
         s.update(status="done", completed_date=date, performed_by=by)
+        ticked.append(s["key"])
+    return ticked
 
 
-async def _tick_steps(db, cid: str, keys, worker: str) -> None:
+async def _tick_steps(db, cid: str, part: str, keys, worker: str) -> None:
+    """Tick the part's steps and remember on the part which ones the site
+    ticked (`ticked`), so a reset unticks exactly those."""
     roster = await worker_roster(db)
+    done = []
 
     async def change(_c, steps):
-        _tick(steps, keys, worker, roster)
+        done[:] = _tick(steps, keys, worker, roster)   # re-run on a retry: keep the last
 
     try:
         await installations._change_steps(db, cid, change, _site_user(worker))
     except HTTPException as e:  # never fail a send that is already saved
         print(f"site: steps not ticked for {cid}: {e.detail}")
+        return
+    if done:
+        await db.customers.update_one({"_id": parse_object_id(cid), f"site.{part}": {"$type": "object"}},
+                                      {"$addToSet": {f"site.{part}.ticked": {"$each": done}}})
 
 
 async def _apply_installation_photo(db, cid: str) -> bool:
     """Make the site photo the customer's installation photo document."""
     try:
         raw = await asyncio.to_thread(storage.download_bytes, sc.photo_key(cid, "panels", "installation"))
-        await store_installation_photo(cid, raw)
+        await store_installation_photo(cid, raw, from_site=True)
     except Exception as e:
         print(f"site: installation photo not applied for {cid}: {e}")
         return False
@@ -414,7 +426,10 @@ async def site_send(token: str, part: str, body: SendIn):
         "sent_at": now,
         "first_sent_at": old.get("first_sent_at") or now,
         "send_count": (old.get("send_count") or 0) + 1,
+        "ticked": list(old.get("ticked") or []),
     }
+    if old and ("ticked" not in old or old.get("ticks_unknown")):
+        doc["ticks_unknown"] = True   # sent before ticks were recorded: a reset asks which to untick
     fields = {f"site.{part}": doc, "site.last_sent_at": now}
     # Only if nobody sent this part since it was read.
     flt = {"_id": c["_id"], f"site.{part}.sent_at": old.get("sent_at")}
@@ -466,7 +481,7 @@ async def site_send(token: str, part: str, body: SendIn):
     if part == "inverter" and not doc["serial"]["value"]:
         keys = ()   # the Inverter step waits for its serial (the office reads it from the photo)
     if keys:
-        await _tick_steps(db, cid, keys, worker)
+        await _tick_steps(db, cid, part, keys, worker)
 
     detail = {"part": part, "worker": worker, "send": doc["send_count"]}
     if part == "panels":
@@ -758,7 +773,7 @@ async def edit_inverter_serial(customer_id: str, body: InverterSerialEdit, user=
         raise HTTPException(status_code=409, detail="The serial changed meanwhile. Reload to see it.")
     await activity.record("site_serials_edited", user, customer=c, detail={
         "part": "inverter", "changes": [{"from": c.get("INVERTER_SR_NO") or None, "to": value}]})
-    await _tick_steps(db, customer_id, ("inverter",), inv.get("worker") or "")
+    await _tick_steps(db, customer_id, "inverter", ("inverter",), inv.get("worker") or "")
     return {"success": True, "message": "Inverter serial saved",
             "data": await _review(db, await _review_customer(db, customer_id))}
 
@@ -792,3 +807,187 @@ async def clear_part_owner(customer_id: str, part: str, user=Depends(require(P.S
     await activity.record("site_owner_cleared", user, customer=c, detail={"part": part, "worker": doc.get("worker")})
     return {"success": True, "message": "Anyone can send it again now",
             "data": await _review(db, await _review_customer(db, customer_id))}
+
+
+# ── Admin: reset ──────────────────────────────────────────────────────────────
+
+# Done steps further on that a reset never touches (the popup warns about them).
+LATER_STEPS = ("document_upload", "dcr_ready", "rts_upload", "net_meter", "subsidy_received")
+
+
+def _untick_choices(part: str, doc: dict, steps: list) -> list:
+    """The done steps a reset of this part may untick: the ones the site
+    ticked (`ticked`, sure), or, for a part sent before that was recorded,
+    every done step of the part (ticked at first when "Done by" is the
+    worker; the admin picks)."""
+    ticked = set(doc.get("ticked") or [])
+    unknown = bool(doc.get("ticks_unknown")) or "ticked" not in doc
+    out = []
+    for s in steps:
+        if s["key"] not in PART_STEPS[part] or s["status"] != "done":
+            continue
+        if s["key"] in ticked:
+            out.append({**_step_brief(s), "sure": True, "checked": True})
+        elif unknown:
+            out.append({**_step_brief(s), "sure": False,
+                        "checked": bool(doc.get("worker")) and s.get("performed_by") == doc.get("worker")})
+    return out
+
+
+def _step_brief(s: dict) -> dict:
+    return {"key": s["key"], "label": s["label"], "date": s.get("completed_date"), "by": s.get("performed_by")}
+
+
+def _reset_plan(c: dict) -> dict:
+    """What a reset would clear, per part (None = nothing sent)."""
+    site = c.get("site") or {}
+    steps = merge_steps(c.get("installation_steps"))
+    parts = {}
+    for part in sc.PARTS:
+        doc = site.get(part)
+        if not doc:
+            parts[part] = None
+            continue
+        out = {"worker": doc.get("worker"), "sent_at": doc.get("sent_at"),
+               "photos": len(doc.get("photos") or {}), "steps": _untick_choices(part, doc, steps)}
+        if part == "panels":
+            out["serials"] = sum(1 for s in doc.get("serials") or [] if s.get("value"))
+            out["photo_doc"] = bool(doc.get("photo_applied"))
+        if part == "inverter":
+            applied = doc.get("applied")
+            out["serial"] = (doc.get("serial") or {}).get("value")
+            out["clears_serial"] = applied if applied and c.get("INVERTER_SR_NO") == applied else None
+        parts[part] = out
+    links = [x for x in site.get("links") or [] if _live(x)]
+    return {
+        "parts": parts,
+        "links": [x.get("worker") for x in links] + (["shared link"] if _live(site.get("link") or {}) else []),
+        "later_done": [_step_brief(s) for s in steps if s["key"] in LATER_STEPS and s["status"] == "done"],
+    }
+
+
+@admin_router.get("/site-work/{customer_id}/reset")
+async def site_reset_plan(customer_id: str, _user=Depends(require(P.SITE_REVIEW))):
+    db = get_db()
+    return {"success": True, "data": _reset_plan(await _review_customer(db, customer_id))}
+
+
+class ResetIn(BaseModel):
+    parts: list[str] = Field(min_length=1, max_length=3)
+    untick: list[str] = Field(default_factory=list, max_length=20)
+    base: dict[str, Optional[str]] = Field(default_factory=dict)   # part → sent_at the popup showed
+    cancel_links: bool = False
+
+
+def _delete_site_photos(cid: str, part: str) -> int:
+    keys = [o["key"] for o in storage.list_objects(f"customers/{cid}/site/{part}/")]
+    storage.delete_keys(keys)
+    return len(keys)
+
+
+@admin_router.post("/site-work/{customer_id}/reset")
+async def reset_site_work(customer_id: str, body: ResetIn, user=Depends(require(P.SITE_REVIEW))):
+    """Undo what the site link did, for the parts chosen: the sent records and
+    their photos, the panel serials, the inverter serial (only while it is the
+    one the site saved), the installation photo document (only while it is the
+    site's), and the steps the admin picked from those the site ticked. With
+    `cancel_links` every open link stops working too. Nothing the office
+    entered itself is touched."""
+    parts = list(dict.fromkeys(body.parts))
+    if any(p not in sc.PARTS for p in parts):
+        raise HTTPException(status_code=400, detail="Unknown part")
+    db = get_db()
+    c = await _review_customer(db, customer_id)
+    cid = str(c["_id"])
+    site = c.get("site") or {}
+    plan = _reset_plan(c)
+    stale = "This changed meanwhile (something was sent from site). Close and look again."
+    for part in parts:
+        if (site.get(part) or {}).get("sent_at") != body.base.get(part):
+            raise HTTPException(status_code=409, detail=stale)
+    allowed = {s["key"] for p in parts for s in (plan["parts"][p] or {}).get("steps") or []}
+    untick = list(dict.fromkeys(body.untick))
+    if any(k not in allowed for k in untick):
+        raise HTTPException(status_code=422, detail="Those steps can't be unticked here")
+    sent = [p for p in parts if site.get(p)]
+    if not sent and not body.cancel_links:
+        raise HTTPException(status_code=404, detail="Nothing sent from site to reset")
+
+    flt = {"_id": c["_id"]}
+    unset, sets = {}, {}
+    for part in sent:
+        flt[f"site.{part}.sent_at"] = site[part].get("sent_at")
+        unset[f"site.{part}"] = ""
+    if "panels" in sent:
+        unset["site_panel_serials"] = ""
+    cleared_serial = (plan["parts"].get("inverter") or {}).get("clears_serial") if "inverter" in sent else None
+    if cleared_serial:
+        sets["INVERTER_SR_NO"] = None
+        flt["INVERTER_SR_NO"] = cleared_serial
+    remaining = [site[p]["sent_at"] for p in sc.PARTS if p not in sent and site.get(p) and site[p].get("sent_at")]
+    if remaining:
+        sets["site.last_sent_at"] = max(remaining)
+    elif "last_sent_at" in site:
+        unset["site.last_sent_at"] = ""
+    links_cancelled = []
+    if body.cancel_links:
+        now = _iso(_now())
+        links = []
+        for x in site.get("links") or []:
+            if _live(x):
+                x = {**x, "cancelled_at": now}
+                links_cancelled.append(x.get("worker"))
+            links.append(x)
+        if links_cancelled:
+            sets["site.links"] = links
+            flt["site.links"] = site.get("links")
+        if _live(site.get("link") or {}):
+            sets["site.link.cancelled_at"] = now
+            links_cancelled.append("shared link")
+    update = {k: v for k, v in (("$set", sets), ("$unset", unset)) if v}
+    if update:
+        res = await db.customers.update_one(flt, update)
+        if res.matched_count != 1:
+            raise HTTPException(status_code=409, detail=stale)
+
+    # The rest is best effort: the records are already gone.
+    problems = []
+    photo_doc = "panels" in sent and bool(site["panels"].get("photo_applied"))
+    if photo_doc:
+        try:
+            key = storage.customer_prefix(cid) + INSTALLATION_UPLOAD_KEY
+            await asyncio.to_thread(storage.delete_keys, [key])
+            await db.customers.update_one({"_id": c["_id"]}, {"$set": {"uploads.installation": False}})
+        except Exception as e:
+            print(f"site reset: installation photo not removed for {cid}: {e!r}")
+            problems.append("the installation photo document")
+    photos = 0
+    for part in sent:
+        try:
+            photos += await asyncio.to_thread(_delete_site_photos, cid, part)
+        except Exception as e:
+            print(f"site reset: photos not deleted for {cid}/{part}: {e!r}")
+            problems.append(f"the {part} photos")
+    if untick:
+        async def change(_c, steps):
+            for s in steps:
+                if s["key"] in untick and s["status"] == "done":
+                    s.update(status="pending", completed_date=None, performed_by=None)
+        try:
+            await installations._change_steps(db, cid, change, user)
+        except HTTPException as e:
+            print(f"site reset: steps not unticked for {cid}: {e.detail}")
+            problems.append("the steps")
+
+    await activity.record("site_reset", user, customer=c, detail={
+        "parts": sent,
+        "sent": {p: {k: v for k, v in (plan["parts"][p] or {}).items() if k != "steps"} for p in sent},
+        "serials": sc.panel_values(site.get("panels") or {}) if "panels" in sent else [],
+        "unticked": untick, "inverter_cleared": cleared_serial, "photo_doc_removed": photo_doc,
+        "photos_deleted": photos, "links_cancelled": links_cancelled,
+    })
+    message = "Site work reset" + (f". Could not clear {', '.join(problems)}: try again." if problems else "")
+    fresh = await _review_customer(db, customer_id)
+    return {"success": True, "message": message,
+            "data": {"review": await _review(db, fresh), "problems": problems,
+                     "anything_left": any((fresh.get("site") or {}).get(p) for p in sc.PARTS)}}

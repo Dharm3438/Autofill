@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle, Camera, CheckCircle2, ClipboardCopy, HardHat, Link2, Loader2, MapPin, RefreshCw, ScanText, Search,
-  Unlock, Wrench, X,
+  Trash2, Unlock, Wrench, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
@@ -9,10 +9,12 @@ import {
 } from '../api/site'
 import InstallationModal from '../components/InstallationModal'
 import PhotoViewer from '../components/site/PhotoViewer'
+import ResetSiteModal from '../components/site/ResetSiteModal'
 import SiteLinkModal from '../components/site/SiteLinkModal'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { filterBySearch } from '../utils/search'
+import { RESET_SCOPES } from '../utils/siteReset'
 import { useConfirm } from '../utils/useConfirm'
 
 // Site work (admin, `site:review`): what workers sent from the site link,
@@ -188,6 +190,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
   const [linkOpen, setLinkOpen] = useState(false)
   const [manage, setManage] = useState(false)
   const [viewer, setViewer] = useState(null)   // {items, index, kind: 'panels' | 'inverter' | null}
+  const [resetScope, setResetScope] = useState(null)   // RESET_SCOPES key
   const [confirm, dialog] = useConfirm()
 
   const show = useCallback((data) => {
@@ -445,8 +448,31 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
             </>
           )}
         </section>
+
+        <section className="border-t dark:border-white/10 pt-4">
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Something went wrong?</h3>
+          <p className="text-xs text-gray-500 mb-2">Delete what was sent from site and untick the steps it ticked, so it can be sent again from blank.</p>
+          <div className="flex flex-wrap gap-2">
+            {[parts.panels && 'panels', (parts.wiring || parts.inverter) && 'wiring_inverter', 'all'].filter(Boolean).map((k) => (
+              <button key={k} type="button" disabled={busy} onClick={() => setResetScope(k)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm ${k === 'all' ? 'border-red-300 text-red-700 hover:bg-red-50 dark:hover:bg-red-500/10' : 'hover:bg-gray-50 dark:hover:bg-white/5'}`}>
+                <Trash2 className="w-4 h-4" /> {RESET_SCOPES[k].label}
+              </button>
+            ))}
+          </div>
+        </section>
       </div>
 
+      {resetScope && (
+        <ResetSiteModal customerId={customerId} customerName={c.name} scope={resetScope}
+          onClose={() => setResetScope(null)}
+          onDone={(out) => {
+            setResetScope(null)
+            onChanged()
+            if (out.anything_left) show(out.review)
+            else onClose()
+          }} />
+      )}
       {viewer && (
         <PhotoViewer items={viewer.items} index={viewer.index} onClose={() => setViewer(null)}
           field={viewer.kind ? viewerField : null} footer={viewerFooter || null} />

@@ -330,3 +330,8 @@ Not yet:
   map, date-time, customer. Camera only. The raw location is stored (`site.panels.geo`) and checked against the
   customer's PIN.
 - **Review**: photos open big on the page with the serial box under the label photos.
+- **Reset** (when a send went wrong): the review's "Something went wrong?" offers Reset panels only, Reset wiring &
+  inverter only, or Reset everything (also cancels every link). It deletes what the site link did and nothing the office
+  entered: the part records and photos, the panel serials, the inverter serial and the installation photo document only
+  while they are still the site's, and the steps the site ticked (recorded per send in `ticked`; the admin can keep any).
+  Steps further on are only warned about. The Activity log keeps what was deleted (`site_reset`).

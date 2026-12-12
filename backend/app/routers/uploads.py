@@ -77,14 +77,21 @@ def _image_to_pdf(raw: bytes) -> bytes:
         raise HTTPException(status_code=400, detail="Could not read image. Upload a valid JPG/PNG.")
 
 
-async def store_installation_photo(customer_id: str, raw: bytes) -> int:
+async def store_installation_photo(customer_id: str, raw: bytes, from_site: bool = False) -> int:
     """Save a photo as the customer's installation photo PDF (replacing any
     earlier one) and set the upload flag. Returns the stored size in bytes.
-    Used by the admin upload and by the customer's signing page."""
+    Used by the admin upload, the customer's signing page and the site link
+    (`from_site`). Any other photo marks a site photo as no longer the one in
+    use, so resetting the site work never deletes it."""
     pdf = await run_pdf(_image_to_pdf, raw)
     key = storage.customer_prefix(customer_id) + INSTALLATION_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
-    await _set_upload_flag(get_db(), customer_id, "installation", True)
+    db = get_db()
+    await _set_upload_flag(db, customer_id, "installation", True)
+    if not from_site:
+        await db.customers.update_one(
+            {"_id": parse_object_id(customer_id), "site.panels.photo_applied": True},
+            {"$set": {"site.panels.photo_applied": False}})
     return len(pdf)
 
 
