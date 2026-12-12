@@ -14,7 +14,6 @@ os.environ.setdefault("JWT_SECRET", "test")
 from app.models.installation import (  # noqa: E402
     INSTALLATION_STEPS,
     InstallationGroupUpdate,
-    apply_group_update,
     group_step_keys,
     merge_steps,
 )
@@ -29,13 +28,25 @@ class GroupTest(unittest.TestCase):
         start = keys.index(WIRING[0])
         self.assertEqual(keys[start:start + len(WIRING)], WIRING)
 
+    def _group(self, stored, **body):
+        import asyncio
+        from bson import ObjectId
+        from app.core import database
+        from app.routers.installations import update_installation_group
+        from test_auth import FakeDB, FakeCollection
+        db = FakeDB()
+        db.customers = FakeCollection()
+        db.catalog_items = FakeCollection()
+        db.catalog_items.docs.append({"_id": ObjectId(), "type": "worker", "value": "Pranav", "active": True})
+        database.db = db
+        cid = ObjectId()
+        db.customers.docs.append({"_id": cid, "installation_steps": stored})
+        asyncio.run(update_installation_group(str(cid), "wiring", InstallationGroupUpdate(**body)))
+        return {s["key"]: s for s in merge_steps(db.customers.docs[0]["installation_steps"])}
+
     def test_done_members_share_date_and_person(self):
-        steps = merge_steps(None)
-        apply_group_update(steps, "wiring", InstallationGroupUpdate(
-            done_keys=["wiring", "acdb", "inverter"],  # inverter isn't a member: ignored
-            completed_date="2026-11-20", performed_by="Pranav",
-        ))
-        by = {s["key"]: s for s in steps}
+        by = self._group([], done_keys=["wiring", "acdb", "inverter"],  # inverter isn't a member: ignored
+                         completed_date="2026-11-20", performed_by="Pranav")
         for k in ("wiring", "acdb"):
             self.assertEqual((by[k]["status"], by[k]["completed_date"], by[k]["performed_by"]),
                              ("done", "2026-11-20", "Pranav"))
@@ -44,9 +55,7 @@ class GroupTest(unittest.TestCase):
 
     def test_unticked_member_is_cleared(self):
         stored = [{"key": "dcdb", "status": "done", "completed_date": "2026-01-01", "performed_by": "X"}]
-        steps = merge_steps(stored)
-        apply_group_update(steps, "wiring", InstallationGroupUpdate(done_keys=["wiring"]))
-        by = {s["key"]: s for s in steps}
+        by = self._group(stored, done_keys=["wiring"])
         self.assertEqual((by["dcdb"]["status"], by["dcdb"]["completed_date"], by["dcdb"]["performed_by"]),
                          ("pending", None, None))
         self.assertEqual(by["wiring"]["status"], "done")

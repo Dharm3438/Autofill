@@ -13,7 +13,7 @@ Signed over documents with no signature. Now:
 * "signed" is set only here, after a generation that put the signature and
   both Aadhaar photos on every document (`generate_for_customer(signed=True)`
   raises SignedDocsNotMade otherwise, before R2 is touched).
-* Going "signed" ticks the Documents Ready step (`auto_tick_step`).
+* Going "signed" ticks the Documents Ready step (`work_steps.auto_tick`).
 * "finalizing" whose generation stopped (server restart) reads as "incomplete"
   (`effective_signing_status`).
 
@@ -72,7 +72,7 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     Returns the customer's signing_status afterwards."""
     from .doc_generation import (DOCS_VERSION, SignedDocsNotMade, generate_for_customer,
                                  manifest_refresh, validate_customer_for_generation)
-    from ..routers.installations import auto_tick_step
+    from .work_steps import auto_tick
     from . import activity
 
     oid = customer["_id"] if isinstance(customer["_id"], ObjectId) else ObjectId(customer["_id"])
@@ -130,7 +130,7 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     print(f"Docs complete for {cid}" + (f" ({status})" if signed else ""))
 
     if status == "signed" and before != "signed":
-        await auto_tick_step(db, cid, "document_upload", {"name": "Automatic (customer signed)"})
+        await auto_tick(db, cid, "document_upload", source="signing", user={"name": "Automatic (customer signed)"})
     if signed and status != before and status == "incomplete":
         await activity.record("signing_incomplete", None, customer=customer,
                               detail={"problem": update.get("signing_problem")})

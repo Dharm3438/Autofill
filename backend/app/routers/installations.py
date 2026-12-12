@@ -7,14 +7,8 @@ from ..core.permissions import P, require, has_perm, parse_object_id
 from ..models.installation import (
     INSTALLATION_STEPS,
     STEP_KEYS,
-    GROUP_KEYS,
-    apply_group_update,
-    group_step_keys,
-    check_performed_by,
-    check_work_day,
     merge_steps,
-    compute_overall_status,
-    compute_installation_date,
+    summarize_steps,
     hold_query,
     HoldUpdate,
     payment_info,
@@ -23,12 +17,15 @@ from ..models.installation import (
     compute_serials_update,
     InstallationStepUpdate,
     InstallationGroupUpdate,
+    StepTick,
+    StepUndo,
     PaymentUpdate,
     ReceiptSent,
     SerialsUpdate,
 )
 from ..services.formatting import fmt_inr
 from ..services.workers import worker_roster
+from ..services import work_steps
 from ..services.receipts import (
     attach_tally, bad_payment_date, is_tally, missing_dates, negative_payment, number_receipts, payments_changed,
     removed_payments,
@@ -46,27 +43,11 @@ from ..models.customer import (
     EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query,
 )
 
-INVERTER_STEP = "inverter"
-
 router = APIRouter(prefix="/installations", tags=["installations"])
 
 
-def _storable(steps: list) -> list:
-    """Drop derived fields (label, group, ...) before persisting — they live in code."""
-    return [
-        {k: s[k] for k in ("key", "status", "completed_date", "performed_by")}
-        for s in steps
-    ]
-
-
 def _summarize(steps: list) -> dict:
-    done_count = sum(1 for s in steps if s.get("status") == "done")
-    return {
-        "steps": steps,
-        "done_count": done_count,
-        "total": len(steps),
-        "overall_status": compute_overall_status(steps),
-    }
+    return summarize_steps(steps)
 
 
 # Fields the overview rows need. Projecting down to these before sorting keeps
@@ -727,25 +708,8 @@ async def mark_receipt_printed(
     return {"success": True, "data": {"customer_id": customer_id, **payment_info({**c, "received_payments": entries})}}
 
 
-async def _check_done_by(db, step_key: str, name, current) -> None:
-    """422 unless `name` is allowed as this step's "Done by": an active worker
-    in the Workers list for site work, the fixed office list for office work."""
-    if not name or name == current:
-        return
-    try:
-        check_performed_by(step_key, name, current, await worker_roster(db))
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-
-
-def _check_step_day(value, current) -> None:
-    """422 for a completed date in the future or before EARLIEST_WORK_DAY
-    (an unchanged saved date is kept)."""
-    try:
-        check_work_day(value, current, "The completed date")
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-
+# ── The checklist ────────────────────────────────────────────────────────────
+# Every change goes through services/work_steps.py (see docs/INSTALLATION_STEPS.md).
 
 @router.put("/{customer_id}/steps/{step_key}")
 async def update_installation_step(
@@ -754,48 +718,18 @@ async def update_installation_step(
     body: InstallationStepUpdate,
     user=Depends(require(P.INSTALLATIONS_WRITE)),
 ):
-    if step_key not in STEP_KEYS:
-        raise HTTPException(status_code=400, detail="Unknown installation step")
-
+    """Installations → Manage: save one step (tick, untick, date, "Done by").
+    `base` = the step as the window showed it; a step changed by someone else
+    since is refused (409) and sent back as it is now."""
     db = get_db()
-
-    async def change(c: dict, steps: list) -> None:
-        target = next(s for s in steps if s["key"] == step_key)
-        new_status = body.status if body.status is not None else target["status"]
-        # The inverter is only marked installed once its serial number is saved
-        # (PUT …/serials first), from Installations → Manage or the Today page.
-        # Admins (INVERTER_NO_SERIAL) may mark it without one; the serial can follow later.
-        if (step_key == INVERTER_STEP and new_status == "done" and target["status"] != "done"
-                and not (c.get("INVERTER_SR_NO") or "").strip()
-                and not (user and has_perm(user, P.INVERTER_NO_SERIAL))):
-            raise HTTPException(status_code=422, detail="Enter the inverter serial number first")
-        if new_status == "done":
-            _check_step_day(body.completed_date, target["completed_date"])
-            target["status"] = "done"
-            # Default to today when marked done without an explicit date.
-            target["completed_date"] = (
-                body.completed_date
-                if body.completed_date is not None
-                else (target["completed_date"] or local_today().isoformat())
-            )
-            # Sent blank (the "Done by (select)" option) clears it; not sent keeps it.
-            if "performed_by" in body.model_fields_set:
-                await _check_done_by(db, step_key, body.performed_by, target["performed_by"])
-                target["performed_by"] = body.performed_by
-            # Grouped steps share one date and person: keep the group's other done
-            # members in sync with this one.
-            if target.get("group"):
-                for s in steps:
-                    if s is not target and s.get("group") == target["group"] and s["status"] == "done":
-                        s["completed_date"] = target["completed_date"]
-                        s["performed_by"] = target["performed_by"]
-        else:
-            # Toggling back to pending clears the recorded details.
-            target["status"] = "pending"
-            target["completed_date"] = None
-            target["performed_by"] = None
-
-    return await _change_steps(db, customer_id, change, user, extra_read={"INVERTER_SR_NO": 1})
+    out = await work_steps.set_step(
+        db, customer_id, step_key,
+        status=body.status, completed_date=body.completed_date,
+        # Sent blank (the "Done by (select)" option) clears it; not sent keeps it.
+        performed_by=body.performed_by if "performed_by" in body.model_fields_set else work_steps.UNSET,
+        base=body.base.model_dump() if body.base else None, user=user,
+    )
+    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"])}
 
 
 @router.put("/{customer_id}/groups/{group_key}")
@@ -805,118 +739,43 @@ async def update_installation_group(
     body: InstallationGroupUpdate,
     user=Depends(require(P.INSTALLATIONS_WRITE)),
 ):
-    """Save a step group (e.g. wiring) in one go: per-member done/pending, with a
-    single completed date and "done by" shared by all done members."""
-    if group_key not in GROUP_KEYS:
-        raise HTTPException(status_code=400, detail="Unknown installation step group")
-
+    """Installations → Manage: save a step group (e.g. wiring) in one go:
+    per-member done/pending, with a single completed date and "done by"
+    shared by all done members."""
     db = get_db()
-
-    async def change(_c: dict, steps: list) -> None:
-        current = next((s["performed_by"] for s in steps
-                        if s.get("group") == group_key and s["status"] == "done" and s["performed_by"]), None)
-        await _check_done_by(db, group_step_keys(group_key)[0], body.performed_by, current)
-        current_day = next((s["completed_date"] for s in steps
-                            if s.get("group") == group_key and s["status"] == "done" and s["completed_date"]), None)
-        if body.done_keys:
-            _check_step_day(body.completed_date, current_day)
-        apply_group_update(steps, group_key, body)
-
-    return await _change_steps(db, customer_id, change, user)
-
-
-# How often a step save re-reads and re-applies itself when someone else saved
-# the same customer's checklist in between.
-STEP_SAVE_TRIES = 5
-
-
-async def _change_steps(db, customer_id: str, change, user: Optional[dict] = None,
-                        extra_read: Optional[dict] = None) -> dict:
-    """Read the checklist, apply `change(customer, steps)` (which may raise),
-    and save it only if nobody saved this customer's checklist in between —
-    otherwise read again and re-apply, so two people ticking different steps
-    at the same moment both keep their tick. Two changes to the SAME step: the
-    later one wins."""
-    oid = parse_object_id(customer_id)
-    for _ in range(STEP_SAVE_TRIES):
-        c = await db.customers.find_one({"_id": oid}, {**_STEPS_READ, **(extra_read or {})})
-        if not c:
-            raise HTTPException(status_code=404, detail="Customer not found")
-        steps = merge_steps(c.get("installation_steps"))
-        await change(c, steps)
-        if await _save_steps(db, customer_id, steps, expected=c.get("installation_steps")):
-            return await _steps_answer(db, customer_id, steps, user=user, customer=c)
-    raise HTTPException(status_code=409, detail="Others are saving this customer's steps right now. Please try again.")
-
-
-async def _save_steps(db, customer_id: str, steps: list, expected=None) -> bool:
-    """Persist merged steps (and the derived INSTALLATION_DATE) if the stored
-    checklist is still `expected` (as read). False = changed meanwhile."""
-    # INSTALLATION_DATE tracks the Inverter / Solar Panel Installation steps:
-    # the later of their two completion dates (or whichever is present).
-    res = await db.customers.update_one(
-        # Missing and null both match None: a customer whose checklist was never saved.
-        {"_id": parse_object_id(customer_id), "installation_steps": expected},
-        {
-            "$set": {
-                "installation_steps": _storable(steps),
-                "INSTALLATION_DATE": compute_installation_date(steps),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
-        },
+    out = await work_steps.set_group(
+        db, customer_id, group_key, done_keys=body.done_keys, completed_date=body.completed_date,
+        performed_by=body.performed_by,
+        base={k: v.model_dump() for k, v in body.base.items()} if body.base is not None else None,
+        user=user,
     )
-    return res.matched_count == 1
+    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"])}
 
 
-async def _steps_answer(db, customer_id: str, steps: list,
-                        user: Optional[dict] = None, customer: Optional[dict] = None) -> dict:
-    """The response after a step save. With `customer` (the record before this
-    save) the ticked / un-ticked steps go to the activity log."""
-    installation_date = compute_installation_date(steps)
-    # The answer shows the checklist again, with its "Done by" names.
-    steps = merge_steps(steps, await worker_roster(db))
-    if customer is not None:
-        diff = activity.step_changes(merge_steps(customer.get("installation_steps")), steps)
-        if diff["steps"]:
-            await activity.record("steps_changed", user, customer=customer, customer_id=customer_id, detail=diff)
-
-    return {
-        "success": True,
-        "data": {
-            "customer_id": customer_id,
-            "INSTALLATION_DATE": installation_date,
-            **_summarize(steps),
-        },
-    }
+@router.post("/{customer_id}/tick")
+async def tick_installation_steps(
+    customer_id: str,
+    body: StepTick,
+    user=Depends(require(P.INSTALLATIONS_WRITE)),
+):
+    """Today page's Mark done: tick these steps if still pending (a step
+    already done is left as it is and listed in `already`). The answer's
+    `tick_id` is what Undo sends back."""
+    db = get_db()
+    out = await work_steps.tick(db, customer_id, body.keys, source="today", user=user,
+                                performed_by=body.performed_by or work_steps.UNSET)
+    return {"success": True, "data": await work_steps.answer(
+        db, customer_id, out["steps"], ticked=out["ticked"], already=out["already"], tick_id=out["tick_id"])}
 
 
-async def auto_tick_step(db, customer_id: str, step_key: str, user: Optional[dict]) -> bool:
-    """Mark an office step done today because the app saw the work happen (the
-    customer signed -> Documents Ready; the DCR was uploaded -> DCR Ready).
-    "Done by" = the one worker the Workers list sets to do that step, blank
-    when nobody or several are. A step already done is left as it is, and an
-    unticked one is never unticked here. Best effort: never raises (the upload
-    or signing that called it is already saved). True = it ticked the step."""
-    from ..models.installation import workers_for
-    ticked = []
-    by = None
-
-    async def change(_c, steps):
-        ticked.clear()
-        for s in steps:
-            if s["key"] == step_key and s["status"] != "done":
-                s.update(status="done", completed_date=local_today().isoformat(), performed_by=by)
-                ticked.append(step_key)
-
-    try:
-        c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"installation_steps": 1})
-        if not c or any(s.get("key") == step_key and s.get("status") == "done"
-                        for s in c.get("installation_steps") or []):
-            return False
-        names = workers_for(step_key, await worker_roster(db)) or []
-        by = names[0] if len(names) == 1 else None
-        await _change_steps(db, customer_id, change, user)
-    except Exception as e:  # never fail what already happened
-        print(f"auto tick {step_key} failed for {customer_id}: {e!r}")
-        return False
-    return bool(ticked)
+@router.post("/{customer_id}/untick")
+async def undo_installation_tick(
+    customer_id: str,
+    body: StepUndo,
+    user=Depends(require(P.INSTALLATIONS_WRITE)),
+):
+    """Undo one Mark done: un-tick only the steps that still carry its
+    tick_id. If someone changed them since, nothing is undone (409)."""
+    db = get_db()
+    out = await work_steps.undo(db, customer_id, body.tick_id, source="today", user=user)
+    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"], unticked=out["unticked"])}

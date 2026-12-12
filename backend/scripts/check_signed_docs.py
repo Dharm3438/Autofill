@@ -53,7 +53,7 @@ def main() -> int:
     from app.services.doc_generation import CUSTOMER_IMAGE_FILES, SIGNING_IMAGES, validate_customer_for_generation
     from app.services.doc_status import claim_generation
     from app.services.signed_docs import IMAGE_NAMES, effective_signing_status, make_documents
-    from app.routers.installations import auto_tick_step
+    from app.services.work_steps import auto_tick
 
     db = AsyncIOMotorClient(settings.MONGODB_URI)["solar_docs"]
     database.db = db  # activity log + Workers list read it
@@ -110,8 +110,8 @@ def main() -> int:
                 continue
             c = await db.customers.find_one({"_id": c["_id"]})
             status = await make_documents(db, c)
-            ticked = status == "signed" and await auto_tick_step(
-                db, str(c["_id"]), "document_upload", {"name": "Automatic (customer signed)"})
+            ticked = status == "signed" and await auto_tick(
+                db, str(c["_id"]), "document_upload", source="signing", user={"name": "Automatic (customer signed)"})
             after = await db.customers.find_one({"_id": c["_id"]}, {"signing_problem": 1})
             print(f"  {c.get('CONSUMER_NAME')}: {status}"
                   + (" · Documents Ready ticked" if ticked else "")

@@ -37,14 +37,11 @@ from pymongo.errors import DuplicateKeyError
 from ..core import rate_limit
 from ..core.config import settings
 from ..core.database import get_db
-from ..core.localtime import local_today
 from ..core.permissions import P, parse_object_id, require
-from ..models.installation import group_step_keys, merge_steps, workers_for
-from ..services import activity, storage
+from ..models.installation import group_step_keys, merge_steps
+from ..services import activity, storage, work_steps
 from ..services import site_capture as sc
 from ..services.doc_generation import INSTALLATION_UPLOAD_KEY
-from ..services.workers import worker_roster
-from . import installations
 from .uploads import store_installation_photo
 
 router = APIRouter(prefix="/site", tags=["site"])
@@ -325,44 +322,20 @@ async def _check_photos(cid: str, part: str, photos: dict) -> dict:
     return sizes
 
 
-def _tick(steps: list, keys, worker: str, roster) -> list:
-    """Mark these pending steps done today with the worker as "Done by" (when
-    the Workers list allows them). Done steps keep their date and worker;
-    a group's newly ticked members take the group's existing date / worker.
-    Returns the keys it ticked."""
-    today = local_today().isoformat()
-    ticked = []
-    for s in steps:
-        if s["key"] not in keys or s["status"] == "done":
-            continue
-        allowed = workers_for(s["key"], roster) or []
-        date, by = today, (worker if worker in allowed else None)
-        if s.get("group"):
-            done = next((o for o in steps if o.get("group") == s["group"] and o["status"] == "done"), None)
-            if done:
-                date, by = done["completed_date"] or today, done.get("performed_by")
-        s.update(status="done", completed_date=date, performed_by=by)
-        ticked.append(s["key"])
-    return ticked
-
-
 async def _tick_steps(db, cid: str, part: str, keys, worker: str) -> None:
-    """Tick the part's steps and remember on the part which ones the site
-    ticked (`ticked`), so a reset unticks exactly those."""
-    roster = await worker_roster(db)
-    done = []
-
-    async def change(_c, steps):
-        done[:] = _tick(steps, keys, worker, roster)   # re-run on a retry: keep the last
-
+    """Tick the part's steps (only those still pending, services/work_steps)
+    with the worker as "Done by" where the Workers list allows it, and
+    remember on the part which ones the site ticked (`ticked`), so a reset
+    unticks exactly those."""
     try:
-        await installations._change_steps(db, cid, change, _site_user(worker))
+        out = await work_steps.tick(db, cid, keys, source="site", user=_site_user(worker),
+                                    performed_by=worker or work_steps.UNSET, by_if_allowed=True)
     except HTTPException as e:  # never fail a send that is already saved
         print(f"site: steps not ticked for {cid}: {e.detail}")
         return
-    if done:
+    if out["ticked"]:
         await db.customers.update_one({"_id": parse_object_id(cid), f"site.{part}": {"$type": "object"}},
-                                      {"$addToSet": {f"site.{part}.ticked": {"$each": done}}})
+                                      {"$addToSet": {f"site.{part}.ticked": {"$each": out["ticked"]}}})
 
 
 _background: set = set()
@@ -961,12 +934,8 @@ async def reset_site_work(customer_id: str, body: ResetIn, user=Depends(require(
             print(f"site reset: photos not deleted for {cid}/{part}: {e!r}")
             problems.append(f"the {part} photos")
     if untick:
-        async def change(_c, steps):
-            for s in steps:
-                if s["key"] in untick and s["status"] == "done":
-                    s.update(status="pending", completed_date=None, performed_by=None)
         try:
-            await installations._change_steps(db, cid, change, user)
+            await work_steps.untick(db, cid, untick, source="site", user=user)
         except HTTPException as e:
             print(f"site reset: steps not unticked for {cid}: {e.detail}")
             problems.append("the steps")

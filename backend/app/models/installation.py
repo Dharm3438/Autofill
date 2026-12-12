@@ -171,10 +171,25 @@ def merge_steps(stored: Optional[list], workers=None) -> List[dict]:
                 "status": existing.get("status", "pending"),
                 "completed_date": existing.get("completed_date"),
                 "performed_by": existing.get("performed_by"),
+                # Who / what last changed it (services/work_steps.py stamps every save).
+                "tick_id": existing.get("tick_id"),
+                "source": existing.get("source"),
+                "ticked_at": existing.get("ticked_at"),
+                "ticked_by": existing.get("ticked_by"),
                 "workers": workers_for(s["key"], workers),
             }
         )
     return merged
+
+
+def summarize_steps(steps: List[dict]) -> dict:
+    """The checklist as the API answers it: steps plus done / total counts."""
+    return {
+        "steps": steps,
+        "done_count": sum(1 for s in steps if s.get("status") == "done"),
+        "total": len(steps),
+        "overall_status": compute_overall_status(steps),
+    }
 
 
 def compute_overall_status(steps: List[dict]) -> str:
@@ -210,10 +225,22 @@ def compute_installation_date(steps: List[dict]) -> str:
     return max(dates) if dates else None
 
 
+class StepSeen(BaseModel):
+    """A step as the page showed it (sent back as `base`): a save is refused
+    when the stored step no longer matches (services/work_steps.py)."""
+    status: Optional[Literal["pending", "done"]] = None
+    completed_date: Optional[str] = Field(default=None, max_length=10)
+    performed_by: Optional[str] = Field(default=None, max_length=80)
+    tick_id: Optional[str] = Field(default=None, max_length=40)
+
+
 class InstallationStepUpdate(BaseModel):
     status: Optional[Literal["pending", "done"]] = None
     completed_date: IsoDay = None
     performed_by: Text = None
+    # The step as the Manage window showed it. Left out by pages cached from
+    # before this check (then nothing is compared).
+    base: Optional[StepSeen] = None
 
 
 class InstallationGroupUpdate(BaseModel):
@@ -222,6 +249,17 @@ class InstallationGroupUpdate(BaseModel):
     done_keys: List[str] = Field(default_factory=list)
     completed_date: IsoDay = None
     performed_by: Text = None
+    base: Optional[dict[str, StepSeen]] = None
+
+
+class StepTick(BaseModel):
+    """Today page: mark these steps done (only the ones still pending)."""
+    keys: List[str] = Field(min_length=1, max_length=20)
+    performed_by: Text = None
+
+
+class StepUndo(BaseModel):
+    tick_id: str = Field(min_length=1, max_length=40)
 
 
 # Work and payment dates must be real days for this business: not in the
@@ -242,27 +280,6 @@ def check_work_day(value: Optional[str], current: Optional[str] = None, what: st
         raise ValueError(f"{what} can't be in the future")
     if day < EARLIEST_WORK_DAY:
         raise ValueError(f"{what} can't be before {EARLIEST_WORK_DAY.strftime('%d-%m-%Y')}")
-
-
-def apply_group_update(steps: List[dict], group_key: str, body: "InstallationGroupUpdate") -> None:
-    """Mutate merged `steps` in place for a group save.
-
-    Done members all get the same date (default today) and person; members not
-    in `done_keys` go back to pending with their details cleared."""
-    members = set(group_step_keys(group_key))
-    done = set(body.done_keys) & members
-    shared_date = body.completed_date or local_today().isoformat()
-    for s in steps:
-        if s["key"] not in members:
-            continue
-        if s["key"] in done:
-            s["status"] = "done"
-            s["completed_date"] = shared_date
-            s["performed_by"] = body.performed_by or None
-        else:
-            s["status"] = "pending"
-            s["completed_date"] = None
-            s["performed_by"] = None
 
 
 # Payment status values:
@@ -373,17 +390,19 @@ def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
     total = customer.get("SYSTEM_COST") or 0
     if total <= 0:
         return None
-    done = {s["key"]: s for s in steps if s.get("status") == "done"}
+    from .work_rules import Work   # work_rules imports this module
+    work = Work(steps)
     received = payment_info(customer)["received_payment"]
     subsidy = customer_subsidy(customer)
     own_share = max(total - subsidy, 0)
-    if SUBSIDY_STEP in done:
+    # "Reached" (work_rules): a later tick proves the earlier work, e.g. the
+    # wiring ticked without the structure still means the structure is up.
+    if work.is_done(SUBSIDY_STEP):
         stage, target, step = "balance", total, SUBSIDY_STEP
-    elif PANELS_STEP in done:
+    elif work.reached(PANELS_STEP):
         stage, target, step = "installed", own_share, PANELS_STEP
-    elif STRUCTURE_STEP in done or WIRING_STEP in done:
-        step = STRUCTURE_STEP if STRUCTURE_STEP in done else WIRING_STEP
-        stage, target = "before_panels", own_share
+    elif work.reached(STRUCTURE_STEP):
+        stage, target, step = "before_panels", own_share, STRUCTURE_STEP
     else:
         return None
     subsidy_pending = False
@@ -394,7 +413,7 @@ def payment_due(customer: dict, steps: List[dict]) -> Optional[dict]:
         return None
     return {
         "stage": stage, "due": due, "received": received, "total": total,
-        "subsidy": subsidy, "target": target, "since": done[step].get("completed_date"),
+        "subsidy": subsidy, "target": target, "since": work.date(step),
         "subsidy_pending": subsidy_pending,
     }
 

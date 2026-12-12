@@ -1,0 +1,247 @@
+"""One checklist, one write path, one set of rules (docs/INSTALLATION_STEPS.md).
+
+Covers the bug that started this: a step ticked in Installations → Manage was
+un-ticked by an Undo on the Today page that still showed it pending, and Today
+listed customers as pending for work Manage showed done.
+
+Run from backend/: python -m unittest discover -s tests (needs mongomock).
+"""
+import os
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+os.environ.setdefault("MONGODB_URI", "mongodb://test")
+os.environ.setdefault("JWT_SECRET", "test")
+
+try:
+    import mongomock
+except ImportError:  # pragma: no cover
+    mongomock = None
+
+from fastapi import HTTPException  # noqa: E402
+
+from app.core import database  # noqa: E402
+from app.core.errors import Conflict  # noqa: E402
+from app.models.installation import (  # noqa: E402
+    InstallationGroupUpdate, InstallationStepUpdate, StepTick, StepUndo, merge_steps,
+)
+from app.models.work_rules import Work  # noqa: E402
+from app.routers import installations  # noqa: E402
+from app.services import work_steps  # noqa: E402
+from test_permissions import make_user, run  # noqa: E402
+from test_receipts import _Coll  # noqa: E402
+from test_today import TODAY, WIRING, board, customer, jobs_of, on  # noqa: E402
+
+APP = Path(__file__).resolve().parent.parent / "app"
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class _Base(unittest.TestCase):
+    def setUp(self):
+        self.raw = mongomock.MongoClient().db
+        database.db = type("DB", (), {
+            "customers": _Coll(self.raw.customers),
+            "catalog_items": _Coll(self.raw.catalog_items),
+        })()
+        self.raw.catalog_items.insert_many([
+            {"type": "worker", "value": "Ramesh", "active": True},
+            {"type": "worker", "value": "Suresh", "active": True},
+        ])
+        self.admin = make_user("admin")
+        self.today_user = make_user("installation")
+        self.oid = self.raw.customers.insert_one(
+            {"CONSUMER_NAME": "Amit", "INVERTER_SR_NO": "INV1"}).inserted_id
+        self.id = str(self.oid)
+
+    def step(self, key):
+        return next(s for s in merge_steps(self.raw.customers.find_one({"_id": self.oid}).get("installation_steps"))
+                    if s["key"] == key)
+
+    def manage(self, key, user=None, **body):
+        return run(installations.update_installation_step(
+            self.id, key, InstallationStepUpdate(**body), user=user or self.admin))["data"]
+
+    def mark_done(self, keys, by=None):
+        return run(installations.tick_installation_steps(
+            self.id, StepTick(keys=keys, performed_by=by), user=self.today_user))["data"]
+
+    def undo(self, tick_id):
+        return run(installations.undo_installation_tick(self.id, StepUndo(tick_id=tick_id), user=self.today_user))
+
+    @staticmethod
+    def seen(s):
+        return {k: s.get(k) for k in ("status", "completed_date", "performed_by", "tick_id")}
+
+
+class TickTest(_Base):
+    def test_tick_marks_pending_steps_and_stamps_them(self):
+        out = self.mark_done(["structure"], by="Ramesh")
+        self.assertEqual(out["ticked"], ["structure"])
+        s = self.step("structure")
+        self.assertEqual((s["status"], s["performed_by"], s["source"]), ("done", "Ramesh", "today"))
+        self.assertEqual(s["tick_id"], out["tick_id"])
+
+    def test_tick_of_a_step_done_elsewhere_changes_nothing(self):
+        """The Today page still shows the step pending: Mark done must not
+        replace Manage's date and "Done by"."""
+        self.manage("inverter", status="done", completed_date="2026-12-01", performed_by="Suresh")
+        before = self.step("inverter")
+        out = self.mark_done(["inverter"], by="Ramesh")
+        self.assertEqual(out["ticked"], [])
+        self.assertIsNone(out["tick_id"])
+        self.assertEqual(out["already"][0]["by"], "Suresh")
+        self.assertEqual(self.step("inverter"), before)
+
+    def test_undo_takes_back_only_its_own_tick(self):
+        out = self.mark_done(["structure"], by="Ramesh")
+        self.undo(out["tick_id"])
+        self.assertEqual(self.step("structure")["status"], "pending")
+
+    def test_undo_never_unticks_a_manage_tick(self):
+        """The bug: Mark done on a stale row, then Undo, removed Manage's tick."""
+        self.manage("panels", status="done", completed_date="2026-12-01", performed_by="Suresh")
+        out = self.mark_done(["panels"], by="Ramesh")   # already done: nothing to undo
+        self.assertIsNone(out["tick_id"])
+        self.assertEqual(self.step("panels")["status"], "done")
+
+    def test_undo_after_someone_changed_the_step_is_refused(self):
+        out = self.mark_done(["structure"], by="Ramesh")
+        self.manage("structure", status="done", completed_date="2026-12-02", performed_by="Suresh")
+        with self.assertRaises(Conflict):
+            self.undo(out["tick_id"])
+        self.assertEqual(self.step("structure")["performed_by"], "Suresh")
+
+    def test_wiring_tick_fills_only_the_missing_parts(self):
+        run(installations.update_installation_group(self.id, "wiring", InstallationGroupUpdate(
+            done_keys=WIRING[:3], completed_date="2026-12-01", performed_by="Suresh"), user=self.admin))
+        out = self.mark_done(WIRING, by="Ramesh")
+        self.assertEqual(sorted(out["ticked"]), sorted(WIRING[3:]))
+        for k in WIRING:   # the group keeps one date and one "Done by"
+            self.assertEqual((self.step(k)["completed_date"], self.step(k)["performed_by"]), ("2026-12-01", "Suresh"))
+        self.undo(out["tick_id"])
+        self.assertEqual([self.step(k)["status"] for k in WIRING], ["done"] * 3 + ["pending"] * 2)
+
+    def test_auto_tick_leaves_a_done_step_alone(self):
+        self.manage("dcr_ready", status="done", completed_date="2026-12-01")
+        before = self.step("dcr_ready")
+        self.assertFalse(run(work_steps.auto_tick(database.db, self.id, "dcr_ready", source="dcr")))
+        self.assertEqual(self.step("dcr_ready"), before)
+
+    def test_tick_clears_the_today_assignment_of_a_finished_job(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"today_assign": {
+            "inverter": {"name": "Ramesh"}, "panels": {"name": "Suresh"}}}})
+        self.manage("inverter", status="done", completed_date="2026-12-01")
+        self.assertEqual(set(self.raw.customers.find_one({"_id": self.oid})["today_assign"]), {"panels"})
+
+
+class ManageTest(_Base):
+    def test_edit_with_a_stale_view_is_refused(self):
+        seen = self.seen(self.step("structure"))           # Manage opened: pending
+        self.mark_done(["structure"], by="Ramesh")        # Today ticks it meanwhile
+        with self.assertRaises(Conflict) as cm:            # Manage changes the date from its old view
+            self.manage("structure", status="done", completed_date="2026-12-01", performed_by="Suresh", base=seen)
+        self.assertEqual(cm.exception.extra["conflict"], "steps")
+        self.assertEqual(self.step("structure")["performed_by"], "Ramesh")
+
+    def test_untick_with_a_stale_view_is_refused(self):
+        self.manage("structure", status="done", completed_date="2026-12-01")
+        seen = self.seen(self.step("structure"))
+        self.manage("structure", status="done", completed_date="2026-12-02", performed_by="Suresh")
+        with self.assertRaises(Conflict):
+            self.manage("structure", status="pending", base=seen)
+        self.assertEqual(self.step("structure")["status"], "done")
+
+    def test_edit_with_the_current_view_is_saved(self):
+        self.manage("structure", status="done", completed_date="2026-12-01")
+        self.manage("structure", status="pending", base=self.seen(self.step("structure")))
+        self.assertEqual(self.step("structure")["status"], "pending")
+
+    def test_same_result_as_someone_else_is_not_a_conflict(self):
+        seen = self.seen(self.step("structure"))
+        self.manage("structure", status="done", completed_date="2026-12-01")
+        self.manage("structure", status="done", completed_date="2026-12-01", base=seen)
+        self.assertEqual(self.step("structure")["status"], "done")
+
+    def test_group_edit_with_a_stale_view_is_refused(self):
+        seen = {k: self.seen(self.step(k)) for k in WIRING}
+        self.mark_done(["wiring"], by="Ramesh")
+        with self.assertRaises(Conflict):
+            run(installations.update_installation_group(self.id, "wiring", InstallationGroupUpdate(
+                done_keys=["acdb"], completed_date="2026-12-01", base=seen), user=self.admin))
+        self.assertEqual(self.step("wiring")["status"], "done")
+
+    def test_every_change_records_its_source(self):
+        self.manage("structure", status="done", completed_date="2026-12-01")
+        self.assertEqual(self.step("structure")["source"], "manage")
+        self.manage("structure", status="pending")
+        s = self.step("structure")
+        self.assertEqual((s["status"], s["tick_id"], s["source"]), ("pending", None, None))
+
+
+class SameAnswerEverywhereTest(unittest.TestCase):
+    """The Today page must agree with what Manage shows ticked."""
+
+    def test_later_ticks_prove_the_structure(self):
+        c = customer("Bina", on("2026-12-01", *WIRING, "inverter", "panels"))
+        data = board([c])
+        self.assertNotIn("structure", jobs_of(data, "Bina"))
+        self.assertEqual(data["customers"][str(c["_id"])]["not_ticked"], ["Solar Structure"])
+        self.assertIn("office", jobs_of(data, "Bina"))
+
+    def test_partly_ticked_wiring_shows_what_is_left(self):
+        c = customer("Chitra", on("2026-12-01", "structure", *WIRING[:3]))
+        data = board([c])
+        row = next(r for r in data["jobs"]["wiring"] if r["id"] == str(c["_id"]))
+        self.assertEqual(row["wiring_left"], WIRING[3:])
+        self.assertIn("3 of 5 done", row["notes"][0]["text"])
+
+    def test_net_meter_proves_the_site_work(self):
+        c = customer("Deepa", on("2026-12-01", "structure", "net_meter"))
+        jobs = jobs_of(board([c]), "Deepa")
+        for job in ("wiring", "inverter", "panels", "net_meter"):
+            self.assertNotIn(job, jobs)
+        self.assertIn("office", jobs)    # papers really can be missing
+        self.assertIn("subsidy", jobs)
+
+    def test_rules_match_today(self):
+        w = Work(customer("E", on("2026-12-01", "panels"))["installation_steps"])
+        self.assertTrue(w.reached("structure") and not w.is_done("structure"))
+        self.assertFalse(w.reached("inverter"))
+        self.assertEqual(TODAY.year, 2026)
+
+
+class OneWritePathTest(unittest.TestCase):
+    """Nothing but services/work_steps.py writes the checklist."""
+
+    ALLOWED = {
+        "services/work_steps.py",   # the one write path
+        "routers/customers.py",     # a new customer starts with every step pending
+    }
+    WRITE = re.compile(r'\$(set|unset|push|pull|addToSet|inc|rename)"\s*:\s*\{[^{}]{0,600}installation_steps', re.S)
+    POSITIONAL = re.compile(r'installation_steps\.(\$|\d)')
+
+    def test_no_other_code_writes_installation_steps(self):
+        offenders = []
+        for path in APP.rglob("*.py"):
+            rel = path.relative_to(APP).as_posix()
+            if rel in self.ALLOWED:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if self.WRITE.search(text) or self.POSITIONAL.search(text):
+                offenders.append(rel)
+        self.assertEqual(offenders, [], "Change installation steps only through services/work_steps.py "
+                                        "(docs/INSTALLATION_STEPS.md)")
+
+    def test_no_page_decides_progress_from_raw_ticks(self):
+        """Pages ask models/work_rules.py, not `status == "done"` on their own."""
+        for rel in ("routers/today.py", "routers/payments.py", "routers/inventory.py"):
+            text = (APP / rel).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r'\.get\("status"\)\s*==\s*"done"|\["status"\]\s*==\s*"done"', rel)
+
+
+if __name__ == "__main__":
+    unittest.main()

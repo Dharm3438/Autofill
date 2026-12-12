@@ -24,12 +24,12 @@ from ..models.installation import (
     PAYMENT_STAGES,
     SUBSIDY_STEP,
     STRUCTURE_STEP,
-    WIRING_STEP,
     customer_subsidy,
     merge_steps,
     payment_due,
     payment_info,
 )
+from ..models.work_rules import Work
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 
@@ -53,19 +53,19 @@ def payment_row(c: dict) -> dict:
     """One customer on the Request payments page: their card (`stage`), what is
     due now (0 outside stages 1–3), and the month-tracking numbers."""
     steps = merge_steps(c.get("installation_steps"))
-    done = {s["key"]: s for s in steps if s.get("status") == "done"}
-    if SUBSIDY_STEP in done:
+    progress = Work(steps)   # the shared rules (models/work_rules.py)
+    if progress.is_done(SUBSIDY_STEP):
         work, work_step = "subsidy", SUBSIDY_STEP
-    elif PANELS_STEP in done:
+    elif progress.reached(PANELS_STEP):
         work, work_step = "panels", PANELS_STEP
-    elif STRUCTURE_STEP in done or WIRING_STEP in done:
-        work, work_step = "structure", STRUCTURE_STEP if STRUCTURE_STEP in done else WIRING_STEP
+    elif progress.reached(STRUCTURE_STEP):
+        work, work_step = "structure", STRUCTURE_STEP
     else:
         work, work_step = "not_started", None
     total = c.get("SYSTEM_COST") or 0
     cost_set = total > 0
     received = payment_info(c)["received_payment"]
-    since: Optional[str] = done[work_step].get("completed_date") if work_step else None
+    since: Optional[str] = progress.date(work_step) if work_step else None
     row = {
         "id": str(c["_id"]),
         "name": c.get("CONSUMER_NAME") or "",

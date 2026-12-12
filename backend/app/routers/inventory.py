@@ -5,6 +5,7 @@ from typing import Optional
 from ..core.database import get_db
 from ..core.localtime import local_today
 from ..core.permissions import P, has_perm, require
+from ..models.work_rules import IMPLIED_BY, Work
 from ..models.installation import customer_subsidy, merge_steps
 from ..models.catalog import normalize_value as catalog_text
 from ..models.inventory import (
@@ -71,7 +72,9 @@ def _done(step: str) -> dict:
 # every customer.
 DEMAND_QUERY = {
     "on_hold": None,
-    "installation_steps": _done("structure"),
+    # Structure reached: ticked, or a later step that proves it (work_rules.IMPLIED_BY).
+    "installation_steps": {"$elemMatch": {"key": {"$in": ["structure", *sorted(IMPLIED_BY["structure"])]},
+                                          "status": "done"}},
     "$nor": [{"installation_steps": {"$all": [_done(step) for step in CATEGORY_STEP.values()]}}],
 }
 DEMAND_FIELDS = {
@@ -107,11 +110,8 @@ def money(c: dict) -> dict:
 def _customer_demand(c: dict):
     """(lines, steps) for one customer: its demand lines and merged steps."""
     steps = merge_steps(c.get("installation_steps"))
-    status_by_key = {s["key"]: s.get("status") for s in steps}
-    step_done = {
-        cat: status_by_key.get(step) == "done"
-        for cat, step in CATEGORY_STEP.items()
-    }
+    work = Work(steps)   # the shared rules: a later tick proves the earlier work
+    step_done = {cat: work.reached(step) for cat, step in CATEGORY_STEP.items()}
     return _demand_lines(c, step_done), steps
 
 
@@ -135,20 +135,19 @@ def build_orders(customers: list, today: date, show_money: bool = False) -> dict
     waiting = []
     for c in customers:
         demand, steps = _customer_demand(c)
-        structure = next((s for s in steps if s["key"] == "structure"), {})
-        if structure.get("status") != "done":
+        work = Work(steps)
+        if not work.reached("structure"):
             continue
         open_lines = [(cat, co, sp, qty) for cat, co, sp, qty, done in demand if not done]
-        done_steps = {s["key"] for s in steps if s.get("status") == "done"}
         missing = [cat for cat, step in CATEGORY_STEP.items()
-                   if step not in done_steps and not any(l[0] == cat for l in open_lines)]
+                   if not work.reached(step) and not any(l[0] == cat for l in open_lines)]
         if not open_lines and not missing:
             continue
         for cat, co, sp, qty in open_lines:
             b = lines.setdefault((cat, co, sp), {"need": 0, "customers": 0})
             b["need"] += qty
             b["customers"] += 1
-        since = structure.get("completed_date") or None
+        since = work.date("structure")
         w = {
             "id": str(c["_id"]), "name": c.get("CONSUMER_NAME") or "",
             "town": c.get("INSTALLATION_CITY") or None, "dealer": c.get("DEALER_NAME") or None,
