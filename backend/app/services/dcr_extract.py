@@ -17,10 +17,14 @@ import re
 
 import fitz  # PyMuPDF
 
-# A module serial: 2–5 capital letters then 10–18 digits (Waaree "WS0926…",
-# 16 characters). Word boundaries keep it from matching inside longer tokens.
+# The "Panel Sr Numbers" list prints every serial followed by its wattage,
+# "UMHDB10FJZ600B029643 (600 Wp)". That label is what marks a serial, because
+# makers write them differently: Waaree "WS09269076851608" (letters then
+# digits), UTL/Fujiyama "UMHDB10FJZ600B029643" (letters and digits mixed).
+SERIAL_WP_RE = re.compile(r"(?<![A-Za-z0-9-])([A-Za-z0-9]{8,30})\s*\(\s*(\d{2,4})\s*Wp\s*\)", re.I)
+# Fallback when no serial carries a wattage: 2–5 capital letters then 10–18
+# digits. Word boundaries keep it from matching inside longer tokens.
 SERIAL_RE = re.compile(r"\b([A-Z]{2,5}\d{10,18})\b")
-SERIAL_WP_RE = re.compile(r"\b([A-Z]{2,5}\d{10,18})\s*\(\s*(\d{2,4})\s*Wp\s*\)", re.I)
 CERT_RE = re.compile(r"DCR\s+Certificate\s+Number\s*:?\s*([\d]{4}(?:-\d{4}){3})", re.I)
 APP_RE = re.compile(r"\b(NP-[A-Z0-9]+-\d+)\b")
 # "Invoice / E-Way Ref | Date | KW (Kilowatt) | Quantity" then the values.
@@ -49,10 +53,12 @@ def _unique(items):
 
 def extract_from_text(text: str) -> dict:
     """The DCR's details from its text (split out so tests need no PDF)."""
-    serials = _unique(SERIAL_RE.findall(text))
     wp = {}
     for no, watt in SERIAL_WP_RE.findall(text):
-        wp.setdefault(no, int(watt))
+        no = no.upper()
+        if re.search(r"\d", no):
+            wp.setdefault(no, int(watt))
+    serials = list(wp) or _unique(SERIAL_RE.findall(text))
 
     cert = CERT_RE.search(text)
     app = APP_RE.search(text)

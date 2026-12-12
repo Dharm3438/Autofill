@@ -73,6 +73,25 @@ class ExtractTest(unittest.TestCase):
                                      "\n".join(many[9:])]))
         self.assertEqual(info["serials"], many)
 
+    def test_serials_with_letters_and_digits_mixed(self):
+        # UTL / Fujiyama DCR: serials like "UMHDB10FJZ600B029643", three to a
+        # line in the list, in another order in the warranty table.
+        utl = ["UMHDB10FJZ600B029643", "UMHDB10FJZ600B029907", "UMHDB10FJZ600B029913",
+               "UMHDB10FJZ600B029919", "UMHDB10FJZ600B029935", "UMHDB10FJZ600B029961"]
+        listed = " ".join(f"{s} (600 Wp)" for s in utl[:3]) + "\n" + " ".join(f"{s} (600 Wp)" for s in utl[3:])
+        info = extract_dcr(make_dcr([
+            "Invoice / E-Way Ref\nDate\nKW (Kilowatt)\nQuantity\n992\n12-Dec-2026\n3.60\n6\n"
+            "UTL600-156BM (Wp : 600, Efficiency : 23.26, Cell Technology : Mono Perc)\n"
+            "Cell Model : UT-182M, Cell Technology : Mono Perc, Wp : 7.69\n"
+            "Panel Sr Numbers\n" + listed + "\nPrinted on : 12-Dec-2026 11:18\n2/5\n",
+            "Section C - Module Details\n" + "\n".join(f"{s}\nUTL600-156BM\n600\nMono Perc"
+                                                     for s in reversed(utl)),
+        ]))
+        self.assertEqual(info["serials"], utl)
+        self.assertEqual(info["panel_wp"], [600])
+        self.assertEqual(info["quantity"], 6)
+        self.assertEqual(dcr_warnings(info, {"NO_OF_PANEL": 6, "PANEL_WATT": 600}), [])
+
     def test_unreadable_pdf(self):
         with self.assertRaises(ValueError):
             extract_dcr(b"%PDF-1.4 broken")
