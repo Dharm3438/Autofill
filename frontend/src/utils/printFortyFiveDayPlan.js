@@ -167,7 +167,7 @@ function typeTag(t) {
 function rowHtml({ row, days, left }, n, showMoney) {
   const noCost = row.payment_status === 'no_cost'
   const balance = Number(row.remaining_payment || 0)
-  const sub = [row.CONSUMER_PHONE, row.CONSUMER_NO].filter(Boolean).map(esc).join(' · ')
+  const sub = [row.CONSUMER_PHONE, row.CONSUMER_NO, row.SUBSIDY_APP_NO].filter(Boolean).map(esc).join(' · ')
   const t = tone(days)
   const daysCell = days == null
     ? '<td class="days none">—<div class="due">No portal date</div></td>'

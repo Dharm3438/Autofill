@@ -428,7 +428,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   done = paperwork & net meter pending first, none = Not started last), each most days since the portal date first
   (target 45, green/amber/red like `portalDays.js`). Page 1: counts per group (past 45 / 39–45 / under 39 days, money for
   `payments:manage`) and panels / inverters still to install per make + size (`stillToInstall`: structure up vs all
-  listed). Rows: name, name change, phone · consumer no, city, "Bank loan: <bank>", one box per step, "Left:" line;
+  listed). Rows: name, name change, phone · consumer no · NP application no (`SUBSIDY_APP_NO`, on overview rows), city, "Bank loan: <bank>", one box per step, "Left:" line;
   inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`
   on overview rows), portal date + due date, days. Release order is not tracked yet. Row `steps` carry only key/status/date/who —
   labels come from the step list. Customer endpoints read only the fields they use (projections;
