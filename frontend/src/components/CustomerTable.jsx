@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import PortalBadge from './PortalBadge'
 import { Pencil, Settings2, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
@@ -493,6 +494,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
                   <span className="flex items-center gap-2 min-w-0">
                     <span title={c.CONSUMER_NAME} className="font-semibold text-gray-900 dark:text-gray-100 truncate group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-300">{c.CONSUMER_NAME}</span>
                     <HoldBadge c={c} />
+                    <PortalBadge customer={c} />
                   </span>
                   <span className="block text-xs text-gray-500 dark:text-gray-400 truncate tabular-nums">{place(c) || '—'}</span>
                 </button>
@@ -531,6 +533,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
               <span className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">{c.CONSUMER_NAME}</span>
                 <HoldBadge c={c} />
+                    <PortalBadge customer={c} />
               </span>
               <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
                 {place(c) && <span>{place(c)}</span>}
@@ -569,6 +572,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
                 <p className="flex items-center gap-2 min-w-0">
                   <span className="text-base font-bold text-gray-900 dark:text-gray-100 truncate">{open.CONSUMER_NAME}</span>
                   <HoldBadge c={open} />
+                  <PortalBadge customer={open} />
                 </p>
                 <p className="text-[13px] text-gray-500 dark:text-gray-400 truncate">
                   {[open.INSTALLATION_CITY, open.INSTALLATION_DISTRICT].filter(Boolean).join(', ') || 'No city set'}

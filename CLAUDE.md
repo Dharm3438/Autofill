@@ -420,6 +420,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   labels come from the step list. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.
+- **In portal / Portal missing** (`portal_found`, bool): is the customer's consumer number on the government
+  portal's application list? Set for every customer by `python scripts/mark_portal_found.py --file <list.xlsx|MIS.csv>
+  [--dry-run]` (consumer-number digits only, like `consumer_digits`; takes a `db_backup` first, asks for MARK). Not
+  updated by any page: run it again with a newer file. Missing field = missing (`PORTAL_QUERIES` in
+  `models/customer.py`). Customers and Installations take `?portal=found|missing` and show a badge on every row
+  (`components/PortalBadge.jsx`, labels in `utils/portal.js`). Tests: `backend/tests/test_portal_found.py`.
 - **On hold** (admin only — `customers:hold`): the last section of Manage, and the Hold button on
   the Today page's worker lists. "Put on hold…" → optional reason → Confirm sets
   `on_hold: {since, by, by_name, reason}`; allowed at any stage. "Take off hold" (Manage only)

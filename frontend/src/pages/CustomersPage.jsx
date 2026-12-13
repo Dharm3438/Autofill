@@ -9,6 +9,7 @@ import CatalogModal from '../components/CatalogModal'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { PERM, canWorkAnywhere } from '../utils/access'
+import { PORTAL_FILTER_LABEL } from '../utils/portal'
 
 // Sort options — values match the server's `sort` param (customers router).
 // Registered date = portal date, else application date, else the day added
@@ -96,6 +97,8 @@ export default function CustomersPage() {
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  // '' = everyone, 'found' / 'missing' = on / not on the portal list (PortalBadge).
+  const [portal, setPortal] = useState('')
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
@@ -125,7 +128,7 @@ export default function CustomersPage() {
     try {
       const res = await getCustomers({
         search: debouncedSearch, page, limit, sort,
-        category: searching ? '' : category, date_from: dateFrom, date_to: dateTo,
+        category: searching ? '' : category, date_from: dateFrom, date_to: dateTo, portal,
       })
       if (id !== requestIdRef.current) return
       const count = res.data.total
@@ -142,7 +145,7 @@ export default function CustomersPage() {
     } finally {
       if (id === requestIdRef.current) setLoading(false)
     }
-  }, [debouncedSearch, page, limit, sort, category, searching, dateFrom, dateTo])
+  }, [debouncedSearch, page, limit, sort, category, searching, dateFrom, dateTo, portal])
 
   useEffect(() => {
     fetchCustomers()
@@ -216,7 +219,7 @@ export default function CustomersPage() {
           <p className="text-[13px] text-gray-500 dark:text-gray-400 tabular-nums">
             {searching
               ? `${total} found in all customers`
-              : `${total} ${tabLabel.toLowerCase()} ${total === 1 ? 'customer' : 'customers'}${ownOnly ? ' added by you' : ''}${hasDates ? ' in these dates' : ''}`}
+              : `${total} ${tabLabel.toLowerCase()} ${total === 1 ? 'customer' : 'customers'}${ownOnly ? ' added by you' : ''}${hasDates ? ' in these dates' : ''}${portal ? ` · ${PORTAL_FILTER_LABEL[portal].toLowerCase()}` : ''}`}
           </p>
         </div>
         {canManageCatalog && (
@@ -327,6 +330,20 @@ export default function CustomersPage() {
                 </button>
               )}
             </div>
+
+            <label className="flex items-center" title="Is the customer's consumer number on the government portal's application list?">
+              <span className="sr-only">In portal or missing</span>
+              <select
+                value={portal}
+                onChange={(e) => { setPortal(e.target.value); setPage(1) }}
+                className={`${control} pl-2.5 pr-7 ${portal ? 'border-[#1a3a2a]/50 dark:border-emerald-500/50' : ''}`}
+              >
+                <option value="">Portal: all</option>
+                {Object.entries(PORTAL_FILTER_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
 
             <label className="flex items-center">
               <span className="sr-only">Sort customers by</span>

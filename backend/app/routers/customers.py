@@ -11,7 +11,7 @@ from ..services.fuzzy_search import search_filter
 from ..models.customer import (
     NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
     EDIT_MAY_STAY_BLANK, DERIVED_INPUTS, field_label, same_value,
-    portal_date_query,
+    portal_date_query, portal_query,
 )
 from ..core.errors import Conflict, who_when
 from ..services.doc_status import effective_doc_status
@@ -84,6 +84,7 @@ def customer_to_out(c: dict, user: dict) -> dict:
     # (same as the installations answers).
     hold = out.pop("on_hold", None)
     out["on_hold"] = bool(hold)
+    out["portal_found"] = bool(out.get("portal_found"))
     if hold and P.CUSTOMERS_HOLD in perms:
         out["hold"] = {k: hold.get(k) for k in ("since", "by_name", "reason")}
     return out
@@ -143,6 +144,7 @@ async def list_customers(
     category: str = Query(default=""),   # new | old | on_hold (see hold_query)
     date_from: str = Query(default=""),  # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
+    portal: str = "",                    # found | missing (PORTAL_QUERIES); a query param
     user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
 ):
     sort_spec = LIST_SORTS.get(sort)
@@ -159,6 +161,7 @@ async def list_customers(
             **(category_query(category) if category != "on_hold" else {}),
             **hold_query(category),
             **portal_date_query(date_from, date_to),
+            **portal_query(portal),
             **(await search_filter(db.customers, search, scope=customer_scope(user))),
         }
     except ValueError as e:
