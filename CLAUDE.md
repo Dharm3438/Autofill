@@ -785,6 +785,13 @@ they have, no Dealer column, numbered from 1); the window's Show picker prints o
   `sent_at`; later steps (Documents ready … Subsidy) are never touched, only warned about. `site` is internal (never in
   customer answers). Activity: `site_link_sent` (detail.worker), `site_part_sent`, `site_serials_edited`, `site_photo_used`,
   `site_owner_cleared`, `site_reset` (what was deleted).
+  **Share on WhatsApp** (site page, once anything is sent; `ShareCard` in `SitePage.jsx`, `utils/siteShare.js`): one
+  button opens the phone's share menu with every photo sent from that link (panels' per-serial `label_<n>` snaps left
+  out) and one message — the Today message's customer lines (name, phone, address + PIN, panels, inverter, dealer;
+  `pin` / `dealer` in the link's `customer`), the work done (part · date · worker), panel serials and the inverter
+  serial; the worker picks the group or chat. Photos are fetched from R2 only on the tap; if that outlasts the
+  browser's share window the button becomes "Share now". The message is also copied (WhatsApp drops the caption on
+  some phones); without file sharing (computers) it opens WhatsApp with the message only.
   Tests: `backend/tests/test_site_capture.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
