@@ -428,6 +428,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`components/PortalBadge.jsx`, labels in `utils/portal.js`). The Today page gets `portal_found` per customer
   (`person` in `routers/today.py`), shows the badge on every row and filters in the browser (a "Portal" box beside
   District / Dealer; off while searching, like them). Tests: `backend/tests/test_portal_found.py`.
+- **Portal date sync**: `python scripts/sync_portal_dates.py --file <list.xlsx> [--dry-run]` sets SUBSIDY_APP_DATE to
+  the list's "Submitted On" (matched by consumer-number digits; a number listed twice is skipped), recalculates
+  REGISTERED_DATE (and old → new from 1 April 2026), leaves CONSUMER_APP_DATE alone, logs each change as
+  `customer_updated` by "Portal date sync", takes a `db_backup` first and asks for SYNC. The portal's date can move
+  later (a re-submitted application); the list wins. Tests: `backend/tests/test_sync_portal_dates.py`.
 - **On hold** (admin only — `customers:hold`): the last section of Manage, and the Hold button on
   the Today page's worker lists. "Put on hold…" → optional reason → Confirm sets
   `on_hold: {since, by, by_name, reason}`; allowed at any stage. "Take off hold" (Manage only)
