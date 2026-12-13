@@ -601,6 +601,16 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   {kind: on_hold|imported|finished, …}, merged into the Done tables, where their row shows the reason
   (`offText`). No separate card: only a match with no step done at all (in no Done table) gets a one-line
   note under the Done table (`offNowhere`).
+- **Work from any page** (admin only — `canWorkAnywhere` in `utils/access.js`: `today:view` + `installations:write`
+  + `customers:update`): every Customers row has **Manage** (the same `InstallationModal`) next to Edit, and every
+  Installations row has **Edit** (the customer form, icon beside Manage). Inside Manage each pending job with workers
+  (site jobs, Documents ready, DCR & RTS — one box for both — and the net meter) has an **Assign to…** box + WhatsApp
+  Send, with the Today page's rules: `PUT /api/today/assign` (same `today_assign`, so both pages always agree), the
+  reassign-after-link-sent confirm, and Send making the worker's site link (`sendSiteLinks`) for site jobs. The message
+  helpers (`customerLines`, `linkStatus`, `SITE_LINK_JOBS`, …) live in `components/today/shared.js` for both.
+  `GET /api/installations/{id}` adds `assign` (`assign_info` in `routers/today.py`: `step_job` = `STEP_JOB`, `workers`,
+  `person` = the Today record, `phones`) only for those users. Ticking an assigned step fills "Done by" with that
+  worker; unticking a step saved as pending clears what ticking filled in. Tests: `backend/tests/test_manage_assign.py`.
 - **Saving at the same time** (two people, two tabs): no save may silently undo someone else's. Rule for any new
   write: change one field directly (`$set` / positional `$`), or read → change → write back **only if what was read
   is unchanged** (the read value in the update's filter), else re-read / refuse. Tests:

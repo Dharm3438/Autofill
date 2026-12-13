@@ -29,6 +29,13 @@ export const PERM = {
   SITE_REVIEW: 'site:review',             // admin: site links for workers + the Site work page
 }
 
+// Admin's "do it from any page" tools: Manage on the Customers rows, Edit on
+// the Installations rows, and assigning workers inside Manage (PUT /today/assign
+// needs today:view + installations:write, which only admins have today).
+export function canWorkAnywhere(user) {
+  return hasPerm(user, PERM.TODAY_VIEW) && hasPerm(user, PERM.INSTALLATIONS_WRITE) && hasPerm(user, PERM.CUSTOMERS_UPDATE)
+}
+
 export const CUSTOMERS_VIEW = [PERM.CUSTOMERS_READ_ALL, PERM.CUSTOMERS_READ_OWN]
 
 // `perm` may be a single permission or an array (any-of).

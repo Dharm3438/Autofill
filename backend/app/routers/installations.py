@@ -441,7 +441,7 @@ async def installations_overview(
 @router.get("/{customer_id}")
 async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATIONS_READ))):
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _DETAIL_READ)
+    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _detail_read(user))
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     steps = merge_steps(c.get("installation_steps"), await worker_roster(db))
@@ -459,8 +459,32 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
             **_receipt_customer(c, user),
             **_hold_fields(c, user),
             **({"invoice": invoice_summary(c)} if has_perm(user, P.INVOICES_MANAGE) else {}),
+            **(await _assign_fields(db, c, user)),
         },
     }
+
+
+def can_assign(user: dict) -> bool:
+    """Assigning workers = the Today page's PUT /today/assign: admins only for now."""
+    return has_perm(user, P.TODAY_VIEW) and has_perm(user, P.INSTALLATIONS_WRITE)
+
+
+def _detail_read(user: dict) -> dict:
+    """What Manage reads; admins also what the assign boxes need (the Today
+    page's fields, minus sub-paths of fields already read whole)."""
+    if not can_assign(user):
+        return _DETAIL_READ
+    from .today import TODAY_FIELDS   # lazy: today imports site / inventory
+    extra = {k: v for k, v in TODAY_FIELDS.items() if k.split(".")[0] not in _DETAIL_READ}
+    return {**_DETAIL_READ, **extra}
+
+
+async def _assign_fields(db, c: dict, user: dict) -> dict:
+    """Manage's "Assign to…" boxes (the same `today_assign` as the Today page)."""
+    if not can_assign(user):
+        return {}
+    from .today import assign_info, worker_phones
+    return {"assign": assign_info(c, await worker_roster(db), await worker_phones(db))}
 
 
 @router.put("/{customer_id}/serials")

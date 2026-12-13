@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Pencil, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
+import { Pencil, Settings2, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
   generateDocs, getDocStatus, downloadZip, downloadNpAgreement,
@@ -78,7 +78,7 @@ function HoldBadge({ c }) {
 // work completion letter, every other bank the guarantee certificate.
 const isBajajLoan = (c) => /bajaj/i.test(c.BANK_LOAN || '')
 
-export default function CustomerTable({ customers, onEdit, onRefresh, onRowReplace, onRowPatch }) {
+export default function CustomerTable({ customers, onEdit, onManage, onRefresh, onRowReplace, onRowPatch }) {
   // Customer shown in the details panel (id, so it follows row updates).
   const [openId, setOpenId] = useState(null)
   const [loadingId, setLoadingId] = useState(null)
@@ -386,6 +386,17 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
           <div className="w-px h-4 bg-gray-200 dark:bg-white/10 mx-1.5" />
         )}
 
+        {onManage && (
+        <button
+          title="Manage: steps, payments, assign workers"
+          onClick={() => onManage(c)}
+          className="inline-flex items-center gap-1 h-7 px-2.5 mr-0.5 rounded-lg bg-[#1a3a2a] text-white text-[12px] font-semibold hover:bg-[#2d5a3d] transition-colors"
+        >
+          <Settings2 className="w-3.5 h-3.5" />
+          Manage
+        </button>
+        )}
+
         {canEdit && (
         <button
           title="Edit"
@@ -449,7 +460,8 @@ export default function CustomerTable({ customers, onEdit, onRefresh, onRowRepla
   // Room for the action buttons this user gets (each ~30px), so the column
   // never squeezes them onto two lines.
   const actionCount = 1 + (showDocs ? 3 : 0) + (canUpload ? 2 : 0) + (canSign ? 1 : 0) + (canEdit ? 1 : 0) + (canDelete ? 1 : 0)
-  const actionsWidth = actionCount * 30 + (hasDocActions && (canEdit || canDelete) ? 12 : 0) + 24
+  // + the admin's Manage button (~80px).
+  const actionsWidth = actionCount * 30 + (hasDocActions && (canEdit || canDelete) ? 12 : 0) + 24 + (onManage ? 80 : 0)
 
   const open = customers.find((c) => c.id === openId)
   const th = 'px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400'
