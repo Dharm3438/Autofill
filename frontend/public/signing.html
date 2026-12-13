@@ -1322,7 +1322,7 @@
             <div class="upload-sub">PNG, JPG or GIF · Max 2MB · You'll position it in the crop box on the next step.</div>
           </div>
           <p style="font-size:0.75rem;color:var(--ink-faint);margin-top:10px;">
-            💡 Position your signature inside the crop box, then tap <strong>Apply</strong>. We'll clean it to pure black on white automatically.
+            💡 Position your signature inside the crop box, then tap <strong>Apply</strong>. We'll clean it up automatically: blue ink on white, like a scanned page.
           </p>
         </div>
 
@@ -1349,7 +1349,7 @@
             </button>
           </div>
           <p style="font-size:0.75rem;color:var(--ink-faint);margin-top:10px;">
-            📷 Hold your signature on paper inside the frame and tap the button — it's cut to the frame and cleaned to pure black on white automatically.
+            📷 Hold your signature on paper inside the frame and tap the button — it's cut to the frame and cleaned automatically: blue ink on white, like a scanned page.
           </p>
         </div>
       </div>
@@ -1383,7 +1383,7 @@
         </div>
       </div>
 
-      <!-- Shared processed BW signature preview -->
+      <!-- Shared processed signature preview -->
       <div class="sig-processed" id="upload-preview">
         <div class="sig-processed-header">
           <span><strong style="color:var(--ink);">Processed signature</strong> · <span id="upload-filename">signature.png</span></span>
@@ -1892,7 +1892,7 @@
       const f = Math.min(bw / im.naturalWidth, bh / im.naturalHeight);   // fit, keep shape
       const w = im.naturalWidth * f, h = im.naturalHeight * f;
       ctx.save();
-      // The signature is black on white: multiply keeps the page's lines visible.
+      // The signature is ink on white: multiply keeps the page's lines visible.
       if (b.field === 'CUSTOMER_SIGN') ctx.globalCompositeOperation = 'multiply';
       ctx.drawImage(im, x0 * k + (bw - w) / 2, y0 * k + (bh - h) / 2, w, h);
       ctx.restore();
@@ -2134,7 +2134,7 @@
     sigPad = new SignaturePad(canvas, {
       minWidth: 1.5,
       maxWidth: 3.5,
-      penColor: '#0f1117',
+      penColor: 'rgb(28, 30, 140)',   // SIG_INK: the pad draws in the same blue
       backgroundColor: 'rgba(255,255,255,0)',
     });
 
@@ -2146,7 +2146,7 @@
       document.getElementById('sig-wrap').classList.toggle('has-sig', !empty);
       document.getElementById('sig-status').textContent = empty ? 'Use finger or mouse to sign' : '✓ Signature captured';
       if (!empty) {
-        // Trim/center/BW into a 500x200 PNG; fall back to raw if anything fails
+        // Trim/center/clean into a 500x200 PNG; fall back to raw if anything fails
         let processed = null;
         try { processed = processDrawnSignature(canvas); }
         catch (err) { console.error('Draw processing failed:', err); }
@@ -2202,10 +2202,12 @@
 
   // ══════════════════════════════════════
   // SIGNATURE IMAGE PROCESSING
-  // Final output: 500x200 PNG, pure black ink on pure white
+  // Final output: 500x200 PNG, blue pen ink on pure white (like a doc
+  // scanner app): every signature — drawn, camera or upload — gets this ink.
   // ══════════════════════════════════════
   const SIG_OUT_W = 500;
   const SIG_OUT_H = 200;
+  const SIG_INK = [28, 30, 140];   // ballpoint blue
 
   // Otsu's method — auto-pick the best B/W split point from a grayscale histogram.
   function otsuThreshold(hist, total) {
@@ -2226,7 +2228,7 @@
     return threshold;
   }
 
-  // Apply B/W threshold to a canvas, in place. Composites alpha onto white first
+  // Clean a signature canvas in place (white paper, blue ink). Composites alpha onto white first
   // so that drawn signatures (transparent bg) and uploaded photos (opaque)
   // share the same logic.
   // Returns {minX, minY, maxX, maxY} ink-bounds, or null if no ink found.
@@ -2250,20 +2252,36 @@
     const total = (data.length / 4) | 0;
     const T = otsuThreshold(hist, total);
 
-    // Pass 2: threshold + bounds
+    // Pass 2: "doc scanner" clean-up. Paper goes pure white; ink becomes blue
+    // pen ink (SIG_INK) with soft edges: how strongly a pixel is ink follows
+    // how dark it is, so strokes keep their natural pen look instead of the
+    // jagged hard black of a plain threshold. Light shadows / paper grain
+    // above `hi` are wiped to white; bounds use the Otsu split as before.
+    let inkSum = 0, inkN = 0, paperSum = 0, paperN = 0;
+    for (let i = 0; i < 256; i++) {
+      if (i < T) { inkSum += i * hist[i]; inkN += hist[i]; }
+      else { paperSum += i * hist[i]; paperN += hist[i]; }
+    }
+    const inkMean = inkN ? inkSum / inkN : 0;
+    const paperMean = paperN ? paperSum / paperN : 255;
+    const lo = Math.min(inkMean, T - 1);                 // at/below: full ink
+    const hi = Math.max(T + (paperMean - T) * 0.35, lo + 1);   // at/above: paper
+    const [IR, IG, IB] = SIG_INK;
     let minX = W, minY = H, maxX = -1, maxY = -1;
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const idx = (y * W + x) * 4;
         const gray = (0.299*data[idx] + 0.587*data[idx+1] + 0.114*data[idx+2]) | 0;
+        let k = (hi - gray) / (hi - lo);
+        k = k <= 0 ? 0 : k >= 1 ? 1 : k;
+        data[idx]   = Math.round(255 + (IR - 255) * k);
+        data[idx+1] = Math.round(255 + (IG - 255) * k);
+        data[idx+2] = Math.round(255 + (IB - 255) * k);
         if (gray < T) {
-          data[idx] = data[idx+1] = data[idx+2] = 0;
           if (x < minX) minX = x;
           if (y < minY) minY = y;
           if (x > maxX) maxX = x;
           if (y > maxY) maxY = y;
-        } else {
-          data[idx] = data[idx+1] = data[idx+2] = 255;
         }
       }
     }
@@ -2271,7 +2289,7 @@
     return maxX < 0 ? null : { minX, minY, maxX, maxY };
   }
 
-  // For drawn signatures: BW + trim whitespace + center on 500x200 white canvas.
+  // For drawn signatures: clean + trim whitespace + center on 500x200 white canvas.
   function processDrawnSignature(srcCanvas) {
     // Copy to a working canvas at native pixel size
     const work = document.createElement('canvas');
@@ -2308,7 +2326,7 @@
   }
 
   // For uploaded signatures already cropped by Cropper.js to 500x200:
-  // just apply BW threshold over the cropped canvas.
+  // just clean the cropped canvas.
   function processCroppedSignature(croppedCanvas) {
     const out = document.createElement('canvas');
     out.width = SIG_OUT_W;
@@ -2504,8 +2522,8 @@
 
   let sigLastFrame = null;   // full camera photo, for "Adjust crop"
 
-  // Camera signature: cut to the frame the customer lined up, cleaned to black
-  // on white and trimmed — no manual crop step (that is for gallery uploads).
+  // Camera signature: cut to the frame the customer lined up, cleaned to blue
+  // ink on white and trimmed — no manual crop step (that is for gallery uploads).
   function sigCapturePhoto() {
     const video = document.getElementById('sig-camera-video');
     if (!video || !video.srcObject || !video.videoWidth) { sigStartCamera(); return; }
