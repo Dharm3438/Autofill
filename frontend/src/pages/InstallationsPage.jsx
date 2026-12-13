@@ -11,6 +11,7 @@ import { PERM, canWorkAnywhere } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
 import PortalBadge from '../components/PortalBadge'
+import PortalDays from '../components/PortalDays'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
@@ -58,6 +59,8 @@ const PAYMENT_LABEL = {
 
 // Sort options — values match the server's `sort` param.
 const SORT_LABEL = {
+  portal_date_desc: 'Portal date (latest)',
+  portal_date_asc: 'Portal date (oldest)',
   progress: 'Progress',
   money_ahead: 'Money ahead of work',
   registered_desc: 'Registered date (latest)',
@@ -66,6 +69,8 @@ const SORT_LABEL = {
 // Registered date = portal date, else application date, else the day added
 // (the same order Customers, Today and Sales use).
 const SORT_HINT = {
+  portal_date_desc: 'Latest subsidy portal application date first; customers without one last',
+  portal_date_asc: 'Oldest subsidy portal application date first (most days since it); customers without one last',
   progress: 'Most steps done first; equal progress shows the latest registered date first',
   money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first; ties show the latest registered date first',
   registered_desc: 'Latest registered first (portal date, else application date, else the day added)',
@@ -74,15 +79,15 @@ const SORT_HINT = {
 
 // The chosen sort and rows per page are remembered per browser (storage can
 // be unavailable, e.g. in a private window — fall back to the default).
-const SORT_STORAGE_KEY = 'installations.sort.v2'  // v2: default became money_ahead
+// v3: everyone starts on the portal date (latest first) once.
+const DEFAULT_SORT = 'portal_date_desc'
+const SORT_STORAGE_KEY = 'installations.sort.v3'
 function loadSort() {
   try {
-    const saved = localStorage.getItem(SORT_STORAGE_KEY)
-    // The portal-date sorts were replaced by the registered date.
-    const v = { portal_date_desc: 'registered_desc', portal_date_asc: 'registered_asc' }[saved] || saved
-    return v && SORT_LABEL[v] ? v : 'money_ahead'
+    const v = localStorage.getItem(SORT_STORAGE_KEY)
+    return v && SORT_LABEL[v] ? v : DEFAULT_SORT
   } catch {
-    return 'money_ahead'
+    return DEFAULT_SORT
   }
 }
 function loadLimit() {
@@ -318,7 +323,7 @@ export default function InstallationsPage() {
   // The Payment card in Manage: installation staff too (add / edit, no removing).
   const canRecordPayments = can(PERM.PAYMENTS_RECORD)
   // A remembered money sort from an admin session falls back for everyone else.
-  const sortBy = !canPayments && savedSort === 'money_ahead' ? 'progress' : savedSort
+  const sortBy = !canPayments && savedSort === 'money_ahead' ? DEFAULT_SORT : savedSort
   // Printing the report is admin-only too.
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // On hold: only admins move customers there (in Manage) and see that list.
@@ -507,7 +512,7 @@ export default function InstallationsPage() {
         win,
         filters: [
           ...activeFilters.map(({ label, value }) => ({ label, value })),
-          { label: 'Sorted by', value: sortBy === 'progress' ? '' : SORT_LABEL[sortBy] },
+          { label: 'Sorted by', value: sortBy === DEFAULT_SORT ? '' : SORT_LABEL[sortBy] },
         ],
       })
       if (!ok) toast.error('The print window was closed')
@@ -878,7 +883,7 @@ export default function InstallationsPage() {
              visible, dimmed, so the scroll position survives it. */
           <ul className={`divide-y divide-gray-100 dark:divide-white/10 transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
             {rows.map((c) => {
-              const site = [c.INSTALLATION_CITY, c.SUBSIDY_APP_DATE && `Portal ${fmtDate(c.SUBSIDY_APP_DATE)}`].filter(Boolean).join(' · ')
+              const site = c.INSTALLATION_CITY || ''
               const equipment = equipmentText(c)
               const next = c.done_count < c.total ? nextStep(c) : ''
               return (
@@ -908,6 +913,10 @@ export default function InstallationsPage() {
                         {(c.DEALER_NAME || c.INSTALLATION_CITY) && (c.CONSUMER_PHONE || c.CONSUMER_NO) ? ' · ' : ''}
                       </span>
                       {[c.CONSUMER_PHONE, c.CONSUMER_NO].filter(Boolean).join(' · ') || (c.DEALER_NAME || c.INSTALLATION_CITY ? '' : '—')}
+                    </p>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-gray-500 dark:text-gray-400">
+                      <span>Portal date: <span className="font-medium text-gray-700 dark:text-gray-200 tabular-nums">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</span></span>
+                      <PortalDays date={c.SUBSIDY_APP_DATE} />
                     </p>
                     <StepChips customer={c} stepDefs={stepDefs} />
                   </div>

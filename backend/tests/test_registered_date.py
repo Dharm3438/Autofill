@@ -106,13 +106,32 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(run(database.sync_registered_dates(
             type("DB", (), {"customers": _AsyncColl(self.raw.customers)})())), 0)
 
-    def test_customers_default_sort_is_registered_latest_first(self):
-        import inspect
-        self.assertEqual(inspect.signature(customers.list_customers).parameters["sort"].default.default,
-                         "registered_desc")
+    def test_customers_registered_sorts(self):
         latest_first = ["Typed no date", "Imported Nov", "Typed app date", "Imported Sept"]
-        self.assertEqual(self.customers_list(), latest_first)
+        self.assertEqual(self.customers_list(sort="registered_desc"), latest_first)
         self.assertEqual(self.customers_list(sort="registered_asc"), latest_first[::-1])
+
+    def test_default_sort_is_portal_date_latest_first(self):
+        import inspect
+        for fn in (customers.list_customers, installations.installations_overview):
+            self.assertEqual(inspect.signature(fn).parameters["sort"].default.default, "portal_date_desc")
+
+    def test_portal_date_sorts_put_customers_without_one_last(self):
+        # Only the imported ones have a portal date; the typed ones go last both ways.
+        for listing in (self.customers_list, self.overview):
+            latest = listing(sort="portal_date_desc")
+            oldest = listing(sort="portal_date_asc")
+            self.assertEqual(latest[:2], ["Imported Nov", "Imported Sept"])
+            self.assertEqual(oldest[:2], ["Imported Sept", "Imported Nov"])
+            self.assertEqual(sorted(latest[2:]), ["Typed app date", "Typed no date"])
+            self.assertEqual(sorted(oldest[2:]), ["Typed app date", "Typed no date"])
+
+    def test_portal_oldest_pages_across_the_blank_ones(self):
+        whole = self.customers_list(sort="portal_date_asc")
+        paged = [n for page in (1, 2, 3, 4) for n in self.customers_list(sort="portal_date_asc", page=page, limit=1)]
+        self.assertEqual(paged, whole)
+        three = self.customers_list(sort="portal_date_asc", page=1, limit=3) +             self.customers_list(sort="portal_date_asc", page=2, limit=3)
+        self.assertEqual(three, whole)
 
     def test_installations_uses_the_same_order(self):
         latest_first = ["Typed no date", "Imported Nov", "Typed app date", "Imported Sept"]

@@ -273,6 +273,7 @@ def person(c: dict, by_key: dict, done: dict, show_money: bool) -> dict:
         "address": c.get("CONSUMER_ADDRESS") or None,
         "pin": c.get("PIN_CODE") or None,
         "registered": registered,   # newest first in both tables
+        "portal_date": c.get("SUBSIDY_APP_DATE") or None,   # days since it on every row; sort
         "paid": received > 0,       # Payment received vs No payment table
         "assigned": assigned,       # job → worker name
         "portal_found": bool(c.get("portal_found")),   # In portal / Portal missing (utils/portal.js)
