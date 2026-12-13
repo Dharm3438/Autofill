@@ -97,7 +97,7 @@ class OverviewTest(unittest.TestCase):
         )
 
     def overview(self, roles=("admin",), **kw):
-        params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="", date_from="", date_to="", missing="", sort="progress", page=1, limit=20, fetch_all=False,
+        params = dict(search="", status="", pending_step="", done_step="", payment="", dealer="", category="", date_from="", date_to="", missing="", flag="", sort="progress", page=1, limit=20, fetch_all=False,
                       summary=True, meta=True, rows=True)
         params.update(kw)
         return run(installations.installations_overview(**params, user={"roles": list(roles)}))
@@ -351,6 +351,25 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(self.names(self.overview(missing="CONSUMER_ADDRESS")), ["bare"])
         res = self.overview(missing="any")
         self.assertIn({"key": "PIN_CODE", "label": "Pin Code"}, res["expected_fields"])
+
+    def test_bank_loan_and_name_change_badges_and_filter(self):
+        self.add("loan", BANK_LOAN="State Bank of India")
+        self.add("renamed", NAME_CHANGE=True)
+        self.add("both", BANK_LOAN="Bajaj Finance", NAME_CHANGE=True)
+        self.add("plain", BANK_LOAN=None, NAME_CHANGE=False)
+        self.add("blank_bank", BANK_LOAN="")
+        rows = {r["CONSUMER_NAME"]: r for r in self.overview()["data"]}
+        self.assertEqual(rows["loan"]["BANK_LOAN"], "State Bank of India")
+        self.assertFalse(rows["loan"]["NAME_CHANGE"])
+        self.assertTrue(rows["renamed"]["NAME_CHANGE"])
+        self.assertIsNone(rows["blank_bank"]["BANK_LOAN"])
+        res = self.overview(flag="bank_loan")
+        self.assertEqual(sorted(self.names(res)), ["both", "loan"])
+        self.assertEqual(res["summary"]["total_customers"], 2)
+        self.assertEqual(sorted(self.names(self.overview(flag="name_change"))), ["both", "renamed"])
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            self.overview(flag="nope")
 
     def test_missing_sort_most_blank_first(self):
         self.add("complete", done=KEYS[:5], **self.full())

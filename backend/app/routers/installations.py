@@ -56,8 +56,14 @@ _OVERVIEW_FIELDS = (
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
-    "SOLAR_CAPACITY",
+    "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE",
 )
+
+# The "Bank loan / Name change" filter: customers carrying that flag.
+FLAG_QUERIES = {
+    "bank_loan": {"BANK_LOAN": {"$nin": [None, ""]}},
+    "name_change": {"NAME_CHANGE": True},
+}
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
 _TOTAL_STEPS = len(_STEP_KEY_LIST)
@@ -273,6 +279,9 @@ def _overview_row(c: dict, user: dict) -> dict:
         # Missing counts as new (category_query); on hold is shown from on_hold.
         "customer_category": "old" if c.get("customer_category") == "old" else "new",
         "missing_fields": c.get("_missing") or [],
+        # Badges on the row: the loan's bank, and whether the name has changed.
+        "BANK_LOAN": c.get("BANK_LOAN") or None,
+        "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
         **_summarize(steps),
         "steps": [{k: st[k] for k in _ROW_STEP_FIELDS} for st in steps],
         **_payment_fields(c, user),
@@ -292,6 +301,7 @@ async def installations_overview(
     date_from: str = Query(default=""),       # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
     missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
+    flag: str = Query(default=""),            # bank_loan | name_change (FLAG_QUERIES)
     sort: str = Query(default="progress"),    # progress | money_ahead
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=OVERVIEW_PAGE_SIZE_MAX),
@@ -345,6 +355,10 @@ async def installations_overview(
         raise HTTPException(status_code=400, detail=str(e))
     if dealer:
         query["DEALER_NAME"] = dealer
+    if flag:
+        if flag not in FLAG_QUERIES:
+            raise HTTPException(status_code=400, detail=f"Unknown filter: {flag}")
+        query.update(FLAG_QUERIES[flag])
 
     base = _overview_base_pipeline(query)
 
