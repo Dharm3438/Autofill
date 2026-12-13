@@ -16,6 +16,7 @@ import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import { printPendingByDealer } from '../utils/printPendingByDealer'
+import { printFortyFiveDayPlan } from '../utils/printFortyFiveDayPlan'
 import toast from 'react-hot-toast'
 
 // Rows per page — same choices as the Customers page (20 by default).
@@ -280,6 +281,7 @@ export default function InstallationsPage() {
   const [limit, setLimit] = useState(loadLimit)
   const [printing, setPrinting] = useState(false)
   const [printingPending, setPrintingPending] = useState(false)
+  const [printingPlan, setPrintingPlan] = useState(false)
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
   const [search, setSearch] = useState('')
@@ -553,6 +555,30 @@ export default function InstallationsPage() {
     }
   }
 
+  // 45-day plan: new customers on the portal (not on hold) whose work up to
+  // the net meter isn't finished, in priority groups (most site work done
+  // first), most days since the portal date first. Ignores the page's filters.
+  async function handlePrintPlan() {
+    const win = openPrintWindow()
+    if (!win) {
+      toast.error('Allow pop-ups to print the report')
+      return
+    }
+    setPrintingPlan(true)
+    try {
+      const res = await getInstallationOverview({
+        category: 'new', portal: 'found', sort: 'portal_date_asc', all: true, summary: false, meta: false,
+      })
+      const ok = printFortyFiveDayPlan(res.data.data, { win, showMoney: canPayments })
+      if (!ok) toast.error('The print window was closed')
+    } catch {
+      win.close()
+      toast.error('Failed to load customers for printing')
+    } finally {
+      setPrintingPlan(false)
+    }
+  }
+
   const tabLabel = categoryTabs.find((t) => t.key === categoryFilter)?.label || 'All'
   const grid = workAnywhere
     ? (canPayments ? GRID_PAY_EDIT : GRID_NOPAY_EDIT)
@@ -608,6 +634,17 @@ export default function InstallationsPage() {
           >
             {printingPending ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             Pending by dealer
+          </button>
+        )}
+        {canPrint && (
+          <button
+            onClick={handlePrintPlan}
+            disabled={printingPlan}
+            title="Print the 45-day plan: customers on the portal still in progress, most site work done first, most days since the portal date first"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {printingPlan ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            45-day plan
           </button>
         )}
       </div>

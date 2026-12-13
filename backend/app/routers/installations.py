@@ -56,7 +56,7 @@ _OVERVIEW_FIELDS = (
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
-    "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found",
+    "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found", "INSTALLATION_TYPE",
 )
 
 # The "Bank loan / Name change" filter: customers carrying that flag.
@@ -285,6 +285,8 @@ def _overview_row(c: dict, user: dict) -> dict:
         "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
         # On the portal's application list (scripts/mark_portal_found.py)?
         "portal_found": bool(c.get("portal_found")),
+        # Residential / Commercial (the 45-day plan printout shows R / C).
+        "INSTALLATION_TYPE": c.get("INSTALLATION_TYPE"),
         **_summarize(steps),
         "steps": [{k: st[k] for k in _ROW_STEP_FIELDS} for st in steps],
         **_payment_fields(c, user),

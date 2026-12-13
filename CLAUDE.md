@@ -422,7 +422,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Structure pending / Structure done, other work pending — each customer once, oldest first (days since registered /
   since the structure), ✓ or an empty box per step, Total / Received / Balance (`payments:manage` only) and a blank
   Remarks column. Landscape A4; the window's Show picker prints one dealer. Overview rows carry `SOLAR_CAPACITY` and
-  `REGISTERED_DATE` for it. Row `steps` carry only key/status/date/who —
+  `REGISTERED_DATE` for it. **45-day plan** (next to it, same `installations:print`; `utils/printFortyFiveDayPlan.js`):
+  new customers on the portal (`all=true&category=new&portal=found`, ignores the page's filters) whose work up to the net
+  meter isn't finished, in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
+  done = paperwork & net meter pending first, none = Not started last), each most days since the portal date first
+  (target 45, green/amber/red like `portalDays.js`). Page 1: counts per group (past 45 / 39–45 / under 39 days, money for
+  `payments:manage`) and panels / inverters still to install per make + size (`stillToInstall`: structure up vs all
+  listed). Rows: name, name change, phone · consumer no, city, "Bank loan: <bank>", one box per step, "Left:" line;
+  inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`
+  on overview rows), portal date + due date, days. Release order is not tracked yet. Row `steps` carry only key/status/date/who —
   labels come from the step list. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.
