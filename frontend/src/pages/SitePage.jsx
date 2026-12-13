@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useParams } from 'react-router-dom'
 import {
   AlertTriangle, Camera, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, Image as ImageIcon, Loader2, Lock,
-  Construction, Layers, MapPin, Paintbrush, Phone, RotateCcw, ScanLine, Send, SolarPanel, Trash2, UploadCloud, Zap,
+  Construction, Copy, Layers, MapPin, Paintbrush, Phone, RotateCcw, ScanLine, Send, Share2, SolarPanel, Trash2, UploadCloud, Zap,
 } from 'lucide-react'
 import { openSite, sendSitePart, siteUploadUrls } from '../api/site'
 import BarcodeScanner from '../components/site/BarcodeScanner'
@@ -11,6 +11,8 @@ import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
 import { readExifGps } from '../utils/exifGps'
 import { makeGeoPhoto, placeOf, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
+import { openWhatsApp } from '../utils/share'
+import { canShareFiles, copyText, loadSharePhotos, sentParts, shareMessage } from '../utils/siteShare'
 import {
   clearDraft, deviceKey, loadDraft, saveDraft,
 } from '../utils/siteStore'
@@ -742,11 +744,85 @@ export default function SitePage() {
         </div>
       )}
 
+      {sentParts(info).length > 0 && (
+        // Keyed on what was sent, so a new send starts it afresh (photos fetched again).
+        <ShareCard key={sentParts(info).map((p) => `${p}:${info.parts[p].sent_at}`).join('|')} info={info} />
+      )}
+
       <div className="text-xs text-[#9399aa] text-center mt-8 flex items-center justify-center gap-1.5">
         <Lock className="w-3.5 h-3.5" />
         Your own link · open until {new Date(info.expires_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
       </div>
     </Shell>
+  )
+}
+
+// "Share on WhatsApp": every photo sent from this link + the customer's
+// details and serials (utils/siteShare.js). The worker picks the group or
+// chat in the phone's share menu. Photos are fetched on the tap (no data used
+// until then); if that took too long for the browser to still allow the share
+// menu, the button turns into "Share now" for a second tap.
+function ShareCard({ info }) {
+  const [state, setState] = useState({ step: 'idle' })   // idle | loading | ready | done | error
+  const files = useRef(null)
+
+  const text = shareMessage(info)
+  const share = async (list) => {
+    copyText(text)   // in case WhatsApp drops the caption: long-press → Paste
+    try {
+      await navigator.share({ files: list, text })
+      setState({ step: 'done' })
+    } catch (e) {
+      if (e?.name === 'AbortError') setState({ step: 'ready' })
+      else if (e?.name === 'NotAllowedError') setState({ step: 'ready', note: 'Photos are ready. Tap Share now.' })
+      else setState({ step: 'error', note: 'Could not open the share menu. Try again.' })
+    }
+  }
+  const onShare = async () => {
+    if (files.current) return share(files.current)
+    setState({ step: 'loading' })
+    const { files: got, failed } = await loadSharePhotos(info)
+    if (!canShareFiles(got)) {
+      // A computer, or no photo could be fetched: the message alone.
+      const copied = await copyText(text)
+      openWhatsApp('', text)
+      setState({ step: 'error', note: got.length
+        ? `This phone or browser can't share photos. The message was ${copied ? 'copied and ' : ''}opened in WhatsApp without them.`
+        : 'Could not get the photos (no signal?). The message was opened in WhatsApp without them. Reload the page and try again.' })
+      return
+    }
+    files.current = got
+    if (failed) setState({ step: 'loading', note: `${failed} photo${failed > 1 ? 's' : ''} could not be loaded and will be left out.` })
+    await share(got)
+  }
+
+  const busy = state.step === 'loading'
+  return (
+    <div className={`${CARD} p-4 mt-6`}>
+      <div className="flex items-start gap-3 mb-3">
+        <IconTile icon={Share2} tone="light" />
+        <div className="min-w-0">
+          <div className="font-semibold text-[#0f1117]">Share on WhatsApp</div>
+          <div className="text-sm text-[#5a5f72] leading-snug">
+            All photos sent from here, with the customer's details and serial numbers. Pick the group or chat in the next screen.
+          </div>
+        </div>
+      </div>
+      <button type="button" disabled={busy} onClick={onShare} className={`${BTN_PRIMARY} w-full py-3 disabled:opacity-60`}>
+        {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> Getting photos…</>
+          : state.step === 'ready' ? <><Share2 className="w-4 h-4" /> Share now</>
+            : <><Share2 className="w-4 h-4" /> Share photos + details</>}
+      </button>
+      <button type="button" className={`${BTN_SECONDARY} w-full py-2.5 mt-2 text-sm`}
+        onClick={async () => {
+          const ok = await copyText(text)
+          setState((s) => ({ ...s, note: ok ? 'Message copied. Paste it in any chat.' : 'Could not copy on this phone.' }))
+        }}>
+        <Copy className="w-4 h-4" /> Copy message only
+      </button>
+      {state.note && <div className={`text-xs mt-2 ${state.step === 'error' ? 'text-[#c0392b]' : 'text-[#5a5f72]'}`}>{state.note}</div>}
+      {state.step === 'done' && <div className="text-xs mt-2 text-[#2d6647]">Shared. If the message didn't come with the photos, long-press in the chat and Paste: it is copied.</div>}
+    </div>
   )
 }
 

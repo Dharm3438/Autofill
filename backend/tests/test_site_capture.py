@@ -442,6 +442,9 @@ class SiteLinkTest(_SiteBase):
         data = run(site.open_site_link(self.token))["data"]
         self.assertEqual(data["customer"]["name"], "Amit Patil")
         self.assertEqual(data["customer"]["panels"], 2)
+        # The page's "Share on WhatsApp" repeats the Today message's details.
+        self.assertIn("pin", data["customer"])
+        self.assertIn("dealer", data["customer"])
         self.assertEqual(data["worker"], "Ramesh")
         self.assertNotIn("workers", data)
         self.assertIsNone(data["parts"]["panels"])

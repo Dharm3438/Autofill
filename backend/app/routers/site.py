@@ -75,7 +75,7 @@ PART_STEPS = {
 _SITE_READ = {
     "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_ADDRESS": 1, "INSTALLATION_CITY": 1,
     "INSTALLATION_DISTRICT": 1, "PIN_CODE": 1, "SOLAR_CAPACITY": 1, "NO_OF_PANEL": 1, "PANEL_COMPANY": 1,
-    "PANEL_WATT": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1, "INVERTER_SR_NO": 1, "today_assign": 1,
+    "PANEL_WATT": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1, "INVERTER_SR_NO": 1, "today_assign": 1, "DEALER_NAME": 1,
     "site": 1, "site_panel_serials": 1, "uploads": 1, "installation_steps": 1, "dcr.serials": 1,
 }
 
@@ -312,6 +312,10 @@ def _customer_head(c: dict) -> dict:
         "address": c.get("CONSUMER_ADDRESS"),
         "city": c.get("INSTALLATION_CITY"),
         "district": c.get("INSTALLATION_DISTRICT"),
+        "pin": c.get("PIN_CODE"),
+        # The same details the Today page's WhatsApp gave the worker; the
+        # page's "Share on WhatsApp" sends them back with the photos.
+        "dealer": c.get("DEALER_NAME"),
         "kw": c.get("SOLAR_CAPACITY"),
         "panels": c.get("NO_OF_PANEL"),
         "panel_company": c.get("PANEL_COMPANY"),
