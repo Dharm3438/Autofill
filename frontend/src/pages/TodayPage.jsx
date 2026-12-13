@@ -15,6 +15,8 @@ import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
 import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import { useConfirm } from '../utils/useConfirm'
 import InstallationModal from '../components/InstallationModal'
+import PortalBadge from '../components/PortalBadge'
+import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
@@ -309,6 +311,7 @@ export default function TodayPage() {
   const [team, setTeam] = useState(() => saved('today.team', 'structure'))
   const [district, setDistrict] = useState('')
   const [dealer, setDealer] = useState('')
+  const [portal, setPortal] = useState('')   // '' | found | missing (utils/portal.js)
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')         // `search`, once typing pauses
   const [busy, setBusy] = useState(null)          // `${id}:${action}` being saved
@@ -387,7 +390,8 @@ export default function TodayPage() {
   )
   const searching = words.length > 0
   // A search looks at everyone: District / Dealer only narrow the lists without one.
-  const inFilters = useCallback((p) => (!district || p.district === district) && (!dealer || p.dealer === dealer), [district, dealer])
+  const inFilters = useCallback((p) => (!district || p.district === district) && (!dealer || p.dealer === dealer)
+    && (!portal || (portal === 'found') === Boolean(p.portal_found)), [district, dealer, portal])
   const shown = useCallback((id) => {
     const p = people[id]
     if (!p) return false
@@ -746,6 +750,11 @@ export default function TodayPage() {
               <option value="">All dealers</option>
               {dealers.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
+            <select className={`${control} pl-2.5 pr-7 ${portal ? activeTint : ''}`} value={portal} onChange={(e) => setPortal(e.target.value)} aria-label="In portal or missing"
+              title="Is the customer's consumer number on the government portal's application list?">
+              <option value="">Portal: all</option>
+              {Object.entries(PORTAL_FILTER_LABEL).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            </select>
             {/* Sort by: applies inside every table of the list; remembered on this device */}
             <label className="relative">
               <span className="sr-only">Sort customers</span>
@@ -761,12 +770,12 @@ export default function TodayPage() {
                 ))}
               </select>
             </label>
-            {searching && (district || dealer) && (
-              <span className={`text-[12px] ${muted}`}>District / dealer filters are off while searching.</span>
+            {searching && (district || dealer || portal) && (
+              <span className={`text-[12px] ${muted}`}>District / dealer / portal filters are off while searching.</span>
             )}
-            {(district || dealer || search || sortBy !== 'default') && (
+            {(district || dealer || portal || search || sortBy !== 'default') && (
               <button
-                onClick={() => { setDistrict(''); setDealer(''); setSearch(''); setQuery(''); pickSort('default') }}
+                onClick={() => { setDistrict(''); setDealer(''); setPortal(''); setSearch(''); setQuery(''); pickSort('default') }}
                 className={`text-[13px] font-semibold ${muted} hover:text-gray-900 dark:hover:text-gray-100 px-1`}
               >
                 Clear
@@ -986,6 +995,7 @@ export default function TodayPage() {
                         <button onClick={() => open(id)} className="font-semibold text-gray-900 dark:text-gray-100 hover:underline underline-offset-2">
                           {p.name}
                         </button>
+                        <PortalBadge customer={p} shape="tag" />
                         <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`}>{offText(p.off)}</span>
                         <span>No step done yet.</span>
                       </p>
@@ -1046,6 +1056,7 @@ function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
           >
             {p.name}
           </button>
+          <span className="self-center"><PortalBadge customer={p} shape="tag" /></span>
           <span className={`text-[12px] ${muted} truncate shrink-0 max-w-[50%]`}>
             {[p.kw ? `${p.kw} kW` : null, p.dealer].filter(Boolean).join(' · ')}
           </span>
@@ -1145,6 +1156,7 @@ function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, 
           >
             {p.name}
           </button>
+          <span className="self-center"><PortalBadge customer={p} shape="tag" /></span>
           <span className={`text-[12px] ${muted} truncate shrink-0 max-w-[50%]`}>
             {[p.kw ? `${p.kw} kW` : null, p.dealer].filter(Boolean).join(' · ')}
           </span>

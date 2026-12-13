@@ -190,6 +190,7 @@ TODAY_FIELDS = {
     "REGISTERED_DATE": 1,
     "portal.subsidy_amount": 1,
     "CONSUMER_ADDRESS": 1, "PIN_CODE": 1, "today_assign": 1,
+    "portal_found": 1,   # the In portal / Portal missing badge and filter
     # Site links (one per worker) and what each part's link sent: the rows'
     # "Link sent · opened" / "Photos sent" status.
     "site.links": 1,
@@ -274,6 +275,7 @@ def person(c: dict, by_key: dict, done: dict, show_money: bool) -> dict:
         "registered": registered,   # newest first in both tables
         "paid": received > 0,       # Payment received vs No payment table
         "assigned": assigned,       # job → worker name
+        "portal_found": bool(c.get("portal_found")),   # In portal / Portal missing (utils/portal.js)
     }
     site = c.get("site") or {}
     # worker → their open site link (made only when the admin tapped Send).
