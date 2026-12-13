@@ -57,6 +57,7 @@ _OVERVIEW_FIELDS = (
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
     "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found", "INSTALLATION_TYPE",
+    "SUBSIDY_APP_NO",
 )
 
 # The "Bank loan / Name change" filter: customers carrying that flag.
@@ -274,6 +275,8 @@ def _overview_row(c: dict, user: dict) -> dict:
         "PANEL_WATT": c.get("PANEL_WATT"),
         "NO_OF_PANEL": c.get("NO_OF_PANEL"),
         "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
+        # The subsidy portal application no ("NP-MHSED26-…"): the 45-day plan prints it.
+        "SUBSIDY_APP_NO": c.get("SUBSIDY_APP_NO"),
         "SOLAR_CAPACITY": c.get("SOLAR_CAPACITY"),
         # The registered date (portal date, else app date, else day added):
         # the dealer-wise pending printout shows it and counts days from it.
