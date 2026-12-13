@@ -430,7 +430,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `payments:manage`) and panels / inverters still to install per make + size (`stillToInstall`: structure up vs all
   listed). Rows: name, name change, phone · consumer no · NP application no (`SUBSIDY_APP_NO`, on overview rows), city, "Bank loan: <bank>", one box per step, "Left:" line;
   inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`
-  on overview rows), portal date + due date, days. Release order is not tracked yet. Row `steps` carry only key/status/date/who —
+  on overview rows), portal date + due date, days. Release order is not tracked yet. **Portal missing plan** (next to it, same file,
+  `portal: 'missing'` → `?portal=missing`): the same report for new customers not on the portal's list (`PLAN_MODES`); same
+  groups and rows; those without a portal date have no day count, come last in their group (oldest `REGISTERED_DATE` first),
+  show "Registered <date>" and are counted in a "No portal date" summary column. Row `steps` carry only key/status/date/who —
   labels come from the step list. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.

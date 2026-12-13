@@ -281,7 +281,8 @@ export default function InstallationsPage() {
   const [limit, setLimit] = useState(loadLimit)
   const [printing, setPrinting] = useState(false)
   const [printingPending, setPrintingPending] = useState(false)
-  const [printingPlan, setPrintingPlan] = useState(false)
+  // Which plan print is loading: '' | 'found' (45-day plan) | 'missing' (Portal missing plan).
+  const [printingPlan, setPrintingPlan] = useState('')
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
   const [search, setSearch] = useState('')
@@ -558,24 +559,25 @@ export default function InstallationsPage() {
   // 45-day plan: new customers on the portal (not on hold) whose work up to
   // the net meter isn't finished, in priority groups (most site work done
   // first), most days since the portal date first. Ignores the page's filters.
-  async function handlePrintPlan() {
+  // portal='missing' = the same report for customers not on the portal's list.
+  async function handlePrintPlan(portal = 'found') {
     const win = openPrintWindow()
     if (!win) {
       toast.error('Allow pop-ups to print the report')
       return
     }
-    setPrintingPlan(true)
+    setPrintingPlan(portal)
     try {
       const res = await getInstallationOverview({
-        category: 'new', portal: 'found', sort: 'portal_date_asc', all: true, summary: false, meta: false,
+        category: 'new', portal, sort: 'portal_date_asc', all: true, summary: false, meta: false,
       })
-      const ok = printFortyFiveDayPlan(res.data.data, { win, showMoney: canPayments })
+      const ok = printFortyFiveDayPlan(res.data.data, { win, showMoney: canPayments, portal })
       if (!ok) toast.error('The print window was closed')
     } catch {
       win.close()
       toast.error('Failed to load customers for printing')
     } finally {
-      setPrintingPlan(false)
+      setPrintingPlan('')
     }
   }
 
@@ -638,13 +640,24 @@ export default function InstallationsPage() {
         )}
         {canPrint && (
           <button
-            onClick={handlePrintPlan}
-            disabled={printingPlan}
+            onClick={() => handlePrintPlan('found')}
+            disabled={!!printingPlan}
             title="Print the 45-day plan: customers on the portal still in progress, most site work done first, most days since the portal date first"
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {printingPlan ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            {printingPlan === 'found' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             45-day plan
+          </button>
+        )}
+        {canPrint && (
+          <button
+            onClick={() => handlePrintPlan('missing')}
+            disabled={!!printingPlan}
+            title="Print the same plan for Portal missing customers: in the app but not on the portal's list, still in progress"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {printingPlan === 'missing' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            Portal missing plan
           </button>
         )}
       </div>
