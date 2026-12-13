@@ -11,6 +11,7 @@ import { updateInstallationHold } from '../api/installations'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
+import { portalDays, portalDaysTone } from '../utils/portalDays'
 import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
 import { searchWords, searchPlan, matchesWords } from '../utils/search'
 import { useConfirm } from '../utils/useConfirm'
@@ -40,32 +41,27 @@ import {
 
 const TEAMS = [
   { id: 'structure', name: 'Structure', who: 'Structure team', section: 'Site work',
-    rule: 'Nothing started yet. Longest waiting first.', since: 'since registered' },
+    rule: 'Nothing started yet.' },
   { id: 'grouting', name: 'Cement grouting', who: 'Grouting', section: 'Site work',
-    rule: 'Structure done, grouting not done. Can be done the same day as the structure.', since: 'since structure' },
+    rule: 'Structure done, grouting not done. Can be done the same day as the structure.' },
   { id: 'painting', name: 'Colour / coating', who: 'Colour', section: 'Site work',
-    rule: 'Structure done, colour not done. Can be done the same day as the structure.', since: 'since structure' },
+    rule: 'Structure done, colour not done. Can be done the same day as the structure.' },
   { id: 'wiring', name: 'Wiring', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done, wiring not done. The inverter usually goes in on the same visit (see Inverter).',
-    since: 'since structure' },
+    rule: 'Structure done, wiring not done. The inverter usually goes in on the same visit (see Inverter).' },
   { id: 'inverter', name: 'Inverter', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done, inverter not installed. Longest waiting first.',
-    since: 'since structure' },
+    rule: 'Structure done, inverter not installed.' },
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be assigned. Wiring and inverter can come before or after.',
-    since: 'since structure' },
+    rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be assigned. Wiring and inverter can come before or after.' },
   // Office papers: two assignments (ASSIGN_JOBS): Documents ready, and DCR
   // ready + RTS upload. One flat list (no payment split, no Hold).
   { id: 'office', name: 'Office papers', who: 'Documents ready · DCR & RTS (assign each)', section: 'After installation',
-    rule: 'Panels installed. Documents ready, DCR ready and RTS upload (assign each part). Leaves this list once all three are done.',
-    since: 'since last step', noSplit: true },
+    rule: 'Panels installed. Documents ready, DCR ready and RTS upload (assign each part). Leaves this list once all three are done.', noSplit: true },
   { id: 'net_meter', name: 'Net meter', who: 'Any worker (assign one)', section: 'After installation',
-    rule: 'Documents ready, DCR ready and RTS uploaded; net meter not installed yet. Red after 14 days.', since: 'since office papers' },
+    rule: 'Documents ready, DCR ready and RTS uploaded; net meter not installed yet.' },
   { id: 'subsidy', name: 'Subsidy follow-up', who: 'Ask the dealer or customer', section: 'After installation',
-    rule: 'Net meter installed, subsidy not received yet. Red after 60 days.', since: 'since net meter' },
+    rule: 'Net meter installed, subsidy not received yet.' },
   { id: 'stuck', name: 'Stuck', who: 'Nobody has moved these', section: 'Needs attention', stuck: true,
-    rule: 'Work started but no step ticked in {stuck} days, and the net meter is not in yet. Goal: structure to net meter in {target} days.',
-    since: 'since last step' },
+    rule: 'Work started but no step ticked in {stuck} days, and the net meter is not in yet.' },
 ]
 // Filter-bar controls (same look as the Customers / Installations bars); a
 // filter in use gets an amber tint.
@@ -256,27 +252,26 @@ function splitByPayment(rows, people, job, sorted = false) {
   return { assigned, paid: paid.filter((r) => !worker(r)), unpaid: unpaid.filter((r) => !worker(r)) }
 }
 
-// "Sort by" on a list, by the days each row shows (r.wait) or money received.
-// 'default' = the list's own order. Rows without a date go last; equal values
-// keep the list's own order (Array.sort is stable).
+// "Sort by" on a list: the subsidy portal application date (latest first is
+// the default) or money received. Rows without a portal date go last; equal
+// values keep the list's own order (Array.sort is stable).
+const DEFAULT_SORT = 'portal_latest'
 const SORTS = [
-  ['default', 'Default', null],
-  ['oldest', 'Oldest → Latest', 'Most days waiting first'],
-  ['latest', 'Latest → Oldest', 'Fewest days waiting first'],
+  ['portal_latest', 'Portal date (latest)', 'Latest portal date first'],
+  ['portal_oldest', 'Portal date (oldest)', 'Oldest portal date first'],
   ['money', 'Money received', 'Most money received first'],
 ]
 function sortRows(rows, people, how) {
-  if (how === 'default') return rows
-  const days = (r) => (r.wait == null ? null : r.wait)
-  const byDays = (a, b, dir) => {
-    const x = days(a), y = days(b)
+  const portal = (r) => people[r.id]?.portal_date || null
+  const byPortal = (a, b, dir) => {
+    const x = portal(a), y = portal(b)
     if (x == null || y == null) return (x == null) - (y == null)
-    return dir * (x - y)
+    return dir * x.localeCompare(y)
   }
   const cmp = {
-    oldest: (a, b) => byDays(a, b, -1),
-    latest: (a, b) => byDays(a, b, 1),
-    money: (a, b) => (people[b.id]?.received || 0) - (people[a.id]?.received || 0) || byDays(a, b, -1),
+    portal_latest: (a, b) => byPortal(a, b, -1),
+    portal_oldest: (a, b) => byPortal(a, b, 1),
+    money: (a, b) => (people[b.id]?.received || 0) - (people[a.id]?.received || 0) || byPortal(a, b, 1),
   }[how]
   return cmp ? [...rows].sort(cmp) : rows
 }
@@ -462,8 +457,8 @@ export default function TodayPage() {
   }, [current.id, data])
   // Money amounts reach the page only for payments:manage, so only they get that sort.
   const canMoney = can(PERM.PAYMENTS_MANAGE)
-  const [savedSort, setSavedSort] = useState(() => saved('today.sort', 'default'))
-  const sortBy = SORTS.some(([v]) => v === savedSort) && (canMoney || savedSort !== 'money') ? savedSort : 'default'
+  const [savedSort, setSavedSort] = useState(() => saved('today.sort', DEFAULT_SORT))
+  const sortBy = SORTS.some(([v]) => v === savedSort) && (canMoney || savedSort !== 'money') ? savedSort : DEFAULT_SORT
   function pickSort(v) { setSavedSort(v); save('today.sort', v) }
   const sortHint = SORTS.find(([v]) => v === sortBy)[2]
   const rows = sortRows(rowsFor(current.id), people, sortBy)
@@ -504,7 +499,7 @@ export default function TodayPage() {
   const message = data ? whatsappText(current, rows, people, data.today) : ''
   const jobs = jobsOf(current, data?.workers)   // this list's assignments (with workers)
   const workers = jobs.length > 0 ? jobs : null   // null = no workers for this list
-  const split = workers && !current.noSplit ? splitByPayment(rows, people, jobs[0].job, sortBy !== 'default') : null
+  const split = workers && !current.noSplit ? splitByPayment(rows, people, jobs[0].job, true) : null
   // Assigned customers per worker on this list (any of its assignments), in the order shown.
   const byWorker = new Map()
   for (const r of split ? [...split.assigned, ...split.paid, ...split.unpaid] : rows) {
@@ -645,7 +640,7 @@ export default function TodayPage() {
 
   const slots = rowSlots(current, jobs, canWrite, can(PERM.CUSTOMERS_HOLD) && !!split, canEditCustomers)
   const rowProps = {
-    since: current.since, team: current, target: data?.target_days, canWrite, busy, jobs, slots,
+    team: current, canWrite, busy, jobs, slots,
     canHold: can(PERM.CUSTOMERS_HOLD),
     onAssign: assign, onHold: hold,
     onSend: (r, worker) => sendToWorker(worker, [r.id]),
@@ -655,7 +650,7 @@ export default function TodayPage() {
   const renderRows = (list) => (
     <ul className="divide-y divide-gray-100 dark:divide-white/5">
       {list.map((r) => (
-        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !!split && !people[r.id]?.paid} since={r.since_what || current.since} onOpen={() => open(r.id)} onEdit={() => openEdit(r.id)} />
+        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !!split && !people[r.id]?.paid} onOpen={() => open(r.id)} onEdit={() => openEdit(r.id)} />
       ))}
     </ul>
   )
@@ -760,22 +755,22 @@ export default function TodayPage() {
               <span className="sr-only">Sort customers</span>
               <ArrowUpDown className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
               <select
-                className={`${control} pl-8 pr-7 ${sortBy !== 'default' ? activeTint : ''}`}
+                className={`${control} pl-8 pr-7 ${sortBy !== DEFAULT_SORT ? activeTint : ''}`}
                 value={sortBy}
                 onChange={(e) => pickSort(e.target.value)}
                 title={sortHint || "The list's own order"}
               >
                 {SORTS.filter(([v]) => canMoney || v !== 'money').map(([v, label]) => (
-                  <option key={v} value={v}>{v === 'default' ? 'Sort: Default' : `Sort: ${label}`}</option>
+                  <option key={v} value={v}>{`Sort: ${label}`}</option>
                 ))}
               </select>
             </label>
             {searching && (district || dealer || portal) && (
               <span className={`text-[12px] ${muted}`}>District / dealer / portal filters are off while searching.</span>
             )}
-            {(district || dealer || portal || search || sortBy !== 'default') && (
+            {(district || dealer || portal || search || sortBy !== DEFAULT_SORT) && (
               <button
-                onClick={() => { setDistrict(''); setDealer(''); setPortal(''); setSearch(''); setQuery(''); pickSort('default') }}
+                onClick={() => { setDistrict(''); setDealer(''); setPortal(''); setSearch(''); setQuery(''); pickSort(DEFAULT_SORT) }}
                 className={`text-[13px] font-semibold ${muted} hover:text-gray-900 dark:hover:text-gray-100 px-1`}
               >
                 Clear
@@ -1111,13 +1106,15 @@ function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
 // One customer on a list: who (name, size, dealer; phone, consumer no,
 // equipment), what's in the way (chips), how long they've waited, and the
 // actions (Assign, Send, Hold, Edit, Open).
-function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, openingEdit, onAssign, onHold, onSend, onOpen, onEdit }) {
+function Row({ r, p, team, canWrite, busy, jobs, slots, canHold, openingEdit, onAssign, onHold, onSend, onOpen, onEdit }) {
   const assignedTo = (job) => p.assigned?.[job] || ''
   // Office papers: assigning a part only matters while it is pending.
   const canAssign = (j) => !j.actions || j.actions.some((a) => r.actions.includes(a)) || !!assignedTo(j.job)
   // Assigned workers not shown in an Assign box (no box for this user / part): chips.
   const assignedChips = jobs.filter((j) => assignedTo(j.job) && !(canAssign(j) && canWrite))
-  const dayTone = p.day == null ? null : p.day > target ? 'bad' : p.day > target - 10 ? 'warn' : 'plain'
+  // Days since the subsidy portal application date (the 45-day target).
+  const days = portalDays(p.portal_date)
+  const daysTone = { ok: 'text-emerald-700 dark:text-emerald-400', warn: 'text-amber-600 dark:text-amber-400', bad: 'text-red-600 dark:text-red-400' }[portalDaysTone(days)]
   const equipment = [p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')
   const showLeft = p.left?.length > 0 && team.id !== 'structure'
   const link = jobs.length === 1 ? linkStatus(p, jobs[0].job, assignedTo(jobs[0].job)) : null
@@ -1142,7 +1139,6 @@ function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, 
     )) : []),
     r.last_step && <span key="ls" className={`${chip} ${TONE.bad}`}>Last done: {r.last_step}</span>,
     ...r.notes.map((n, i) => <span key={`n-${i}`} className={`${chip} ${TONE[n.tone] || TONE.plain}`}>{n.text}</span>),
-    dayTone && team.id !== 'subsidy' && <span key="day" className={`${chip} ${TONE[dayTone]}`}>Day {p.day} of {target}</span>,
   ].filter(Boolean)
 
   return (
@@ -1193,13 +1189,13 @@ function Row({ r, p, since, team, target, canWrite, busy, jobs, slots, canHold, 
       </div>
 
       <div className={daysCell(slots)}>
-        {r.wait == null ? (
-          <span className={`text-xs ${muted}`}>no date</span>
+        {days == null ? (
+          <span className={`text-xs ${muted}`}>Not on portal</span>
         ) : (
           <>
-            <span className={`text-[17px] font-bold tabular-nums ${r.late ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-gray-100'}`}>{r.wait}</span>
-            <span className={`text-[11px] ${muted}`}> {r.wait === 1 ? 'day' : 'days'}</span>
-            <span className={`block text-[10.5px] ${muted}`}>{since}</span>
+            <span className={`text-[17px] font-bold tabular-nums ${daysTone}`}>{days}</span>
+            <span className={`text-[11px] ${muted}`}> {days === 1 ? 'day' : 'days'}</span>
+            <span className={`block text-[10.5px] ${muted}`}>Portal {fmtDate(p.portal_date)}</span>
           </>
         )}
       </div>

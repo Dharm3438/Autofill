@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import PortalBadge from './PortalBadge'
+import PortalDays from './PortalDays'
 import { Pencil, Settings2, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
@@ -475,7 +476,8 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
         <thead>
           <tr className="bg-gray-50/80 dark:bg-white/[.03] border-b border-gray-200 dark:border-white/10">
             <th className={`${th} pl-5`}>Customer</th>
-            <th className={`${th} w-[150px]`}>Consumer no</th>
+            <th className={`${th} w-[125px]`}>Consumer no</th>
+            <th className={`${th} w-[100px]`}>Portal date</th>
             <th className={`${th} w-[120px] hidden xl:table-cell`}>System</th>
             <th className={`${th} w-[160px] hidden xl:table-cell`}>Dealer</th>
             {showDocs && <th className={`${th} w-[210px]`}>Documents</th>}
@@ -501,9 +503,10 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
               </td>
               <td className="px-3 py-[7px]">
                 <span className="block text-[13px] text-gray-800 dark:text-gray-200 tabular-nums truncate">{c.CONSUMER_NO || '—'}</span>
-                <span className="block text-xs text-gray-500 dark:text-gray-400 tabular-nums">
-                  {c.SUBSIDY_APP_DATE ? `Portal ${fmtDate(c.SUBSIDY_APP_DATE)}` : 'No portal date'}
-                </span>
+              </td>
+              <td className="px-3 py-[7px]">
+                <span className="block text-[13px] text-gray-800 dark:text-gray-200 tabular-nums">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</span>
+                <PortalDays date={c.SUBSIDY_APP_DATE} />
               </td>
               <td className="px-3 py-[7px] hidden xl:table-cell">
                 <span className="block text-[13px] font-medium text-gray-800 dark:text-gray-200">{fmtKw(c.SOLAR_CAPACITY) || '—'}</span>
@@ -540,6 +543,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
                 {c.CONSUMER_NO && <span>#{c.CONSUMER_NO}</span>}
                 {c.SUBSIDY_APP_DATE && <span>Portal {fmtDate(c.SUBSIDY_APP_DATE)}</span>}
                 {c.SOLAR_CAPACITY && <span>{fmtKw(c.SOLAR_CAPACITY)}</span>}
+                <PortalDays date={c.SUBSIDY_APP_DATE} />
               </span>
             </button>
             {showDocs && (

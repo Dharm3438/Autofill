@@ -355,6 +355,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   application date (SUBSIDY_APP_DATE, indexed) and sort `registered_desc|asc` (and the older
   `portal_date_desc|asc`, no longer offered in the UI). On Installations the Progress and Money-ahead
   sorts break ties latest-first on the registered date (`_date_sort`), then name.
+- **Days since the portal date** (`utils/portalDays.js`, `components/PortalDays.jsx`): Customers (Portal date column),
+  Installations (Portal date line) and Today (the big number on every row, the portal date under it) show today −
+  SUBSIDY_APP_DATE in days: green ≤ 30, amber 31–45, red > 45 (target 45 days); no portal date = "Not on portal". The
+  counter never stops yet. Today no longer shows the per-stage waits ("since structure", `LATE_DAYS` red) or "Day N of
+  30" (the server still sends `wait` / `late` / `day`).
 - **Fuzzy search** (every search box): a misspelt name still finds the customer. Server: `search_filter` in
   `services/fuzzy_search.py` (Customers, Installations, Payment Receipt window, Quotations); browser: `searchPlan` /
   `matchesWords` / `filterBySearch` in `utils/search.js` (Today, Request payments, Activity, Users, Dropdown Lists,
@@ -372,8 +377,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   imported; imported customers always have the portal date (their created_at is only the import day).
   Stored (derived on every save, indexed with created_at) so MongoDB can sort on it — mongomock can't
   parse dates in a pipeline. Startup `sync_registered_dates` (`core/database.py`) fixes any that are
-  missing or stale after writes that bypass the API. Installations default sort = `money_ahead` (`installations.sort.v2`; users without `payments:manage` get `progress`). Customers page default sort = `registered_desc`
-  (`customers.sort.v2` in localStorage); Today's "registered", Sales' sale day
+  missing or stale after writes that bypass the API. Customers and Installations default sort = `portal_date_desc` (latest
+  SUBSIDY_APP_DATE first; `portal_date_asc` = oldest; customers without one last both ways — Customers' ascending one pages
+  the dated ones then the blank ones, `_portal_date_asc_page`; `customers.sort.v3` / `installations.sort.v3` in localStorage); Today's "registered", Sales' sale day
   (`SALE_DATE`) and Installations' `_date_sort` all use it. Tests: `backend/tests/test_registered_date.py`. Installations also takes `missing=any|<FIELD>` (customers with
   that customer detail blank: the "Missing details" filter and the Dashboard's count); the fields checked are
   `EXPECTED_CUSTOMER_FIELDS` in `models/customer.py` (not email, bank loan, name change, inverter serial,
@@ -572,7 +578,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   are a third column; below that, and always on Office papers (three buttons, each in its own place: Docs ready /
   DCR ready / RTS uploaded), they get their own line, right-aligned.
   **Sort by** (the Sort select in the filter bar, in the browser, `SORTS` / `sortRows`; remembered in `localStorage` `today.sort`):
-  Default (the orders above), Oldest → Latest / Latest → Oldest (the row's "N days", `wait`; no date last), Money
+  Portal date (latest) — the default — / Portal date (oldest) (`portal_date` per customer; no date last), Money
   received (most ₹ first, then most days; only with `payments:manage`, the only users sent `received`). A chosen
   sort applies inside every table (Assigned keeps its by-worker grouping) and the WhatsApp lists.
   Not-ready rows stay in their table. Each row: Assign (site workers for site jobs and net meter, the workers set to do Documents ready / DCR & RTS

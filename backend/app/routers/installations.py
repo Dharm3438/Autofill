@@ -306,7 +306,7 @@ async def installations_overview(
     missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
     flag: str = Query(default=""),            # bank_loan | name_change (FLAG_QUERIES)
     portal: str = "",                         # found | missing (PORTAL_QUERIES); a query param
-    sort: str = Query(default="progress"),    # progress | money_ahead
+    sort: str = Query(default="portal_date_desc"),    # see SORTS
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=OVERVIEW_PAGE_SIZE_MAX),
     # Print needs every filtered row; it asks for them explicitly, on demand.

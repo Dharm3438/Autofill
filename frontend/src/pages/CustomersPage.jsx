@@ -12,9 +12,11 @@ import { PERM, canWorkAnywhere } from '../utils/access'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
 
 // Sort options — values match the server's `sort` param (customers router).
-// Registered date = portal date, else application date, else the day added
-// (the same order Installations, Today and Sales use).
+// Portal date = SUBSIDY_APP_DATE (the default; customers without one go last).
+// Registered date = portal date, else application date, else the day added.
 const SORTS = {
+  portal_date_desc: 'Portal date (latest)',
+  portal_date_asc: 'Portal date (oldest)',
   registered_desc: 'Registered date (latest)',
   registered_asc: 'Registered date (earliest)',
   newest: 'Newest added',
@@ -24,7 +26,7 @@ const SORTS = {
   cost_asc: 'System cost (lowest)',
   capacity_desc: 'Solar capacity (largest)',
 }
-const DEFAULT_SORT = 'registered_desc'
+const DEFAULT_SORT = 'portal_date_desc'
 
 // The lists, as tabs. '' = all. New and Old leave on-hold customers out, like
 // Installations; On hold is admin-only. A search looks at everyone.
@@ -40,7 +42,8 @@ const PAGE_SIZES = [10, 20, 50]
 // Remembered per browser; storage can be unavailable (private window).
 // v2: everyone starts on the registered date once (the old default was Newest
 // added, and the application / portal date sorts were replaced by it).
-const SORT_STORAGE_KEY = 'customers.sort.v2'
+// v3: everyone starts on the portal date (latest first) once.
+const SORT_STORAGE_KEY = 'customers.sort.v3'
 const LIMIT_STORAGE_KEY = 'customers.limit'
 function load(key, ok, fallback) {
   try {

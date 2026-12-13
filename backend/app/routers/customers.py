@@ -116,9 +116,30 @@ LIST_SORTS = {
     "cost_asc":      [("SYSTEM_COST", 1), ("_id", 1)],
     "capacity_desc": [("SOLAR_CAPACITY", -1), ("_id", -1)],
     # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
-    "portal_date_desc": [("SUBSIDY_APP_DATE", -1), ("_id", -1)],
+    # The pages' default. Customers without a portal date go last either way
+    # (the ascending one pages through _portal_date_asc_page).
+    "portal_date_desc": [("SUBSIDY_APP_DATE", -1), ("REGISTERED_DATE", -1), ("_id", -1)],
     "portal_date_asc":  [("SUBSIDY_APP_DATE", 1), ("_id", 1)],
 }
+_HAS_PORTAL_DATE = {"SUBSIDY_APP_DATE": {"$nin": [None, ""]}}
+_NO_PORTAL_DATE = {"SUBSIDY_APP_DATE": {"$in": [None, ""]}}
+
+
+async def _portal_date_asc_page(coll, query: dict, skip: int, limit: int) -> list:
+    """Oldest portal date first, then customers without one (a plain ascending
+    sort would put those first). Pages through the two parts in turn."""
+    with_date = {"$and": [query, _HAS_PORTAL_DATE]}
+    n_with = await coll.count_documents(with_date)
+    out = []
+    if skip < n_with:
+        cur = coll.find(with_date, _LIST_EXCLUDED).sort([("SUBSIDY_APP_DATE", 1), ("_id", 1)]).skip(skip).limit(limit)
+        out = [c async for c in cur]
+    rest = limit - len(out)
+    if rest > 0:
+        cur = (coll.find({"$and": [query, _NO_PORTAL_DATE]}, _LIST_EXCLUDED)
+               .sort([("REGISTERED_DATE", 1), ("_id", 1)]).skip(max(0, skip - n_with)).limit(rest))
+        out += [c async for c in cur]
+    return out
 
 # Names sort case-insensitively (English, case-insensitive collation).
 _NAME_COLLATION = {"locale": "en", "strength": 2}
@@ -140,7 +161,7 @@ async def list_customers(
     search: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
-    sort: str = Query(default="registered_desc"),
+    sort: str = Query(default="portal_date_desc"),
     category: str = Query(default=""),   # new | old | on_hold (see hold_query)
     date_from: str = Query(default=""),  # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
@@ -169,10 +190,14 @@ async def list_customers(
     query = scoped(user, query)
 
     total = await db.customers.count_documents(query)
-    cursor = db.customers.find(query, _LIST_EXCLUDED).sort(sort_spec).skip((page - 1) * limit).limit(limit)
-    if sort == "name":
-        cursor = cursor.collation(_NAME_COLLATION)
-    customers = [customer_to_out(c, user) async for c in cursor]
+    if sort == "portal_date_asc":
+        docs = await _portal_date_asc_page(db.customers, query, (page - 1) * limit, limit)
+        customers = [customer_to_out(c, user) for c in docs]
+    else:
+        cursor = db.customers.find(query, _LIST_EXCLUDED).sort(sort_spec).skip((page - 1) * limit).limit(limit)
+        if sort == "name":
+            cursor = cursor.collation(_NAME_COLLATION)
+        customers = [customer_to_out(c, user) async for c in cursor]
 
     return {"success": True, "data": customers, "total": total, "page": page, "limit": limit}
 
