@@ -136,6 +136,8 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(res["done_count"], 1)
         self.assertEqual(res["receipt_customer"]["CONSUMER_PHONE"], "9876543210")
         self.assertEqual(res["DEALER_NAME"], "Sai Solar")  # the Payment card shows it
+        self.assertIsNone(res["BANK_LOAN"])  # no loan: the card offers Set
+        self.assertIn("BANK_LOAN", self.db.customers.projections[-1])
         projection = self.db.customers.projections[-1]
         self.assertNotIn("portal", projection)
         self.assertIn("installation_steps", projection)
