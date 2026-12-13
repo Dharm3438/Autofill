@@ -71,7 +71,9 @@ class DetailsSheetAccessTest(unittest.TestCase):
 
     def test_who_may_print(self):
         self.assertTrue(self.allowed(self.clerk))
-        for roles in (("dealer",), ("installation",), ()):
+        # A dealer may print their own customers' sheet (scoped like data entry).
+        self.assertTrue(self.allowed(make_user("dealer")))
+        for roles in (("installation",), ()):
             self.assertFalse(self.allowed(make_user(*roles)), roles or "pending")
 
 

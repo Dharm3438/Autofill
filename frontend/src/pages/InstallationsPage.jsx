@@ -1014,7 +1014,8 @@ export default function InstallationsPage() {
       {manageCustomer && (
         <InstallationModal
           customer={manageCustomer}
-          canPayments={canRecordPayments}
+          canPayments={canRecordPayments || can(PERM.PAYMENTS_VIEW)}
+          readOnly={!can(PERM.INSTALLATIONS_WRITE)}
           canHold={canHold}
           onClose={() => setManageCustomer(null)}
           onChanged={() => { fetchData({ fresh: true }) }}

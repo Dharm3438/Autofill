@@ -161,7 +161,9 @@ function tallyText(r) {
     .filter(Boolean).join(' · ')
 }
 
-export default function PaymentCard({ customer, initial, onChange, onDirtyChange }) {
+// readOnly (dealers, payments:view): the payments are shown, nothing can be
+// added, changed, removed or sent.
+export default function PaymentCard({ customer, initial, readOnly = false, onChange, onDirtyChange }) {
   const { values: catalogValues, items: catalogItems } = useCatalog()
   const [pay, setPay] = useState({
     total_payment: initial?.total_payment || 0,
@@ -717,19 +719,19 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       {/* Received — one dated entry per payment */}
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Received payments</span>
-        <button
+        {!readOnly && <button
           onClick={addPayRow}
           className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-lg border border-[#1a3a2a]/30 text-[#1a3a2a] dark:border-emerald-500/30 dark:text-emerald-400 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
           Add
-        </button>
+        </button>}
       </div>
 
       {payRows.length === 0 ? (
         <p className="text-xs text-gray-400 dark:text-gray-500 italic">No payments recorded yet.</p>
       ) : (
-        <div className="space-y-2">
+        <fieldset disabled={readOnly} className="space-y-2 min-w-0">
           {payRows.map((row, i) => row.removed ? (
             <div key={i} className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/60 dark:border-red-500/30 dark:bg-red-500/10 px-3 py-2">
               <span className="min-w-0 text-xs">
@@ -774,7 +776,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
                   className="w-full bg-transparent text-sm text-gray-700 dark:text-gray-200 focus:outline-none"
                 />
               </label>
-              {(row.isNew || canRemoveSaved) && <button
+              {!readOnly && (row.isNew || canRemoveSaved) && <button
                 onClick={() => removePayRow(i)}
                 title={row.isNew ? 'Remove this row' : 'Remove payment (asks before saving)'}
                 className="p-2 rounded-lg text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 flex-shrink-0 transition-colors"
@@ -836,7 +838,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
               </div>
             )}
             {/* Receipt — for saved payments only (it needs its number) */}
-            {!payDirty && !row.isNew && !row.tally_ref && hasAmount(row) && (
+            {!readOnly && !payDirty && !row.isNew && !row.tally_ref && hasAmount(row) && (
               <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100 dark:border-white/5">
                 <span className="text-xs text-gray-400 dark:text-gray-500 truncate">
                   {row.receipt_no && <span className="text-gray-500 dark:text-gray-400">{row.receipt_no} · </span>}
@@ -865,7 +867,7 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
           <datalist id="pay-bank-options">
             {catalogValues('bank').map((b) => <option key={b} value={b} />)}
           </datalist>
-        </div>
+        </fieldset>
       )}
 
       <div className="mt-3 flex items-center justify-between gap-2">

@@ -64,7 +64,7 @@ class _Base(unittest.TestCase):
     def setUp(self):
         self.raw = mongomock.MongoClient().db
         self.db = type("DB", (), {n: _Async(self.raw[n]) for n in
-                                  ("customers", "catalog_items", "activity_log", "app_meta", "counters")})()
+                                  ("customers", "catalog_items", "activity_log", "app_meta", "counters", "users")})()
         database.db = self.db
         self.admin = make_user("admin")
 

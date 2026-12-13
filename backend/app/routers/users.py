@@ -64,6 +64,14 @@ async def update_user_access(
         if await db.users.find_one({"username": body.username, "_id": {"$ne": oid}}):
             raise HTTPException(status_code=400, detail="That username is taken")
         update["username"] = body.username
+    if body.dealer_id is not None and body.dealer_id != (target.get("dealer_id") or ""):
+        if body.dealer_id == "":
+            update.update({"dealer_id": None, "dealer_name": None})
+        else:
+            item = await db.catalog_items.find_one({"_id": parse_object_id(body.dealer_id), "type": "dealer"})
+            if not item:
+                raise HTTPException(status_code=400, detail="Pick a dealer from the dealer list")
+            update.update({"dealer_id": str(item["_id"]), "dealer_name": item["value"]})
     # The name is copied into the activity log, customers, quotations and invoices,
     # so it is changed by rename_user (below), never by this plain $set.
     new_name = body.name if body.name is not None and body.name != target.get("name") else None
@@ -100,7 +108,7 @@ async def update_user_access(
         update["name"] = new_name
     before_all = dict(target)
     target = await db.users.find_one({"_id": oid})
-    changes = activity.field_changes(before_all, {k: target.get(k) for k in update if k != "updated_at"})
+    changes = activity.field_changes(before_all, {k: target.get(k) for k in update if k not in ("updated_at", "dealer_id")})
     if changes:
         await activity.record("user_access_changed", target if is_self else current_user, detail={
             "target_id": str(oid), "target": target.get("name") or target.get("username"),

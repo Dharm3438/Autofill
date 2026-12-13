@@ -79,6 +79,9 @@ def user_to_out(u: dict) -> dict:
         "permissions": sorted(user_permissions(u)),
         "is_active": u.get("is_active", True),
         "email_verified": bool(u.get("email_verified")),
+        # Dealer accounts: the dealer whose customers they see (Users page).
+        "dealer_id": u.get("dealer_id"),
+        "dealer_name": u.get("dealer_name"),
     }
 
 

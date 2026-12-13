@@ -3,7 +3,7 @@ from typing import Optional
 import re
 from fastapi import APIRouter, HTTPException, Depends, Query, status
 from ..core.database import get_db
-from ..core.permissions import P, require, has_perm, parse_object_id
+from ..core.permissions import P, require, has_perm, parse_object_id, customer_scope
 from ..models.installation import (
     INSTALLATION_STEPS,
     STEP_KEYS,
@@ -238,8 +238,14 @@ _DETAIL_READ = {
 }
 
 
+def _sees_payment_card(user: dict) -> bool:
+    """The Manage window's Payment card: staff who record payments, and
+    dealers (payments:view) who only look at their own customers'."""
+    return has_perm(user, P.PAYMENTS_RECORD) or has_perm(user, P.PAYMENTS_VIEW)
+
+
 def _receipt_customer(c: dict, user: dict) -> dict:
-    if not has_perm(user, P.PAYMENTS_RECORD):
+    if not _sees_payment_card(user):
         return {}
     return {"receipt_customer": {k: c.get(k) for k in _RECEIPT_FIELDS}}
 
@@ -349,16 +355,23 @@ async def installations_overview(
             **(category_query(category) if category != "on_hold" else {}),
             **hold_query(category),
             **portal_date_query(date_from, date_to),
-            **(await search_filter(db.customers, search)),
+            **(await search_filter(db.customers, search, scope=customer_scope(user))),
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    # Dealers see only their own customers (staff: no limit).
+    scope = customer_scope(user)
+    if scope:
+        query = {"$and": [query, scope]} if query else scope
+    extra = {}
     if dealer:
-        query["DEALER_NAME"] = dealer
+        extra["DEALER_NAME"] = dealer
     if flag:
         if flag not in FLAG_QUERIES:
             raise HTTPException(status_code=400, detail=f"Unknown filter: {flag}")
-        query.update(FLAG_QUERIES[flag])
+        extra.update(FLAG_QUERIES[flag])
+    if extra:
+        query = {"$and": [query, extra]} if "$and" in query else {**query, **extra}
 
     base = _overview_base_pipeline(query)
 
@@ -441,7 +454,9 @@ async def installations_overview(
 @router.get("/{customer_id}")
 async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATIONS_READ))):
     db = get_db()
-    c = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _detail_read(user))
+    oid = parse_object_id(customer_id)
+    scope = customer_scope(user)
+    c = await db.customers.find_one({"$and": [{"_id": oid}, scope]} if scope else {"_id": oid}, _detail_read(user))
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     steps = merge_steps(c.get("installation_steps"), await worker_roster(db))
@@ -455,7 +470,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
             "INVERTER_SR_NO": c.get("INVERTER_SR_NO") or "",
             "INSTALLATION_DATE": c.get("INSTALLATION_DATE") or "",
             **_summarize(steps),
-            **_payment_fields(c, user, P.PAYMENTS_RECORD),
+            **(payment_info(c) if _sees_payment_card(user) else {}),
             **_receipt_customer(c, user),
             **_hold_fields(c, user),
             **({"invoice": invoice_summary(c)} if has_perm(user, P.INVOICES_MANAGE) else {}),

@@ -4,6 +4,7 @@
 export const PERM = {
   CUSTOMERS_READ_ALL: 'customers:read_all',
   CUSTOMERS_READ_OWN: 'customers:read_own',
+  CUSTOMERS_READ_DEALER: 'customers:read_dealer', // dealer: their dealer's customers + ones they added, view only
   CUSTOMERS_CREATE: 'customers:create',
   CUSTOMERS_UPDATE: 'customers:update',
   CUSTOMERS_DELETE: 'customers:delete',
@@ -20,6 +21,7 @@ export const PERM = {
   SALES_VIEW: 'sales:view',
   PAYMENTS_MANAGE: 'payments:manage',
   PAYMENTS_RECORD: 'payments:record',     // Installations → Manage Payment card (admin + installation; no removing)
+  PAYMENTS_VIEW: 'payments:view',         // dealer: the Payment card, view only
   CUSTOMERS_HOLD: 'customers:hold',
   TODAY_VIEW: 'today:view',
   QUOTATIONS_MANAGE: 'quotations:manage', // every role: make / edit / delete your own
@@ -36,7 +38,16 @@ export function canWorkAnywhere(user) {
   return hasPerm(user, PERM.TODAY_VIEW) && hasPerm(user, PERM.INSTALLATIONS_WRITE) && hasPerm(user, PERM.CUSTOMERS_UPDATE)
 }
 
-export const CUSTOMERS_VIEW = [PERM.CUSTOMERS_READ_ALL, PERM.CUSTOMERS_READ_OWN]
+export const CUSTOMERS_VIEW = [PERM.CUSTOMERS_READ_ALL, PERM.CUSTOMERS_READ_OWN, PERM.CUSTOMERS_READ_DEALER]
+
+// A dealer account: sees only its own dealer's customers (and ones it added),
+// everything view only; may add customers, filed under its dealer. Matches
+// is_dealer_scoped in backend/app/core/permissions.py.
+export function isDealerScoped(user) {
+  return hasPerm(user, PERM.CUSTOMERS_READ_DEALER)
+    && !hasPerm(user, PERM.CUSTOMERS_READ_ALL)
+    && !hasPerm(user, PERM.INSTALLATIONS_WRITE)
+}
 
 // `perm` may be a single permission or an array (any-of).
 export function hasPerm(user, perm) {

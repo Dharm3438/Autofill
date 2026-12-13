@@ -73,8 +73,8 @@ class ManageAssignTest(unittest.TestCase):
         self.assertEqual(a["phones"]["Pranav"], "9876543210")
         # The payment fields still come whole (no projection clash with the Today fields).
         self.assertEqual(data["received_payments"][0]["amount"], 5000)
-        for role in ("installation", "documents", "data_entry"):
-            self.assertNotIn("assign", self.manage(make_user(role)), role)
+        for roles in (("installation",), ("documents",), ("data_entry", "installation")):
+            self.assertNotIn("assign", self.manage(make_user(*roles)), roles)
 
     def test_wiring_group_parts_map_to_wiring(self):
         a = self.manage(self.admin)["assign"]

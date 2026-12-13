@@ -128,6 +128,12 @@ async def rename_customers(db, item: dict, new_value: str, now: str) -> list:
             {"type": "city", "parent": text_match(item["value"])},
             {"$set": {"parent": new_value, "updated_at": now}},
         )
+    if type_ == "dealer":
+        # Dealer accounts linked to this dealer see customers by its text.
+        await db.users.update_many(
+            {"dealer_id": str(item["_id"])},
+            {"$set": {"dealer_name": new_value, "updated_at": now}},
+        )
     return ids
 
 

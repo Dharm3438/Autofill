@@ -202,7 +202,8 @@ function SourceBadge({ step }) {
   )
 }
 
-export default function InstallationModal({ customer, canPayments = false, canHold = false, onClose, onChanged }) {
+// readOnly (dealers): the same window, nothing can be ticked, typed or saved.
+export default function InstallationModal({ customer, canPayments = false, canHold = false, readOnly = false, onClose, onChanged }) {
   const [steps, setSteps] = useState([])      // server truth (with labels)
   const [edits, setEdits] = useState({})      // step key -> { status, completed_date, performed_by }
   const [groupEdits, setGroupEdits] = useState({})  // group key -> { completed_date, performed_by } (shared)
@@ -816,7 +817,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label={`Manage ${customer.CONSUMER_NAME || 'customer'}`}
+        aria-label={`${readOnly ? 'View' : 'Manage'} ${customer.CONSUMER_NAME || 'customer'}`}
       >
         {/* Header: who, the facts staff need, progress */}
         <div className="flex items-start gap-4 px-4 sm:px-6 py-4 bg-white dark:bg-[#16201b] border-b border-gray-200 dark:border-white/10">
@@ -850,7 +851,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                   </span>
                 ) : (
                   <span className="text-amber-700 dark:text-amber-400">
-                    Installation date not set — mark the Inverter or Solar Panel step done
+                    {readOnly ? 'Not installed yet' : 'Installation date not set — mark the Inverter or Solar Panel step done'}
                   </span>
                 )}
               </p>
@@ -899,7 +900,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                 <Loader2 className="w-6 h-6 animate-spin" />
               </div>
             ) : (
-              <div className="px-4 sm:px-6 py-4 space-y-5">
+              <fieldset disabled={readOnly} className="px-4 sm:px-6 py-4 space-y-5 min-w-0">
                 {stages.map((stage) => {
                   const [d, t] = doneOf(stage)
                   return (
@@ -920,7 +921,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                     </section>
                   )
                 })}
-              </div>
+              </fieldset>
             )}
           </div>
 
@@ -934,6 +935,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                       key={customer.id}
                       customer={customer}
                       initial={payData}
+                      readOnly={readOnly}
                       onChange={() => { changedRef.current = true }}
                       onDirtyChange={setPayDirty}
                     />
@@ -961,7 +963,9 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                 Not saved yet: {unsaved.join(', ')}
               </span>
             ) : (
-              <span className="text-gray-400 dark:text-gray-500">Tick a step, then press its Save. Each step saves on its own.</span>
+              <span className="text-gray-400 dark:text-gray-500">
+                {readOnly ? 'View only. To change anything, contact the office.' : 'Tick a step, then press its Save. Each step saves on its own.'}
+              </span>
             )}
           </p>
           <button

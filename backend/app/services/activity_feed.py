@@ -120,7 +120,7 @@ JOB_LABELS = {"structure": "Solar Structure", "grouting": "Cement Grouting", "co
               "wiring": "Wiring & Electrical", "inverter": "Inverter", "panels": "Solar Panels",
               "painting": "Painting / Coating", "office": "Documents Ready", "dcr_rts": "DCR Ready & RTS Upload",
               "net_meter": "Net Meter Installation"}
-OTHER_LABELS = {"roles": "Roles", "is_active": "Active", "email": "Email", "username": "Username",
+OTHER_LABELS = {"roles": "Roles", "is_active": "Active", "dealer_name": "Dealer", "email": "Email", "username": "Username",
                 "name": "Name", "kw": "System kW", "total": "Total pay", "warranty": "Warranty",
                 "active": "Shown in lists", "parent": "District", "phone": "Mobile", "tasks": "Does",
                 "customer_name": "Customer name", "customer_phone": "Customer mobile",
