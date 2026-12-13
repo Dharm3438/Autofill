@@ -287,7 +287,7 @@ class RoleMatrixTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             run(installations_overview(
                 search="", status="", pending_step="", done_step="", payment="",
-                dealer="", category="", date_from="", date_to="", missing="", sort="progress", page=1, limit=10, fetch_all=True,
+                dealer="", category="", date_from="", date_to="", missing="", flag="", sort="progress", page=1, limit=10, fetch_all=True,
                 user=make_user("installation"),
             ))
         self.assertEqual(ctx.exception.status_code, 403)

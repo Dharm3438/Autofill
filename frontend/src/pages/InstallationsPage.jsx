@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Wrench, Search, RefreshCw, Settings2, Printer, X, SlidersHorizontal, CalendarDays,
-  ChevronLeft, ChevronRight, AlertTriangle,
+  ChevronLeft, ChevronRight, AlertTriangle, Landmark, UserPen,
 } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { getCustomer } from '../api/customers'
@@ -141,6 +141,37 @@ function TypeTag({ customer: c }) {
     : `${label} customer`
   return (
     <span title={tip} className={`inline-block flex-shrink-0 text-[10.5px] font-semibold px-1.5 py-px rounded border ${cls}`}>{label}</span>
+  )
+}
+
+// The "Bank loan / Name change" filter (server: FLAG_QUERIES in routers/installations.py).
+const FLAG_LABEL = { bank_loan: 'Bank loan', name_change: 'Name change' }
+
+// Badges beside the name, the same size as "3 missing": the customer has a bank
+// loan (the bank in the tooltip), and the consumer's name has changed.
+const FLAG_BADGE = 'inline-flex items-center gap-1 flex-shrink-0 text-[10.5px] font-semibold px-1.5 py-px rounded border'
+function FlagBadges({ customer: c }) {
+  return (
+    <>
+      {c.BANK_LOAN && (
+        <span
+          title={`Bank loan: ${c.BANK_LOAN}`}
+          className={`${FLAG_BADGE} bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-300 dark:border-indigo-500/30`}
+        >
+          <Landmark className="w-3 h-3" />
+          Bank loan
+        </span>
+      )}
+      {c.NAME_CHANGE && (
+        <span
+          title="The consumer's name has changed"
+          className={`${FLAG_BADGE} bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 dark:bg-fuchsia-500/10 dark:text-fuchsia-300 dark:border-fuchsia-500/30`}
+        >
+          <UserPen className="w-3 h-3" />
+          Name change
+        </span>
+      )}
+    </>
   )
 }
 
@@ -289,6 +320,8 @@ export default function InstallationsPage() {
   const [dateTo, setDateTo] = useState('')
   // '' = no filter, 'any' = some customer detail blank, else one field's key.
   const [missingFilter, setMissingFilter] = useState('')
+  // '' = everyone, 'bank_loan' / 'name_change' = only customers with that flag.
+  const [flagFilter, setFlagFilter] = useState('')
   // [{key, label}] — the fields every customer should have (from the server).
   const [expectedFields, setExpectedFields] = useState([])
   // The customer whose details are open for filling in (full record).
@@ -351,9 +384,10 @@ export default function InstallationsPage() {
     date_from: dateFrom,
     date_to: dateTo,
     missing: missingFilter,
+    flag: flagFilter,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, missingFilter, sortBy, canPayments, canHold])
+    searching, dateFrom, dateTo, missingFilter, flagFilter, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -458,13 +492,14 @@ export default function InstallationsPage() {
       { label: 'Payment', value: canPayments ? PAYMENT_LABEL[paymentFilter] || '' : '', clear: () => setPaymentFilter(''), menu: true },
       { label: 'Missing', value: missingFilter === 'any' ? 'Any detail' : missingFilter ? fieldLabel(missingFilter) : '',
         clear: () => setMissingFilter(''), menu: true },
+      { label: 'Only', value: FLAG_LABEL[flagFilter] || '', clear: () => setFlagFilter(''), menu: true },
       { label: 'Portal date', value: dateFrom || dateTo
         ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '',
         clear: () => { setDateFrom(''); setDateTo('') }, menu: true },
     ]
     return list.filter((f) => f.value)
   }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
-    paymentFilter, canPayments, missingFilter, dateFrom, dateTo, stepLabel, fieldLabel])
+    paymentFilter, canPayments, missingFilter, flagFilter, dateFrom, dateTo, stepLabel, fieldLabel])
 
   // The chips row shows only what the tabs / search box don't already show.
   const menuFilters = activeFilters.filter((f) => f.menu)
@@ -697,6 +732,15 @@ export default function InstallationsPage() {
                         ))}
                       </select>
                     </label>
+                    <label className="block" title="Only customers with a bank loan, or whose name has changed">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Bank loan / name change</span>
+                      <select value={flagFilter} onChange={changeFilter(setFlagFilter)} className={filterControl(!!flagFilter)}>
+                        <option value="">Don't filter</option>
+                        {Object.entries(FLAG_LABEL).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
                     <div className="sm:col-span-2" title="Date the application was made on the government portal">
                       <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">
                         <CalendarDays className="w-3.5 h-3.5" /> Portal date
@@ -862,6 +906,7 @@ export default function InstallationsPage() {
                         {c.CONSUMER_NAME || 'Unnamed'}
                       </button>
                       <TypeTag customer={c} />
+                      <FlagBadges customer={c} />
                       <MissingBadge customer={c} labelOf={fieldLabel} onFill={canEditCustomers ? openFill : null} />
                     </div>
                     <p className="mt-0.5 text-[12px] text-gray-500 dark:text-gray-400 truncate">

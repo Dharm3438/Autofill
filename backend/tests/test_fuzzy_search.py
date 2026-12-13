@@ -127,7 +127,7 @@ class SearchFilterTest(unittest.TestCase):
     def test_installations_overview_uses_it(self):
         from app.routers import installations
         params = dict(search="Ganesh Sindhe", status="", pending_step="", done_step="", payment="", dealer="",
-                      category="", date_from="", date_to="", missing="", sort="progress", page=1, limit=20,
+                      category="", date_from="", date_to="", missing="", flag="", sort="progress", page=1, limit=20,
                       fetch_all=False)
         rows = run(installations.installations_overview(**params, user=make_user("admin")))["data"]
         self.assertEqual([r["CONSUMER_NAME"] for r in rows], ["Ganesh Shinde"])

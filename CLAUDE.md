@@ -375,7 +375,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   that customer detail blank) and sort `missing_desc` (most blank first); the fields checked are
   `EXPECTED_CUSTOMER_FIELDS` in `models/customer.py` (not email, bank loan, name change, inverter serial,
   agreement cost or derived ones). Each row lists its `missing_fields`; users with `customers:update` get
-  a "Fill in" button that opens the customer form. Sales, Request payments and the Dashboard look
+  a "Fill in" button that opens the customer form. Rows also carry `BANK_LOAN` / `NAME_CHANGE` and show a
+  "Bank loan" (bank in the tooltip) / "Name change" badge beside the name; `flag=bank_loan|name_change`
+  (`FLAG_QUERIES` in `routers/installations.py`, Filters menu) lists only those customers. Sales, Request payments and the Dashboard look
   only at "new" customers not on hold (the Dashboard asks the overview for `category=new`) (`NEW_NOT_ON_HOLD` in `models/customer.py`): every "old" one, imported
   or turned old by finishing the work, is left out.
 - **Installations page layout** (`pages/InstallationsPage.jsx`): New / Old / On hold / All tabs, search, a
