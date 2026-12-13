@@ -10,6 +10,8 @@ import { useAuth } from '../context/AuthContext'
 import { PERM, canWorkAnywhere } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
+import PortalBadge from '../components/PortalBadge'
+import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import { printPendingByDealer } from '../utils/printPendingByDealer'
@@ -296,6 +298,8 @@ export default function InstallationsPage() {
   const [missingFilter, setMissingFilter] = useState('')
   // '' = everyone, 'bank_loan' / 'name_change' = only customers with that flag.
   const [flagFilter, setFlagFilter] = useState('')
+  // '' = everyone, 'found' / 'missing' = on / not on the portal list (PortalBadge).
+  const [portalFilter, setPortalFilter] = useState('')
   // [{key, label}] — the fields every customer should have (from the server).
   const [expectedFields, setExpectedFields] = useState([])
   // The customer whose details are open for filling in (full record).
@@ -359,9 +363,10 @@ export default function InstallationsPage() {
     date_to: dateTo,
     missing: missingFilter,
     flag: flagFilter,
+    portal: portalFilter,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, missingFilter, flagFilter, sortBy, canPayments, canHold])
+    searching, dateFrom, dateTo, missingFilter, flagFilter, portalFilter, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -453,13 +458,14 @@ export default function InstallationsPage() {
       { label: 'Missing', value: missingFilter === 'any' ? 'Any detail' : missingFilter ? fieldLabel(missingFilter) : '',
         clear: () => setMissingFilter(''), menu: true },
       { label: 'Only', value: FLAG_LABEL[flagFilter] || '', clear: () => setFlagFilter(''), menu: true },
+      { label: 'Portal', value: PORTAL_FILTER_LABEL[portalFilter] || '', clear: () => setPortalFilter(''), menu: true },
       { label: 'Portal date', value: dateFrom || dateTo
         ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '',
         clear: () => { setDateFrom(''); setDateTo('') }, menu: true },
     ]
     return list.filter((f) => f.value)
   }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
-    paymentFilter, canPayments, missingFilter, flagFilter, dateFrom, dateTo, stepLabel, fieldLabel])
+    paymentFilter, canPayments, missingFilter, flagFilter, portalFilter, dateFrom, dateTo, stepLabel, fieldLabel])
 
   // The chips row shows only what the tabs / search box don't already show.
   const menuFilters = activeFilters.filter((f) => f.menu)
@@ -718,6 +724,15 @@ export default function InstallationsPage() {
                         ))}
                       </select>
                     </label>
+                    <label className="block" title="Is the customer's consumer number on the government portal's application list?">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">In portal / missing</span>
+                      <select value={portalFilter} onChange={changeFilter(setPortalFilter)} className={filterControl(!!portalFilter)}>
+                        <option value="">Don't filter</option>
+                        {Object.entries(PORTAL_FILTER_LABEL).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
                     <div className="sm:col-span-2" title="Date the application was made on the government portal">
                       <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">
                         <CalendarDays className="w-3.5 h-3.5" /> Portal date
@@ -884,6 +899,7 @@ export default function InstallationsPage() {
                       </button>
                       <TypeTag customer={c} />
                       <FlagBadges customer={c} />
+                      <PortalBadge customer={c} shape="tag" />
                     </div>
                     <p className="mt-0.5 text-[12px] text-gray-500 dark:text-gray-400 truncate">
                       {/* Below xl the dealer and city ride on this line. */}

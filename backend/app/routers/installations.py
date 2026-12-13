@@ -38,7 +38,7 @@ from ..core.localtime import local_today
 from ..services import activity
 from ..services.fuzzy_search import search_filter
 from ..models.customer import (
-    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query,
+    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, portal_query,
 )
 
 router = APIRouter(prefix="/installations", tags=["installations"])
@@ -56,7 +56,7 @@ _OVERVIEW_FIELDS = (
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
-    "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE",
+    "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found",
 )
 
 # The "Bank loan / Name change" filter: customers carrying that flag.
@@ -283,6 +283,8 @@ def _overview_row(c: dict, user: dict) -> dict:
         # Badges on the row: the loan's bank, and whether the name has changed.
         "BANK_LOAN": c.get("BANK_LOAN") or None,
         "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
+        # On the portal's application list (scripts/mark_portal_found.py)?
+        "portal_found": bool(c.get("portal_found")),
         **_summarize(steps),
         "steps": [{k: st[k] for k in _ROW_STEP_FIELDS} for st in steps],
         **_payment_fields(c, user),
@@ -303,6 +305,7 @@ async def installations_overview(
     date_to: str = Query(default=""),
     missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
     flag: str = Query(default=""),            # bank_loan | name_change (FLAG_QUERIES)
+    portal: str = "",                         # found | missing (PORTAL_QUERIES); a query param
     sort: str = Query(default="progress"),    # progress | money_ahead
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=OVERVIEW_PAGE_SIZE_MAX),
@@ -349,6 +352,7 @@ async def installations_overview(
             **(category_query(category) if category != "on_hold" else {}),
             **hold_query(category),
             **portal_date_query(date_from, date_to),
+            **portal_query(portal),
             **(await search_filter(db.customers, search)),
         }
     except ValueError as e:

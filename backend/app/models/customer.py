@@ -244,6 +244,24 @@ def portal_date_query(date_from: str = "", date_to: str = "") -> dict:
     return {"SUBSIDY_APP_DATE": cond} if cond else {}
 
 
+# The "In portal / Portal missing" badges. `portal_found` is set by
+# scripts/mark_portal_found.py from the portal's application list (matched on
+# consumer number); a customer without it (added since) counts as missing.
+PORTAL_QUERIES = {
+    "found": {"portal_found": True},
+    "missing": {"portal_found": {"$ne": True}},
+}
+
+
+def portal_query(portal: str = "") -> dict:
+    """Mongo filter for `?portal=found|missing` ('' = everyone). ValueError otherwise."""
+    if not portal:
+        return {}
+    if portal not in PORTAL_QUERIES:
+        raise ValueError(f"Unknown portal filter: {portal}")
+    return dict(PORTAL_QUERIES[portal])
+
+
 def is_imported(customer: dict) -> bool:
     """Added by scripts/import_portal.py (may lack required fields)."""
     return bool(customer.get("import_batch"))
