@@ -350,6 +350,15 @@ class OverviewTest(unittest.TestCase):
         res = self.overview(missing="any")
         self.assertIn({"key": "PIN_CODE", "label": "Pin Code"}, res["expected_fields"])
 
+    def test_rows_carry_installation_type(self):
+        self.add("home", INSTALLATION_TYPE="Residential")
+        self.add("shop", INSTALLATION_TYPE="Commercial")
+        self.add("unknown")
+        rows = {r["CONSUMER_NAME"]: r for r in self.overview()["data"]}
+        self.assertEqual(rows["home"]["INSTALLATION_TYPE"], "Residential")
+        self.assertEqual(rows["shop"]["INSTALLATION_TYPE"], "Commercial")
+        self.assertIsNone(rows["unknown"]["INSTALLATION_TYPE"])
+
     def test_bank_loan_and_name_change_badges_and_filter(self):
         self.add("loan", BANK_LOAN="State Bank of India")
         self.add("renamed", NAME_CHANGE=True)
