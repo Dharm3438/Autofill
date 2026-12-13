@@ -281,7 +281,8 @@ export default function InstallationsPage() {
   const [limit, setLimit] = useState(loadLimit)
   const [printing, setPrinting] = useState(false)
   const [printingPending, setPrintingPending] = useState(false)
-  // Which plan print is loading: '' | 'found' (45-day plan) | 'missing' (Portal missing plan).
+  // Which plan print is loading: '' | 'found' (45-day plan) | 'dealer' (45-day plan by
+  // dealer) | 'missing' (Portal missing plan).
   const [printingPlan, setPrintingPlan] = useState('')
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
@@ -561,22 +562,32 @@ export default function InstallationsPage() {
   // first), most days since the portal date first. Ignores the page's filters.
   // portal='missing' = the same report for customers not on the portal's list,
   // new and on hold (on hold: admins only; any category).
-  async function handlePrintPlan(portal = 'found') {
+  // 'dealer' = the 45-day plan (portal found) split by dealer, one dealer per
+  // page; follows the Dealer filter (to print one dealer's pages).
+  async function handlePrintPlan(which = 'found') {
+    const byDealer = which === 'dealer'
+    const portal = byDealer ? 'found' : which
     const win = openPrintWindow()
     if (!win) {
       toast.error('Allow pop-ups to print the report')
       return
     }
-    setPrintingPlan(portal)
+    setPrintingPlan(which)
     try {
       const ask = (category) => getInstallationOverview({
         category, portal, sort: 'portal_date_asc', all: true, summary: false, meta: false,
+        ...(byDealer && dealerFilter ? { dealer: dealerFilter } : {}),
       }).then((r) => r.data.data)
       const lists = await Promise.all([
         ask('new'),
         portal === 'missing' && canHold ? ask('on_hold') : [],
       ])
-      const ok = printFortyFiveDayPlan(lists.flat(), { win, showMoney: canPayments, portal })
+      const dealerPhones = byDealer ? Object.fromEntries(
+        (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
+      ) : undefined
+      const ok = printFortyFiveDayPlan(lists.flat(), {
+        win, showMoney: canPayments, portal, byDealer, dealerPhones, dealerFilter: byDealer ? dealerFilter : '',
+      })
       if (!ok) toast.error('The print window was closed')
     } catch {
       win.close()
@@ -652,6 +663,17 @@ export default function InstallationsPage() {
           >
             {printingPlan === 'found' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             45-day plan
+          </button>
+        )}
+        {canPrint && (
+          <button
+            onClick={() => handlePrintPlan('dealer')}
+            disabled={!!printingPlan}
+            title="Print the 45-day plan dealer-wise: customers on the portal still in progress, one dealer per page (follows the Dealer filter)"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {printingPlan === 'dealer' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            45-day plan by dealer
           </button>
         )}
         {canPrint && (

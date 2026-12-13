@@ -25,8 +25,16 @@
 // registered date instead. This version also lists customers **on hold**
 // (`?category=on_hold`, any category; admins only), marked "On hold" with
 // who / when / why, because some of them have work done that was forgotten.
+//
+// **Dealer-wise 45-day plan** (`byDealer: true`, portal found only): the same
+// customers, groups and rows as the 45-day plan, split by dealer so each
+// dealer can be handed their own pages. Page 1 = one line per dealer (group
+// counts, past 45 / 39–45 / under 39 days, money); then each dealer starts on
+// a new page (name, mobile from the dealer list, tiles) with their customers in
+// the same five groups, numbered from 1. The window's Show picker prints one dealer.
 
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays'
+import { NO_DEALER } from './printPendingByDealer'
 
 // The four site jobs the groups are built on ("Wiring" = the Solar Wiring step).
 export const SITE_JOBS = [
@@ -209,7 +217,7 @@ function holdLine(row) {
   return bits ? `<div class="hold-line">On hold ${bits}</div>` : ''
 }
 
-function rowHtml({ row, days, left }, n, showMoney) {
+function rowHtml({ row, days, left }, n, { showMoney, showDealer = true }) {
   const noCost = row.payment_status === 'no_cost'
   const balance = Number(row.remaining_payment || 0)
   const sub = [row.CONSUMER_PHONE, row.CONSUMER_NO, row.SUBSIDY_APP_NO].filter(Boolean).map(esc).join(' · ')
@@ -238,7 +246,7 @@ function rowHtml({ row, days, left }, n, showMoney) {
       <div class="left">Left: ${esc(left.join(', '))}</div>
     </td>
     <td class="equip">${equipmentHtml(row)}</td>
-    <td class="dealer">${esc(row.DEALER_NAME || '') || '<span class="muted">Not set</span>'}</td>
+    ${showDealer ? `<td class="dealer">${esc(row.DEALER_NAME || '') || '<span class="muted">Not set</span>'}</td>` : ''}
     <td class="c">${row.SOLAR_CAPACITY ? esc(row.SOLAR_CAPACITY) : '—'} ${typeTag(row.INSTALLATION_TYPE)}</td>
     <td class="c">${esc(fmtDate(row.SUBSIDY_APP_DATE)) || '—'}
       ${row.SUBSIDY_APP_DATE ? `<div class="due">Due ${esc(dueDate(row.SUBSIDY_APP_DATE))}</div>`
@@ -248,25 +256,25 @@ function rowHtml({ row, days, left }, n, showMoney) {
   </tr>`
 }
 
-export function tableHead(showMoney) {
+export function tableHead(showMoney, showDealer = true) {
   return `<tr>
-    <th class="num">#</th><th>Customer · steps</th><th>Inverter / panels</th><th>Dealer</th><th class="c">kW</th>
+    <th class="num">#</th><th>Customer · steps</th><th>Inverter / panels</th>${showDealer ? '<th>Dealer</th>' : ''}<th class="c">kW</th>
     <th class="c">Portal date</th><th class="c">Days</th>
     ${showMoney ? '<th class="amt">Total</th><th class="amt">Received</th><th class="amt">Balance</th>' : ''}
   </tr>`
 }
 
-function groupSection(g, startAt, showMoney) {
+function groupSection(g, startAt, { showMoney, showDealer = true, newPage = true }) {
   if (!g.items.length) {
     return `<h3>${g.id} · ${esc(g.title)} <span class="count">0</span> <span class="none">— none</span></h3>`
   }
   const late = g.items.filter((i) => i.days != null && i.days > PORTAL_TARGET_DAYS).length
-  return `<section class="group">
+  return `<section class="${newPage ? 'group' : 'dgroup'}">
     <h3>${g.id} · ${esc(g.title)} <span class="count">${g.items.length}</span>
       ${late ? `<span class="late-count">${late} past 45 days</span>` : ''}</h3>
     <p class="note">${esc(g.note)}</p>
-    <table><thead>${tableHead(showMoney)}</thead>
-      <tbody>${g.items.map((it, i) => rowHtml(it, startAt + i, showMoney)).join('')}</tbody></table>
+    <table><thead>${tableHead(showMoney, showDealer)}</thead>
+      <tbody>${g.items.map((it, i) => rowHtml(it, startAt + i, { showMoney, showDealer })).join('')}</tbody></table>
   </section>`
 }
 
@@ -464,7 +472,7 @@ export function fortyFiveDayPlanHtml(rows, { showMoney = true, now = new Date(),
   const groups = groupFortyFiveDayPlan(rows, today, { portal })
   let n = 1
   const sections = groups.map((g) => {
-    const html = groupSection(g, n, showMoney)
+    const html = groupSection(g, n, { showMoney })
     n += g.items.length
     return html
   }).join('')
@@ -482,14 +490,166 @@ export function fortyFiveDayPlanHtml(rows, { showMoney = true, now = new Date(),
 </body></html>`
 }
 
+// ── Dealer-wise 45-day plan ────────────────────────────────────────────────
+
+// Day bands over plan items ({days}), as in the summary.
+const isOver = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS
+const isSoon = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS - 7 && i.days <= PORTAL_TARGET_DAYS
+const isOk = (i) => i.days != null && i.days <= PORTAL_TARGET_DAYS - 7
+
+function itemsMoney(items) {
+  return items.reduce((a, { row }) => {
+    if (row.payment_status !== 'no_cost') a.balance += Number(row.remaining_payment || 0)
+    a.received += Number(row.received_payment || 0)
+    return a
+  }, { received: 0, balance: 0 })
+}
+
+/**
+ * The 45-day plan split by dealer (portal found only). Pure; `today` is a
+ * local-midnight Date. Returns [{dealer, groups: PLAN_GROUPS with items, items}],
+ * dealers A–Z with "Dealer not set" last; dealers with nobody listed left out.
+ * Inside each group the order is the 45-day plan's (most days first).
+ */
+export function groupPlanByDealer(rows, today) {
+  const byDealer = new Map()
+  groupFortyFiveDayPlan(rows, today, { portal: 'found' }).forEach((g, gi) => {
+    for (const item of g.items) {
+      const dealer = clean(item.row.DEALER_NAME) || NO_DEALER
+      if (!byDealer.has(dealer)) {
+        byDealer.set(dealer, { dealer, groups: PLAN_GROUPS.map((pg) => ({ ...pg, items: [] })), items: [] })
+      }
+      const d = byDealer.get(dealer)
+      d.groups[gi].items.push(item)
+      d.items.push(item)
+    }
+  })
+  return [...byDealer.values()].sort((a, b) => (a.dealer === NO_DEALER) - (b.dealer === NO_DEALER)
+    || a.dealer.localeCompare(b.dealer))
+}
+
+function dealerSummary(dealers, printedText, showMoney, dealerFilter) {
+  const all = dealers.flatMap((d) => d.items)
+  const cells = (items, groups) => {
+    const m = itemsMoney(items)
+    return `${groups.map((g) => `<td class="c">${g.items.length || ''}</td>`).join('')}
+      <td class="c"><b>${items.length}</b></td>
+      <td class="c bad">${items.filter(isOver).length || ''}</td>
+      <td class="c warn">${items.filter(isSoon).length || ''}</td>
+      <td class="c">${items.filter(isOk).length || ''}</td>
+      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
+  }
+  const totalGroups = PLAN_GROUPS.map((pg, gi) => ({ items: dealers.flatMap((d) => d.groups[gi].items) }))
+  const need = stillToInstall(all.map((i) => i.row))
+  return `<section class="summary">
+    <div class="kicker">45-day plan by dealer · ${esc(printedText)}</div>
+    <h1>Installations — 45-day plan by dealer</h1>
+    <p class="meta">New customers on the portal (not on hold) whose work up to the net meter isn't finished, one dealer per page.
+      ${dealerFilter ? `Dealer: <b>${esc(dealerFilter)}</b>.` : ''}
+      Target: done within ${PORTAL_TARGET_DAYS} days of the portal date. Most urgent first in every group.</p>
+    <table class="sum">
+      <thead><tr><th>Dealer</th>${PLAN_GROUPS.map((g) => `<th class="c" title="${esc(g.title)}">Group ${g.id}</th>`).join('')}
+        <th class="c">Customers</th><th class="c">Past 45 days</th><th class="c">39–45 days</th><th class="c">Under 39 days</th>
+        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
+      <tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>${cells(d.items, d.groups)}</tr>`).join('')
+  || '<tr><td colspan="12" class="muted c">Nobody listed</td></tr>'}</tbody>
+      ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealers)</td>${cells(all, totalGroups)}</tr></tfoot>` : ''}
+    </table>
+    <p class="legend"><b>Groups:</b> ${PLAN_GROUPS.map((g) => `${g.id} = ${esc(g.title)}`).join(' · ')}</p>
+    ${needTable('Panels still to install', 'Panels', need.panels)}
+    ${needTable('Inverters still to install', 'Inverters', need.inverters)}
+    <p class="note">"Structure up" = can be installed now; "all listed" also counts customers whose structure isn't up yet.</p>
+    <p class="legend"><b>Steps:</b> ${STEP_BOXES.map((s) => `${esc(s.short)} = ${esc(s.label)}`).join(' · ')}
+      &nbsp;·&nbsp; green box = done, white box = still to do.
+      <b>Days</b> = since the portal date: <span class="ok">green</span> up to ${PORTAL_WARN_DAYS},
+      <span class="warn">amber</span> ${PORTAL_WARN_DAYS + 1}–${PORTAL_TARGET_DAYS},
+      <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>
+  </section>`
+}
+
+function dealerSection(d, { phone, showMoney, printedText }) {
+  const m = itemsMoney(d.items)
+  const tile = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`
+  let n = 1
+  // Only the groups this dealer has customers in (saves paper).
+  const groups = d.groups.filter((g) => g.items.length).map((g) => {
+    const html = groupSection(g, n, { showMoney, showDealer: false, newPage: false })
+    n += g.items.length
+    return html
+  }).join('')
+  return `<section class="dealer" data-dealer="${esc(d.dealer)}">
+    <div class="dhead">
+      <div>
+        <div class="kicker">45-day plan · ${esc(printedText)}</div>
+        <h2>${esc(d.dealer)}</h2>
+        ${phone ? `<div class="sub">Mobile: <b>${esc(phone)}</b></div>` : ''}
+      </div>
+      <div class="tiles">
+        ${tile('Customers', d.items.length)}
+        ${tile('Past 45 days', d.items.filter(isOver).length, 'bad')}
+        ${tile('39–45 days', d.items.filter(isSoon).length, 'warn')}
+        ${tile('Under 39 days', d.items.filter(isOk).length, 'ok')}
+        ${showMoney ? `${tile('Received', esc(fmtINR(m.received)), 'got')}${tile('Balance', esc(fmtINR(m.balance)), 'due-amt')}` : ''}
+      </div>
+    </div>
+    ${groups}
+  </section>`
+}
+
+const DEALER_CSS = `
+  section.dealer { break-before: page; page-break-before: always; margin-top: 28px; }
+  @media print { section.dealer { margin-top: 0; } }
+  h2 { font-size: 20px; margin: 2px 0; color: #1a3a2a; }
+  .dhead { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+    border-bottom: 2px solid #1a3a2a; padding-bottom: 6px; }
+  .tiles { display: flex; gap: 8px; }
+  .tiles div { border: 1px solid #cfdcd4; border-radius: 6px; padding: 4px 10px; text-align: center; }
+  .tiles span { display: block; font-size: 9px; text-transform: uppercase; color: #5a6b62; }
+  .tiles b { font-size: 15px; }
+  .toolbar select { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid #cfdcd4; }
+  .hidden { display: none !important; }
+`
+
+/** The dealer-wise report as an HTML document. */
+export function dealerPlanHtml(rows, { showMoney = true, now = new Date(), dealerPhones = {}, dealerFilter = '' } = {}) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const printedText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  const dealers = groupPlanByDealer(rows, today)
+  const options = dealers.map((d) => `<option value="${esc(d.dealer)}">${esc(d.dealer)} (${d.items.length})</option>`).join('')
+  return `<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>45-day plan by dealer</title>
+<style>${PLAN_CSS}${DEALER_CSS}</style></head>
+<body>
+  <div class="toolbar">
+    <span>Landscape A4 · each dealer on their own pages</span>
+    <label><span>Show</span>
+      <select onchange="(function(v){
+        document.querySelectorAll('section.dealer').forEach(function(s){
+          s.classList.toggle('hidden', v !== '' && s.getAttribute('data-dealer') !== v) });
+        document.querySelector('section.summary').classList.toggle('hidden', v !== '');
+      })(this.value)">
+        <option value="">All dealers + summary</option>${options}
+      </select></label>
+    <button type="button" onclick="window.print()">Print</button>
+  </div>
+  ${dealerSummary(dealers, printedText, showMoney, dealerFilter)}
+  ${dealers.map((d) => dealerSection(d, { phone: dealerPhones[d.dealer], showMoney, printedText })).join('')}
+</body></html>`
+}
+
 /**
  * Fill `win` with the report.
  * @param {Array} rows   overview rows (all=true, category=new, portal=found|missing)
- * @param {Object} opts  { win, showMoney, portal: 'found' (default) | 'missing' }
+ * @param {Object} opts  { win, showMoney, portal: 'found' (default) | 'missing',
+ *                         byDealer (portal found only), dealerPhones: {name: mobile}, dealerFilter }
  * @returns {boolean} false if the window was closed
  */
 export function printFortyFiveDayPlan(rows, opts = {}) {
-  const html = fortyFiveDayPlanHtml(rows, { showMoney: opts.showMoney !== false, portal: opts.portal })
+  const showMoney = opts.showMoney !== false
+  const html = opts.byDealer
+    ? dealerPlanHtml(rows, { showMoney, dealerPhones: opts.dealerPhones, dealerFilter: opts.dealerFilter })
+    : fortyFiveDayPlanHtml(rows, { showMoney, portal: opts.portal })
   const win = opts.win || window.open('', '_blank')
   if (!win || win.closed) return false
   win.document.open()
