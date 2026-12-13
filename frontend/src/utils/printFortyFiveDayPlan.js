@@ -22,7 +22,9 @@
 // app but not on the portal's application list, `?portal=missing`): same groups,
 // rows and summary. Many have no portal date, so no day count: they come after
 // the dated ones in each group, oldest registered first, and show the
-// registered date instead.
+// registered date instead. This version also lists customers **on hold**
+// (`?category=on_hold`, any category; admins only), marked "On hold" with
+// who / when / why, because some of them have work done that was forgotten.
 
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays'
 
@@ -115,7 +117,7 @@ export const PLAN_MODES = {
   missing: {
     title: 'Portal missing plan',
     heading: 'Installations — Portal missing plan',
-    meta: "New customers in the app (not on hold) who are not on the portal's application list and whose work up to the net meter isn't finished. Customers without a portal date have no day count: they come last in each group, oldest registered first.",
+    meta: "New and on-hold customers in the app who are not on the portal's application list and whose work up to the net meter isn't finished. On-hold customers are marked “On hold”. Customers without a portal date have no day count: they come last in each group, oldest registered first.",
   },
 }
 
@@ -137,7 +139,8 @@ export function groupFortyFiveDayPlan(rows, today, { portal = 'found' } = {}) {
   const groups = PLAN_GROUPS.map((g) => ({ ...g, items: [] }))
   const wanted = portal === 'missing'
   for (const row of rows || []) {
-    if (row.customer_category === 'old' || row.on_hold) continue
+    // On hold: only in the Portal missing version (any category). Otherwise new only.
+    if (row.on_hold ? !wanted : row.customer_category === 'old') continue
     if (Boolean(row.portal_found) !== !wanted) continue
     const siteLeft = SITE_JOBS.filter((j) => !isDone(row, j.key))
     const paperLeft = PAPER_JOBS.filter((j) => !isDone(row, j.key))
@@ -189,6 +192,23 @@ function typeTag(t) {
   return ''
 }
 
+function holdTag(row) {
+  if (!row.on_hold) return ''
+  const h = row.hold || {}
+  const since = fmtDate(String(h.since || '').slice(0, 10))
+  const tip = [since && `since ${since}`, h.by_name && `by ${h.by_name}`].filter(Boolean).join(' ')
+  return `<span class="tag hold"${tip ? ` title="${esc(tip)}"` : ''}>On hold</span>`
+}
+
+function holdLine(row) {
+  if (!row.on_hold || !row.hold) return ''
+  const h = row.hold
+  const since = fmtDate(String(h.since || '').slice(0, 10))
+  const bits = [since && `since ${esc(since)}`, h.by_name && `by ${esc(h.by_name)}`, h.reason && `— ${esc(h.reason)}`]
+    .filter(Boolean).join(' ')
+  return bits ? `<div class="hold-line">On hold ${bits}</div>` : ''
+}
+
 function rowHtml({ row, days, left }, n, showMoney) {
   const noCost = row.payment_status === 'no_cost'
   const balance = Number(row.remaining_payment || 0)
@@ -209,7 +229,8 @@ function rowHtml({ row, days, left }, n, showMoney) {
     <td class="num">${n}</td>
     <td class="cust">
       <div class="name"><b>${esc(row.CONSUMER_NAME || 'Unnamed')}</b>
-        ${row.NAME_CHANGE ? '<span class="tag nc">Name change</span>' : ''}</div>
+        ${row.NAME_CHANGE ? '<span class="tag nc">Name change</span>' : ''}${holdTag(row)}</div>
+      ${holdLine(row)}
       <div class="sub">${sub || '—'}</div>
       ${row.INSTALLATION_CITY ? `<div class="sub">${esc(row.INSTALLATION_CITY)}</div>` : ''}
       ${row.BANK_LOAN ? `<div class="loan">Bank loan: <b>${esc(row.BANK_LOAN)}</b></div>` : ''}
@@ -308,6 +329,7 @@ function summary(groups, printedText, showMoney, mode) {
   const soon = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS - 7 && i.days <= PORTAL_TARGET_DAYS
   const ok = (i) => i.days != null && i.days <= PORTAL_TARGET_DAYS - 7
   const noDate = (i) => i.days == null
+  const held = (i) => i.row.on_hold
   const money = (g) => g.items.reduce((a, { row }) => {
     if (row.payment_status !== 'no_cost') a.balance += Number(row.remaining_payment || 0)
     a.received += Number(row.received_payment || 0)
@@ -323,7 +345,7 @@ function summary(groups, printedText, showMoney, mode) {
       <td class="c bad">${count(g, over) || ''}</td>
       <td class="c warn">${count(g, soon) || ''}</td>
       <td class="c">${count(g, ok) || ''}</td>
-      ${noDateCol ? `<td class="c muted">${count(g, noDate) || ''}</td>` : ''}
+      ${noDateCol ? `<td class="c muted">${count(g, noDate) || ''}</td><td class="c bad">${count(g, held) || ''}</td>` : ''}
       ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}
     </tr>`
   }
@@ -335,13 +357,13 @@ function summary(groups, printedText, showMoney, mode) {
     <table class="sum">
       <thead><tr><th>Group</th><th class="c">Customers</th><th class="c">Past 45 days</th>
         <th class="c">39–45 days</th><th class="c">Under 39 days</th>
-        ${noDateCol ? '<th class="c">No portal date</th>' : ''}
+        ${noDateCol ? '<th class="c">No portal date</th><th class="c">On hold</th>' : ''}
         ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
       <tbody>${groups.map(line).join('')}</tbody>
       <tfoot><tr><td>Total</td><td class="c">${all.length}</td>
         <td class="c">${all.filter(over).length}</td><td class="c">${all.filter(soon).length}</td>
         <td class="c">${all.filter(ok).length}</td>
-        ${noDateCol ? `<td class="c">${all.filter(noDate).length}</td>` : ''}
+        ${noDateCol ? `<td class="c">${all.filter(noDate).length}</td><td class="c">${all.filter(held).length}</td>` : ''}
         ${showMoney ? `<td class="amt">${esc(fmtINR(totalMoney.received))}</td><td class="amt">${esc(fmtINR(totalMoney.balance))}</td>` : ''}
       </tr></tfoot>
     </table>
@@ -389,6 +411,8 @@ export const PLAN_CSS = `
   .tag.res { color: #1d4ed8; border-color: #93c5fd; }
   .tag.com { color: #7c2d12; border-color: #fdba74; }
   .tag.nc { color: #6d28d9; border-color: #c4b5fd; margin-left: 4px; }
+  .tag.hold { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; margin-left: 4px; }
+  .hold-line { font-size: 9.5px; color: #b91c1c; }
   td.days { text-align: center; white-space: nowrap; width: 46px; }
   td.days b { font-size: 14px; }
   .due { font-size: 8.5px; color: #5a6b62; font-weight: 400; }
