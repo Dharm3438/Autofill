@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import AmountInput from './AmountInput'
 import { EARLIEST_WORK_DAY, localToday, workDayProblem } from '../utils/workDay'
-import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check, Phone, FileText } from 'lucide-react'
+import { X, Loader2, Calendar, Save, IndianRupee, Plus, Trash2, Receipt, Printer, Undo2, Pencil, Check, Phone, FileText, Landmark } from 'lucide-react'
 import { updateInstallationPayment, numberPaymentReceipts } from '../api/installations'
 import { updateCustomer } from '../api/customers'
 import toast from 'react-hot-toast'
@@ -25,6 +25,10 @@ import { PERM } from '../utils/access'
 // Above it, the customer's Dealer (DEALER_NAME) with a call link from the
 // dealer list's mobile, so staff know whom to contact; admins (payments:manage)
 // can pick or change it from the dealer dropdown (same PUT /customers/{id}).
+// Under it, the customer's Bank loan (BANK_LOAN, null = no loan) so whoever
+// enters a payment sees that part of the money comes from a bank; users who
+// may edit customers (customers:update) can set, change or clear it from the
+// bank dropdown (same PUT /customers/{id}).
 // Admins (invoices:manage) also get the customer's tax Invoice row at the top
 // (InvoiceModal: make / edit / print / send).
 // Used by Installations → Manage and the Dashboard's Payment Receipt window.
@@ -32,7 +36,7 @@ import { PERM } from '../utils/access'
 // `customer`: { id, CONSUMER_NAME, CONSUMER_PHONE }. `initial`: the
 // installation answer (GET /installations/{id}): total_payment,
 // received_payment, remaining_payment, received_payments, receipt_customer,
-// DEALER_NAME, invoice (admins: {invoice_no, date, total, sent_at, printed_at} or null).
+// DEALER_NAME, BANK_LOAN, invoice (admins: {invoice_no, date, total, sent_at, printed_at} or null).
 // Mount it with key={customer.id}: it keeps its own state from `initial`.
 // `onChange(data)` runs after anything is saved (payments or a receipt mark),
 // with the server's answer. `onDirtyChange(bool)`: whether there are unsaved
@@ -190,6 +194,13 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
   const [savingDealer, setSavingDealer] = useState(false)
   const dealerOptions = catalogValues('dealer', { keep: dealer || undefined })
   const dealerPhone = (catalogItems.dealer || []).find((i) => i.value === dealer)?.phone || ''
+  // The server's customer edit needs customers:update (admin, documents, data entry).
+  const canEditBank = can(PERM.CUSTOMERS_UPDATE)
+  const [bank, setBank] = useState(initial?.BANK_LOAN || '')
+  const [editingBank, setEditingBank] = useState(false)
+  const [bankInput, setBankInput] = useState('')
+  const [savingBank, setSavingBank] = useState(false)
+  const bankOptions = catalogValues('bank', { keep: bank || undefined })
 
   function startEditDealer() {
     setDealerInput(dealer)
@@ -227,6 +238,47 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
       toast.error(d?.detail || "Couldn't update the dealer", { duration: d?.conflict ? 8000 : 4000 })
     } finally {
       setSavingDealer(false)
+    }
+  }
+
+  function startEditBank() {
+    setBankInput(bank)
+    setEditingBank(true)
+  }
+
+  // Set / change / clear the customer's bank loan (a pick from the bank list;
+  // blank = no bank loan), after a confirmation showing old → new.
+  async function saveBank() {
+    const value = bankInput ? bankOptions.find((o) => o === bankInput) : ''
+    if (value === undefined) { toast.error('Pick a bank from the list'); return }
+    if (value === bank) { setEditingBank(false); return }
+    const ok = await confirm({
+      title: value
+        ? `${bank ? 'Change' : 'Set'} the bank loan for ${customer.CONSUMER_NAME}?`
+        : `Remove the bank loan for ${customer.CONSUMER_NAME}?`,
+      confirmLabel: value ? 'Save bank loan' : 'Remove bank loan',
+      tone: value ? undefined : 'danger',
+      body: <Change label="Bank loan" from={bank || 'No bank loan'} to={value || 'No bank loan'} />,
+    })
+    if (!ok) return
+    setSavingBank(true)
+    try {
+      // base: the bank shown here; a change by someone else meanwhile is a 409.
+      await updateCustomer(customer.id, { BANK_LOAN: value || null, base: { BANK_LOAN: bank || null } })
+      setBank(value)
+      setEditingBank(false)
+      onChange?.({ BANK_LOAN: value || null })
+      toast.success(value ? 'Bank loan updated' : 'Bank loan removed')
+    } catch (err) {
+      const d = err.response?.data
+      if (d?.conflict === 'customer') {
+        setBank(d.customer?.BANK_LOAN || '')
+        setEditingBank(false)
+        onChange?.({ BANK_LOAN: d.customer?.BANK_LOAN || null })
+      }
+      toast.error(d?.detail || "Couldn't update the bank loan", { duration: d?.conflict ? 8000 : 4000 })
+    } finally {
+      setSavingBank(false)
     }
   }
 
@@ -547,6 +599,63 @@ export default function PaymentCard({ customer, initial, onChange, onDirtyChange
               >
                 <Pencil className="w-3.5 h-3.5" />
                 {dealer ? 'Edit' : 'Set'}
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+
+      {/* Bank loan — part of the money comes from this bank; customer editors can set / change / clear it */}
+      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] mb-2">
+        <span className="text-xs text-gray-400 flex-shrink-0">Bank loan</span>
+        {editingBank ? (
+          <span className="flex items-center gap-1.5 min-w-0">
+            <div className="w-48 sm:w-56">
+              <ComboBox
+                value={bankInput}
+                onChange={setBankInput}
+                options={bankOptions}
+                placeholder="Search or pick bank…"
+                emptyLabel="No bank loan"
+                autoFocus
+                className="w-full px-2 py-1 text-sm rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-[#0f1713] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/30"
+              />
+            </div>
+            <button
+              onClick={saveBank}
+              disabled={savingBank}
+              title="Save bank loan"
+              className="p-1 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50"
+            >
+              {savingBank ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={() => setEditingBank(false)}
+              disabled={savingBank}
+              title="Cancel"
+              className="p-1 rounded-md text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-50"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5 min-w-0">
+            {bank ? (
+              <span className="inline-flex items-center gap-1 text-sm font-semibold truncate text-indigo-700 dark:text-indigo-300" title={`Bank loan from ${bank}`}>
+                <Landmark className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate">{bank}</span>
+              </span>
+            ) : (
+              <span className="text-sm text-gray-500 dark:text-gray-400">No bank loan</span>
+            )}
+            {canEditBank && (
+              <button
+                onClick={startEditBank}
+                title={bank ? 'Change bank loan' : 'Set bank loan'}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-semibold rounded-md text-[#1a3a2a] dark:text-emerald-400 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 flex-shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                {bank ? 'Edit' : 'Set'}
               </button>
             )}
           </span>

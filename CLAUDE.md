@@ -201,6 +201,9 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   with a call link from the dealer list's mobile ("Not set" in amber when blank); admins (`payments:manage`)
   get Edit / Set: a dealer pick-box (`ComboBox`, active dealers only), old → new confirmation, saved with
   `PUT /api/customers/{id}` `{DEALER_NAME}`.
+  Under it, **Bank loan** (`BANK_LOAN`, also sent by `GET /api/installations/{id}`; "No bank loan" when
+  null): users with `customers:update` (the customer edit's own permission; installation-only staff just see it)
+  get Set / Edit: a bank pick-box (clearing it = no loan), old → new confirmation, `PUT /api/customers/{id}` `{BANK_LOAN}`.
 - Frontend reads `permissions` from `/auth/me` (`utils/access.js`) only to show/hide UI. Pending users get a standalone `/welcome` page with no Layout/sidebar.
 - **The browser calls the backend on Render directly** (`VITE_API_URL`, required for production
   builds — `vite.config.js` fails the build without it; in dev it's unset and Vite proxies `/api`).

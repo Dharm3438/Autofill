@@ -132,7 +132,7 @@ export default function PaymentReceiptModal({ onClose }) {
   // After a save: refresh the tiles from the server's answer, and the list.
   function onPaymentChange(d) {
     const keep = {}
-    for (const k of ['total_payment', 'received_payment', 'remaining_payment', 'received_payments', 'DEALER_NAME']) {
+    for (const k of ['total_payment', 'received_payment', 'remaining_payment', 'received_payments', 'DEALER_NAME', 'BANK_LOAN']) {
       if (d?.[k] !== undefined) keep[k] = d[k]
     }
     setDetail((prev) => (prev ? { ...prev, ...keep } : prev))
