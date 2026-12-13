@@ -17,6 +17,14 @@
 // Rows come from GET /api/installations/overview?all=true&category=new&portal=found
 // (no on-hold customers). Opened like the other prints: the page opens the
 // window inside the click (openPrintWindow) and fills it here.
+//
+// The same report for **Portal missing** customers (`portal: 'missing'`: in the
+// app but not on the portal's application list, `?portal=missing`): same groups,
+// rows and summary. Many have no portal date, so no day count: they come after
+// the dated ones in each group, oldest registered first, and show the
+// registered date instead. This version also lists customers **on hold**
+// (`?category=on_hold`, any category; admins only), marked "On hold" with
+// who / when / why, because some of them have work done that was forgotten.
 
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays'
 
@@ -99,6 +107,20 @@ function dueDate(day) {
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}`
 }
 
+// The two versions of the report (`portal` option).
+export const PLAN_MODES = {
+  found: {
+    title: '45-day plan',
+    heading: 'Installations — 45-day plan',
+    meta: "New customers on the portal (not on hold) whose work up to the net meter isn't finished.",
+  },
+  missing: {
+    title: 'Portal missing plan',
+    heading: 'Installations — Portal missing plan',
+    meta: "New and on-hold customers in the app who are not on the portal's application list and whose work up to the net meter isn't finished. On-hold customers are marked “On hold”. Customers without a portal date have no day count: they come last in each group, oldest registered first.",
+  },
+}
+
 const isDone = (row, key) => (row.steps || []).some((s) => s.key === key && s.status === 'done')
 
 function tone(days) {
@@ -113,10 +135,13 @@ function tone(days) {
  * Returns PLAN_GROUPS with `items` [{row, days, left: [labels]}], each most
  * days first (no portal date last), then name.
  */
-export function groupFortyFiveDayPlan(rows, today) {
+export function groupFortyFiveDayPlan(rows, today, { portal = 'found' } = {}) {
   const groups = PLAN_GROUPS.map((g) => ({ ...g, items: [] }))
+  const wanted = portal === 'missing'
   for (const row of rows || []) {
-    if (row.customer_category === 'old' || row.on_hold || !row.portal_found) continue
+    // On hold: only in the Portal missing version (any category). Otherwise new only.
+    if (row.on_hold ? !wanted : row.customer_category === 'old') continue
+    if (Boolean(row.portal_found) !== !wanted) continue
     const siteLeft = SITE_JOBS.filter((j) => !isDone(row, j.key))
     const paperLeft = PAPER_JOBS.filter((j) => !isDone(row, j.key))
     if (!siteLeft.length && !paperLeft.length) continue // finished up to the net meter
@@ -127,7 +152,10 @@ export function groupFortyFiveDayPlan(rows, today) {
       left: [...siteLeft, ...paperLeft].map((j) => j.label),
     })
   }
+  // Most days first; no portal date last, oldest registered first among them.
   const order = (a, b) => (b.days ?? -1e9) - (a.days ?? -1e9)
+    || (a.days == null && String(a.row.REGISTERED_DATE || '9999')
+      .localeCompare(String(b.row.REGISTERED_DATE || '9999')))
     || String(a.row.CONSUMER_NAME || '').localeCompare(String(b.row.CONSUMER_NAME || ''))
   for (const g of groups) g.items.sort(order)
   return groups
@@ -164,6 +192,23 @@ function typeTag(t) {
   return ''
 }
 
+function holdTag(row) {
+  if (!row.on_hold) return ''
+  const h = row.hold || {}
+  const since = fmtDate(String(h.since || '').slice(0, 10))
+  const tip = [since && `since ${since}`, h.by_name && `by ${h.by_name}`].filter(Boolean).join(' ')
+  return `<span class="tag hold"${tip ? ` title="${esc(tip)}"` : ''}>On hold</span>`
+}
+
+function holdLine(row) {
+  if (!row.on_hold || !row.hold) return ''
+  const h = row.hold
+  const since = fmtDate(String(h.since || '').slice(0, 10))
+  const bits = [since && `since ${esc(since)}`, h.by_name && `by ${esc(h.by_name)}`, h.reason && `— ${esc(h.reason)}`]
+    .filter(Boolean).join(' ')
+  return bits ? `<div class="hold-line">On hold ${bits}</div>` : ''
+}
+
 function rowHtml({ row, days, left }, n, showMoney) {
   const noCost = row.payment_status === 'no_cost'
   const balance = Number(row.remaining_payment || 0)
@@ -184,7 +229,8 @@ function rowHtml({ row, days, left }, n, showMoney) {
     <td class="num">${n}</td>
     <td class="cust">
       <div class="name"><b>${esc(row.CONSUMER_NAME || 'Unnamed')}</b>
-        ${row.NAME_CHANGE ? '<span class="tag nc">Name change</span>' : ''}</div>
+        ${row.NAME_CHANGE ? '<span class="tag nc">Name change</span>' : ''}${holdTag(row)}</div>
+      ${holdLine(row)}
       <div class="sub">${sub || '—'}</div>
       ${row.INSTALLATION_CITY ? `<div class="sub">${esc(row.INSTALLATION_CITY)}</div>` : ''}
       ${row.BANK_LOAN ? `<div class="loan">Bank loan: <b>${esc(row.BANK_LOAN)}</b></div>` : ''}
@@ -195,7 +241,8 @@ function rowHtml({ row, days, left }, n, showMoney) {
     <td class="dealer">${esc(row.DEALER_NAME || '') || '<span class="muted">Not set</span>'}</td>
     <td class="c">${row.SOLAR_CAPACITY ? esc(row.SOLAR_CAPACITY) : '—'} ${typeTag(row.INSTALLATION_TYPE)}</td>
     <td class="c">${esc(fmtDate(row.SUBSIDY_APP_DATE)) || '—'}
-      ${row.SUBSIDY_APP_DATE ? `<div class="due">Due ${esc(dueDate(row.SUBSIDY_APP_DATE))}</div>` : ''}</td>
+      ${row.SUBSIDY_APP_DATE ? `<div class="due">Due ${esc(dueDate(row.SUBSIDY_APP_DATE))}</div>`
+    : row.REGISTERED_DATE ? `<div class="due">Registered ${esc(fmtDate(row.REGISTERED_DATE))}</div>` : ''}</td>
     ${daysCell}
     ${money}
   </tr>`
@@ -275,11 +322,14 @@ function needTable(title, unit, list) {
     </table>`
 }
 
-function summary(groups, printedText, showMoney) {
+function summary(groups, printedText, showMoney, mode) {
+  const noDateCol = mode === PLAN_MODES.missing
   const count = (g, f) => g.items.filter(f).length
   const over = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS
   const soon = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS - 7 && i.days <= PORTAL_TARGET_DAYS
   const ok = (i) => i.days != null && i.days <= PORTAL_TARGET_DAYS - 7
+  const noDate = (i) => i.days == null
+  const held = (i) => i.row.on_hold
   const money = (g) => g.items.reduce((a, { row }) => {
     if (row.payment_status !== 'no_cost') a.balance += Number(row.remaining_payment || 0)
     a.received += Number(row.received_payment || 0)
@@ -295,22 +345,25 @@ function summary(groups, printedText, showMoney) {
       <td class="c bad">${count(g, over) || ''}</td>
       <td class="c warn">${count(g, soon) || ''}</td>
       <td class="c">${count(g, ok) || ''}</td>
+      ${noDateCol ? `<td class="c muted">${count(g, noDate) || ''}</td><td class="c bad">${count(g, held) || ''}</td>` : ''}
       ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}
     </tr>`
   }
   return `<section class="summary">
-    <div class="kicker">45-day plan · ${esc(printedText)}</div>
-    <h1>Installations — 45-day plan</h1>
-    <p class="meta">New customers on the portal (not on hold) whose work up to the net meter isn't finished.
+    <div class="kicker">${esc(mode.title)} · ${esc(printedText)}</div>
+    <h1>${esc(mode.heading)}</h1>
+    <p class="meta">${esc(mode.meta)}
       Target: done within ${PORTAL_TARGET_DAYS} days of the portal date. Most urgent first in every group.</p>
     <table class="sum">
       <thead><tr><th>Group</th><th class="c">Customers</th><th class="c">Past 45 days</th>
         <th class="c">39–45 days</th><th class="c">Under 39 days</th>
+        ${noDateCol ? '<th class="c">No portal date</th><th class="c">On hold</th>' : ''}
         ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
       <tbody>${groups.map(line).join('')}</tbody>
       <tfoot><tr><td>Total</td><td class="c">${all.length}</td>
         <td class="c">${all.filter(over).length}</td><td class="c">${all.filter(soon).length}</td>
         <td class="c">${all.filter(ok).length}</td>
+        ${noDateCol ? `<td class="c">${all.filter(noDate).length}</td><td class="c">${all.filter(held).length}</td>` : ''}
         ${showMoney ? `<td class="amt">${esc(fmtINR(totalMoney.received))}</td><td class="amt">${esc(fmtINR(totalMoney.balance))}</td>` : ''}
       </tr></tfoot>
     </table>
@@ -358,6 +411,8 @@ export const PLAN_CSS = `
   .tag.res { color: #1d4ed8; border-color: #93c5fd; }
   .tag.com { color: #7c2d12; border-color: #fdba74; }
   .tag.nc { color: #6d28d9; border-color: #c4b5fd; margin-left: 4px; }
+  .tag.hold { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; margin-left: 4px; }
+  .hold-line { font-size: 9.5px; color: #b91c1c; }
   td.days { text-align: center; white-space: nowrap; width: 46px; }
   td.days b { font-size: 14px; }
   .due { font-size: 8.5px; color: #5a6b62; font-weight: 400; }
@@ -402,10 +457,11 @@ export const PLAN_CSS = `
 `
 
 /** The whole report as an HTML document. */
-export function fortyFiveDayPlanHtml(rows, { showMoney = true, now = new Date() } = {}) {
+export function fortyFiveDayPlanHtml(rows, { showMoney = true, now = new Date(), portal = 'found' } = {}) {
+  const mode = PLAN_MODES[portal] || PLAN_MODES.found
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const printedText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-  const groups = groupFortyFiveDayPlan(rows, today)
+  const groups = groupFortyFiveDayPlan(rows, today, { portal })
   let n = 1
   const sections = groups.map((g) => {
     const html = groupSection(g, n, showMoney)
@@ -414,26 +470,26 @@ export function fortyFiveDayPlanHtml(rows, { showMoney = true, now = new Date() 
   }).join('')
   return `<!doctype html>
 <html><head><meta charset="utf-8" />
-<title>45-day plan</title>
+<title>${esc(mode.title)}</title>
 <style>${PLAN_CSS}</style></head>
 <body>
   <div class="toolbar">
     <span>Landscape A4 · each group starts on a new page</span>
     <button type="button" onclick="window.print()">Print</button>
   </div>
-  ${summary(groups, printedText, showMoney)}
+  ${summary(groups, printedText, showMoney, mode)}
   ${sections}
 </body></html>`
 }
 
 /**
  * Fill `win` with the report.
- * @param {Array} rows   overview rows (all=true, category=new, portal=found)
- * @param {Object} opts  { win, showMoney }
+ * @param {Array} rows   overview rows (all=true, category=new, portal=found|missing)
+ * @param {Object} opts  { win, showMoney, portal: 'found' (default) | 'missing' }
  * @returns {boolean} false if the window was closed
  */
 export function printFortyFiveDayPlan(rows, opts = {}) {
-  const html = fortyFiveDayPlanHtml(rows, { showMoney: opts.showMoney !== false })
+  const html = fortyFiveDayPlanHtml(rows, { showMoney: opts.showMoney !== false, portal: opts.portal })
   const win = opts.win || window.open('', '_blank')
   if (!win || win.closed) return false
   win.document.open()
