@@ -1,14 +1,16 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Wrench, Search, RefreshCw, Settings2, Printer, X, SlidersHorizontal, CalendarDays,
-  ChevronLeft, ChevronRight, Landmark, UserPen,
+  ChevronLeft, ChevronRight, Landmark, UserPen, Loader2,
 } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
+import { getCustomer } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
-import { PERM } from '../utils/access'
+import { PERM, canWorkAnywhere } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
+import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import { printPendingByDealer } from '../utils/printPendingByDealer'
 import toast from 'react-hot-toast'
@@ -259,6 +261,9 @@ function PaymentCell({ customer: c, showGap }) {
 // On phones each row is a small card (no grid).
 const GRID_PAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_150px_minmax(140px,0.7fr)_92px] xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_150px_minmax(150px,0.75fr)_92px]'
 const GRID_NOPAY = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_150px_92px] xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_150px_92px]'
+// Admins' last column also holds Edit (written out: Tailwind only builds classes it sees).
+const GRID_PAY_EDIT = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_150px_minmax(140px,0.7fr)_132px] xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_150px_minmax(150px,0.75fr)_132px]'
+const GRID_NOPAY_EDIT = 'lg:grid lg:grid-cols-[minmax(0,1.4fr)_150px_132px] xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_150px_132px]'
 
 export default function InstallationsPage() {
   const [rows, setRows] = useState([])
@@ -299,7 +304,11 @@ export default function InstallationsPage() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersRef = useRef(null)
   const { values: catalogValues, items: catalogItems } = useCatalog()
-  const { can } = useAuth()
+  const { can, user } = useAuth()
+  // Admin: Edit (the customer form) next to Manage on every row.
+  const workAnywhere = canWorkAnywhere(user)
+  const [editCustomer, setEditCustomer] = useState(null)
+  const [openingEdit, setOpeningEdit] = useState(null)   // the row whose record is loading
   // Payments (amounts, the ₹ chip, payment filter, money sort) are admin-only.
   const canPayments = can(PERM.PAYMENTS_MANAGE)
   // The Payment card in Manage: installation staff too (add / edit, no removing).
@@ -534,7 +543,24 @@ export default function InstallationsPage() {
   }
 
   const tabLabel = categoryTabs.find((t) => t.key === categoryFilter)?.label || 'All'
-  const grid = canPayments ? GRID_PAY : GRID_NOPAY
+  const grid = workAnywhere
+    ? (canPayments ? GRID_PAY_EDIT : GRID_NOPAY_EDIT)
+    : (canPayments ? GRID_PAY : GRID_NOPAY)
+
+  // Edit customer details: load the full record, then open the same customer
+  // form as the Customers page (and the Today page's Edit).
+  async function openEdit(id) {
+    if (openingEdit) return
+    setOpeningEdit(id)
+    try {
+      const res = await getCustomer(id)
+      setEditCustomer(res.data.data)
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Couldn't open this customer")
+    } finally {
+      setOpeningEdit(null)
+    }
+  }
   const s = summary || {}
 
   return (
@@ -846,7 +872,7 @@ export default function InstallationsPage() {
                   className={`relative ${grid} gap-x-5 gap-y-2 items-center px-4 py-2.5 hover:bg-gray-50/80 dark:hover:bg-white/[0.03] transition-colors`}
                 >
                   {/* Customer */}
-                  <div className="min-w-0 pr-24 lg:pr-0">
+                  <div className={`min-w-0 ${workAnywhere ? "pr-32" : "pr-24"} lg:pr-0`}>
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
                       <button
                         type="button"
@@ -899,7 +925,18 @@ export default function InstallationsPage() {
                   )}
 
                   {/* Manage — top-right of the card on phones */}
-                  <div className="absolute right-4 top-2.5 lg:static lg:flex lg:justify-end">
+                  <div className="absolute right-4 top-2.5 flex items-center gap-1.5 lg:static lg:justify-end">
+                    {workAnywhere && (
+                      <button
+                        onClick={() => openEdit(c.id)}
+                        disabled={!!openingEdit}
+                        title="Edit customer details"
+                        aria-label={`Edit ${c.CONSUMER_NAME || 'customer'}'s details`}
+                        className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-50 transition-colors"
+                      >
+                        {openingEdit === c.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPen className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
                     <button
                       onClick={() => setManageCustomer(c)}
                       className="inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] transition-colors"
@@ -965,6 +1002,14 @@ export default function InstallationsPage() {
           </div>
         )}
       </div>
+
+      {editCustomer && (
+        <CustomerModal
+          customer={editCustomer}
+          onClose={() => setEditCustomer(null)}
+          onSaved={() => { setEditCustomer(null); fetchData({ fresh: true }) }}
+        />
+      )}
 
       {manageCustomer && (
         <InstallationModal

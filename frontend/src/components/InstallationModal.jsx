@@ -1,11 +1,18 @@
 import { useState, useEffect, useRef } from 'react'
 import {
   X, Check, Link2, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
+  UserCheck, MessageCircle,
 } from 'lucide-react'
 import {
   getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationSerials,
 } from '../api/installations'
+import { assignWorker } from '../api/today'
+import { sendSiteLinks } from '../api/site'
 import toast from 'react-hot-toast'
+import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
+import {
+  TONE, customerLines, dateLine, JOB_NAME, linkStatus, shortDay, SITE_LINK_JOBS,
+} from './today/shared'
 
 import { fmtDate } from '../utils/format'
 import HoldSection from './HoldSection'
@@ -83,6 +90,49 @@ function DoneDetails({ date, person, workers, onDate, onPerson }) {
         </label>
       )}
     </>
+  )
+}
+
+// Admin only: who does a pending job. The same assignment as the Today page
+// (PUT /today/assign, `today_assign`), so it shows there at once and the other
+// way round. Send WhatsApps the worker, with their site link for site jobs,
+// exactly like the Today page's Send.
+const JOB_LABEL = { ...JOB_NAME, office: 'Documents ready', dcr_rts: 'DCR & RTS', net_meter: 'Net meter' }
+
+function AssignBox({ job, assign, busy, onAssign, onSend }) {
+  const workers = assign.workers?.[job] || []
+  const current = assign.person?.assigned?.[job] || ''
+  const status = current ? linkStatus(assign.person || {}, job, current) : null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <label className={`${smallField} w-[9.5rem] ${current ? '!border-sky-300 dark:!border-sky-500/40' : 'border-dashed'}`} title={`Assign ${JOB_LABEL[job] || job} (shows on the Today page)`}>
+        {busy ? <Loader2 className="w-3.5 h-3.5 text-sky-600 animate-spin flex-shrink-0" />
+          : <UserCheck className={`w-3.5 h-3.5 flex-shrink-0 ${current ? 'text-sky-600 dark:text-sky-400' : 'text-gray-400'}`} />}
+        <select
+          value={current}
+          disabled={busy}
+          onChange={(ev) => onAssign(job, ev.target.value)}
+          aria-label={`Assign ${JOB_LABEL[job] || job}`}
+          className={`w-full min-w-0 bg-transparent text-[12.5px] focus:outline-none cursor-pointer disabled:opacity-60 ${current ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400'}`}
+        >
+          <option value="">Assign to…</option>
+          {workers.map((name) => <option key={name} value={name}>{name}</option>)}
+          {current && !workers.includes(current) && <option value={current}>{current}</option>}
+        </select>
+      </label>
+      {current && (
+        <button
+          type="button"
+          onClick={() => onSend(job, current)}
+          title={SITE_LINK_JOBS.has(job) ? `Send ${current} their photo link on WhatsApp` : `Send the details to ${current} on WhatsApp`}
+          aria-label={`Send to ${current} on WhatsApp`}
+          className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-[#128C7E] dark:text-[#25D366] hover:bg-emerald-50 dark:hover:bg-white/10"
+        >
+          <MessageCircle className="w-4 h-4" />
+        </button>
+      )}
+      {status && <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${TONE[status.tone]}`}>{status.text}</span>}
+    </div>
   )
 }
 
@@ -164,6 +214,8 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   const [payData, setPayData] = useState(null)  // the Payment card's starting data (payments:record)
   const [payDirty, setPayDirty] = useState(false)  // the Payment card has unsaved edits
   const [pane, setPane] = useState('checklist')  // phones: which half shows (checklist / payment + hold)
+  const [assign, setAssign] = useState(null)     // admin only: worker assignments (AssignBox)
+  const [assigning, setAssigning] = useState('')  // the job being saved
   const [confirm, confirmDialog] = useConfirm()
   const changedRef = useRef(false)
   const backdropDownRef = useRef(false)        // the mouse went down on the backdrop
@@ -186,6 +238,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       savedSerialsRef.current = JSON.stringify(sr)
       setInstallationDate(data.INSTALLATION_DATE || '')
       setHold({ on_hold: !!data.on_hold, hold: data.hold || null })
+      setAssign(data.assign || null)
     } catch {
       toast.error('Failed to load installation steps')
     } finally {
@@ -308,6 +361,11 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     }))
     // Prefill today's date when the first member is ticked.
     if (markingDone && !groupEdits[gkey]?.completed_date) patchGroup(gkey, 'completed_date', today())
+    // …and "Done by" with the worker the job was assigned to.
+    if (markingDone && !groupEdits[gkey]?.performed_by) {
+      const name = assignedFor(key)
+      if (name) patchGroup(gkey, 'performed_by', name)
+    }
   }
 
   // Unticking a step the app ticked (site link, signing, DCR) asks first.
@@ -369,6 +427,15 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     setEdits((prev) => {
       const cur = prev[key]
       const nextStatus = cur.status === 'done' ? 'pending' : 'done'
+      // Unticking a step that is saved as pending drops what ticking filled
+      // in, so a tick + untick leaves nothing to save.
+      const saved = steps.find((st) => st.key === key)
+      if (nextStatus === 'pending' && saved?.status !== 'done') {
+        return {
+          ...prev,
+          [key]: { status: 'pending', completed_date: saved?.completed_date || '', performed_by: saved?.performed_by || '' },
+        }
+      }
       return {
         ...prev,
         [key]: {
@@ -377,6 +444,8 @@ export default function InstallationModal({ customer, canPayments = false, canHo
           // Prefill today's date when marking done with no date yet.
           completed_date:
             nextStatus === 'done' && !cur.completed_date ? today() : cur.completed_date,
+          // "Done by" = the worker the job was assigned to, when not set yet.
+          performed_by: nextStatus === 'done' && !cur.performed_by ? assignedFor(key) : cur.performed_by,
         },
       }
     })
@@ -447,6 +516,83 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     }
   }
 
+  // The Today job a step is assigned under (null = none, or not an admin).
+  const jobOf = (key) => assign?.step_job?.[key] || null
+
+  // The assigned worker for a step, if they may be its "Done by".
+  function assignedFor(key) {
+    const name = assign?.person?.assigned?.[jobOf(key)]
+    const step = steps.find((st) => st.key === key)
+    return name && (step?.workers || []).includes(name) ? name : ''
+  }
+
+  function setPerson(patchFn) {
+    setAssign((prev) => (prev ? { ...prev, person: patchFn(prev.person || {}) } : prev))
+  }
+
+  // Same rules as the Today page's Assign (pages/TodayPage.jsx `assign`).
+  async function onAssign(job, worker) {
+    const p = assign?.person || {}
+    const old = p.assigned?.[job]
+    const oldLink = old && old !== worker && SITE_LINK_JOBS.has(job) && !p.site_sent?.[job] ? p.links?.[old] : null
+    if (oldLink) {
+      const ok = await confirm({
+        title: worker ? `Give ${JOB_LABEL[job]} to ${worker}?` : `Take ${JOB_LABEL[job]} off ${old}?`,
+        body: (
+          <div className="space-y-2">
+            <p>{old}&apos;s link was sent {shortDay(oldLink.sent_at)}{oldLink.opened_at ? ' and opened' : ''}. It stops showing <b>{JOB_LABEL[job]}</b> for {p.name} at once.</p>
+            {worker && <p>Nothing is sent to {worker} until you tap Send.</p>}
+          </div>
+        ),
+        confirmLabel: worker ? `Give to ${worker}` : 'Unassign',
+      })
+      if (!ok) return
+    }
+    setAssigning(job)
+    try {
+      await assignWorker({ customer_id: customer.id, job, worker: worker || null })
+      changedRef.current = true
+      setPerson((prev) => {
+        const assigned = { ...(prev.assigned || {}) }
+        if (worker) assigned[job] = worker; else delete assigned[job]
+        return { ...prev, assigned }
+      })
+      toast.success(`${JOB_LABEL[job]}: ${worker ? `assigned to ${worker}` : 'unassigned'}`)
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Couldn't save. Try again.")
+    } finally {
+      setAssigning('')
+    }
+  }
+
+  // Same message as the Today page's Send, for this one customer. Site jobs
+  // make (or renew) the worker's own link now, on this tap.
+  async function onSend(job, worker) {
+    const p = assign?.person || {}
+    const phone = assign?.phones?.[worker]
+    if (!phone) toast(`No mobile saved for ${worker}. Pick the chat in WhatsApp, or add it in Dropdown Lists → Workers.`, { duration: 6000 })
+    const text = (url) => {
+      const lines = [`*${JOB_LABEL[job]} · ${dateLine(localToday())}*`, `${worker}: 1 customer`, '', ...customerLines(p, 1)]
+      if (url) lines.push(`Send photos here: ${url}`)
+      return lines.join('\n')
+    }
+    if (!SITE_LINK_JOBS.has(job)) {
+      openWhatsApp(phone, text())
+      return
+    }
+    let link = null
+    try {
+      await openWhatsAppWhenReady(phone, async () => {
+        link = (await sendSiteLinks(worker, [customer.id])).data.data.links?.[customer.id] || null
+        return text(link?.url)
+      })
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Couldn't make the link. Try again.")
+      return
+    }
+    if (link) setPerson((prev) => ({ ...prev, links: { ...(prev.links || {}), [worker]: link } }))
+  }
+
   const doneCount = steps.filter((s) => s.status === 'done').length
   const serialsDirty = JSON.stringify(serials) !== savedSerialsRef.current
 
@@ -502,6 +648,10 @@ export default function InstallationModal({ customer, canPayments = false, canHo
           {!done && <p className="text-[11.5px] text-gray-400 dark:text-gray-500">Pending</p>}
           {done && autoSource(step) && <div className="mt-0.5"><SourceBadge step={step} /></div>}
         </div>
+
+        {!done && step.status !== 'done' && assignAt[step.key] && (
+          <AssignBox job={assignAt[step.key]} assign={assign} busy={assigning === assignAt[step.key]} onAssign={onAssign} onSend={onSend} />
+        )}
 
         {done && (
           <div className="flex flex-wrap items-center gap-2">
@@ -568,6 +718,9 @@ export default function InstallationModal({ customer, canPayments = false, canHo
             </p>
             {item.steps.some(autoSource) && <div className="mt-0.5"><SourceBadge step={item.steps.find(autoSource)} /></div>}
           </div>
+          {assignAt[item.key] && (
+            <AssignBox job={assignAt[item.key]} assign={assign} busy={assigning === assignAt[item.key]} onAssign={onAssign} onSend={onSend} />
+          )}
           {anyDone && (
             <div className="flex flex-wrap items-center gap-2">
               <DoneDetails
@@ -624,6 +777,20 @@ export default function InstallationModal({ customer, canPayments = false, canHo
 
   const items = toItems(steps)
   const stages = toStages(items)
+  // Where each job's Assign box goes: the first pending step / group of that
+  // job (DCR Ready and RTS Upload share one assignment, so it shows once).
+  const assignAt = {}
+  if (assign) {
+    const shown = new Set()
+    items.forEach((it) => {
+      const members = it.type === 'group' ? it.steps : [it.step]
+      const job = jobOf(members[0]?.key)
+      if (!job || shown.has(job) || !assign.workers?.[job]) return
+      if (members.every((m) => m.status === 'done')) return
+      shown.add(job)
+      assignAt[it.key] = job
+    })
+  }
   const doneOf = (stage) => {
     const keys = stage.items.flatMap((it) => (it.type === 'group' ? it.steps.map((m) => m.key) : [it.key]))
     return [steps.filter((st) => keys.includes(st.key) && st.status === 'done').length, keys.length]

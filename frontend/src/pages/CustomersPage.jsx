@@ -3,11 +3,12 @@ import { useSearchParams } from 'react-router-dom'
 import { UserPlus, Search, RefreshCw, Users, ListPlus, X, ChevronLeft, ChevronRight, CalendarDays } from 'lucide-react'
 import { getCustomers } from '../api/customers'
 import CustomerModal from '../components/CustomerModal'
+import InstallationModal from '../components/InstallationModal'
 import CustomerTable from '../components/CustomerTable'
 import CatalogModal from '../components/CatalogModal'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
-import { PERM } from '../utils/access'
+import { PERM, canWorkAnywhere } from '../utils/access'
 
 // Sort options — values match the server's `sort` param (customers router).
 // Registered date = portal date, else application date, else the day added
@@ -67,7 +68,10 @@ function pageList(page, totalPages) {
 }
 
 export default function CustomersPage() {
-  const { can } = useAuth()
+  const { can, user } = useAuth()
+  // Admin: Manage (steps, payments, assigning workers, hold) right from this list.
+  const workAnywhere = canWorkAnywhere(user)
+  const [manageCustomer, setManageCustomer] = useState(null)
   const canCreate = can(PERM.CUSTOMERS_CREATE)
   const canHold = can(PERM.CUSTOMERS_HOLD)   // the On hold list is admin-only
   const canManageCatalog = can(PERM.CATALOG_MANAGE)
@@ -371,6 +375,7 @@ export default function CustomersPage() {
             <CustomerTable
               customers={customers}
               onEdit={openEdit}
+              onManage={workAnywhere ? setManageCustomer : undefined}
               onRefresh={refreshAll}
               onRowReplace={replaceRow}
               onRowPatch={patchRow}
@@ -435,6 +440,16 @@ export default function CustomersPage() {
           customer={editCustomer}
           onClose={() => setShowModal(false)}
           onSaved={onSaved}
+        />
+      )}
+
+      {manageCustomer && (
+        <InstallationModal
+          customer={manageCustomer}
+          canPayments={can(PERM.PAYMENTS_RECORD)}
+          canHold={canHold}
+          onClose={() => setManageCustomer(null)}
+          onChanged={() => refreshAll()}
         />
       )}
 

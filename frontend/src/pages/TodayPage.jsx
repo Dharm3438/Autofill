@@ -19,7 +19,7 @@ import CustomerModal from '../components/CustomerModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
   card, muted, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
-  dateLine, copyText,
+  dateLine, copyText, customerLines, SITE_LINK_JOBS, JOB_NAME, shortDay, linkStatus,
 } from '../components/today/shared'
 
 // Today page: the server (GET /api/today) decides which list each customer is
@@ -208,20 +208,6 @@ function whatsappText(team, rows, people, today) {
   return lines.join('\n')
 }
 
-// One customer's details for a worker: name, phone, address, panels,
-// inverter and dealer (no kW, map link or consumer no).
-function customerLines(p, n) {
-  const place = [p.city, p.district].filter(Boolean).join(', ')
-  const address = [p.address, place, p.pin].filter(Boolean).join(', ')
-  const out = [`*${n}. ${p.name}*`]
-  if (p.phone) out.push(`Phone: ${p.phone}`)
-  if (address) out.push(`Address: ${address}`)
-  if (p.panels) out.push(`Panels: ${p.panels}`)
-  if (p.inverter) out.push(`Inverter: ${p.inverter}`)
-  if (p.dealer) out.push(`Dealer: ${p.dealer}`)
-  return out
-}
-
 // Drop one customer from every list and Done table (put on hold): no reload,
 // so the other rows keep their place.
 function withoutCustomer(prev, id) {
@@ -243,24 +229,8 @@ function workerText(team, worker, ids, people, today, links = {}) {
   return lines.join('\n')
 }
 
-// Today's site jobs that have a site link (the job and the link part share a
-// name: backend routers/site.link_scope). Sending one of these lists makes the
-// worker's link; Office papers and Net meter are sent without one.
-const SITE_LINK_JOBS = new Set(['structure', 'grouting', 'painting', 'wiring', 'inverter', 'panels'])
-const JOB_NAME = { structure: 'Structure', grouting: 'Cement grouting', painting: 'Colour', wiring: 'Wiring', inverter: 'Inverter', panels: 'Panels' }
 function copyLink(url) {
   navigator.clipboard.writeText(url).then(() => toast.success('Link copied'), () => toast.error(url, { duration: 10000 }))
-}
-const shortDay = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '')
-// A row's site-link status for its job's worker: photos sent / link sent
-// (opened or not) / not sent yet. Null when the list has no site link.
-function linkStatus(p, job, who) {
-  if (!SITE_LINK_JOBS.has(job) || !who) return null
-  const sent = p.site_sent?.[job]
-  if (sent && sent[1] === who) return { tone: 'ok', text: `Photos sent ${shortDay(sent[0])}` }
-  const link = p.links?.[who]
-  if (!link) return { tone: 'plain', text: 'Link not sent' }
-  return { tone: 'acc', text: `Link sent ${shortDay(link.sent_at)} · ${link.opened_at ? 'opened' : 'not opened yet'}`, url: link.url }
 }
 
 // Payment received: most received first; No payment: newest registered first.

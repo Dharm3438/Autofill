@@ -42,3 +42,36 @@ export async function copyText(text, toast) {
     toast.error('Select the text and copy it.')
   }
 }
+
+// Also used by Installations → Manage's Assign / Send (components/InstallationModal.jsx).
+
+// One customer's details for a worker: name, phone, address, panels,
+// inverter and dealer (no kW, map link or consumer no).
+export function customerLines(p, n) {
+  const place = [p.city, p.district].filter(Boolean).join(', ')
+  const address = [p.address, place, p.pin].filter(Boolean).join(', ')
+  const out = [`*${n}. ${p.name}*`]
+  if (p.phone) out.push(`Phone: ${p.phone}`)
+  if (address) out.push(`Address: ${address}`)
+  if (p.panels) out.push(`Panels: ${p.panels}`)
+  if (p.inverter) out.push(`Inverter: ${p.inverter}`)
+  if (p.dealer) out.push(`Dealer: ${p.dealer}`)
+  return out
+}
+
+// Today's site jobs that have a site link (the job and the link part share a
+// name: backend routers/site.link_scope). Sending one of these lists makes the
+// worker's link; Office papers and Net meter are sent without one.
+export const SITE_LINK_JOBS = new Set(['structure', 'grouting', 'painting', 'wiring', 'inverter', 'panels'])
+export const JOB_NAME = { structure: 'Structure', grouting: 'Cement grouting', painting: 'Colour', wiring: 'Wiring', inverter: 'Inverter', panels: 'Panels' }
+export const shortDay = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '')
+// A row's site-link status for its job's worker: photos sent / link sent
+// (opened or not) / not sent yet. Null when the list has no site link.
+export function linkStatus(p, job, who) {
+  if (!SITE_LINK_JOBS.has(job) || !who) return null
+  const sent = p.site_sent?.[job]
+  if (sent && sent[1] === who) return { tone: 'ok', text: `Photos sent ${shortDay(sent[0])}` }
+  const link = p.links?.[who]
+  if (!link) return { tone: 'plain', text: 'Link not sent' }
+  return { tone: 'acc', text: `Link sent ${shortDay(link.sent_at)} · ${link.opened_at ? 'opened' : 'not opened yet'}`, url: link.url }
+}

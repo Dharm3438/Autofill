@@ -107,6 +107,16 @@ JOB_WORKER_STEP = {
 }
 
 
+# Checklist step → the Today job it is assigned under: Installations → Manage
+# shows an "Assign to…" box on these steps (the wiring group's parts all map to
+# "wiring"; DCR Ready and RTS Upload share "dcr_rts").
+STEP_JOB = {
+    **{step: job for job, step in JOB_WORKER_STEP.items()},
+    **{k: "wiring" for k in WIRING_KEYS},
+    "rts_upload": "dcr_rts",
+}
+
+
 def job_workers(workers=None) -> dict:
     """job → the workers it can be assigned to (A–Z), from `workers` (a Roster,
     services/workers): every site job and the net meter offer the site
@@ -437,6 +447,25 @@ def build_today(customers: list, today: date, show_money: bool, workers=None) ->
     return data
 
 
+def assign_info(c: dict, workers=None, phones=None) -> dict:
+    """Manage's "Assign to…" boxes for one customer (read with TODAY_FIELDS):
+    the same `today_assign`, workers and site-link status the Today page shows.
+    `person` is the Today page's record (assigned, links, site_sent, and the
+    lines of the worker's WhatsApp message)."""
+    _, by_key, done = _checklist(c)
+    return {
+        "step_job": STEP_JOB,
+        "workers": job_workers(workers),
+        "person": person(c, by_key, done, show_money=False),
+        "phones": dict(phones or {}),
+    }
+
+
+async def worker_phones(db) -> dict:
+    return {doc["value"]: doc.get("phone")
+            async for doc in db.catalog_items.find({"type": "worker"}, {"value": 1, "phone": 1})}
+
+
 async def _board(db, user) -> dict:
     """The whole Today board for this user (see build_today)."""
     customers = [c async for c in db.customers.find(TODAY_QUERY, TODAY_FIELDS)]
@@ -445,10 +474,7 @@ async def _board(db, user) -> dict:
         show_money=has_perm(user, P.PAYMENTS_MANAGE),
         workers=await worker_roster(db),
     )
-    data["worker_phones"] = {
-        doc["value"]: doc.get("phone")
-        async for doc in db.catalog_items.find({"type": "worker"}, {"value": 1, "phone": 1})
-    }
+    data["worker_phones"] = await worker_phones(db)
     return data
 
 
