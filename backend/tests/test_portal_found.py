@@ -106,5 +106,19 @@ class ListFilterTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 400)
 
 
+class TodayTest(unittest.TestCase):
+    """The Today page gets the flag per customer (it filters in the browser)."""
+
+    def test_person_carries_portal_found(self):
+        from app.routers import today
+        self.assertIn("portal_found", today.TODAY_FIELDS)
+        for stored, expected in ((True, True), (False, False), (None, False)):
+            c = {"CONSUMER_NAME": "A", "installation_steps": steps([])}
+            if stored is not None:
+                c["portal_found"] = stored
+            _, by_key, done = today._checklist(c)
+            self.assertIs(today.person(c, by_key, done, show_money=False)["portal_found"], expected)
+
+
 if __name__ == "__main__":
     unittest.main()

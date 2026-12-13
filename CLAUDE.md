@@ -425,7 +425,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   [--dry-run]` (consumer-number digits only, like `consumer_digits`; takes a `db_backup` first, asks for MARK). Not
   updated by any page: run it again with a newer file. Missing field = missing (`PORTAL_QUERIES` in
   `models/customer.py`). Customers and Installations take `?portal=found|missing` and show a badge on every row
-  (`components/PortalBadge.jsx`, labels in `utils/portal.js`). Tests: `backend/tests/test_portal_found.py`.
+  (`components/PortalBadge.jsx`, labels in `utils/portal.js`). The Today page gets `portal_found` per customer
+  (`person` in `routers/today.py`), shows the badge on every row and filters in the browser (a "Portal" box beside
+  District / Dealer; off while searching, like them). Tests: `backend/tests/test_portal_found.py`.
 - **On hold** (admin only — `customers:hold`): the last section of Manage, and the Hold button on
   the Today page's worker lists. "Put on hold…" → optional reason → Confirm sets
   `on_hold: {since, by, by_name, reason}`; allowed at any stage. "Take off hold" (Manage only)
