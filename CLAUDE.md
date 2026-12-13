@@ -790,8 +790,11 @@ they have, no Dealer column, numbered from 1); the window's Show picker prints o
   out) and one message — the Today message's customer lines (name, phone, address + PIN, panels, inverter, dealer;
   `pin` / `dealer` in the link's `customer`), the work done (part · date · worker), panel serials and the inverter
   serial; the worker picks the group or chat. Photos are fetched from R2 only on the tap; if that outlasts the
-  browser's share window the button becomes "Share now". The message is also copied (WhatsApp drops the caption on
-  some phones); without file sharing (computers) it opens WhatsApp with the message only.
+  browser's share window the button becomes "Share now". Photos are fetched with `cache: 'no-store'` (the copy the
+  page's <img> cached has no CORS header, so fetch would fail) and marked image/jpeg; at most 10 per share (Chrome's
+  limit: "Share next photos", message with the first batch); on iPhone the photos go alone and "Now send the message"
+  follows (WhatsApp keeps only the text there otherwise). The message is also copied; a fetch or share failure shows
+  its reason in red (never falls back to a message-only share).
   Tests: `backend/tests/test_site_capture.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`

@@ -91,21 +91,37 @@ export function shareMessage(info) {
 
 // Fetch every photo as a File (in parallel). Photos that fail are skipped and
 // counted in `failed`.
+//
+// `cache: 'no-store'`: the page already showed these photos with <img>, and
+// the browser keeps that copy without R2's CORS header; reusing it for fetch()
+// fails as a CORS error, which left the share with no photos at all.
+// Every file is marked image/jpeg (all site photos are JPEGs): Android's share
+// menu refuses a file of an unknown type.
 export async function loadSharePhotos(info) {
   const list = sharePhotoList(info)
+  let reason = ''
   const res = await Promise.all(list.map(async (p) => {
     try {
-      const r = await fetch(p.url)
-      if (!r.ok) throw new Error(String(r.status))
+      const r = await fetch(p.url, { cache: 'no-store', mode: 'cors' })
+      if (!r.ok) throw new Error(r.status === 403 ? 'link expired, reload the page' : `server said ${r.status}`)
       const blob = await r.blob()
-      return new File([blob], p.name, { type: blob.type || 'image/jpeg' })
-    } catch {
+      return new File([blob], p.name, { type: 'image/jpeg' })
+    } catch (e) {
+      reason = reason || e?.message || 'network error'
       return null
     }
   }))
   const files = res.filter(Boolean)
-  return { files, failed: list.length - files.length }
+  return { files, failed: list.length - files.length, reason }
 }
+
+// Android's Chrome shares at most 10 files at a time.
+export const MAX_FILES_PER_SHARE = 10
+
+// iPhone: WhatsApp keeps only the text when photos and text are shared together,
+// so there the photos go alone and the message is a second step.
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 
 export function canShareFiles(files) {
   try {
