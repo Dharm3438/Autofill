@@ -71,7 +71,7 @@ _TOTAL_STEPS = len(_STEP_KEY_LIST)
 OVERVIEW_PAGE_SIZE_MAX = 100
 
 # Overview sort orders. Each ends in name then _id so paging is stable.
-# Progress, money ahead and missing break ties latest-first on _date_sort, the
+# Progress and money ahead break ties latest-first on _date_sort, the
 # registered date (models/customer.registered_date: portal date, else
 # application date, else the day added).
 SORTS = {
@@ -85,10 +85,11 @@ SORTS = {
     # Customers without a portal date go last either way (an ascending sort
     # alone would put them first).
     "portal_date_asc": {"_no_portal_date": 1, "SUBSIDY_APP_DATE": 1, "_name_sort": 1, "_id": 1},
-    # Most blank customer fields first (see EXPECTED_CUSTOMER_FIELDS), so the
-    # office can work down the list filling them in.
-    "missing_desc": {"_missing_count": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
 }
+
+# Sorts the page no longer offers, answered with a current one so a tab still
+# open on the old page (or a remembered choice) keeps working.
+RETIRED_SORTS = {"missing_desc": "registered_desc"}
 
 # The fields the "Missing field" filter offers, for the page's dropdown.
 EXPECTED_FIELD_OPTIONS = [{"key": k, "label": field_label(k)} for k in EXPECTED_CUSTOMER_FIELDS]
@@ -111,6 +112,7 @@ def _overview_base_pipeline(query: dict) -> list:
       _status      — not_started / in_progress / completed
       _name_sort   — lower-cased name, for a case-insensitive A→Z tiebreak
       _missing     — EXPECTED_CUSTOMER_FIELDS that are blank; _missing_count its size
+                     (the "Missing details" filter)
       _date_sort   — REGISTERED_DATE ("YYYY-MM-DD", so text order is date
                      order; portal date, else application date for a record
                      not synced yet), for the registered sorts and tiebreaks
@@ -278,7 +280,6 @@ def _overview_row(c: dict, user: dict) -> dict:
         "REGISTERED_DATE": c.get("REGISTERED_DATE"),
         # Missing counts as new (category_query); on hold is shown from on_hold.
         "customer_category": "old" if c.get("customer_category") == "old" else "new",
-        "missing_fields": c.get("_missing") or [],
         # Badges on the row: the loan's bank, and whether the name has changed.
         "BANK_LOAN": c.get("BANK_LOAN") or None,
         "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
@@ -325,7 +326,6 @@ async def installations_overview(
       progress    — most steps done first, then name (the default)
       registered_desc / registered_asc — by the registered date
       portal_date_desc / portal_date_asc — by the portal application date
-      missing_desc — most blank customer fields first
       money_ahead — paid % minus work-done % (highest first), so customers who
                     have paid but whose work hasn't caught up come first; ties
                     go to the higher paid %, then name
@@ -398,7 +398,7 @@ async def installations_overview(
         row_filter = {**row_filter, "_status": status}
     row_match = [{"$match": row_filter}] if row_filter else []
 
-    sort_spec = SORTS.get(sort)
+    sort_spec = SORTS.get(RETIRED_SORTS.get(sort, sort))
     if sort_spec is None:
         # (`status` here is the query param, not the fastapi module.)
         raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")

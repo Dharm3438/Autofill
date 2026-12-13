@@ -353,8 +353,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   fields in any order — "Ravindra Chavan" finds "Ravindra Govind Chavan"; a number typed with
   spaces/dashes is joined into one run of digits, `search_words`; **fuzzy names**, see below). Both also take `date_from`/`date_to` on the portal
   application date (SUBSIDY_APP_DATE, indexed) and sort `registered_desc|asc` (and the older
-  `portal_date_desc|asc`, no longer offered in the UI). On Installations the Progress, Money-ahead and
-  Missing sorts break ties latest-first on the registered date (`_date_sort`), then name.
+  `portal_date_desc|asc`, no longer offered in the UI). On Installations the Progress and Money-ahead
+  sorts break ties latest-first on the registered date (`_date_sort`), then name.
 - **Fuzzy search** (every search box): a misspelt name still finds the customer. Server: `search_filter` in
   `services/fuzzy_search.py` (Customers, Installations, Payment Receipt window, Quotations); browser: `searchPlan` /
   `matchesWords` / `filterBySearch` in `utils/search.js` (Today, Request payments, Activity, Users, Dropdown Lists,
@@ -375,10 +375,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   missing or stale after writes that bypass the API. Installations default sort = `money_ahead` (`installations.sort.v2`; users without `payments:manage` get `progress`). Customers page default sort = `registered_desc`
   (`customers.sort.v2` in localStorage); Today's "registered", Sales' sale day
   (`SALE_DATE`) and Installations' `_date_sort` all use it. Tests: `backend/tests/test_registered_date.py`. Installations also takes `missing=any|<FIELD>` (customers with
-  that customer detail blank) and sort `missing_desc` (most blank first); the fields checked are
+  that customer detail blank: the "Missing details" filter and the Dashboard's count); the fields checked are
   `EXPECTED_CUSTOMER_FIELDS` in `models/customer.py` (not email, bank loan, name change, inverter serial,
-  agreement cost or derived ones). Each row lists its `missing_fields`; users with `customers:update` get
-  a "Fill in" button that opens the customer form. Rows also carry `BANK_LOAN` / `NAME_CHANGE` and show a
+  agreement cost or derived ones). There is no per-row "N missing" badge and no Missing sort any more (a
+  sent `missing_desc` is answered as `registered_desc`, `RETIRED_SORTS`). Rows also carry `BANK_LOAN` / `NAME_CHANGE` and show a
   "Bank loan" (bank in the tooltip) / "Name change" badge beside the name; `flag=bank_loan|name_change`
   (`FLAG_QUERIES` in `routers/installations.py`, Filters menu) lists only those customers. Sales, Request payments and the Dashboard look
   only at "new" customers not on hold (the Dashboard asks the overview for `category=new`) (`NEW_NOT_ON_HOLD` in `models/customer.py`): every "old" one, imported

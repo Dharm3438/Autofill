@@ -1,16 +1,14 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Wrench, Search, RefreshCw, Settings2, Printer, X, SlidersHorizontal, CalendarDays,
-  ChevronLeft, ChevronRight, AlertTriangle, Landmark, UserPen,
+  ChevronLeft, ChevronRight, Landmark, UserPen,
 } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
-import { getCustomer } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
-import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
 import { printPendingByDealer } from '../utils/printPendingByDealer'
 import toast from 'react-hot-toast'
@@ -60,7 +58,6 @@ const SORT_LABEL = {
   money_ahead: 'Money ahead of work',
   registered_desc: 'Registered date (latest)',
   registered_asc: 'Registered date (earliest)',
-  missing_desc: 'Most missing fields',
 }
 // Registered date = portal date, else application date, else the day added
 // (the same order Customers, Today and Sales use).
@@ -69,7 +66,6 @@ const SORT_HINT = {
   money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first; ties show the latest registered date first',
   registered_desc: 'Latest registered first (portal date, else application date, else the day added)',
   registered_asc: 'Earliest registered first (portal date, else application date, else the day added)',
-  missing_desc: 'Customers with the most blank customer details first, so they can be filled in',
 }
 
 // The chosen sort and rows per page are remembered per browser (storage can
@@ -147,7 +143,7 @@ function TypeTag({ customer: c }) {
 // The "Bank loan / Name change" filter (server: FLAG_QUERIES in routers/installations.py).
 const FLAG_LABEL = { bank_loan: 'Bank loan', name_change: 'Name change' }
 
-// Badges beside the name, the same size as "3 missing": the customer has a bank
+// Badges beside the name: the customer has a bank
 // loan (the bank in the tooltip), and the consumer's name has changed.
 const FLAG_BADGE = 'inline-flex items-center gap-1 flex-shrink-0 text-[10.5px] font-semibold px-1.5 py-px rounded border'
 function FlagBadges({ customer: c }) {
@@ -172,33 +168,6 @@ function FlagBadges({ customer: c }) {
         </span>
       )}
     </>
-  )
-}
-
-// "3 missing" — the customer details still blank (the server's list of fields
-// every customer should have). A button that opens the customer form for
-// users who may edit customers; the tooltip lists them.
-function MissingBadge({ customer: c, labelOf, onFill }) {
-  const missing = c.missing_fields || []
-  if (!missing.length) return null
-  const names = missing.map(labelOf).join(', ')
-  const cls = 'inline-flex items-center gap-1 flex-shrink-0 text-[10.5px] font-semibold px-1.5 py-px rounded border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/10 dark:text-amber-200 dark:border-amber-500/30'
-  const body = (
-    <>
-      <AlertTriangle className="w-3 h-3" />
-      {missing.length} missing
-    </>
-  )
-  if (!onFill) return <span title={`Missing: ${names}`} className={cls}>{body}</span>
-  return (
-    <button
-      type="button"
-      onClick={() => onFill(c)}
-      title={`Missing: ${names} — click to fill in`}
-      className={`${cls} hover:bg-amber-100 dark:hover:bg-amber-500/20`}
-    >
-      {body}
-    </button>
   )
 }
 
@@ -325,8 +294,6 @@ export default function InstallationsPage() {
   // [{key, label}] — the fields every customer should have (from the server).
   const [expectedFields, setExpectedFields] = useState([])
   // The customer whose details are open for filling in (full record).
-  const [editCustomer, setEditCustomer] = useState(null)
-  const [openingEdit, setOpeningEdit] = useState(false)
   const [savedSort, setSortBy] = useState(loadSort)
   // The Filters menu (dealer, pending step, payment, missing, portal dates).
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -343,8 +310,6 @@ export default function InstallationsPage() {
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // On hold: only admins move customers there (in Manage) and see that list.
   const canHold = can(PERM.CUSTOMERS_HOLD)
-  // "N missing" opens the customer form — only for users who may edit customers.
-  const canEditCustomers = can(PERM.CUSTOMERS_UPDATE)
   const categoryTabs = CATEGORY_TABS.filter((t) => !t.hold || canHold)
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
@@ -452,20 +417,6 @@ export default function InstallationsPage() {
     (key) => expectedFields.find((f) => f.key === key)?.label || key,
     [expectedFields],
   )
-
-  // Load the full customer record and open the customer form to fill the gaps.
-  async function openFill(row) {
-    if (openingEdit) return
-    setOpeningEdit(true)
-    try {
-      const res = await getCustomer(row.id)
-      setEditCustomer(res.data.data)
-    } catch {
-      toast.error('Could not open this customer')
-    } finally {
-      setOpeningEdit(false)
-    }
-  }
 
   const stepLabel = useCallback(
     (key) => (key ? stepDefs.find((s) => s.key === key)?.label || key : ''),
@@ -907,7 +858,6 @@ export default function InstallationsPage() {
                       </button>
                       <TypeTag customer={c} />
                       <FlagBadges customer={c} />
-                      <MissingBadge customer={c} labelOf={fieldLabel} onFill={canEditCustomers ? openFill : null} />
                     </div>
                     <p className="mt-0.5 text-[12px] text-gray-500 dark:text-gray-400 truncate">
                       {/* Below xl the dealer and city ride on this line. */}
@@ -1015,14 +965,6 @@ export default function InstallationsPage() {
           </div>
         )}
       </div>
-
-      {editCustomer && (
-        <CustomerModal
-          customer={editCustomer}
-          onClose={() => setEditCustomer(null)}
-          onSaved={() => { setEditCustomer(null); fetchData({ fresh: true }) }}
-        />
-      )}
 
       {manageCustomer && (
         <InstallationModal

@@ -335,12 +335,10 @@ class OverviewTest(unittest.TestCase):
         from app.models.customer import EXPECTED_CUSTOMER_FIELDS
         return {k: 1 for k in EXPECTED_CUSTOMER_FIELDS if k not in ("CONSUMER_NAME", "DEALER_NAME")}
 
-    def test_rows_list_missing_fields_in_form_order(self):
-        self.add("complete", **self.full())
-        self.add("gaps", **{**self.full(), "PIN_CODE": None, "DISCOM_REGISTERED_OFFICE": "", "SUBSIDY_APP_NO": None})
-        rows = {r["CONSUMER_NAME"]: r for r in self.overview()["data"]}
-        self.assertEqual(rows["complete"]["missing_fields"], [])
-        self.assertEqual(rows["gaps"]["missing_fields"], ["PIN_CODE", "SUBSIDY_APP_NO", "DISCOM_REGISTERED_OFFICE"])
+    def test_rows_carry_no_missing_fields(self):
+        # The "N missing" badge is gone, so rows no longer list blank fields.
+        self.add("gaps", PIN_CODE=None)
+        self.assertNotIn("missing_fields", self.overview()["data"][0])
 
     def test_missing_filter_any_and_by_field(self):
         self.add("complete", **self.full())
@@ -371,11 +369,12 @@ class OverviewTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.overview(flag="nope")
 
-    def test_missing_sort_most_blank_first(self):
-        self.add("complete", done=KEYS[:5], **self.full())
-        self.add("one_gap", **{**self.full(), "PIN_CODE": None})
-        self.add("bare")
-        self.assertEqual(self.names(self.overview(sort="missing_desc")), ["bare", "one_gap", "complete"])
+    def test_retired_missing_sort_falls_back_to_registered(self):
+        # A tab still open on the old page may send the removed sort.
+        self.add("older", SUBSIDY_APP_DATE="2026-04-02", REGISTERED_DATE="2026-04-02")
+        self.add("newer", SUBSIDY_APP_DATE="2026-05-02", REGISTERED_DATE="2026-05-02")
+        self.assertNotIn("missing_desc", installations.SORTS)
+        self.assertEqual(self.names(self.overview(sort="missing_desc")), ["newer", "older"])
 
     def test_unknown_missing_field_rejected(self):
         from fastapi import HTTPException
