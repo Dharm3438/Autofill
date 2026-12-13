@@ -1035,6 +1035,8 @@ submitted_at, ip_address
   phone's camera app via `capture` where there's no live camera) and "Upload". A camera photo (Aadhaar
   or signature) is cut to the on-screen guide frame (`cropVideoToGuide`) and used directly — no manual
   crop; the zoom/pinch cropper is for gallery uploads and for Re-fit / Adjust (from the full frame).
+  Every signature (drawn, camera, upload) is cleaned like a doc-scanner app (`applyBWAndFindBounds` in
+  `frontend/public/signing.html`): paper → white, ink → ballpoint blue `SIG_INK` with soft edges (not hard black).
 - `GET  /api/signing/status/{customer_id}`      — check signing status
 - `GET  /api/signing/download/{token}/links`   — signed bundle as R2 links (signing page zips them;
   425 while the post-submit regeneration runs, 503 if it failed — never the unsigned files). The done
