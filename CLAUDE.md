@@ -1059,9 +1059,15 @@ submitted_at, ip_address
   not by reading them back from R2. The page's Aadhaar step has "Take photo" (live rear camera; the
   phone's camera app via `capture` where there's no live camera) and "Upload". A camera photo (Aadhaar
   or signature) is cut to the on-screen guide frame (`cropVideoToGuide`) and used directly — no manual
-  crop; the zoom/pinch cropper is for gallery uploads and for Re-fit / Adjust (from the full frame).
-  Every signature (drawn, camera, upload) is cleaned like a doc-scanner app (`applyBWAndFindBounds` in
+  crop; the zoom/pinch cropper is for Aadhaar gallery uploads and for the camera signature's Re-fit / Adjust (from the full frame).
+  Drawn and camera signatures are cleaned like a doc-scanner app (`applyBWAndFindBounds` in
   `frontend/public/signing.html`): paper → white, ink → ballpoint blue `SIG_INK` with soft edges (not hard black).
+  An **uploaded** signature is used as it is (`handleUpload` → `signatureAsUploaded`): any shape, its own ink colours,
+  no crop box, no recolouring — only turned upright (EXIF), the blank paper around the ink cut off
+  (`signatureInkBounds`: ink = darker than Otsu and the paper shade − 60, outer 0.1% of ink ignored for specks, 4%
+  margin), near-white paper set to pure white (`SIG_PAPER_GAP`), and fitted into 480×240 px (`SIG_UPLOAD_MAX_W/H`,
+  ~430 dpi in the documents' 90×40 pt box; bigger pushed the NP Agreement past its 200 KB budget). A picture with
+  no ink is refused on the page. The documents fit any shape into the box keeping its proportions.
 - `GET  /api/signing/status/{customer_id}`      — check signing status
 - `GET  /api/signing/download/{token}/links`   — signed bundle as R2 links (signing page zips them;
   425 while the post-submit regeneration runs, 503 if it failed — never the unsigned files). The done
