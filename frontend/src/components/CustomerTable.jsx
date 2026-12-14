@@ -223,7 +223,14 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
     try {
       try {
         const res = await getBundleLinks(customer.id)
-        saveBlob(await zipFromLinks(res.data.data.files), filename)
+        const { files, datasheet } = res.data.data
+        const zip = await zipFromLinks(files, datasheet)
+        saveBlob(zip.blob, filename)
+        // Inverter + panel datasheet: both sheets or nothing (services/datasheets.py).
+        if (datasheet?.missing) toast(datasheet.missing, { icon: '⚠️', duration: 8000 })
+        else if (datasheet && !zip.datasheet) {
+          toast('The datasheet could not be added this time. Download again.', { icon: '⚠️' })
+        }
       } catch (err) {
         console.warn('Direct download failed; using the server zip instead.', err)
         const res = await downloadZip(customer.id)

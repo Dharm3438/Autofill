@@ -28,21 +28,43 @@ export async function stampInFront(stamp, base) {
   return out.save()
 }
 
-// files: [{ name, url, stamp_url? }] from a /links endpoint → a zip Blob.
-export async function zipFromLinks(files) {
+// The inverter + panel datasheet ({ name, urls } from /links, inverter first)
+// joined into one PDF. Its own step: if R2 can't give it, the rest of the
+// bundle still downloads (null = left out).
+async function datasheetEntry(sheet) {
+  if (!sheet?.urls?.length) return null
+  try {
+    const [first, ...rest] = await Promise.all(sheet.urls.map(fetchBytes))
+    let bytes = first
+    for (const next of rest) bytes = await stampInFront(bytes, next)
+    return [sheet.name, bytes]
+  } catch (err) {
+    console.warn('Datasheet left out of the download.', err)
+    return null
+  }
+}
+
+// files: [{ name, url, stamp_url? }] from a /links endpoint (+ its datasheet)
+// → { blob: the zip, datasheet: true when the datasheet went in }.
+export async function zipFromLinks(files, datasheet = null) {
   const { zipSync } = await import('fflate')
   const stamps = new Map()
   const stamp = (url) => {
     if (!stamps.has(url)) stamps.set(url, fetchBytes(url))
     return stamps.get(url)
   }
-  const entries = await Promise.all(files.map(async (f) => {
-    let data = await fetchBytes(f.url)
-    if (f.stamp_url) data = await stampInFront(await stamp(f.stamp_url), data)
-    return [f.name, data]
-  }))
+  const [entries, sheet] = await Promise.all([
+    Promise.all(files.map(async (f) => {
+      let data = await fetchBytes(f.url)
+      if (f.stamp_url) data = await stampInFront(await stamp(f.stamp_url), data)
+      return [f.name, data]
+    })),
+    datasheetEntry(datasheet),
+  ])
+  if (sheet) entries.push(sheet)
   // PDFs are already compressed: store them as they are, like the server zip.
-  return new Blob([zipSync(Object.fromEntries(entries), { level: 0 })], { type: 'application/zip' })
+  const blob = new Blob([zipSync(Object.fromEntries(entries), { level: 0 })], { type: 'application/zip' })
+  return { blob, datasheet: Boolean(sheet) }
 }
 
 // { url, first_page_url? } from /np-agreement/links → the whole agreement as a PDF Blob.

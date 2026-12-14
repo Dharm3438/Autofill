@@ -1,10 +1,11 @@
 import io
 import asyncio
+import fitz  # PyMuPDF
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
-from ..services import activity, storage
+from ..services import activity, datasheets, storage
 from bson import ObjectId
 from ..services.doc_status import claim_generation, effective_doc_status, generation_running
 
@@ -195,14 +196,54 @@ async def download_links(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     files `/zip` builds here, without the bytes passing through this server.
     """
     db = get_db()
-    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"r2_prefix": 1, "CONSUMER_NAME": 1})
+    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _LINKS_FIELDS)
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
 
     files = await bundle_links(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not files:
         raise HTTPException(status_code=404, detail="No documents found")
-    return {"success": True, "data": {"files": files}}
+    return {"success": True, "data": {"files": files, "datasheet": datasheet_links(customer)}}
+
+
+_LINKS_FIELDS = {"r2_prefix": 1, "CONSUMER_NAME": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
+                 "PANEL_COMPANY": 1, "PANEL_WATT": 1}
+
+
+def datasheet_links(customer: dict) -> dict:
+    """The inverter + panel datasheet for the browser to join (inverter first):
+    {name, urls} from R2, or {missing} saying why there is none
+    (services/datasheets.py: both sheets or nothing)."""
+    picked = datasheets.pick(customer)
+    if "missing" in picked:
+        return {"missing": picked["missing"]}
+    return {"name": picked["name"],
+            "urls": [storage.presigned_url(k, DOWNLOAD_LINK_SECONDS) for k in picked["keys"]]}
+
+
+def _join_pdfs(parts: list[bytes]) -> bytes:
+    out = fitz.open()
+    try:
+        for data in parts:
+            with fitz.open(stream=data, filetype="pdf") as src:
+                out.insert_pdf(src)
+        return out.tobytes(garbage=4, deflate=True)
+    finally:
+        out.close()
+
+
+async def datasheet_file(customer: dict) -> tuple[str, bytes] | None:
+    """The joined datasheet for the server-built zip; None when there is none
+    or R2 can't give it (the rest of the bundle still goes out)."""
+    picked = datasheets.pick(customer)
+    if "missing" in picked:
+        return None
+    try:
+        parts = await asyncio.gather(*(asyncio.to_thread(storage.download_bytes, k) for k in picked["keys"]))
+        return picked["name"], await run_pdf(_join_pdfs, list(parts))
+    except Exception as e:
+        print(f"datasheet left out of the zip: {e}")
+        return None
 
 
 # Server-built zip. The app now downloads through /links; this stays as the
@@ -217,6 +258,9 @@ async def download_zip(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)))
     bundle = await build_customer_bundle(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not bundle:
         raise HTTPException(status_code=404, detail="No documents found")
+    sheet = await datasheet_file(customer)
+    if sheet:
+        bundle.append(sheet)
 
     # PDFs are already compressed, so zip with ZIP_STORED (no wasted DEFLATE CPU)
     # and build it off the event loop so the sync zip work never blocks others.
