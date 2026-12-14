@@ -450,6 +450,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
       ['Installation District', c.INSTALLATION_DISTRICT],
       ['DISCOM Registered Office', c.DISCOM_REGISTERED_OFFICE],
       ['Installation Date', fmtDate(c.INSTALLATION_DATE)],
+      ['Inspection', c.INSPECTION_DONE == null ? null : c.INSPECTION_DONE ? 'Done' : 'Pending'],
       ['System Cost', fmtINR(c.SYSTEM_COST)],
       // Only returned by the API to document users.
       ['Agreement System Cost', fmtINR(c.AGREEMENT_SYSTEM_COST)],

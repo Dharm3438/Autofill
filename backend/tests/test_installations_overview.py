@@ -380,6 +380,25 @@ class OverviewTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.overview(flag="nope")
 
+    def test_inspection_badge_and_filter(self):
+        # Ticked / unticked as saved; no value = by category (old done, new pending).
+        self.add("ticked", INSPECTION_DONE=True, customer_category="new")
+        self.add("unticked", INSPECTION_DONE=False, customer_category="old")
+        self.add("old_blank", customer_category="old")
+        self.add("new_blank", customer_category="new")
+        self.add("no_category")
+        self.add("null_value", INSPECTION_DONE=None, customer_category="old")
+        rows = {r["CONSUMER_NAME"]: r["INSPECTION_DONE"] for r in self.overview()["data"]}
+        self.assertEqual(rows, {"ticked": True, "unticked": False, "old_blank": True,
+                                "new_blank": False, "no_category": False, "null_value": True})
+        done = self.overview(flag="inspection_done")
+        self.assertEqual(sorted(self.names(done)), ["null_value", "old_blank", "ticked"])
+        self.assertEqual(done["summary"]["total_customers"], 3)
+        self.assertEqual(sorted(self.names(self.overview(flag="inspection_pending"))),
+                         ["new_blank", "no_category", "unticked"])
+        # Combines with a search (both use $or).
+        self.assertEqual(self.names(self.overview(flag="inspection_pending", search="unticked")), ["unticked"])
+
     def test_retired_missing_sort_falls_back_to_registered(self):
         # A tab still open on the old page may send the removed sort.
         self.add("older", SUBSIDY_APP_DATE="2026-04-02", REGISTERED_DATE="2026-04-02")

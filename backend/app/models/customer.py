@@ -12,7 +12,10 @@ calculate on it directly:
                                             consumer no 12, application no 8. Subsidy portal app no is
                                             stored upper-case. Consumer no, phone, Aadhaar, application no
                                             and subsidy app no are unique (customers router + indexes).
-  • yes / no   — bool:                      NAME_CHANGE (false when not sent)
+  • yes / no   — bool:                      NAME_CHANGE (false when not sent),
+                                            INSPECTION_DONE (false for a new customer; a
+                                            record without it reads by category: see
+                                            inspection_done)
   • fixed lists — INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" /
                  "Three Phase"); typed case is tidied, anything else is refused. Required
                  (customers from before these existed may have null until edited).
@@ -61,6 +64,7 @@ FIELD_LABELS = {
     "SANCTIONED_CAPACITY":      "Sanctioned Capacity",
     "BANK_LOAN":                "Bank Loan",
     "NAME_CHANGE":              "Name Change",
+    "INSPECTION_DONE":          "Inspection Done",
     "SOLAR_CAPACITY":           "Solar Capacity",
     "INSTALLATION_TYPE":        "Residential / Commercial",
     "PHASE":                    "Phase",
@@ -262,6 +266,30 @@ def portal_query(portal: str = "") -> dict:
     return dict(PORTAL_QUERIES[portal])
 
 
+# Inspection done? Stored as INSPECTION_DONE (a tick box on the customer form).
+# Customers saved before the field existed have none: an "old" one counts as
+# done, everyone else as pending. The same rule in Python (inspection_done)
+# and as MongoDB queries (INSPECTION_QUERIES), so rows, prints and the filter agree.
+def inspection_done(customer: dict) -> bool:
+    v = customer.get("INSPECTION_DONE")
+    if isinstance(v, bool):
+        return v
+    return customer.get("customer_category") == "old"
+
+
+_NO_INSPECTION_VALUE = {"INSPECTION_DONE": {"$nin": [True, False]}}
+INSPECTION_QUERIES = {
+    "done": {"$or": [
+        {"INSPECTION_DONE": True},
+        {**_NO_INSPECTION_VALUE, "customer_category": "old"},
+    ]},
+    "pending": {"$or": [
+        {"INSPECTION_DONE": False},
+        {**_NO_INSPECTION_VALUE, "customer_category": {"$ne": "old"}},
+    ]},
+}
+
+
 def is_imported(customer: dict) -> bool:
     """Added by scripts/import_portal.py (may lack required fields)."""
     return bool(customer.get("import_batch"))
@@ -393,6 +421,10 @@ class CustomerCreate(BaseModel):
     BANK_LOAN: Text = None
     # Ticked when the consumer's name has changed (e.g. on the electricity bill).
     NAME_CHANGE: Annotated[bool, BeforeValidator(_yes_no)] = False
+    # Ticked once the inspection is done. A new customer starts not done; a
+    # record without it (from before this field) reads by its category, see
+    # inspection_done().
+    INSPECTION_DONE: Annotated[bool, BeforeValidator(_yes_no)] = False
     SOLAR_CAPACITY: Kw = None
     INSTALLATION_TYPE: Annotated[Text, AfterValidator(_one_of(INSTALLATION_TYPES, "Residential / Commercial"))] = None
     PHASE: Annotated[Text, AfterValidator(_one_of(PHASES, "Phase"))] = None

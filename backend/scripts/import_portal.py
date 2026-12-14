@@ -452,6 +452,8 @@ def new_customer_doc(entry, catalog: Catalog, user: dict, batch: str, now: str) 
         "signing_token": None,
         "r2_prefix": None,
         "customer_category": category,
+        # Old customers count as inspected; new ones wait for the tick (inspection_done).
+        "INSPECTION_DONE": category == "old",
         "import_batch": batch,
         "portal": portal_details(row, batch, now),
         **({"loan": entry["loan"]} if entry.get("loan") else {}),

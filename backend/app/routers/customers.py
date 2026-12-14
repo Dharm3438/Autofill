@@ -9,7 +9,8 @@ from ..services import activity, storage
 from ..services.pdf_work import run_pdf
 from ..services.fuzzy_search import search_filter
 from ..models.customer import (
-    NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
+    NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, inspection_done, is_imported,
+    missing_required_fields,
     EDIT_MAY_STAY_BLANK, DERIVED_INPUTS, field_label, same_value,
     portal_date_query, portal_query,
 )
@@ -85,6 +86,8 @@ def customer_to_out(c: dict, user: dict) -> dict:
     hold = out.pop("on_hold", None)
     out["on_hold"] = bool(hold)
     out["portal_found"] = bool(out.get("portal_found"))
+    # Always a yes / no: a record from before the field reads by its category.
+    out["INSPECTION_DONE"] = inspection_done(c)
     if hold and P.CUSTOMERS_HOLD in perms:
         out["hold"] = {k: hold.get(k) for k in ("since", "by_name", "reason")}
     return out
@@ -376,7 +379,8 @@ def _edit_conflicts(current: dict, sent: dict, base: dict) -> list[dict]:
     for field, mine in sent.items():
         if field not in base:
             continue
-        theirs = current.get(field)
+        # INSPECTION_DONE missing = its category's default (what the form showed).
+        theirs = inspection_done(current) if field == "INSPECTION_DONE" else current.get(field)
         if not same_value(theirs, base[field]) and not same_value(theirs, mine):
             out.append({"field": field, "label": field_label(field),
                         "was": base[field], "theirs": theirs, "yours": mine})

@@ -220,6 +220,17 @@ class CustomerFormTest(unittest.TestCase):
         self.edit(SOLAR_CAPACITY=4)
         self.assertEqual(self.stored()["SOLAR_CAPACITY"], 4.0)
 
+    def test_inspection_default_is_no_conflict(self):
+        """An old customer saved before the field: the form shows its default
+        (done) as base; unticking it is not someone else's change."""
+        self.assertIs(self.c["INSPECTION_DONE"], False)   # a new customer starts pending
+        self.db.customers.docs[0].pop("INSPECTION_DONE", None)
+        self.db.customers.docs[0]["customer_category"] = "old"
+        self.c["INSPECTION_DONE"] = True                  # what the answer showed
+        out = self.edit(INSPECTION_DONE=False)
+        self.assertIs(out["INSPECTION_DONE"], False)
+        self.assertIs(self.stored()["INSPECTION_DONE"], False)
+
     def test_derived_total_uses_both_edits(self):
         """A changes the watt while B changes the panel count: the total uses both."""
         real = self.db.customers.update_one

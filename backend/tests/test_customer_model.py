@@ -68,6 +68,17 @@ class ValidationTest(unittest.TestCase):
         # An update that doesn't send it leaves the stored answer alone.
         self.assertNotIn("NAME_CHANGE", CustomerCreate(PIN_CODE="425001").to_store(only_sent=True))
 
+    def test_inspection_done_is_a_yes_no_defaulting_by_category(self):
+        from app.models.customer import inspection_done
+        self.assertIs(CustomerCreate().to_store()["INSPECTION_DONE"], False)
+        self.assertIs(CustomerCreate(INSPECTION_DONE=True).to_store()["INSPECTION_DONE"], True)
+        self.assertNotIn("INSPECTION_DONE", CustomerCreate(PIN_CODE="425001").to_store(only_sent=True))
+        self.assertTrue(inspection_done({"customer_category": "old"}))
+        self.assertFalse(inspection_done({"customer_category": "new"}))
+        self.assertFalse(inspection_done({}))
+        self.assertFalse(inspection_done({"customer_category": "old", "INSPECTION_DONE": False}))
+        self.assertTrue(inspection_done({"INSPECTION_DONE": True}))
+
     def test_dates_validated_and_iso(self):
         self.assertEqual(CustomerCreate(CONSUMER_APP_DATE="2026-03-05").to_store()["CONSUMER_APP_DATE"],
                          "2026-03-05")

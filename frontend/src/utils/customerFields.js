@@ -89,6 +89,9 @@ export const SECTIONS = [
       { key: 'INSTALLATION_CITY',        label: 'City', type: 'combo', required: true, catalog: 'city' },
       { key: 'DISCOM_REGISTERED_OFFICE', label: 'DISCOM Registered Office', required: true, span: 2 },
       { key: 'SYSTEM_COST',              label: 'System Cost (₹)', kind: 'money', required: true },
+      // New customers start not done; customers from before the field read as done
+      // when Old (the server sends the value either way: models/customer.inspection_done).
+      { key: 'INSPECTION_DONE', label: 'Inspection Done', kind: 'check', hint: 'Inspection is done' },
     ],
   },
   {
