@@ -1037,6 +1037,13 @@ submitted_at, ip_address
   when both this device saved it as verified and `otp_verified` is true. Cleared on submit, or on a
   409/410 from verify; "Start over" clears it. Each step is a history entry, so Back goes to the
   previous step (and closes an open document first).
+- **OTP on/off** — env `SIGNING_OTP_REQUIRED` (`core/config.py`, default `true`; in `render.yaml`; restart to
+  apply). `false` = the link opens straight away: `verify` answers `otp_required: false` + `otp_verified: true`,
+  the page's step 1 becomes "Check your details" + Continue (no code boxes, `showNoOtpStart`), `send-otp` /
+  `verify-otp` answer success and email nothing, `submit` skips the OTP check, `send-link` needs no
+  CONSUMER_EMAIL and returns `otp_required` (the WhatsApp message drops its OTP line). The link is then the only
+  check. Signings made so are marked `otp_skipped` (submission + `customer_signed` / `signing_link_sent`
+  activity, "no OTP" on the Activity page). Tests: `test_signing_otp.py` (`OtpSwitchedOffTest`), `test_signing_link.py`.
 - `POST /api/signing/send-otp/{token}`          — email the OTP (`?force=true` = Resend). Like the account codes: a
   6-digit `secrets` code, only its HMAC stored (`otp_hash`), 10 minutes, a new code on each send (the old one stops
   working), 60 s between sends (429), at most 5 sends per link per hour; a page reload doesn't email again

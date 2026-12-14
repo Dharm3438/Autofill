@@ -132,7 +132,7 @@ export default function SigningLinkModal({ customer, onSent, onClose }) {
             <p className="text-xs text-gray-500 dark:text-gray-400">
               {sent
                 ? 'Marked as sent. Make sure you pressed Send in WhatsApp.'
-                : `Opens ${customer.CONSUMER_NAME || 'the customer'}'s WhatsApp chat with the message typed. Press Send there. The OTP goes to their email.`}
+                : `Opens ${customer.CONSUMER_NAME || 'the customer'}'s WhatsApp chat with the message typed. Press Send there.${link?.otp_required === false ? '' : ' The OTP goes to their email.'}`}
             </p>
           </div>
         )}

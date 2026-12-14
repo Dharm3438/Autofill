@@ -20,7 +20,10 @@ export function signingMessage(link) {
     'Please open this link, check the documents and sign:',
     link.url,
     '',
-    `When you open it, a 6-digit code (OTP) will be sent to your email${link.email ? ` (${maskEmail(link.email)})` : ''}.`,
+    // Left out when the server has the OTP switched off (SIGNING_OTP_REQUIRED=false).
+    ...(link.otp_required === false ? [] : [
+      `When you open it, a 6-digit code (OTP) will be sent to your email${link.email ? ` (${maskEmail(link.email)})` : ''}.`,
+    ]),
     `This link is valid till ${fmtLocalDay(link.expires_at)}.`,
     '',
     `– ${COMPANY}`,

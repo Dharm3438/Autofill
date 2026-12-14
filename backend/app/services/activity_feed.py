@@ -336,6 +336,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
         note = UPLOAD_KINDS.get(d.get("kind"), d.get("kind") or "File")
     elif action == "signing_link_sent":
         note = "Sent on WhatsApp" if d.get("via") == "whatsapp" else ("Link copied" if d.get("via") == "copy" else "")
+        if d.get("otp_skipped"):
+            note = (note + " · " if note else "") + "no OTP"
     elif action in ("quotation_created", "quotation_updated", "quotation_deleted"):
         subject = d.get("name") or "a prospect"
         bits = [show_value("kw", d["kw"])] if d.get("kw") is not None else []
@@ -365,6 +367,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
     verb = VERBS.get(action) or (ACTIONS.get(action) or action or "").lower()
     if action == "customer_signed":
         subject = ""
+        if d.get("otp_skipped"):
+            note = (note + " · " if note else "") + "Signed without OTP"
     if action == "signing_incomplete":
         note = d.get("problem") or note
     return {"verb": verb, "subject": subject, "changes": changes, "note": note}
