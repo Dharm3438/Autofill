@@ -48,10 +48,10 @@ class Settings(BaseSettings):
     DOWNLOAD_WINDOW_DAYS: int = 3
 
     # The signing link asks for a 6-digit code emailed to the customer before
-    # they can sign. true (default) = OTP on; false = the link opens straight
-    # away (no code, no email needed; the link itself is the only check).
-    # Signings made with it off are marked otp_skipped. Restart to apply.
-    SIGNING_OTP_REQUIRED: bool = True
+    # they can sign. true = OTP on; false (default for now) = the link opens
+    # straight away (no code, no email needed; the link itself is the only
+    # check). Signings made with it off are marked otp_skipped. Restart to apply.
+    SIGNING_OTP_REQUIRED: bool = False
 
     # Secret the scheduler sends (X-Digest-Key) to trigger the super admin's
     # daily digest email (routers/digest.py). 32+ random characters; empty = off.

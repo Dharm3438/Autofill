@@ -74,6 +74,8 @@ class OtpTest(unittest.TestCase):
         patches = [
             mock.patch.object(signing, "get_db", lambda: self.db),
             mock.patch.object(signing_service, "send_otp_email", lambda c, otp: self.sent.append(otp)),
+            # OTP on for these tests (the default is off for now).
+            mock.patch.object(signing.settings, "SIGNING_OTP_REQUIRED", True),
         ]
         for p in patches:
             p.start()

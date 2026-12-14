@@ -37,6 +37,8 @@ class SigningLinkTests(unittest.TestCase):
         self.user = make_user("admin")
         self.recorded = mock.AsyncMock()
         self.patches = [
+            # OTP on unless a test turns it off (the default is off for now).
+            mock.patch.object(signing.settings, "SIGNING_OTP_REQUIRED", True),
             mock.patch.object(signing, "get_db", lambda: self.db),
             mock.patch.object(doc_generation, "uploaded_docs_present", lambda prefix: {"np_stamp": True}),
             mock.patch.object(doc_generation, "build_signing_manifest", mock.AsyncMock(return_value=[])),
@@ -86,9 +88,13 @@ class SigningLinkTests(unittest.TestCase):
             run(signing.mark_signing_link_sent(str(self.cid), signing.LinkSentBody(token=data["token"]), self.user))
         self.assertTrue(self.recorded.await_args.kwargs["detail"]["otp_skipped"])
 
-    def test_otp_on_by_default(self):
-        self.assertTrue(signing.settings.SIGNING_OTP_REQUIRED)
-        data = run(signing.create_signing_link(str(self.cid), self.user))["data"]
+    def test_otp_off_by_default_for_now(self):
+        from app.core.config import Settings
+        self.assertFalse(Settings.model_fields["SIGNING_OTP_REQUIRED"].default)
+
+    def test_otp_on_returns_otp_required(self):
+        with mock.patch.object(signing.settings, "SIGNING_OTP_REQUIRED", True):
+            data = run(signing.create_signing_link(str(self.cid), self.user))["data"]
         self.assertTrue(data["otp_required"])
 
     def test_needs_the_stamped_np_page(self):
