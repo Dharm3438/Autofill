@@ -188,7 +188,7 @@ TODAY_FIELDS = {
     "SYSTEM_COST": 1, "received_payments.amount": 1,
     "installation_steps": 1, "SUBSIDY_APP_DATE": 1, "CONSUMER_APP_DATE": 1, "created_at": 1,
     "REGISTERED_DATE": 1,
-    "portal.subsidy_amount": 1,
+    "portal.subsidy_amount": 1, "INSTALLATION_TYPE": 1,
     "CONSUMER_ADDRESS": 1, "PIN_CODE": 1, "today_assign": 1,
     "portal_found": 1,   # the In portal / Portal missing badge and filter
     # Site links (one per worker) and what each part's link sent: the rows'

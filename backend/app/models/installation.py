@@ -345,13 +345,30 @@ def subsidy_for_kw(kw) -> int:
     return int(round(amount))
 
 
-def customer_subsidy(customer: dict) -> int:
-    """The subsidy a customer gets: the portal's own amount (portal.subsidy_amount,
-    filled by the portal MIS import) when there is one, else subsidy_for_kw(SOLAR_CAPACITY)."""
+# Where a customer's subsidy figure comes from (customer_subsidy_info):
+#   portal     — the portal's own amount (portal.subsidy_amount, MIS import)
+#   kw         — worked out from SOLAR_CAPACITY (subsidy_for_kw)
+#   commercial — a Commercial installation: no PM Surya Ghar subsidy, ₹0
+SUBSIDY_SOURCES = ("portal", "kw", "commercial")
+
+
+def customer_subsidy_info(customer: dict) -> tuple:
+    """(amount, source) of the subsidy a customer gets: the portal's own amount
+    when there is one (it wins even for a Commercial customer: it is what the
+    portal will pay); else ₹0 for a Commercial installation; else
+    subsidy_for_kw(SOLAR_CAPACITY). Callers must read INSTALLATION_TYPE and
+    portal.subsidy_amount along with SOLAR_CAPACITY."""
     amount = (customer.get("portal") or {}).get("subsidy_amount")
     if isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0:
-        return int(amount)
-    return subsidy_for_kw(customer.get("SOLAR_CAPACITY"))
+        return int(amount), "portal"
+    if customer.get("INSTALLATION_TYPE") == "Commercial":
+        return 0, "commercial"
+    return subsidy_for_kw(customer.get("SOLAR_CAPACITY")), "kw"
+
+
+def customer_subsidy(customer: dict) -> int:
+    """The subsidy a customer gets (see customer_subsidy_info)."""
+    return customer_subsidy_info(customer)[0]
 
 
 # Request payments stages, in the order the money is asked for.

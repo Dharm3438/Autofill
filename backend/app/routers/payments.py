@@ -24,7 +24,7 @@ from ..models.installation import (
     PAYMENT_STAGES,
     SUBSIDY_STEP,
     STRUCTURE_STEP,
-    customer_subsidy,
+    customer_subsidy_info,
     merge_steps,
     payment_due,
     payment_info,
@@ -66,6 +66,7 @@ def payment_row(c: dict) -> dict:
     cost_set = total > 0
     received = payment_info(c)["received_payment"]
     since: Optional[str] = progress.date(work_step) if work_step else None
+    subsidy, subsidy_source = customer_subsidy_info(c)
     row = {
         "id": str(c["_id"]),
         "name": c.get("CONSUMER_NAME") or "",
@@ -81,7 +82,9 @@ def payment_row(c: dict) -> dict:
         "received": received,
         # What is left of the whole price (subsidy part included); None without a cost.
         "balance": max(total - received, 0) if cost_set else None,
-        "subsidy": customer_subsidy(c),
+        "subsidy": subsidy,
+        # Where the subsidy figure comes from: portal / kw / commercial.
+        "subsidy_source": subsidy_source,
         "stage": "not_started",
         "due": 0,
         "target": total if cost_set else None,
@@ -101,8 +104,52 @@ def payment_row(c: dict) -> dict:
     return row
 
 
+# What the printout adds to a row (`/due?details=true`): the system and every
+# payment, so the dealer sheets can list them by date. Not sent to the page
+# itself, which only needs the totals.
+DETAIL_FIELDS = {
+    "INSTALLATION_CITY": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
+    "PANEL_COMPANY": 1, "PANEL_WATT": 1, "NO_OF_PANEL": 1,
+    **{f"received_payments.{k}": 1 for k in (
+        "date", "mode", "cheque_no", "cheque_bank", "receipt_no", "source", "tally_ref",
+        "tally.voucher", "tally.no")},
+}
+
+
+def payment_details(c: dict) -> dict:
+    """The printout's extra fields for one customer: system + payments (by date,
+    then entry order; undated ones first, as the oldest)."""
+    entries = []
+    for i, e in enumerate(c.get("received_payments") or []):
+        tally = e.get("tally") or {}
+        entries.append((e.get("date") or "", i, {
+            "date": e.get("date") or None,
+            "amount": e.get("amount") or 0,
+            "mode": e.get("mode") or None,
+            "cheque_no": e.get("cheque_no") or None,
+            "cheque_bank": e.get("cheque_bank") or None,
+            "receipt_no": e.get("receipt_no") or None,
+            # "Journal 264" for a payment brought in from Tally, else None.
+            "tally": (" ".join(str(x) for x in (tally.get("voucher"), tally.get("no")) if x) or "Tally")
+            if is_tally(e) else None,
+        }))
+    entries.sort(key=lambda t: (t[0], t[1]))
+    return {
+        "city": c.get("INSTALLATION_CITY") or None,
+        "inverter_make": c.get("INVERTER_MAKE") or None,
+        "inverter_kw": c.get("INVERTER_CAPACITY"),
+        "panel_company": c.get("PANEL_COMPANY") or None,
+        "panel_watt": c.get("PANEL_WATT"),
+        "panels": c.get("NO_OF_PANEL"),
+        "payments": [t[2] for t in entries],
+    }
+
+
 @router.get("/due")
-async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
+async def payments_due(
+    details: bool = Query(default=False),   # the printout: + system and every payment
+    _=Depends(require(P.PAYMENTS_MANAGE)),
+):
     db = get_db()
     # Every "new" customer not on hold (same rule as Sales): every "old" one is
     # left out. Each lands in exactly one card (payment_row), so the cards of a
@@ -110,10 +157,14 @@ async def payments_due(_=Depends(require(P.PAYMENTS_MANAGE))):
     fields = {
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
         "SYSTEM_COST": 1, "received_payments.amount": 1, "installation_steps": 1,
-        "portal.subsidy_amount": 1, "REGISTERED_DATE": 1,
+        "portal.subsidy_amount": 1, "INSTALLATION_TYPE": 1, "REGISTERED_DATE": 1,
         "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "CONSUMER_APP_NO": 1,
+        **(DETAIL_FIELDS if details else {}),
     }
-    rows = [payment_row(c) async for c in db.customers.find(dict(NEW_NOT_ON_HOLD), fields)]
+    rows = [
+        {**payment_row(c), **(payment_details(c) if details else {})}
+        async for c in db.customers.find(dict(NEW_NOT_ON_HOLD), fields)
+    ]
     rows.sort(key=lambda r: (-r["due"], r["name"].lower()))
     owing = [r for r in rows if r["due"] > 0]
 

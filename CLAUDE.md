@@ -530,8 +530,11 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   customer in one stage: **before_panels** (Solar Structure done, or Solar Wiring if structure was never ticked; panels not) and **installed** (panels done) owe
   their own share `SYSTEM_COST − subsidy − received`; **balance** (Subsidy Received done, or panels done with
   the own share fully paid — `subsidy_pending: true`, the subsidy part is still owed even though nobody ticked
-  Subsidy Received) owes `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
-  when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
+  Subsidy Received) owes `SYSTEM_COST − received`. Subsidy = `customer_subsidy()` (`customer_subsidy_info()` also says where it came from:
+  `subsidy_source` portal / kw / commercial, shown on the page and the printout): the portal's `portal.subsidy_amount`
+  (MIS import) when present, else ₹0 for a Commercial `INSTALLATION_TYPE`, else `subsidy_for_kw(SOLAR_CAPACITY)`
+  (every caller reads `INSTALLATION_TYPE` with it; a re-import whose file leaves the amount blank keeps the stored one,
+  `merge_portal` / `KEEP_WHEN_BLANK` in `scripts/import_portal.py`) = ₹30,000/kW up to 2 kW
   + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
   customers on hold and every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales). **Every** other customer is
   returned (`payment_row` in `routers/payments.py`), started or not, each in exactly one of five cards
@@ -553,7 +556,13 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   totals and the dealer message follow the matches, every matching dealer opens, and an empty stage offers
   "Found in: <other stages>". The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
-  one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
+  one) sent to the dealer's mobile from the dealer list. **Print** (header; `utils/printRequestPayments.js`) prints
+  exactly what is shown (period or search, card, dealer): `GET /api/payments/due?details=true` adds per row the city,
+  inverter / panels and every payment (`payment_details`: date, mode, cheque, receipt no, Tally voucher; by date).
+  Page 1 = tiles, one line per card and per dealer; then each dealer on pages of their own (most due first): customer,
+  system, stage + since + subsidy (portal / by kW / commercial), payments by date, Total / Received / Balance / Due now,
+  a blank Collected / remarks box and signature lines; the window's Show picker prints one dealer.
+  Tests: `backend/tests/test_payment_due.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without
