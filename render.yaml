@@ -46,4 +46,4 @@ services:
       # Signing link: "true" = the customer enters a code emailed to them;
       # "false" = the link opens straight away (no OTP, no email needed).
       - key: SIGNING_OTP_REQUIRED
-        value: "true"
+        value: "false"

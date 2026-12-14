@@ -1037,7 +1037,7 @@ submitted_at, ip_address
   when both this device saved it as verified and `otp_verified` is true. Cleared on submit, or on a
   409/410 from verify; "Start over" clears it. Each step is a history entry, so Back goes to the
   previous step (and closes an open document first).
-- **OTP on/off** — env `SIGNING_OTP_REQUIRED` (`core/config.py`, default `true`; in `render.yaml`; restart to
+- **OTP on/off** — env `SIGNING_OTP_REQUIRED` (`core/config.py`, default `false` for now — OTP off; in `render.yaml`; restart to
   apply). `false` = the link opens straight away: `verify` answers `otp_required: false` + `otp_verified: true`,
   the page's step 1 becomes "Check your details" + Continue (no code boxes, `showNoOtpStart`), `send-otp` /
   `verify-otp` answer success and email nothing, `submit` skips the OTP check, `send-link` needs no
