@@ -1221,7 +1221,7 @@
   ══════════════════════════════════════ -->
   <div class="panel active" id="panel-1">
     <div class="section-eyebrow">Step 1 of 5</div>
-    <div class="section-title">Verify your identity</div>
+    <div class="section-title" id="panel1-title">Verify your identity</div>
     <div class="section-subtitle" id="otp-subtitle">We're sending a 6-digit code to your registered <strong>email address</strong>…</div>
 
     <div class="card">
@@ -1246,6 +1246,10 @@
 
       <div class="divider"></div>
 
+      <!-- Shown instead of the code boxes when the OTP is switched off (otp_required false). -->
+      <button class="btn btn-primary btn-full" id="btn-start" style="display:none" onclick="goTo(2)">Continue →</button>
+
+      <div id="otp-block">
       <p style="font-size:0.82rem;color:var(--ink-muted);text-align:center;margin-bottom:4px;">Enter the 6-digit code sent to your email</p>
       <p class="otp-mail-hint" id="otp-mail-hint">Didn't get it? Check your <strong>Spam / Promotions</strong> folder, or tap Resend OTP.</p>
       <div class="otp-wrap">
@@ -1259,6 +1263,7 @@
       <button class="btn btn-primary btn-full" id="btn-verify" disabled onclick="goTo(2)">Verify & Continue</button>
       <div class="text-center">
         <span class="resend-link">Resend OTP</span>
+      </div>
       </div>
     </div>
 
@@ -1920,6 +1925,7 @@
     customerName: '',
     appNo: '',
     emailMasked: '',                           // "ra•••••l@gmail.com" — where the OTP goes
+    otpRequired: true,                         // false: SIGNING_OTP_REQUIRED off on the server, no code
     otpVerified: false,
   };
 
@@ -3366,6 +3372,8 @@
       state.emailMasked = data.data.email_masked || '';
       state.appNo = data.data.app_no || '—';
       state.documents = Array.isArray(data.data.documents) ? data.data.documents : [];
+      // Only an explicit false turns the code off (an older server sends nothing).
+      state.otpRequired = data.data.otp_required !== false;
 
       // Fill in customer info on panel 1
       document.querySelectorAll('.info-field-value')[0].textContent = state.customerName;
@@ -3381,6 +3389,19 @@
       if (sigConfirm) sigConfirm.textContent = state.customerName;
       const aadharConfirm = document.getElementById('aadhar-confirm-name');
       if (aadharConfirm) aadharConfirm.textContent = state.customerName;
+
+      if (!state.otpRequired) {
+        // OTP switched off: panel 1 is a welcome screen with Continue, no code sent.
+        state.otpVerified = true;
+        showNoOtpStart();
+        const saved = loadProgress();
+        if (saved && (saved.panel >= 2 || saved.signature)) {
+          const panel = restoreProgress(saved, true);
+          showResumeNote();
+          if (panel >= 2) goTo(panel);
+        }
+        return;
+      }
 
       const saved = loadProgress();
       if (saved) {
@@ -3428,6 +3449,17 @@
       console.error('Failed to send OTP', e);
       return 'Could not send the code. Please check your connection and try again.';
     }
+  }
+
+  // Panel 1 without the OTP: customer details + Continue.
+  function showNoOtpStart() {
+    document.getElementById('otp-block').style.display = 'none';
+    document.getElementById('btn-start').style.display = '';
+    document.getElementById('panel1-title').textContent = 'Check your details';
+    document.getElementById('otp-subtitle').textContent =
+      'Please check your name below, then tap Continue to sign your documents.';
+    const label = document.querySelector('#step-1 .step-label');
+    if (label) label.textContent = 'Start';
   }
 
   // "We've sent a 6-digit code to your email ra•••••l@gmail.com" (masked by the server).

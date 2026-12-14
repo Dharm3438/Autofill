@@ -78,6 +78,19 @@ class SigningLinkTests(unittest.TestCase):
             run(signing.create_signing_link(str(self.cid), self.user))
         self.assertIn("email", e.exception.detail)
 
+    def test_otp_off_needs_no_email(self):
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"CONSUMER_EMAIL": None}}))
+        with mock.patch.object(signing.settings, "SIGNING_OTP_REQUIRED", False):
+            data = run(signing.create_signing_link(str(self.cid), self.user))["data"]
+            self.assertFalse(data["otp_required"])
+            run(signing.mark_signing_link_sent(str(self.cid), signing.LinkSentBody(token=data["token"]), self.user))
+        self.assertTrue(self.recorded.await_args.kwargs["detail"]["otp_skipped"])
+
+    def test_otp_on_by_default(self):
+        self.assertTrue(signing.settings.SIGNING_OTP_REQUIRED)
+        data = run(signing.create_signing_link(str(self.cid), self.user))["data"]
+        self.assertTrue(data["otp_required"])
+
     def test_needs_the_stamped_np_page(self):
         with mock.patch.object(doc_generation, "uploaded_docs_present", lambda prefix: {}):
             with self.assertRaises(HTTPException) as e:

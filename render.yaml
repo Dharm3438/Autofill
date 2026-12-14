@@ -43,3 +43,7 @@ services:
       # python scripts/configure_r2_cors.py
       - key: R2_PRESIGNED_REVIEW
         value: "true"
+      # Signing link: "true" = the customer enters a code emailed to them;
+      # "false" = the link opens straight away (no OTP, no email needed).
+      - key: SIGNING_OTP_REQUIRED
+        value: "true"
