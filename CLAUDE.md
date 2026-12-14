@@ -443,7 +443,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `category=on_hold` — admins only, any category; marked "On hold" with since / by / reason, own summary column) (`PLAN_MODES`); same
   groups and rows; those without a portal date have no day count, come last in their group (oldest `REGISTERED_DATE` first),
   show "Registered <date>" and are counted in a "No portal date" summary column. Row `steps` carry only key/status/date/who —
-  labels come from the step list. **45-day plan by dealer** (next to it, same file, `byDealer: true`;
+  labels come from the step list. **45-day list** (next to it, same file, `flat: true` → `flatPlanHtml` / `flatFortyFiveDayPlan`): the 45-day plan's customers, rows, badges and page-1 figures in **one table, no groups**, most days since the portal date first (no portal date last). **45-day plan by dealer** (next to it, same file, `byDealer: true`;
 follows the page's Dealer filter; one overview call with no `portal` + `on_hold&portal=missing` for admins): the same
 customers, groups and rows split by dealer (`groupPlanByDealer`) — page 1 =
 one line per dealer (customers per group, past 45 / 39–45 / under 39 days, money for `payments:manage`, Portal missing

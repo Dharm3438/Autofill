@@ -332,7 +332,7 @@ export default function InstallationsPage() {
   const [printing, setPrinting] = useState(false)
   const [printingPending, setPrintingPending] = useState(false)
   // Which plan print is loading: '' | 'found' (45-day plan) | 'dealer' (45-day plan by
-  // dealer) | 'missing' (Portal missing plan).
+  // dealer) | 'missing' (Portal missing plan) | 'flat' (45-day list: one table, most days first).
   const [printingPlan, setPrintingPlan] = useState('')
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
@@ -615,9 +615,11 @@ export default function InstallationsPage() {
   // 'dealer' = the 45-day plan (portal found) split by dealer, one dealer per
   // page, each dealer's portal-missing customers in one table at the end;
   // follows the Dealer filter (to print one dealer's pages).
+  // 'flat' = the 45-day plan's customers in one table, most days first.
   async function handlePrintPlan(which = 'found') {
     const byDealer = which === 'dealer'
-    const portal = byDealer ? '' : which // dealer-wise: found + missing in one call
+    const flat = which === 'flat'
+    const portal = byDealer ? '' : flat ? 'found' : which // dealer-wise: found + missing in one call
     const win = openPrintWindow()
     if (!win) {
       toast.error('Allow pop-ups to print the report')
@@ -638,7 +640,7 @@ export default function InstallationsPage() {
         (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
       ) : undefined
       const ok = printFortyFiveDayPlan(lists.flat(), {
-        win, showMoney: canPayments, portal: portal || 'found', byDealer, dealerPhones, dealerFilter: byDealer ? dealerFilter : '',
+        win, showMoney: canPayments, portal: portal || 'found', byDealer, flat, dealerPhones, dealerFilter: byDealer ? dealerFilter : '',
       })
       if (!ok) toast.error('The print window was closed')
     } catch {
@@ -715,6 +717,17 @@ export default function InstallationsPage() {
           >
             {printingPlan === 'found' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             45-day plan
+          </button>
+        )}
+        {canPrint && (
+          <button
+            onClick={() => handlePrintPlan('flat')}
+            disabled={!!printingPlan}
+            title="Print the 45-day plan's customers in one table (no groups), the most days since the portal date first"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {printingPlan === 'flat' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            45-day list
           </button>
         )}
         {canPrint && (
