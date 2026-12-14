@@ -1176,7 +1176,8 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   until it fits; text, drawings and images with transparency — signature, vendor stamp — untouched; a PDF
   already small enough is left as it is). Admin uploads too: the installation photo becomes a one-page A4
   PDF under 300 KB (`image_to_pdf`; the Upload Documents window also has **Take photo**, a full-screen
-  camera, `components/FullScreenCamera.jsx`), the DCR is fitted under 300 KB and the stamped NP page under
+  camera, `components/FullScreenCamera.jsx`, and on a computer each of its three slots takes a file dragged onto it —
+  one file, of the slot's type (`fitsSlot` in `UploadsModal.jsx`), else a toast; a drop outside a slot is ignored), the DCR is fitted under 300 KB and the stamped NP page under
   `NP_STAMP_MAX_BYTES` = 100 KB (it is delivered in front of the NP Agreement, which gets
   `NP_AGREEMENT_MAX_BYTES` = 200 KB, so the joined file stays under 300 KB; budgets per file name in
   `pdf_budget`, `doc_generation.py`). Upload answers say the size. Order of work while over: clean re-save,

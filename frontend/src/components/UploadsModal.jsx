@@ -32,6 +32,16 @@ const SLOTS = [
   },
 ]
 
+// Does a dropped file fit the slot's `accept` list ("application/pdf",
+// "image/png,image/jpeg")? Falls back to the extension when the browser gives
+// no type.
+const EXT_TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' }
+function fitsSlot(file, accept) {
+  const type = file.type || EXT_TYPES[(file.name.split('.').pop() || '').toLowerCase()] || ''
+  return accept.split(',').includes(type)
+}
+const dragHasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files')
+
 export default function UploadsModal({ customer, onClose, onChanged }) {
   const [status, setStatus] = useState({ installation: false, np_stamp: false, dcr: false })
   // False until the first status load succeeds — until then `status` is a
@@ -41,6 +51,8 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
   const [busy, setBusy] = useState({})
   const fileRefs = useRef({})
   const [cameraOpen, setCameraOpen] = useState(false)
+  // The slot a file is being dragged over (highlighted as a drop target).
+  const [dragKind, setDragKind] = useState(null)
   // Discard stale refresh responses when multiple uploads complete concurrently
   const refreshIdRef = useRef(0)
 
@@ -102,6 +114,46 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
     }
   }
 
+  // Drag and drop a file straight onto a slot (computers).
+  function dropProps(kind, accept, label) {
+    return {
+      onDragEnter: (e) => { if (dragHasFiles(e)) { e.preventDefault(); setDragKind(kind) } },
+      onDragOver: (e) => {
+        if (!dragHasFiles(e)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = busy[`${kind}:upload`] ? 'none' : 'copy'
+        if (dragKind !== kind) setDragKind(kind)
+      },
+      onDragLeave: (e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setDragKind((k) => (k === kind ? null : k))
+      },
+      onDrop: (e) => {
+        if (!dragHasFiles(e)) return
+        e.preventDefault()
+        e.stopPropagation()
+        setDragKind(null)
+        if (busy[`${kind}:upload`]) return
+        const files = Array.from(e.dataTransfer.files || [])
+        if (files.length !== 1) {
+          toast.error('Drop one file at a time')
+          return
+        }
+        if (!fitsSlot(files[0], accept)) {
+          toast.error(`${label} takes ${accept.includes('pdf') ? 'a PDF' : 'a JPG or PNG photo'} only`)
+          return
+        }
+        handleFile(kind, files[0])
+      },
+    }
+  }
+
+  // A file dropped on the window but outside a slot must not open in the tab.
+  function swallowDrop(e) {
+    if (!dragHasFiles(e)) return
+    e.preventDefault()
+    if (e.type === 'drop') setDragKind(null)
+  }
+
   async function handleView(kind) {
     const key = `${kind}:view`
     setKey(key, true)
@@ -143,7 +195,8 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
   const allDone = status.installation && status.np_stamp && status.dcr
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={handleClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={handleClose}
+      onDragOver={swallowDrop} onDrop={swallowDrop}>
       <div
         className="bg-white dark:bg-[#16201b] rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
@@ -166,11 +219,23 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
             const isUploading = !!busy[`${kind}:upload`]
             const isViewing = !!busy[`${kind}:view`]
             const isDeleting = !!busy[`${kind}:delete`]
+            const dragging = dragKind === kind
             return (
               <div
                 key={kind}
-                className={`rounded-xl border p-4 transition-colors ${uploaded ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/20 dark:bg-emerald-500/10' : 'border-gray-200 bg-gray-50/60 dark:border-white/10 dark:bg-white/5'}`}
+                {...dropProps(kind, accept, title)}
+                className={`relative rounded-xl border p-4 transition-colors ${dragging
+                  ? 'border-2 border-dashed border-[#1a3a2a] bg-emerald-50 dark:border-emerald-400 dark:bg-emerald-500/15'
+                  : uploaded ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/20 dark:bg-emerald-500/10' : 'border-gray-200 bg-gray-50/60 dark:border-white/10 dark:bg-white/5'}`}
               >
+                {dragging && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-emerald-50 dark:bg-[#173026]">
+                    <span className="inline-flex items-center gap-2 text-sm font-semibold text-[#1a3a2a] dark:text-emerald-300">
+                      <Upload className="w-4 h-4" />
+                      Drop to {uploaded ? 'replace' : 'upload'} {accept.includes('pdf') ? 'PDF' : 'photo'}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-start gap-3">
                   <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${uploaded ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300' : 'bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400'}`}>
                     {uploaded ? <Check className="w-5 h-5" /> : <Icon className="w-5 h-5" />}
@@ -236,6 +301,9 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
                           </button>
                         </>
                       )}
+                      <span className="hidden md:inline text-[11px] text-gray-400 dark:text-gray-500">
+                        or drag {accept.includes('pdf') ? 'a PDF' : 'a photo'} here
+                      </span>
                     </div>
                   </div>
                 </div>
