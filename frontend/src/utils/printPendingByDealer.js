@@ -101,6 +101,14 @@ export function groupPendingByDealer(rows, today) {
 // A wait this long (days) prints in bold red.
 const LATE_DAYS = 14
 
+// Inspection done / pending beside the name (INSPECTION_DONE on the overview rows).
+function inspectionTag(row) {
+  if (row.INSPECTION_DONE == null) return ''
+  return row.INSPECTION_DONE
+    ? ' <span class="insp done">Inspection done</span>'
+    : ' <span class="insp pending">Inspection pending</span>'
+}
+
 function customerRows(items, startAt, showMoney) {
   return items.map(({ row, days }, i) => {
     const noCost = row.payment_status === 'no_cost'
@@ -118,7 +126,7 @@ function customerRows(items, startAt, showMoney) {
       : ''
     return `<tr>
         <td class="num">${startAt + i}</td>
-        <td class="cust"><b>${esc(row.CONSUMER_NAME || 'Unnamed')}</b>
+        <td class="cust"><b>${esc(row.CONSUMER_NAME || 'Unnamed')}</b>${inspectionTag(row)}
           <div class="sub">${sub || '—'}</div>
           ${row.INSTALLATION_CITY ? `<div class="sub">${esc(row.INSTALLATION_CITY)}</div>` : ''}</td>
         <td class="c">${kw}</td>
@@ -262,6 +270,10 @@ export function printPendingByDealer(rows, opts = {}) {
   td.num, th.num { width: 22px; text-align: right; color: #8a988f; }
   td.cust { min-width: 150px; }
   .sub { color: #5a6b62; font-size: 9.5px; }
+  .insp { display: inline-block; font-size: 8.5px; font-weight: 700; padding: 0 4px; border: 1px solid;
+    border-radius: 3px; white-space: nowrap; margin-left: 3px; }
+  .insp.done { color: #1f7a4d; border-color: #86efac; }
+  .insp.pending { color: #c2410c; border-color: #fdba74; background: #fff7ed; }
   .c { text-align: center; white-space: nowrap; }
   td.late { color: #b91c1c; font-weight: 700; }
   th.step { text-align: center; font-size: 8.5px; padding: 5px 1px; width: 40px; }

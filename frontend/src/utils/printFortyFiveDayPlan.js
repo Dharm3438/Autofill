@@ -204,6 +204,14 @@ function typeTag(t) {
   return ''
 }
 
+// Inspection done / pending (INSPECTION_DONE on the overview rows).
+function inspectionTag(row) {
+  if (row.INSPECTION_DONE == null) return ''
+  return row.INSPECTION_DONE
+    ? '<span class="tag insp-done">Inspection done</span>'
+    : '<span class="tag insp-pending">Inspection pending</span>'
+}
+
 function holdTag(row) {
   if (!row.on_hold) return ''
   const h = row.hold || {}
@@ -241,7 +249,7 @@ function rowHtml({ row, days, left }, n, { showMoney, showDealer = true }) {
     <td class="num">${n}</td>
     <td class="cust">
       <div class="name"><b>${esc(row.CONSUMER_NAME || 'Unnamed')}</b>
-        ${row.NAME_CHANGE ? '<span class="tag nc">Name change</span>' : ''}${holdTag(row)}</div>
+        ${row.NAME_CHANGE ? '<span class="tag nc">Name change</span>' : ''}${holdTag(row)}${inspectionTag(row)}</div>
       ${holdLine(row)}
       <div class="sub">${sub || '—'}</div>
       ${row.INSTALLATION_CITY ? `<div class="sub">${esc(row.INSTALLATION_CITY)}</div>` : ''}
@@ -424,6 +432,8 @@ export const PLAN_CSS = `
   .tag.com { color: #7c2d12; border-color: #fdba74; }
   .tag.nc { color: #6d28d9; border-color: #c4b5fd; margin-left: 4px; }
   .tag.hold { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; margin-left: 4px; }
+  .tag.insp-done { color: #1f7a4d; border-color: #86efac; margin-left: 4px; }
+  .tag.insp-pending { color: #c2410c; border-color: #fdba74; background: #fff7ed; margin-left: 4px; }
   .hold-line { font-size: 9.5px; color: #b91c1c; }
   td.days { text-align: center; white-space: nowrap; width: 46px; }
   td.days b { font-size: 14px; }

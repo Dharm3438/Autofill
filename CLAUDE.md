@@ -304,6 +304,12 @@ DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — active cata
   adds options). BANK_LOAN = the bank the solar loan is from; null = no bank loan
   (no amount is tracked)
 NAME_CHANGE (bool, false by default)           — tick box: the consumer's name has changed
+INSPECTION_DONE (bool)                         — tick box "Inspection Done" (form's Installation section). New
+  customers start false; a record without it reads by category: old = done, new = pending (`inspection_done()` /
+  `INSPECTION_QUERIES` in `models/customer.py`; customer answers and overview rows always carry a yes / no; the portal
+  import stores it from the category). Installations rows show an "Inspection done / pending" badge and the Filters
+  menu's "Only" box filters on it (`flag=inspection_pending|inspection_done`); every Installations print (Print list +
+  its Excel "Inspection" column, Pending by dealer, 45-day plan, by dealer, Portal missing plan) tags each customer.
 INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
   wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),
   any other text is a 422. **Required** (REQUIRED_CUSTOMER_FIELDS; older customers may have null until edited);
@@ -395,7 +401,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   are in use) and Sort on one bar; under it a status strip (All / Not started / In progress / Completed with
   counts) and the menu's filters as removable chips. One short row per customer, in columns that line up
   (fixed widths for the progress and Manage): name + Old/On hold + "N missing" (opens the customer form),
-  phone · consumer no, then one small box per step under them (`StepChips`: checklist order, the step's short
+  phone · consumer no, an equipment line ("Inverter UTL 3 kW | Panels WAAREE 6 × 550 W", `EquipmentLine`; "not set"
+  when blank), then one small box per step under them (`StepChips`: checklist order, the step's short
   code, green = done, red = pending, hover = name / date / who); Dealer · site (city, portal date; from xl, below
   that on the name's second line; the name wraps, never cut off); "done/total done" + "Next: <first pending step>"
   under it (the column is 150 px); payment (received / total, bar, due) for

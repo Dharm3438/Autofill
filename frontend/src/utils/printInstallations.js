@@ -60,6 +60,16 @@ function remainingCell(row, remaining) {
   return '<td class="amt paid">Fully paid</td>'
 }
 
+// Inspection done / pending (INSPECTION_DONE on the overview rows).
+export function inspectionText(c) {
+  if (c.INSPECTION_DONE == null) return ''
+  return c.INSPECTION_DONE ? 'Inspection done' : 'Inspection pending'
+}
+function inspectionTag(c) {
+  if (c.INSPECTION_DONE == null) return ''
+  return `<br><span class="insp ${c.INSPECTION_DONE ? 'done' : 'pending'}">${inspectionText(c)}</span>`
+}
+
 // Local "YYYY-MM-DD" (India's day in the browser, not toISOString's UTC day).
 function localDay(d) {
   const p = (n) => String(n).padStart(2, '0')
@@ -75,7 +85,7 @@ async function buildReportXlsx(rows, { filterText, generatedText }) {
   const text = (v) => ({ v: v || '', s: S.cell })
 
   const header = [
-    '#', 'Consumer No', 'Customer Name', 'Mobile', 'City', 'Dealer', 'System Cost',
+    '#', 'Consumer No', 'Customer Name', 'Inspection', 'Mobile', 'City', 'Dealer', 'System Cost',
     'Payments Received', 'Total Received', 'Remaining', 'Payment Status', 'Subsidy Received', 'Subsidy Date',
   ]
   const last = colName(header.length - 1)
@@ -94,6 +104,7 @@ async function buildReportXlsx(rows, { filterText, generatedText }) {
       { v: i + 1, s: S.cell },
       text(c.CONSUMER_NO),
       text(c.CONSUMER_NAME || 'Unnamed'),
+      text(inspectionText(c)),
       text(c.CONSUMER_PHONE),
       text(c.INSTALLATION_CITY),
       text(c.DEALER_NAME),
@@ -127,7 +138,7 @@ async function buildReportXlsx(rows, { filterText, generatedText }) {
   ]
   if (rows.length) {
     sheetRows.push([
-      { v: `Total (${rows.length})`, s: S.bold }, '', '', '', '', '',
+      { v: `Total (${rows.length})`, s: S.bold }, '', '', '', '', '', '',
       { v: totals.total, s: S.moneyBold }, '',
       { v: totals.received, s: S.moneyBold },
       { v: totals.remaining, s: S.moneyBold },
@@ -137,7 +148,7 @@ async function buildReportXlsx(rows, { filterText, generatedText }) {
   return buildXlsx({
     name: 'Installations',
     rows: sheetRows,
-    widths: [5, 15, 28, 12, 16, 18, 13, 24, 14, 13, 14, 10, 12],
+    widths: [5, 15, 28, 18, 12, 16, 18, 13, 24, 14, 13, 14, 10, 12],
     merges: [`A1:${last}1`, `A2:${last}2`, `A3:${last}3`],
     freezeRows: HEADER_ROW,
     autoFilter: `A${HEADER_ROW}:${last}${HEADER_ROW + Math.max(data.length, 1)}`,
@@ -181,7 +192,7 @@ export async function printInstallations(rows, opts = {}) {
       <tr>
         <td class="num">${i + 1}</td>
         <td>${esc(c.CONSUMER_NO || '—')}</td>
-        <td>${esc(c.CONSUMER_NAME || 'Unnamed')}</td>
+        <td>${esc(c.CONSUMER_NAME || 'Unnamed')}${inspectionTag(c)}</td>
         <td>${esc(c.CONSUMER_PHONE || '—')}</td>
         <td>${esc(c.INSTALLATION_CITY || '—')}</td>
         <td>${esc(c.DEALER_NAME || '—')}</td>
@@ -234,6 +245,10 @@ export async function printInstallations(rows, opts = {}) {
   td.due { color: #b45309; font-weight: 600; }
   td.paid { color: #1f7a4d; font-weight: 600; }
   td.payments .pay { white-space: nowrap; }
+  .insp { display: inline-block; margin-top: 2px; font-size: 9px; font-weight: 700; padding: 0 4px;
+    border: 1px solid; border-radius: 3px; white-space: nowrap; }
+  .insp.done { color: #1f7a4d; border-color: #86efac; }
+  .insp.pending { color: #c2410c; border-color: #fdba74; background: #fff7ed; }
   .muted { color: #8a988f; }
   tfoot td { padding: 8px; font-weight: 700; border-top: 2px solid #1a3a2a; }
   tfoot td.amt.received { color: #1f7a4d; }

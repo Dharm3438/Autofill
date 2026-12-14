@@ -38,7 +38,8 @@ from ..core.localtime import local_today
 from ..services import activity
 from ..services.fuzzy_search import search_filter
 from ..models.customer import (
-    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, portal_query,
+    EXPECTED_CUSTOMER_FIELDS, INSPECTION_QUERIES, category_query, field_label, inspection_done,
+    portal_date_query, portal_query,
 )
 
 router = APIRouter(prefix="/installations", tags=["installations"])
@@ -57,13 +58,16 @@ _OVERVIEW_FIELDS = (
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
     "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found", "INSTALLATION_TYPE",
-    "SUBSIDY_APP_NO",
+    "SUBSIDY_APP_NO", "INSPECTION_DONE",
 )
 
-# The "Bank loan / Name change" filter: customers carrying that flag.
+# The "Only" filter (Bank loan / Name change / Inspection pending / done):
+# customers carrying that flag.
 FLAG_QUERIES = {
     "bank_loan": {"BANK_LOAN": {"$nin": [None, ""]}},
     "name_change": {"NAME_CHANGE": True},
+    "inspection_pending": INSPECTION_QUERIES["pending"],
+    "inspection_done": INSPECTION_QUERIES["done"],
 }
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
@@ -286,6 +290,8 @@ def _overview_row(c: dict, user: dict) -> dict:
         # Badges on the row: the loan's bank, and whether the name has changed.
         "BANK_LOAN": c.get("BANK_LOAN") or None,
         "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
+        # Inspection done / pending: a badge on the row and on every printout.
+        "INSPECTION_DONE": inspection_done(c),
         # On the portal's application list (scripts/mark_portal_found.py)?
         "portal_found": bool(c.get("portal_found")),
         # Residential / Commercial (the 45-day plan printout shows R / C).
@@ -309,7 +315,7 @@ async def installations_overview(
     date_from: str = Query(default=""),       # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
     missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
-    flag: str = Query(default=""),            # bank_loan | name_change (FLAG_QUERIES)
+    flag: str = Query(default=""),            # bank_loan | name_change | inspection_pending | inspection_done (FLAG_QUERIES)
     portal: str = "",                         # found | missing (PORTAL_QUERIES); a query param
     sort: str = Query(default="portal_date_desc"),    # see SORTS
     page: int = Query(default=1, ge=1),
@@ -367,7 +373,8 @@ async def installations_overview(
     if flag:
         if flag not in FLAG_QUERIES:
             raise HTTPException(status_code=400, detail=f"Unknown filter: {flag}")
-        query.update(FLAG_QUERIES[flag])
+        # ANDed on (an inspection flag is an $or, which must not replace the search's).
+        query = {"$and": [query, FLAG_QUERIES[flag]]} if query else dict(FLAG_QUERIES[flag])
 
     base = _overview_base_pipeline(query)
 

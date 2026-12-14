@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Wrench, Search, RefreshCw, Settings2, Printer, X, SlidersHorizontal, CalendarDays,
-  ChevronLeft, ChevronRight, Landmark, UserPen, Loader2,
+  ChevronLeft, ChevronRight, Landmark, UserPen, Loader2, ClipboardCheck, ClipboardX, Cpu, Sun,
 } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { getCustomer } from '../api/customers'
@@ -126,10 +126,35 @@ function panelText(c) {
   const size = c.NO_OF_PANEL && watt ? `${c.NO_OF_PANEL} × ${watt}` : (watt || (c.NO_OF_PANEL ? `${c.NO_OF_PANEL} panels` : ''))
   return [c.PANEL_COMPANY, size].filter(Boolean).join(' ')
 }
-// "Growatt 5 kW · Waaree 10 × 540 W" — the equipment, as a tooltip / line.
+function inverterText(c) {
+  return [c.INVERTER_MAKE, fmtKw(c.INVERTER_CAPACITY)].filter(Boolean).join(' ')
+}
+// "Growatt 5 kW · Waaree 10 × 540 W" — the equipment, as a tooltip.
 function equipmentText(c) {
-  const inverter = [c.INVERTER_MAKE, fmtKw(c.INVERTER_CAPACITY)].filter(Boolean).join(' ')
-  return [inverter, panelText(c)].filter(Boolean).join(' · ')
+  return [inverterText(c), panelText(c)].filter(Boolean).join(' · ')
+}
+
+// The equipment on its own line under the phone: "Inverter UTL 3 kW · Panels
+// Waaree 6 × 550 W". A side not filled in yet says so in grey.
+function EquipmentLine({ customer: c }) {
+  const inverter = inverterText(c)
+  const panels = panelText(c)
+  const part = (Icon, label, text) => (
+    <span className="inline-flex items-center gap-1 min-w-0">
+      <Icon className="w-3 h-3 flex-shrink-0 text-gray-400 dark:text-gray-500" />
+      <span className="text-gray-500 dark:text-gray-400">{label}</span>
+      {text
+        ? <span className="font-medium text-gray-700 dark:text-gray-200">{text}</span>
+        : <span className="italic text-gray-400 dark:text-gray-500">not set</span>}
+    </span>
+  )
+  return (
+    <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px]">
+      {part(Cpu, 'Inverter', inverter)}
+      <span aria-hidden="true" className="text-gray-300 dark:text-gray-600">|</span>
+      {part(Sun, 'Panels', panels)}
+    </p>
+  )
 }
 
 // The customer's type, as the category filter splits them: On hold wins over
@@ -150,8 +175,13 @@ function TypeTag({ customer: c }) {
   )
 }
 
-// The "Bank loan / Name change" filter (server: FLAG_QUERIES in routers/installations.py).
-const FLAG_LABEL = { bank_loan: 'Bank loan', name_change: 'Name change' }
+// The "Only" filter (server: FLAG_QUERIES in routers/installations.py).
+const FLAG_LABEL = {
+  bank_loan: 'Bank loan',
+  name_change: 'Name change',
+  inspection_pending: 'Inspection pending',
+  inspection_done: 'Inspection done',
+}
 
 // Badges beside the name: the customer has a bank
 // loan (the bank in the tooltip), and the consumer's name has changed.
@@ -177,7 +207,27 @@ function FlagBadges({ customer: c }) {
           Name change
         </span>
       )}
+      <InspectionBadge customer={c} />
     </>
+  )
+}
+
+// Inspection done / pending (INSPECTION_DONE, a tick box on the customer form;
+// the server sends a yes / no for everyone).
+function InspectionBadge({ customer: c }) {
+  if (c.INSPECTION_DONE == null) return null
+  const done = c.INSPECTION_DONE === true
+  const Icon = done ? ClipboardCheck : ClipboardX
+  return (
+    <span
+      title={done ? 'Inspection done' : 'Inspection not done yet (tick it in the customer form)'}
+      className={`${FLAG_BADGE} ${done
+        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30'
+        : 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/10 dark:text-orange-300 dark:border-orange-500/30'}`}
+    >
+      <Icon className="w-3 h-3" />
+      {done ? 'Inspection done' : 'Inspection pending'}
+    </span>
   )
 }
 
@@ -305,7 +355,7 @@ export default function InstallationsPage() {
   const [dateTo, setDateTo] = useState('')
   // '' = no filter, 'any' = some customer detail blank, else one field's key.
   const [missingFilter, setMissingFilter] = useState('')
-  // '' = everyone, 'bank_loan' / 'name_change' = only customers with that flag.
+  // '' = everyone, else only customers with that flag (FLAG_LABEL).
   const [flagFilter, setFlagFilter] = useState('')
   // '' = everyone, 'found' / 'missing' = on / not on the portal list (PortalBadge).
   const [portalFilter, setPortalFilter] = useState('')
@@ -993,6 +1043,7 @@ export default function InstallationsPage() {
                       </span>
                       {[c.CONSUMER_PHONE, c.CONSUMER_NO].filter(Boolean).join(' · ') || (c.DEALER_NAME || c.INSTALLATION_CITY ? '' : '—')}
                     </p>
+                    <EquipmentLine customer={c} />
                     <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-gray-500 dark:text-gray-400">
                       <span>Portal date: <span className="font-medium text-gray-700 dark:text-gray-200 tabular-nums">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</span></span>
                       <PortalDays date={c.SUBSIDY_APP_DATE} />
