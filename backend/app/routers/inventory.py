@@ -85,7 +85,7 @@ DEMAND_FIELDS = {
 ORDER_FIELDS = {**DEMAND_FIELDS, "CONSUMER_NAME": 1, "DEALER_NAME": 1, "INSTALLATION_CITY": 1}
 # Read only for payments users (the money column).
 MONEY_FIELDS = {"SYSTEM_COST": 1, "SOLAR_CAPACITY": 1, "received_payments.amount": 1,
-                "portal.subsidy_amount": 1}
+                "portal.subsidy_amount": 1, "INSTALLATION_TYPE": 1}
 
 
 def money(c: dict) -> dict:

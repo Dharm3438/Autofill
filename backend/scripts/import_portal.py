@@ -326,6 +326,21 @@ def portal_details(row, batch: str, now: str) -> dict:
     }
 
 
+# Portal values a newer file may leave blank without wiping the one stored:
+# a subsidy amount the portal once gave stays until a file gives another.
+KEEP_WHEN_BLANK = ("subsidy_amount",)
+
+
+def merge_portal(stored, new: dict) -> dict:
+    """The `portal` sub-document after an import: `new` over `stored`, except
+    that a KEEP_WHEN_BLANK key `new` leaves blank keeps its stored value."""
+    merged = {**(stored or {}), **new}
+    for key in KEEP_WHEN_BLANK:
+        if new.get(key) in (None, "", 0) and (stored or {}).get(key) not in (None, "", 0):
+            merged[key] = stored[key]
+    return merged
+
+
 # ── planning (pure: nothing is written) ───────────────────────────────────────
 
 def plan(rows: list[dict], customers: list[dict], catalog: Catalog) -> dict:
@@ -518,7 +533,7 @@ def apply(db, the_plan, catalog: Catalog, user: dict, batch: str) -> dict:
         c = e["customer"]
         # Merged, never replaced: each file keeps what the other one stored
         # (the list's flags, the MIS dates / serials / subsidy amount).
-        portal = {**(c.get("portal") or {}), **portal_details(e["row"], batch, now)}
+        portal = merge_portal(c.get("portal"), portal_details(e["row"], batch, now))
         set_ = {**e["fill"], "portal": portal, "updated_at": now}
         if DERIVED_INPUTS & e["fill"].keys():
             derived = derived_fields({**c, **e["fill"]}, catalog.warranty_years)

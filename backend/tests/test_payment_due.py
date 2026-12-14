@@ -63,8 +63,8 @@ class PaymentsDueTest(unittest.TestCase):
         doc.update(extra)
         self.raw.customers.insert_one(doc)
 
-    def due(self):
-        return run(payments.payments_due(_=None))["data"]
+    def due(self, details=False):
+        return run(payments.payments_due(details=details, _=None))["data"]
 
     def stage_of(self, name):
         return next((r["stage"], r["due"]) for r in self.due()["customers"] if r["name"] == name)
@@ -90,6 +90,46 @@ class PaymentsDueTest(unittest.TestCase):
         self.assertEqual((r["total"], r["balance"], r["work"], r["cost_set"]), (185_000, 165_000, "structure", True))
         paid = rows[2]
         self.assertEqual((paid["balance"], paid["work"]), (78_000, "structure"))
+
+    def test_subsidy_source_portal_kw_commercial(self):
+        # Portal amount wins; Commercial without one gets ₹0; else from kW.
+        self.add("Portal", done=["structure"], portal={"subsidy_amount": 70_000})
+        self.add("By kW", done=["structure"], kw=2)
+        self.add("Commercial", done=["structure"], INSTALLATION_TYPE="Commercial")
+        self.add("Commercial on portal", done=["structure"], INSTALLATION_TYPE="Commercial",
+                 portal={"subsidy_amount": 30_000})
+        rows = self.by_name()
+        got = {n: (r["subsidy"], r["subsidy_source"], r["due"]) for n, r in rows.items()}
+        self.assertEqual(got, {
+            "Portal": (70_000, "portal", 115_000),
+            "By kW": (60_000, "kw", 125_000),
+            # No subsidy: the whole price is their own share.
+            "Commercial": (0, "commercial", 185_000),
+            "Commercial on portal": (30_000, "portal", 155_000),
+        })
+
+    def test_details_for_the_printout(self):
+        self.add("Printed", done=["structure"], INSTALLATION_CITY="Pachora",
+                 INVERTER_MAKE="UTL", INVERTER_CAPACITY=3, PANEL_COMPANY="WAAREE", PANEL_WATT=550, NO_OF_PANEL=6,
+                 received_payments=[
+                     {"amount": 20_000, "date": "2026-11-05", "mode": "cheque", "cheque_no": "004512",
+                      "cheque_bank": "SBI", "receipt_no": "RA/26-27/0002"},
+                     {"amount": 10_000, "date": "2026-10-01", "mode": "cash", "receipt_no": "RA/26-27/0001"},
+                     {"amount": -2_000, "date": "2026-10-20", "source": "tally", "tally_ref": "g1",
+                      "tally": {"voucher": "Journal", "no": "264"}},
+                 ])
+        plain = self.by_name()["Printed"]
+        self.assertNotIn("payments", plain)   # the page itself gets totals only
+        r = {x["name"]: x for x in self.due(details=True)["customers"]}["Printed"]
+        self.assertEqual((r["city"], r["inverter_make"], r["inverter_kw"], r["panel_company"],
+                          r["panel_watt"], r["panels"]), ("Pachora", "UTL", 3, "WAAREE", 550, 6))
+        self.assertEqual([(p["date"], p["amount"], p["mode"], p["receipt_no"], p["tally"]) for p in r["payments"]], [
+            ("2026-10-01", 10_000, "cash", "RA/26-27/0001", None),
+            ("2026-10-20", -2_000, None, None, "Journal 264"),
+            ("2026-11-05", 20_000, "cheque", "RA/26-27/0002", None),
+        ])
+        self.assertEqual((r["payments"][2]["cheque_bank"], r["payments"][2]["cheque_no"]), ("SBI", "004512"))
+        self.assertEqual(r["received"], 28_000)
 
     def test_not_started_tracks_advance(self):
         self.add("Advance", done=[], payments=pay(25_000))
