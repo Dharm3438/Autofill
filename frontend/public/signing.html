@@ -1324,10 +1324,10 @@
               <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             </div>
             <div class="upload-title">Upload your signature</div>
-            <div class="upload-sub">PNG, JPG or GIF · Max 2MB · You'll position it in the crop box on the next step.</div>
+            <div class="upload-sub">PNG or JPG · any shape (square or rectangle) · used as it is</div>
           </div>
           <p style="font-size:0.75rem;color:var(--ink-faint);margin-top:10px;">
-            💡 Position your signature inside the crop box, then tap <strong>Apply</strong>. We'll clean it up automatically: blue ink on white, like a scanned page.
+            💡 A clear photo of the signature on white paper. It goes on the documents exactly as it is — only the blank paper around it is cut off.
           </p>
         </div>
 
@@ -1391,7 +1391,7 @@
       <!-- Shared processed signature preview -->
       <div class="sig-processed" id="upload-preview">
         <div class="sig-processed-header">
-          <span><strong style="color:var(--ink);">Processed signature</strong> · <span id="upload-filename">signature.png</span></span>
+          <span><strong style="color:var(--ink);" id="upload-preview-title">Processed signature</strong> · <span id="upload-filename">signature.png</span></span>
           <span>
             <button class="btn-clear" id="btn-sig-adjust" style="display:none" onclick="sigAdjustCrop()">↺ Adjust</button>
             <button class="btn-clear" onclick="clearUpload()">✕ Remove</button>
@@ -2351,21 +2351,133 @@
   let cropperInstance = null;
   let uploadedFilename = 'signature.png';
 
-  function handleUpload(input) {
+  // Uploaded signature: used AS IT IS — any shape, its own ink colours, no
+  // crop box and no blue clean-up (those are for the camera). Only this
+  // happens, none of which changes the strokes: the photo is turned the right
+  // way up (phones save rotation as a tag), the blank paper around the ink is
+  // cut off (so a square photo with a small signature still fills the
+  // documents' 90×40 pt box), near-white paper becomes pure white, and it is
+  // shrunk to fit 480×240 px — ~430 dpi in that box. Bigger only adds bytes:
+  // a photo signature at 800×400 pushed the NP Agreement past its 200 KB
+  // budget (pdf_budget). The documents fit it into the box keeping its shape.
+  const SIG_UPLOAD_MAX_W = 480;
+  const SIG_UPLOAD_MAX_H = 240;
+  const SIG_PAPER_GAP = 30;   // this close to the paper's shade = paper (made white)
+  const SIG_UPLOAD_MAX_BYTES = 15 * 1024 * 1024;
+
+  async function handleUpload(input) {
     const file = input.files[0];
+    input.value = ''; // allow re-selecting same file later
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      alert('File too large. Please upload an image under 2MB.');
-      input.value = '';
+    if (file.size > SIG_UPLOAD_MAX_BYTES) {
+      alert('File too large. Please upload an image under 15 MB.');
+      return;
+    }
+    let dataUrl;
+    try {
+      dataUrl = await signatureAsUploaded(file);
+    } catch (e) {
+      alert("Couldn't read that picture. Please choose a JPG or PNG photo.");
+      return;
+    }
+    if (!dataUrl) {
+      // The server refuses a blank signature at the end; say so now.
+      alert('No signature found in this picture. Please upload a clear photo of the signature on white paper.');
       return;
     }
     uploadedFilename = file.name;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      openCropper(e.target.result);
+    sigStopCamera();
+    setSigSourceVisible(false);
+    state.signatureDataURL = dataUrl;
+    document.getElementById('upload-preview-img').src = dataUrl;
+    document.getElementById('upload-filename').textContent = uploadedFilename;
+    document.getElementById('upload-preview-title').textContent = 'Your signature';
+    document.getElementById('btn-sig-adjust').style.display = 'none';
+    document.getElementById('upload-preview').classList.add('show');
+    updateSigNextBtn();
+  }
+
+  // The picture, upright (browsers apply the photo's rotation tag when
+  // decoding), on white (a transparent PNG), blank margins cut off.
+  async function signatureAsUploaded(file) {
+    let src;
+    try {
+      src = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch (e) {
+      src = await new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new window.Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('unreadable')); };
+        img.src = url;
+      });
+    }
+    const W = src.width || src.naturalWidth, H = src.height || src.naturalHeight;
+    if (!W || !H) throw new Error('empty image');
+    const full = document.createElement('canvas');
+    full.width = W; full.height = H;
+    const fctx = full.getContext('2d');
+    fctx.fillStyle = '#ffffff';
+    fctx.fillRect(0, 0, W, H);
+    fctx.drawImage(src, 0, 0, W, H);
+
+    const r = signatureInkBounds(fctx.getImageData(0, 0, W, H), W, H);
+    if (!r) return null;   // no ink: a blank page
+    const scale = Math.min(1, SIG_UPLOAD_MAX_W / r.w, SIG_UPLOAD_MAX_H / r.h);
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(r.w * scale));
+    out.height = Math.max(1, Math.round(r.h * scale));
+    const octx = out.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(full, r.x, r.y, r.w, r.h, 0, 0, out.width, out.height);
+    // Paper grain / shadow → pure white; ink pixels are left exactly as they are.
+    const img = octx.getImageData(0, 0, out.width, out.height), d = img.data;
+    const paperFrom = r.paper - SIG_PAPER_GAP;
+    for (let i = 0; i < d.length; i += 4) {
+      if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] >= paperFrom) d[i] = d[i + 1] = d[i + 2] = 255;
+    }
+    octx.putImageData(img, 0, 0);
+    return out.toDataURL('image/jpeg', 0.92);
+  }
+
+  // Where the ink is: pixels clearly darker than the paper. The outermost
+  // 0.1% of ink pixels on each side are ignored, so a stray speck or dust
+  // spot doesn't stop the trim; a margin of 4% of the signature is kept.
+  // null when no ink is found (a blank picture).
+  function signatureInkBounds(imageData, W, H) {
+    const data = imageData.data;
+    const hist = new Array(256).fill(0);
+    const gray = new Uint8Array(W * H);
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+      const g = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) | 0;
+      gray[p] = g; hist[g]++;
+    }
+    // Paper = the most common light shade; ink = well below it and below Otsu's split.
+    let paper = 255, best = -1;
+    for (let i = 128; i < 256; i++) if (hist[i] > best) { best = hist[i]; paper = i; }
+    const cut = Math.min(otsuThreshold(hist, W * H), paper - 60);
+    if (cut <= 0) return null;
+    const cols = new Uint32Array(W), rows = new Uint32Array(H);
+    let n = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (gray[y * W + x] < cut) { cols[x]++; rows[y]++; n++; }
+      }
+    }
+    if (n < 20) return null;
+    const span = (counts) => {
+      const skip = n * 0.001;
+      let a = 0, acc = 0;
+      while (a < counts.length - 1 && acc + counts[a] <= skip) acc += counts[a++];
+      let b = counts.length - 1; acc = 0;
+      while (b > a && acc + counts[b] <= skip) acc += counts[b--];
+      return [a, b];
     };
-    reader.readAsDataURL(file);
-    input.value = ''; // allow re-selecting same file later
+    const [x0, x1] = span(cols), [y0, y1] = span(rows);
+    const pad = Math.round(0.04 * Math.max(x1 - x0 + 1, y1 - y0 + 1));
+    const x = Math.max(0, x0 - pad), y = Math.max(0, y0 - pad);
+    return { x, y, w: Math.min(W, x1 + 1 + pad) - x, h: Math.min(H, y1 + 1 + pad) - y, paper };
   }
 
   function openCropper(dataUrl) {
@@ -2437,6 +2549,7 @@
 
     document.getElementById('upload-preview-img').src = dataUrl;
     document.getElementById('upload-filename').textContent = uploadedFilename;
+    document.getElementById('upload-preview-title').textContent = 'Processed signature';
     document.getElementById('btn-sig-adjust').style.display = sigLastFrame && uploadedFilename === 'signature-photo.jpg' ? '' : 'none';
     document.getElementById('upload-preview').classList.add('show');
 
@@ -2546,6 +2659,7 @@
     state.signatureDataURL = processed;
     document.getElementById('upload-preview-img').src = processed;
     document.getElementById('upload-filename').textContent = 'from camera';
+    document.getElementById('upload-preview-title').textContent = 'Processed signature';
     document.getElementById('btn-sig-adjust').style.display = '';
     document.getElementById('upload-preview').classList.add('show');
     updateSigNextBtn();
