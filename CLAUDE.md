@@ -435,11 +435,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `category=on_hold` — admins only, any category; marked "On hold" with since / by / reason, own summary column) (`PLAN_MODES`); same
   groups and rows; those without a portal date have no day count, come last in their group (oldest `REGISTERED_DATE` first),
   show "Registered <date>" and are counted in a "No portal date" summary column. Row `steps` carry only key/status/date/who —
-  labels come from the step list. **45-day plan by dealer** (next to it, same file, `byDealer: true`, portal found only;
-follows the page's Dealer filter): the same customers, groups and rows split by dealer (`groupPlanByDealer`) — page 1 =
-one line per dealer (customers per group, past 45 / 39–45 / under 39 days, money for `payments:manage`) + panels /
-inverters still to install; then each dealer on pages of their own (mobile from the dealer list, tiles, only the groups
-they have, no Dealer column, numbered from 1); the window's Show picker prints one dealer. Customer endpoints read only the fields they use (projections;
+  labels come from the step list. **45-day plan by dealer** (next to it, same file, `byDealer: true`;
+follows the page's Dealer filter; one overview call with no `portal` + `on_hold&portal=missing` for admins): the same
+customers, groups and rows split by dealer (`groupPlanByDealer`) — page 1 =
+one line per dealer (customers per group, past 45 / 39–45 / under 39 days, money for `payments:manage`, Portal missing
+count) + panels / inverters still to install (portal found only); then each dealer on pages of their own (mobile from the
+dealer list, tiles, only the groups they have, no Dealer column, numbered from 1) and, last, one **Portal missing** table
+(`missing`: the Portal missing plan's customers of that dealer, new and on hold, a sub-heading per group); a dealer with
+only portal-missing customers gets pages too; the window's Show picker prints one dealer. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.
 - **In portal / Portal missing** (`portal_found`, bool): is the customer's consumer number on the government

@@ -563,10 +563,11 @@ export default function InstallationsPage() {
   // portal='missing' = the same report for customers not on the portal's list,
   // new and on hold (on hold: admins only; any category).
   // 'dealer' = the 45-day plan (portal found) split by dealer, one dealer per
-  // page; follows the Dealer filter (to print one dealer's pages).
+  // page, each dealer's portal-missing customers in one table at the end;
+  // follows the Dealer filter (to print one dealer's pages).
   async function handlePrintPlan(which = 'found') {
     const byDealer = which === 'dealer'
-    const portal = byDealer ? 'found' : which
+    const portal = byDealer ? '' : which // dealer-wise: found + missing in one call
     const win = openPrintWindow()
     if (!win) {
       toast.error('Allow pop-ups to print the report')
@@ -574,19 +575,20 @@ export default function InstallationsPage() {
     }
     setPrintingPlan(which)
     try {
-      const ask = (category) => getInstallationOverview({
-        category, portal, sort: 'portal_date_asc', all: true, summary: false, meta: false,
+      const ask = (category, portalFor = portal) => getInstallationOverview({
+        category, ...(portalFor ? { portal: portalFor } : {}),
+        sort: 'portal_date_asc', all: true, summary: false, meta: false,
         ...(byDealer && dealerFilter ? { dealer: dealerFilter } : {}),
       }).then((r) => r.data.data)
       const lists = await Promise.all([
         ask('new'),
-        portal === 'missing' && canHold ? ask('on_hold') : [],
+        (portal === 'missing' || byDealer) && canHold ? ask('on_hold', 'missing') : [],
       ])
       const dealerPhones = byDealer ? Object.fromEntries(
         (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
       ) : undefined
       const ok = printFortyFiveDayPlan(lists.flat(), {
-        win, showMoney: canPayments, portal, byDealer, dealerPhones, dealerFilter: byDealer ? dealerFilter : '',
+        win, showMoney: canPayments, portal: portal || 'found', byDealer, dealerPhones, dealerFilter: byDealer ? dealerFilter : '',
       })
       if (!ok) toast.error('The print window was closed')
     } catch {
