@@ -1000,6 +1000,17 @@ submitted_at, ip_address
   `<Name>_Annexure_3.pdf`, `<Name>_NP_Agreement.pdf`, `<Name>_WCR_Aadhar.pdf`, and when uploaded
   `<Name>_Installation_Photo.pdf`, `<Name>_DCR.pdf` (`upload_out_names`; `bundle_plan` takes the name); the zip is
   `<Name>_documents.zip`. The signing page's download (after "Signed") is the same bundle (`bundle_plan`). Upload previews (`/uploads/{id}/{kind}/link`) open R2 links too.
+  **Datasheet** (`services/datasheets.py`; admin download only, never in `bundle_plan` / the signing page): `/links` also
+  answers `datasheet` = `{name: <Name>_Datasheet.pdf, urls: [inverter sheet, panel sheet]}` or `{missing: "Datasheet not
+  added: …"}` (shown as a toast). Picked fresh on each download (nothing stored on the customer) from INVERTER_MAKE +
+  INVERTER_CAPACITY and PANEL_COMPANY + PANEL_WATT: make matched with case/spaces ignored ("Vikram Solar" takes a
+  "Vikram" sheet), size inside the sheet's range, the **higher range wins** where two overlap, and **both sheets or
+  nothing**. The browser joins them (inverter first) into the zip; the server zip (fallback) joins them with PyMuPDF.
+  Sheets: source PDFs in `backend/Data sheet/` named `<Make> <min> to <max>.pdf` (≥ 100 = panel W, else inverter kW;
+  spelling fixes in `MAKE_ALIASES`); `python scripts/build_datasheets.py build` compresses each to ~150 KB into
+  `datasheets_build/` (a vector sheet that won't shrink becomes a picture of itself if that fits; fails if the biggest
+  inverter + panel pair is over 300 KB), `upload` puts them in R2 `datasheets/` and writes `DOCS/datasheets/index.json`
+  (commit it: the app picks only from it). Tests: `backend/tests/test_datasheets.py`.
 - `GET  /api/documents/download/{customer_id}/np-agreement/links` — the Customers page's Print button: the
   **whole** filled, unsigned NP Agreement (`{name, url, first_page_url}`: the generated first page, never the
   stamped upload, + pages 2+); the browser joins them (`npAgreementFromLinks`) and opens the PDF in a tab
