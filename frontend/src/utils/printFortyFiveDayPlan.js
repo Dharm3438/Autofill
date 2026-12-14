@@ -36,6 +36,10 @@
 // rules, new and on hold), with a sub-heading per group, numbered on. Dealers
 // with only portal-missing customers get pages too. The window's Show picker
 // prints one dealer.
+//
+// **45-day plan, one list** (`flat: true`): the 45-day plan's customers, rows
+// and badges in one table with no groups, the most days since the portal date
+// first.
 
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays'
 import { NO_DEALER } from './printPendingByDealer'
@@ -164,13 +168,27 @@ export function groupFortyFiveDayPlan(rows, today, { portal = 'found' } = {}) {
       left: [...siteLeft, ...paperLeft].map((j) => j.label),
     })
   }
-  // Most days first; no portal date last, oldest registered first among them.
-  const order = (a, b) => (b.days ?? -1e9) - (a.days ?? -1e9)
+  for (const g of groups) g.items.sort(planOrder)
+  return groups
+}
+
+// Most days first; no portal date last, oldest registered first among them.
+function planOrder(a, b) {
+  return (b.days ?? -1e9) - (a.days ?? -1e9)
     || (a.days == null && String(a.row.REGISTERED_DATE || '9999')
       .localeCompare(String(b.row.REGISTERED_DATE || '9999')))
     || String(a.row.CONSUMER_NAME || '').localeCompare(String(b.row.CONSUMER_NAME || ''))
-  for (const g of groups) g.items.sort(order)
-  return groups
+}
+
+/**
+ * The 45-day plan's customers in one list, no groups: most days since the
+ * portal date first (no portal date last), then name. Pure.
+ * Returns [{row, days, left, group}] (`group` = the plan group it would be in).
+ */
+export function flatFortyFiveDayPlan(rows, today, { portal = 'found' } = {}) {
+  return groupFortyFiveDayPlan(rows, today, { portal })
+    .flatMap((g) => g.items.map((it) => ({ ...it, group: g })))
+    .sort(planOrder)
 }
 
 // One small box per step under the customer's name: filled green = done,
@@ -504,6 +522,71 @@ export function fortyFiveDayPlanHtml(rows, { showMoney = true, now = new Date(),
 </body></html>`
 }
 
+// ── 45-day plan, one list ──────────────────────────────────────────────────
+// The same customers, rows, badges and summary figures as the 45-day plan, but
+// in one table (no groups), the most days since the portal date first.
+
+function flatSummary(items, printedText, showMoney) {
+  const m = itemsMoney(items)
+  return `<section class="summary">
+    <div class="kicker">45-day plan — one list · ${esc(printedText)}</div>
+    <h1>Installations — 45-day plan (one list)</h1>
+    <p class="meta">${esc(PLAN_MODES.found.meta)}
+      Target: done within ${PORTAL_TARGET_DAYS} days of the portal date. One table, not grouped:
+      the most days since the portal date first.</p>
+    <table class="sum">
+      <thead><tr><th class="c">Customers</th><th class="c">Past 45 days</th>
+        <th class="c">39–45 days</th><th class="c">Under 39 days</th>
+        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
+      <tbody><tr><td class="c"><b>${items.length}</b></td>
+        <td class="c bad">${items.filter(isOver).length || ''}</td>
+        <td class="c warn">${items.filter(isSoon).length || ''}</td>
+        <td class="c">${items.filter(isOk).length || ''}</td>
+        ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}
+      </tr></tbody>
+    </table>
+    ${(() => {
+    const need = stillToInstall(items.map((i) => i.row))
+    return `${needTable('Panels still to install', 'Panels', need.panels)}
+      ${needTable('Inverters still to install', 'Inverters', need.inverters)}
+      <p class="note">"Structure up" = can be installed now; "all listed" also counts customers whose structure isn't up yet.</p>`
+  })()}
+    <p class="legend"><b>Steps:</b> ${STEP_BOXES.map((s) => `${esc(s.short)} = ${esc(s.label)}`).join(' · ')}
+      &nbsp;·&nbsp; green box = done, white box = still to do.
+      <b>Days</b> = since the portal date: <span class="ok">green</span> up to ${PORTAL_WARN_DAYS},
+      <span class="warn">amber</span> ${PORTAL_WARN_DAYS + 1}–${PORTAL_TARGET_DAYS},
+      <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>
+  </section>`
+}
+
+/** The one-list 45-day plan as an HTML document. */
+export function flatPlanHtml(rows, { showMoney = true, now = new Date() } = {}) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const printedText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  const items = flatFortyFiveDayPlan(rows, today)
+  const late = items.filter(isOver).length
+  const list = items.length
+    ? `<section class="group">
+    <h3>All customers, most days first <span class="count">${items.length}</span>
+      ${late ? `<span class="late-count">${late} past 45 days</span>` : ''}</h3>
+    <table><thead>${tableHead(showMoney)}</thead>
+      <tbody>${items.map((it, i) => rowHtml(it, i + 1, { showMoney })).join('')}</tbody></table>
+  </section>`
+    : '<h3>No customers to list <span class="none">— none</span></h3>'
+  return `<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>45-day plan — one list</title>
+<style>${PLAN_CSS}</style></head>
+<body>
+  <div class="toolbar">
+    <span>Landscape A4 · one table, most days first</span>
+    <button type="button" onclick="window.print()">Print</button>
+  </div>
+  ${flatSummary(items, printedText, showMoney)}
+  ${list}
+</body></html>`
+}
+
 // ── Dealer-wise 45-day plan ────────────────────────────────────────────────
 
 // Day bands over plan items ({days}), as in the summary.
@@ -700,12 +783,15 @@ export function dealerPlanHtml(rows, { showMoney = true, now = new Date(), deale
  * @param {Array} rows   overview rows (all=true, category=new, portal=found|missing)
  * @param {Object} opts  { win, showMoney, portal: 'found' (default) | 'missing',
  *                         byDealer (rows of both kinds: portal found per group,
- *                         portal missing in a last table), dealerPhones: {name: mobile}, dealerFilter }
+ *                         portal missing in a last table), dealerPhones: {name: mobile}, dealerFilter,
+ *                         flat (the 45-day plan's customers in one table, most days first) }
  * @returns {boolean} false if the window was closed
  */
 export function printFortyFiveDayPlan(rows, opts = {}) {
   const showMoney = opts.showMoney !== false
-  const html = opts.byDealer
+  const html = opts.flat
+    ? flatPlanHtml(rows, { showMoney })
+    : opts.byDealer
     ? dealerPlanHtml(rows, { showMoney, dealerPhones: opts.dealerPhones, dealerFilter: opts.dealerFilter })
     : fortyFiveDayPlanHtml(rows, { showMoney, portal: opts.portal })
   const win = opts.win || window.open('', '_blank')
