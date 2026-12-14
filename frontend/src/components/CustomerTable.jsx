@@ -443,6 +443,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
       ['Residential / Commercial', c.INSTALLATION_TYPE],
       ['Phase', c.PHASE],
       ['Inverter Make', c.INVERTER_MAKE],
+      ['Inverter Serial No', c.INVERTER_SR_NO],
       ['Panel Company', c.PANEL_COMPANY],
       ['No of Panels', c.NO_OF_PANEL],
       ['Installation City', c.INSTALLATION_CITY],
@@ -511,6 +512,10 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
               <td className="px-3 py-[7px] hidden xl:table-cell">
                 <span className="block text-[13px] font-medium text-gray-800 dark:text-gray-200">{fmtKw(c.SOLAR_CAPACITY) || '—'}</span>
                 <span className="block text-xs text-gray-500 dark:text-gray-400 truncate">{panels(c)}</span>
+                {c.INVERTER_SR_NO && (
+                  <span className="block text-xs text-gray-500 dark:text-gray-400 tabular-nums truncate"
+                    title={`Inverter serial no: ${c.INVERTER_SR_NO}`}>Inv SR: {c.INVERTER_SR_NO}</span>
+                )}
               </td>
               <td className="px-3 py-[7px] hidden xl:table-cell">
                 <span className="block text-[13px] text-gray-700 dark:text-gray-300 truncate" title={c.DEALER_NAME || ''}>{c.DEALER_NAME || '—'}</span>
@@ -543,6 +548,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
                 {c.CONSUMER_NO && <span>#{c.CONSUMER_NO}</span>}
                 {c.SUBSIDY_APP_DATE && <span>Portal {fmtDate(c.SUBSIDY_APP_DATE)}</span>}
                 {c.SOLAR_CAPACITY && <span>{fmtKw(c.SOLAR_CAPACITY)}</span>}
+                {c.INVERTER_SR_NO && <span className="break-all">Inv SR: {c.INVERTER_SR_NO}</span>}
                 <PortalDays date={c.SUBSIDY_APP_DATE} />
               </span>
             </button>

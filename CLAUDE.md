@@ -188,7 +188,8 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 - **Customers page**: New / Old / On hold / All are tabs with counts (one `limit=1` list request per tab, again
   after an add or delete); search, portal dates and sort sit beside them; rows per page 10/20/50, 20 by default
   (`localStorage` `customers.limit`). The table never scrolls sideways: `table-fixed`, System and Dealer drop out
-  below `xl`, phones/tablets (< `lg`) get cards. Clicking a row (or its name) opens the details panel on the
+  below `xl`, phones/tablets (< `lg`) get cards. The inverter serial (`INVERTER_SR_NO`), when set, shows as "Inv SR: …"
+  under System, on the cards and in the details panel. Clicking a row (or its name) opens the details panel on the
   right (every field + the same actions); Esc closes it. **Payment Receipt** (`payments:manage`) opens
   `components/PaymentReceiptModal.jsx` on the Dashboard: search + filters (All / Balance due / Receipt not
   sent / Fully paid, with counts) over `GET /api/payments/receipts?search=&filter=` (`routers/payments.py`:
