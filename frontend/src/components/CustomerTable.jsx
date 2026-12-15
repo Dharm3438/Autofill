@@ -138,10 +138,10 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
         inFlight = true
         try {
           const res = await getDocStatus(c.id)
-          const { doc_status: status, signing_status, signing_problem } = res.data.data
+          const { doc_status: status, signing_status, signing_problem, docs_held } = res.data.data
           if (status !== 'generating') {
             stop()
-            onRowPatchRef.current(c.id, { doc_status: status, signing_status, signing_problem })
+            onRowPatchRef.current(c.id, { doc_status: status, signing_status, signing_problem, docs_held })
             if (status === 'complete') toast.success(`Docs ready for ${c.CONSUMER_NAME}`)
             if (status === 'failed')   toast.error(`Doc generation failed for ${c.CONSUMER_NAME}`)
           }
@@ -183,8 +183,12 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
   async function handleGenerateDocs(customer) {
     setLoadingId(`gen-${customer.id}`)
     try {
-      await generateDocs(customer.id)
+      const res = await generateDocs(customer.id)
       toast.success('Document generation started')
+      // Documents waiting for the inverter serial / installation date are left
+      // out for now; the signing link waits until they are made.
+      const heldMessage = res.data?.data?.held_message
+      if (heldMessage) toast(heldMessage, { icon: '⚠️', duration: 9000 })
       // Show it as generating straight away; the poller above takes it from here.
       onRowPatch(customer.id, { doc_status: 'generating' })
     } catch (err) {
@@ -614,6 +618,12 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
                 {signBadge(open)}
                 {open.signing_status === 'incomplete' && open.signing_problem && (
                   <p className="w-full text-xs text-red-600 dark:text-red-300">{open.signing_problem}</p>
+                )}
+                {open.doc_status === 'complete' && open.docs_held?.length > 0 && (
+                  <p className="w-full text-xs text-amber-700 dark:text-amber-300">
+                    Not made yet (signing link waits for them):{' '}
+                    {open.docs_held.map((h) => `${h.document} (needs ${h.fields.join(', ')})`).join('; ')}
+                  </p>
                 )}
               </div>
             )}

@@ -16,6 +16,9 @@ from ..services.doc_generation import (
     zip_bundle,
     list_customer_documents,
     validate_customer_for_generation,
+    documents_on_hold,
+    held_summary,
+    held_message,
     NP_FIRST_PAGE_SUFFIX as _NP_FIRST_PAGE_SUFFIX,
     NP_AGREEMENT_SUFFIX as _NP_AGREEMENT_SUFFIX,
     UPLOAD_PREFIX as _UPLOAD_PREFIX,
@@ -43,7 +46,10 @@ async def generate_documents(
     # Safety gate: never generate documents while required template fields are
     # blank, or the output would contain leftover ${...}$ markers / empty values.
     # 422 carries a structured report so the UI can list exactly what's missing.
-    missing = validate_customer_for_generation(customer)
+    # Details only known after installation (inverter serial, installation
+    # date) don't stop the run: the documents needing them are left out until
+    # they're filled in, and the signing link waits for them (routers/signing.py).
+    missing = validate_customer_for_generation(customer, allow_later=True)
     if missing:
         raise HTTPException(
             status_code=422,
@@ -61,7 +67,9 @@ async def generate_documents(
     background_tasks.add_task(_generate_task, customer_id, customer)
     await activity.record("documents_generated", user, customer=customer)
 
-    return {"success": True, "message": "Document generation started"}
+    held = documents_on_hold(customer)
+    return {"success": True, "message": "Document generation started",
+            "data": {"held": held_summary(held), "held_message": held_message(held) if held else None}}
 
 
 async def _generate_task(customer_id: str, customer: dict):
@@ -77,7 +85,8 @@ async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     db = get_db()
     customer = await db.customers.find_one(
         {"_id": parse_object_id(customer_id)},
-        {"doc_status": 1, "doc_started_at": 1, "r2_prefix": 1, "signing_status": 1, "signing_problem": 1}
+        {"doc_status": 1, "doc_started_at": 1, "r2_prefix": 1, "signing_status": 1, "signing_problem": 1,
+         "docs_held": 1}
     )
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
@@ -87,6 +96,7 @@ async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
         "r2_prefix": customer.get("r2_prefix"),
         "signing_status": effective_signing_status(customer),
         "signing_problem": signing_problem(customer),
+        "docs_held": customer.get("docs_held") or [],
     }}
 
 

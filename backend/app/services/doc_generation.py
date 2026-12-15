@@ -282,9 +282,55 @@ def _has_value(customer: dict, key: str) -> bool:
     return str(value).strip() != ""
 
 
-def validate_customer_for_generation(customer: dict) -> dict | None:
+# Details only known once the system is installed. A document that lacks only
+# these is left out of the run instead of stopping every document, so the NP
+# Agreement (its first page goes on stamp paper) can be made before installation.
+# The signing link waits until every document exists (routers/signing.py).
+AFTER_INSTALLATION_FIELDS = frozenset({"INVERTER_SR_NO", "INSTALLATION_DATE"})
+# Documents delivered as one file: leaving out the first leaves out the others.
+DELIVERED_WITH = {WCR_DOC_TYPE: (AADHAR_DOC_TYPE,)}
+
+
+def documents_on_hold(customer: dict) -> dict[str, list[str]]:
+    """Documents a generation leaves out for now: doc type -> the
+    after-installation fields it waits for (sorted). Empty when every document
+    can be made. Only meaningful once validate_customer_for_generation(...,
+    allow_later=True) passed; other missing fields stop the whole run."""
+    held: dict[str, list[str]] = {}
+    for doc_type, fields in required_fields_by_document().items():
+        waiting = sorted(k for k in fields & AFTER_INSTALLATION_FIELDS if not _has_value(customer, k))
+        if waiting:
+            held[doc_type] = waiting
+    for doc_type, partners in DELIVERED_WITH.items():
+        if doc_type in held:
+            for partner in partners:
+                held.setdefault(partner, held[doc_type])
+    return held
+
+
+def held_summary(held: dict[str, list[str]]) -> list[dict]:
+    """documents_on_hold as stored on the customer / shown to the admin:
+    [{document, fields: [label, ...]}] in a fixed order."""
+    return [
+        {"document": document_label(doc_type), "fields": [field_label(k) for k in keys]}
+        for doc_type, keys in sorted(held.items(), key=lambda kv: document_label(kv[0]))
+    ]
+
+
+def held_message(held: dict[str, list[str]]) -> str:
+    """One sentence: which documents wait for which details."""
+    def listed(names):
+        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    docs = [document_label(d) for d in sorted(held, key=document_label)]
+    fields = sorted({field_label(k) for keys in held.values() for k in keys})
+    return f"{listed(docs)} not made yet: fill {listed(fields)}, then Generate again."
+
+
+def validate_customer_for_generation(customer: dict, allow_later: bool = False) -> dict | None:
     """
     Check that the customer has a value for every data field the templates need.
+    allow_later=True ignores AFTER_INSTALLATION_FIELDS (their documents are
+    left out of the run, see documents_on_hold).
 
     Returns None when everything required is present. Otherwise returns a
     structured report the API/UI can show:
@@ -310,6 +356,8 @@ def validate_customer_for_generation(customer: dict) -> dict | None:
 
     for doc_type, fields in required.items():
         for key in fields:
+            if allow_later and key in AFTER_INSTALLATION_FIELDS:
+                continue
             if not _has_value(customer, key):
                 missing_field_docs.setdefault(key, []).append(doc_type)
                 missing_by_doc.setdefault(doc_type, []).append(key)
@@ -700,6 +748,11 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
     if report is None:
         report = {}
     report["missing_images"] = []
+    # Documents waiting for after-installation details are left out of this run.
+    # Never for a signed customer: they get the whole set, and make_documents
+    # refuses to start one while any detail is missing.
+    held = {} if signed else documents_on_hold(customer)
+    report["held"] = held
     customer_id = str(customer.get("_id", "unknown"))
     safe_name = sanitize(customer.get("CONSUMER_NAME", "customer"))
     prefix = storage.customer_prefix(customer_id)
@@ -771,6 +824,8 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
         docx_paths: list[Path] = []
         pdf_types: list[str] = []
         for doc_type, template_file in TEMPLATES.items():
+            if doc_type in held:
+                continue
             template_path = TEMPLATE_DIR / template_file
             if not _template_exists(template_path):
                 print(f"Template not found: {template_path}")

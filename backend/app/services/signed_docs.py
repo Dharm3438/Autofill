@@ -71,7 +71,8 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     `image_bytes` = the images the signing submit just received. Never raises.
     Returns the customer's signing_status afterwards."""
     from .doc_generation import (DOCS_VERSION, SignedDocsNotMade, generate_for_customer,
-                                 manifest_refresh, validate_customer_for_generation)
+                                 manifest_refresh, validate_customer_for_generation,
+                                 held_summary)
     from .work_steps import auto_tick
     from . import activity
 
@@ -115,6 +116,12 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     update = {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION,
               **await manifest_refresh(prefix, customer)}
     unset = {}
+    # Documents left out until after-installation details are filled in; the
+    # signing link refuses while any are listed.
+    if report.get("held"):
+        update["docs_held"] = held_summary(report["held"])
+    else:
+        unset["docs_held"] = ""
     status = before
     if signed:
         absent = report.get("missing_images") or []
