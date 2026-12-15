@@ -392,7 +392,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   filters, sorts, paging and counts are unchanged. **Exact matches come first**: `SearchPlan.exact` = the old
   exact-only filter (None when spelling added nobody); Customers pages through exact then similar (`_page_parts`,
   each part in the chosen sort), Installations sorts on `_similar` first; those rows carry `similar: true` and show a
-  "Similar spelling" tag (`components/SimilarBadge.jsx`). `filterBySearch` in the browser also lists exact rows first.
+  "Similar spelling" tag (`components/SimilarBadge.jsx`). `filterBySearch` in the browser also lists exact rows first,
+  and the pick-boxes (`ComboBox.jsx`) list the options containing the text, then similar spellings under a
+  "Similar spelling" heading ("Did you mean" when nothing contains it).
   Shared cases: `backend/tests/fuzzy_search_cases.json` (`tests/test_fuzzy_search.py`; `node
   frontend/scripts/check-search.mjs` for the JS copy) — add real misspellings there.
 - **Registered date** (`REGISTERED_DATE`, `registered_date()` in `models/customer.py`) = the one date every
