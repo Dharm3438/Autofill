@@ -68,6 +68,7 @@ ACTIONS = {
     "site_serials_edited": "Corrected site serial numbers",
     "site_photo_used": "Used the site installation photo",
     "site_owner_cleared": "Let a site part be sent again",
+    "site_photo_rotated": "Turned a site photo",
     "site_reset": "Reset site work",
     "password_changed": "Changed their password",
     "password_reset": "Reset their password",

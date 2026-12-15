@@ -497,6 +497,28 @@ class SiteLinkTest(_SiteBase):
         self.send_panels()
         self.assertNotIn("photo", self.stored()["site"]["panels"]["serials"][0])
 
+    def test_office_rotation_is_remembered(self):
+        self.send_panels()
+        rotate = lambda deg, slot="installation", part="panels": run(site.rotate_site_photo(
+            self.id, part, site.RotateIn(slot=slot, degrees=deg), user=self.admin))
+        rotate(90)
+        review = run(site.get_site_work(self.id, self.admin))["data"]
+        self.assertEqual(review["parts"]["panels"]["rotations"], {"installation": 90})
+        self.assertEqual(self.recorded.await_args_list[-1].args[0], "site_photo_rotated")
+        for bad in ((45, "installation", "panels"), (90, "label_9", "panels"), (90, "installation", "roof")):
+            with self.assertRaises(HTTPException):
+                rotate(*bad)
+        # Sent again with the same photo: still turned. A retaken one starts upright.
+        self.send_panels()
+        self.assertEqual(self.stored()["site"]["panels"]["photos"]["installation"]["rotate"], 90)
+        self.uploaded[sc.photo_key(self.id, "panels", "installation")] = 120 * 1024
+        self.send("panels", serials=[{"how": "scan", "value": "41434022"}, {"how": "scan", "value": "41434319"}],
+                  photos={"installation": True})
+        self.assertEqual(run(site.get_site_work(self.id, self.admin))["data"]["parts"]["panels"]["rotations"], {})
+        rotate(270)
+        rotate(0)
+        self.assertEqual(run(site.get_site_work(self.id, self.admin))["data"]["parts"]["panels"]["rotations"], {})
+
     def test_photo_must_be_uploaded_and_small(self):
         with self.assertRaises(HTTPException) as e:
             self.send("panels", serials=[{"how": "scan", "value": "41434022"}, {"how": "scan", "value": "41434319"}],
