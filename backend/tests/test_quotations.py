@@ -150,6 +150,10 @@ class _Cursor:
         self.cur = self.cur.skip(n)
         return self
 
+    async def to_list(self, length=None):
+        docs = list(self.cur)
+        return docs if length is None else docs[:length]
+
     def __aiter__(self):
         self.it = iter(self.cur)
         return self

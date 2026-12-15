@@ -1,108 +1,163 @@
-"""Fuzzy name search: a misspelt name still finds the customer.
+"""Search that forgives spelling: "Chaudhary" finds Chaudhari, Choudhari and
+Chowdhary; "Vimbai" finds Vimalbai.
 
 The browser has a copy of the matching rules (`frontend/src/utils/search.js`):
 change both together. Both are checked against `tests/fuzzy_search_cases.json`.
 
 How a typed word is matched:
-  1. Exact first. A word that is found as typed (the normal "contains" search)
-     is used as typed, so "Patil" shows the Patils and not every Patel too.
-  2. Only a word that finds nothing is matched fuzzily, and only against names
-     and places (city, district, DISCOM office — "Chalisgav" finds Chalisgaon):
-       • both sides are spelt the same way first (`normalize`): the ways one
-         Marathi name gets written in English — "aa"/"a", "ee"/"i", "oo"/"u",
-         "sh"/"s", "th"/"t", "dh"/"d", "bh"/"b", "kh"/"k", "gh"/"g", "ph"/"f",
-         "w"/"v", "z"/"j", doubled letters — so "Paatil" = "Patil",
-         "Chavhan" ≈ "Chavan";
-       • then a few wrong letters are allowed (`allowed_edits`): none for 1-3
-         letters, 1 for 4-6, 2 for 7 or more (a swap of two letters counts as 1).
-     A partly typed word is compared with the start of each name word too
-     ("Ravindr" finds "Ravindra").
+  1. Exactly, as before: the word appears in the name, phone, consumer no,
+     app nos, city, district or DISCOM office ("contains", case ignored).
+  2. AND, always, by spelling, against names and places only:
+       • both sides get one spelling first (`normalize`), the ways an Indian
+         name gets written in English: y/i ("Chaudhary"/"Chaudhari"), au/ou/ow/o
+         ("Choudhari"/"Chowdhary"), ai/ei/e ("Shaikh"/"Shekh"), ksh/x
+         ("Lakshmi"/"Laxmi"), dny/gy ("Dnyaneshwar"/"Gyaneshwar"), an "h"
+         after a consonant ("Jadhav"/"Jadav"), sh/s, w/v, z/j, ph/f, q/k,
+         long vowels, doubled letters, a vowel at the end ("Rama"/"Ram");
+       • endings -bai, -tai, -rao, -bhau, -bhai, -ben, -saheb also count
+         on their own ("Vimbai" → "vim" + bai, which starts "Vimal" + bai);
+       • a few names spelt quite differently are one (`ALIASES`: Mohd /
+         Mohammad, Syed / Sayyad, Sk / Shaikh);
+       • then a few wrong letters are allowed in the spelling (`allowed_edits`:
+         none up to 3 letters, 1 for 4-6, 2 for 7 or more; a swap counts as 1),
+         but the first letter must agree ("Chavan" never pulls in every
+         "Pavan"). Kept tight on purpose: Santosh ≠ Sandesh, Sunita ≠ Sangita.
+     A partly typed word is compared with the start of each name word too.
   3. Numbers (phone, consumer no, app no) and words with digits are never
      fuzzy: a near-miss there is a different customer.
+
+Results that match only by spelling are "similar": the Customers and
+Installations lists put every exact match first, then the similar ones
+(`SearchPlan.exact` lets them split the two), and mark those rows.
+
+Speed: the names and places are read once as their distinct values (one
+aggregation, kept for `VOCAB_TTL` seconds), each distinct word is compared
+once (rapidfuzz, C), and the result goes back to MongoDB as `$in` lists — one
+query, every other filter, sort, page and count unchanged.
 """
 import re
+import time
+from dataclasses import dataclass
+from functools import lru_cache
+
+from rapidfuzz.distance import OSA
 
 from ..models.customer import FUZZY_FIELDS, SEARCH_FIELDS, search_words
 
 # Rewrites applied in order, after lower-casing and dropping everything that
-# isn't a letter. Long vowels first, then the aspirated consonants.
-_REWRITES = (
-    ("aa", "a"), ("ee", "i"), ("oo", "u"), ("ou", "u"),
-    ("sh", "s"), ("th", "t"), ("dh", "d"), ("bh", "b"), ("kh", "k"),
-    ("gh", "g"), ("ph", "f"), ("ck", "k"), ("q", "k"), ("w", "v"), ("z", "j"),
-)
+# isn't a letter. Same list, same order in search.js.
+_REWRITES = tuple((re.compile(a), b) for a, b in (
+    (r"ksh|x", "ks"),                    # Lakshmi / Laxmi
+    (r"chh", "ch"),                      # Chhaya / Chaya
+    (r"dny|gny|jny", "gy"),              # Dnyaneshwar / Gyaneshwar
+    (r"ph", "f"), (r"q", "k"), (r"w", "v"), (r"z", "j"),
+    (r"([kgcjtdpb])h", r"\1"),           # Bhosale / Bosale, Jadhav / Jadav, Chavan / Cavan
+    (r"sh", "s"),                        # Shinde / Sinde
+    (r"y", "i"),                         # Chaudhary / Chaudhari, Sayed / Saied
+    (r"ee|ii", "i"), (r"oo|uu", "u"), (r"aa", "a"),
+    (r"au|ou|ov(?=[^aeiou]|$)", "o"),    # Chaudhari / Choudhari / Chowdhari
+    (r"ai|ei|ae", "e"),                  # Shaikh / Sheikh / Shekh
+    (r"ao$", "av"),                      # Jadhao / Jadhav
+    (r"n(?=[bp])", "m"),                 # Sanbhaji / Sambhaji
+    (r"(.)\1+", r"\1"),                  # Sayyad / Sayad
+    (r"(?<=..)[aeiou]$", ""),            # Rama / Ram, Chaudhari / Chaudhar
+))
+# An ending that also counts as a word of its own ("Vimalbai" = "Vimal" + bai).
+SUFFIXES = ("bai", "tai", "rao", "bhau", "bhai", "ben", "saheb")
+# Short forms and spellings too far apart for the rules (lower-case, as typed).
+ALIASES = {
+    "md": "mohammad", "mohd": "mohammad", "mohmd": "mohammad", "mohmad": "mohammad",
+    "syed": "sayyad", "saiyed": "sayyad", "sk": "shaikh", "shk": "shaikh",
+}
 _NOT_LETTER = re.compile(r"[^a-z]")
-_REPEATS = re.compile(r"(.)\1+")
+_LETTER_RUNS = re.compile(r"[a-z]+")
 # A word with any digit is a number / code: exact only.
 _HAS_DIGIT = re.compile(r"\d")
-# Shortest typed word (after normalize) that may be matched fuzzily.
-FUZZY_MIN_LENGTH = 4
-# The most names read for one fuzzy search (the user's whole visible list is
-# far smaller today; this only keeps a runaway search bounded).
-FUZZY_SCAN_LIMIT = 20000
+# Shortest spelling (after normalize) matched by sound; fewer letters are exact only.
+FUZZY_MIN_LENGTH = 3
+# Seconds the distinct names / places are kept (a customer added meanwhile is
+# still found by an exact search at once).
+VOCAB_TTL = 30
+_vocab_cache: dict = {}
 
 
 def normalize(text) -> str:
     """One spelling for the ways a name gets written in English."""
     s = _NOT_LETTER.sub("", str(text or "").lower())
-    for old, new in _REWRITES:
-        s = s.replace(old, new)
-    return _REPEATS.sub(r"\1", s)
+    for pattern, new in _REWRITES:
+        s = pattern.sub(new, s)
+    return s
 
 
 def allowed_edits(length: int) -> int:
     """Wrong letters allowed for a (normalized) typed word of this length."""
-    if length < FUZZY_MIN_LENGTH:
+    if length < 4:
         return 0
     return 1 if length <= 6 else 2
 
 
 def edit_distance(a: str, b: str, limit: int) -> int:
     """Letters to add / remove / change / swap to turn a into b (optimal string
-    alignment). Stops early: anything above `limit` comes back as limit + 1."""
-    if abs(len(a) - len(b)) > limit:
-        return limit + 1
-    prev2 = None
-    prev = list(range(len(b) + 1))
-    for i in range(1, len(a) + 1):
-        cur = [i] + [0] * len(b)
-        best = cur[0]
-        for j in range(1, len(b) + 1):
-            cost = 0 if a[i - 1] == b[j - 1] else 1
-            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
-            if (prev2 is not None and i > 1 and j > 1
-                    and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]):
-                cur[j] = min(cur[j], prev2[j - 2] + 1)
-            best = min(best, cur[j])
-        if best > limit:
-            return limit + 1
-        prev2, prev = prev, cur
-    return prev[-1]
+    alignment). Anything above `limit` comes back as limit + 1."""
+    return OSA.distance(a, b, score_cutoff=limit)
+
+
+@lru_cache(maxsize=100_000)
+def word_variants(word: str) -> tuple:
+    """(spelling of the whole word, spelling without its -bai / -rao… ending or "")."""
+    w = _NOT_LETTER.sub("", word.lower())
+    w = ALIASES.get(w, w)
+    stem = ""
+    for suf in SUFFIXES:
+        if w.endswith(suf) and len(w) - len(suf) >= 3:
+            stem = normalize(w[:-len(suf)])
+            break
+    return normalize(w), stem
+
+
+def _close(t: str, n: str) -> bool:
+    """Typed spelling t vs a name word's spelling n."""
+    if not t or not n:
+        return False
+    if t == n:
+        return True
+    if len(t) < FUZZY_MIN_LENGTH:
+        return False
+    if n.startswith(t) or (len(t) >= 4 and t in n):
+        return True
+    limit = allowed_edits(len(t))
+    if not limit or t[0] != n[0]:
+        return False
+    if edit_distance(t, n, limit) <= limit:
+        return True
+    # Partly typed: compare with the start of the name word.
+    return len(n) > len(t) and edit_distance(t, n[:len(t)], limit) <= limit
+
+
+@lru_cache(maxsize=200_000)
+def word_matches(typed: str, name_word: str) -> bool:
+    """Whether one typed word is close to one word of a name."""
+    t_whole, t_stem = word_variants(typed)
+    n_whole, n_stem = word_variants(name_word)
+    if _close(t_whole, n_whole) or _close(t_whole, n_stem):
+        return True
+    # "Vimbai" (vim + bai) vs "Vimalbai" (vimal + bai): the stems.
+    return bool(t_stem and n_stem) and _close(t_stem, n_stem)
 
 
 def can_be_fuzzy(word: str) -> bool:
-    """Only letter words long enough are ever matched fuzzily."""
-    return not _HAS_DIGIT.search(word or "") and len(normalize(word)) >= FUZZY_MIN_LENGTH
+    """Only letter words long enough are ever matched by spelling."""
+    if not word or _HAS_DIGIT.search(word):
+        return False
+    w = _NOT_LETTER.sub("", word.lower())
+    return w in ALIASES or len(normalize(w)) >= FUZZY_MIN_LENGTH
 
 
 def fuzzy_matches(word: str, text) -> bool:
     """Whether a typed word is close to one of the words of `text` (a name)."""
-    w = normalize(word)
-    limit = allowed_edits(len(w))
-    if not w or not text:
+    if not text or not can_be_fuzzy(word):
         return False
-    for raw in str(text).split():
-        token = normalize(raw)
-        if not token:
-            continue
-        if w in token:
-            return True
-        if edit_distance(w, token, limit) <= limit:
-            return True
-        # Partly typed: compare with the start of the name word.
-        if len(token) > len(w) and edit_distance(w, token[:len(w)], limit) <= limit:
-            return True
-    return False
+    return any(word_matches(word, w) for w in _LETTER_RUNS.findall(str(text).lower()))
 
 
 def _exact(word: str, fields) -> dict:
@@ -116,34 +171,84 @@ def _and(*parts: dict) -> dict:
     return parts[0] if len(parts) == 1 else {"$and": parts}
 
 
-async def search_filter(collection, text: str, *, scope: dict | None = None,
-                        fields=SEARCH_FIELDS, name_field: str = "CONSUMER_NAME",
-                        fuzzy_fields=None) -> dict:
-    """Mongo filter for a search box, with fuzzy names ("" = no filter).
+def forget_search_vocab() -> None:
+    _vocab_cache.clear()
 
-    Every word must match, in any order (same as `search_query`). A word that
-    matches nothing among the documents in `scope` (the caller's visibility,
-    e.g. `customer_scope(user)`) and can be fuzzy is matched against
-    `fuzzy_fields` (default: names and places for the customer search,
-    else just `name_field`) in Python instead, and becomes an `_id $in` list —
-    so every other filter, sort, page and count keeps working unchanged."""
+
+async def _vocabulary(collection, scope: dict, fields) -> dict:
+    """{field: distinct values} of everyone in scope (one aggregation)."""
+    name = getattr(collection, "full_name", None)   # motor; test doubles aren't cached
+    key = (name, tuple(fields), repr(sorted(scope.items(), key=lambda kv: kv[0])))
+    hit = _vocab_cache.get(key) if name else None
+    if hit and time.monotonic() - hit[0] < VOCAB_TTL:
+        return hit[1]
+    pipeline = [{"$match": scope}] if scope else []
+    pipeline.append({"$group": {"_id": None, **{f"f{i}": {"$addToSet": f"${f}"} for i, f in enumerate(fields)}}})
+    out = (await collection.aggregate(pipeline).to_list(length=1) or [{}])[0]
+    vocab = {f: [v for v in (out.get(f"f{i}") or []) if isinstance(v, str) and v] for i, f in enumerate(fields)}
+    if name:
+        if len(_vocab_cache) > 50:
+            _vocab_cache.clear()
+        _vocab_cache[key] = (time.monotonic(), vocab)
+    return vocab
+
+
+def _similar_values(word: str, vocab: dict) -> dict:
+    """{field: values matching `word` by spelling but not containing it as typed}."""
+    low = word.lower()
+    out = {}
+    for field, values in vocab.items():
+        hits = [v for v in values
+                if low not in v.lower() and any(word_matches(word, w) for w in _LETTER_RUNS.findall(v.lower()))]
+        if hits:
+            out[field] = hits
+    return out
+
+
+@dataclass
+class SearchPlan:
+    """filter: every match (exact or by spelling). exact: only the exact
+    matches, or None when the spelling found nobody more."""
+    filter: dict
+    exact: dict | None = None
+
+
+async def search_plan(collection, text: str, *, scope: dict | None = None,
+                      fields=SEARCH_FIELDS, name_field: str = "CONSUMER_NAME",
+                      fuzzy_fields=None) -> SearchPlan:
+    """The search box as Mongo filters ("" = no filter).
+
+    Every word must match, in any order (same as `search_query`), either as
+    typed or by spelling against `fuzzy_fields` (default: names and places for
+    the customer search, else just `name_field`). `scope` = what the caller may
+    see (e.g. `customer_scope(user)`): only those names are read."""
     words = search_words(text)
     if not words:
-        return {}
-    scope = scope or {}
+        return SearchPlan({})
     if fuzzy_fields is None:
         fuzzy_fields = FUZZY_FIELDS if fields == SEARCH_FIELDS else (name_field,)
-    clauses = []
-    names = None   # (_id, [texts]) of everyone in scope, read once when first needed
+    vocab = None
+    clauses, exact_clauses = [], []
+    similar = False
     for word in words:
         exact = _exact(word, fields)
-        if not can_be_fuzzy(word) or await collection.find_one(_and(scope, exact), {"_id": 1}):
+        exact_clauses.append(exact)
+        if not can_be_fuzzy(word):
             clauses.append(exact)
             continue
-        if names is None:
-            names = []
-            async for doc in collection.find(scope, {f: 1 for f in fuzzy_fields}).limit(FUZZY_SCAN_LIMIT):
-                names.append((doc["_id"], [doc.get(f) for f in fuzzy_fields if doc.get(f)]))
-        ids = [_id for _id, texts in names if any(fuzzy_matches(word, t) for t in texts)]
-        clauses.append({"_id": {"$in": ids}})
-    return {"$and": clauses}
+        if vocab is None:
+            vocab = await _vocabulary(collection, scope or {}, fuzzy_fields)
+        hits = _similar_values(word, vocab)
+        if not hits:
+            clauses.append(exact)
+            continue
+        similar = True
+        clauses.append({"$or": exact["$or"] + [{f: {"$in": vals}} for f, vals in hits.items()]})
+    exact_filter = {"$and": exact_clauses}
+    return SearchPlan({"$and": clauses}, exact_filter if similar else None)
+
+
+async def search_filter(collection, text: str, **kwargs) -> dict:
+    """Mongo filter for a search box, spelling forgiven ("" = no filter).
+    See `search_plan` (which also tells exact matches from similar ones)."""
+    return (await search_plan(collection, text, **kwargs)).filter

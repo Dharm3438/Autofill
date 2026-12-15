@@ -370,16 +370,25 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   SUBSIDY_APP_DATE in days: green ≤ 30, amber 31–45, red > 45 (target 45 days); no portal date = "Not on portal". The
   counter never stops yet. Today no longer shows the per-stage waits ("since structure", `LATE_DAYS` red) or "Day N of
   30" (the server still sends `wait` / `late` / `day`).
-- **Fuzzy search** (every search box): a misspelt name still finds the customer. Server: `search_filter` in
-  `services/fuzzy_search.py` (Customers, Installations, Payment Receipt window, Quotations); browser: `searchPlan` /
-  `matchesWords` / `filterBySearch` in `utils/search.js` (Today, Request payments, Activity, Users, Dropdown Lists,
-  pick-box suggestions) — a copy: change both. A word found as typed stays exact ("Patil" never adds the Patels);
-  only a word that finds nothing (within the user's `customer_scope`) is matched against names and places
-  (city, district, DISCOM office — `FUZZY_FIELDS`; "Chalisgav" finds Chalisgaon) after `normalize`
-  (aa/a, ee/i, oo/u, sh/s, th/t, dh/d, bh/b, kh/k, gh/g, ph/f, w/v, z/j, doubled letters) with `allowed_edits` wrong
-  letters (0 for 1-3 letters, 1 for 4-6, 2 for 7+; a swap is 1), and becomes an `_id $in` list so filters, sorts,
-  paging and counts are unchanged. Words with digits are never fuzzy. Shared cases: `backend/tests/fuzzy_search_cases.json`
-  (`tests/test_fuzzy_search.py`; `node frontend/scripts/check-search.mjs` for the JS copy).
+- **Fuzzy search** (every search box): a misspelt name still finds the customer. Server: `search_plan` /
+  `search_filter` in `services/fuzzy_search.py` (Customers, Installations, Payment Receipt window, Quotations, Today
+  lookup); browser: `searchPlan` / `matchesWords` / `filterBySearch` / `fuzzyMatches` in `utils/search.js` (Today,
+  Request payments, Activity, Users, Dropdown Lists, pick-boxes) — a copy: change both. **Every** letter word is matched
+  both as typed (contains) and by spelling against names and places (`FUZZY_FIELDS`: name, city, district, DISCOM
+  office), even when someone has it exactly ("Chaudhary" lists Chaudhari / Choudhari / Chowdhary too). Spelling =
+  `normalize` (y/i, au/ou/ow/o, ai/ei/e, ksh/x, dny/gy, an "h" after a consonant, sh/s, w/v, z/j, ph/f, q/k, long
+  vowels, doubled letters, a vowel at the end), endings `SUFFIXES` (-bai, -tai, -rao, -bhau, -bhai, -ben, -saheb)
+  also compared on their own ("Vimbai" finds "Vimalbai"), `ALIASES` (Mohd/Md → Mohammad, Syed → Sayyad, Sk → Shaikh),
+  then `allowed_edits` wrong letters on the spelling (0 up to 3, 1 for 4-6, 2 for 7+; a swap is 1) with the **first
+  letter equal** (Chavan never finds Pavan; Santosh ≠ Sandesh). Words with digits are never fuzzy. The server reads the
+  distinct names / places once (one `$group` aggregation within the caller's scope, kept `VOCAB_TTL` = 30 s),
+  compares each distinct word once (rapidfuzz OSA, `word_matches` cached) and sends the hits back as `$in` lists, so
+  filters, sorts, paging and counts are unchanged. **Exact matches come first**: `SearchPlan.exact` = the old
+  exact-only filter (None when spelling added nobody); Customers pages through exact then similar (`_page_parts`,
+  each part in the chosen sort), Installations sorts on `_similar` first; those rows carry `similar: true` and show a
+  "Similar spelling" tag (`components/SimilarBadge.jsx`). `filterBySearch` in the browser also lists exact rows first.
+  Shared cases: `backend/tests/fuzzy_search_cases.json` (`tests/test_fuzzy_search.py`; `node
+  frontend/scripts/check-search.mjs` for the JS copy) — add real misspellings there.
 - **Registered date** (`REGISTERED_DATE`, `registered_date()` in `models/customer.py`) = the one date every
   page sorts and counts by: SUBSIDY_APP_DATE (portal), else CONSUMER_APP_DATE, else the India day the
   customer was added (`created_day(created_at)`). Both app dates are optional on the form, so a customer

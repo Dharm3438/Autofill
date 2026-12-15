@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover
 
 from app.core import database  # noqa: E402
 from app.services.fuzzy_search import (  # noqa: E402
-    allowed_edits, can_be_fuzzy, edit_distance, fuzzy_matches, normalize, search_filter,
+    allowed_edits, can_be_fuzzy, edit_distance, fuzzy_matches, normalize, search_filter, search_plan,
 )
 from test_new_customer_focus import _Coll, steps  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
@@ -49,9 +49,10 @@ class MatcherTest(unittest.TestCase):
         self.assertEqual(edit_distance("abc", "xyzabc", 1), 2)          # stops early: limit + 1
 
     def test_numbers_are_never_fuzzy(self):
-        for word in ("9876543210", "NP-MHSED26-1", "A1", "ram"):
+        for word in ("9876543210", "NP-MHSED26-1", "A1", "ab"):
             self.assertFalse(can_be_fuzzy(word), word)
-        self.assertTrue(can_be_fuzzy("Chavhan"))
+        for word in ("Chavhan", "ram", "Sk", "Md"):
+            self.assertTrue(can_be_fuzzy(word), word)
 
 
 @unittest.skipIf(mongomock is None, "pip install mongomock")
@@ -66,6 +67,9 @@ class SearchFilterTest(unittest.TestCase):
             ("Sunil Patil", "9000000002", "u1", "Pachora", "Jalgaon", "Chalisgaon S/DN"),
             ("Ramesh Patel", "9000000003", "u2", "Kannad", "Chhatrapati Sambhajinagar", "Kannad S/DN"),
             ("Ganesh Shinde", "9000000004", "u2", None, None, None),
+            ("Vimalbai Chaudhari", "9000000005", "u2", "Kannad", None, None),
+            ("Anil Chowdhary", "9000000006", "u1", "Pachora", None, None),
+            ("Sunil Chaudhary", "9000000007", "u1", "Pachora", None, None),
         ]:
             self.raw.customers.insert_one({
                 "CONSUMER_NAME": name, "CONSUMER_PHONE": phone, "created_by": by,
@@ -81,14 +85,23 @@ class SearchFilterTest(unittest.TestCase):
 
     def test_misspelt_name_finds_customer(self):
         self.assertEqual(self.names("Chavhan"), ["Ravindra Govind Chavan"])
-        self.assertEqual(self.names("Ravindr Chauhan"), ["Ravindra Govind Chavan"])
+        self.assertEqual(self.names("Ravindr Chavhaan"), ["Ravindra Govind Chavan"])
         self.assertEqual(self.names("sinde"), ["Ganesh Shinde"])
 
-    def test_exact_word_wins(self):
-        # "Patil" exists, so the Patels are not added.
-        self.assertEqual(self.names("Patil"), ["Sunil Patil"])
-        # Only the word that finds nothing goes fuzzy.
+    def test_similar_spellings_always_included(self):
+        # Someone is spelt "Chaudhary" exactly, yet the other spellings still show.
+        self.assertEqual(self.names("Chaudhary"), ["Anil Chowdhary", "Sunil Chaudhary", "Vimalbai Chaudhari"])
+        self.assertEqual(self.names("Vimbai"), ["Vimalbai Chaudhari"])
         self.assertEqual(self.names("Sunil Paatil"), ["Sunil Patil"])
+        # Patil is exact for Sunil Patil, a similar spelling for Ramesh Patel.
+        self.assertEqual(self.names("Patil"), ["Ramesh Patel", "Sunil Patil"])
+
+    def test_plan_tells_exact_from_similar(self):
+        plan = run(search_plan(self.coll, "Chaudhary"))
+        exact = sorted(d["CONSUMER_NAME"] for d in self.raw.customers.find(plan.exact))
+        self.assertEqual(exact, ["Sunil Chaudhary"])
+        # Nothing similar beyond the exact ones: no split needed.
+        self.assertIsNone(run(search_plan(self.coll, "9000000002")).exact)
 
     def test_numbers_stay_exact(self):
         self.assertEqual(self.names("9000000002"), ["Sunil Patil"])
@@ -97,6 +110,7 @@ class SearchFilterTest(unittest.TestCase):
     def test_blank_and_nothing_close(self):
         self.assertEqual(run(search_filter(self.coll, "  ")), {})
         self.assertEqual(self.names("Kulkarni"), [])
+        self.assertEqual(self.names("Pawan"), [])      # first letter must agree (not Patil / Patel)
 
     def test_place_finds_city_district_and_discom_office(self):
         # City Chalisgaon, plus Pachora whose DISCOM office is Chalisgaon.
@@ -108,11 +122,11 @@ class SearchFilterTest(unittest.TestCase):
 
     def test_misspelt_place(self):
         self.assertEqual(self.names("Chalisgav"), ["Ravindra Govind Chavan", "Sunil Patil"])
-        self.assertEqual(self.names("Kanad"), ["Ramesh Patel"])
+        self.assertEqual(self.names("Kanad"), ["Ramesh Patel", "Vimalbai Chaudhari"])
 
     def test_scope_limits_what_is_read(self):
-        # Someone who sees only u2's customers: "Patil" isn't there, so it goes
-        # fuzzy and finds Patel — never u1's Sunil Patil.
+        # Someone who sees only u2's customers: "Patil" finds Patel by spelling,
+        # and never u1's Sunil Patil.
         scope = {"created_by": "u2"}
         q = run(search_filter(self.coll, "Patil", scope=scope))
         found = sorted(d["CONSUMER_NAME"] for d in self.raw.customers.find({"$and": [q, scope]}))
@@ -124,6 +138,19 @@ class SearchFilterTest(unittest.TestCase):
                                            date_from="", date_to="", user=make_user("admin")))
         self.assertEqual([c["CONSUMER_NAME"] for c in res["data"]], ["Ravindra Govind Chavan"])
 
+    def test_customer_list_puts_exact_matches_first(self):
+        from app.routers import customers
+        args = dict(search="Chaudhary", limit=10, sort="name", category="", date_from="", date_to="",
+                    user=make_user("admin"))
+        res = run(customers.list_customers(page=1, **args))
+        rows = [(c["CONSUMER_NAME"], bool(c.get("similar"))) for c in res["data"]]
+        self.assertEqual(rows, [("Sunil Chaudhary", False), ("Anil Chowdhary", True),
+                                ("Vimalbai Chaudhari", True)])
+        self.assertEqual(res["total"], 3)
+        # Paging carries on across the two parts.
+        page2 = run(customers.list_customers(page=2, **{**args, "limit": 2}))
+        self.assertEqual([c["CONSUMER_NAME"] for c in page2["data"]], ["Vimalbai Chaudhari"])
+
     def test_installations_overview_uses_it(self):
         from app.routers import installations
         params = dict(search="Ganesh Sindhe", status="", pending_step="", done_step="", payment="", dealer="",
@@ -131,6 +158,10 @@ class SearchFilterTest(unittest.TestCase):
                       fetch_all=False)
         rows = run(installations.installations_overview(**params, user=make_user("admin")))["data"]
         self.assertEqual([r["CONSUMER_NAME"] for r in rows], ["Ganesh Shinde"])
+        rows = run(installations.installations_overview(**{**params, "search": "Chaudhary"},
+                                                         user=make_user("admin")))["data"]
+        self.assertEqual([(r["CONSUMER_NAME"], bool(r.get("similar"))) for r in rows],
+                         [("Sunil Chaudhary", False), ("Anil Chowdhary", True), ("Vimalbai Chaudhari", True)])
 
 
 if __name__ == "__main__":
