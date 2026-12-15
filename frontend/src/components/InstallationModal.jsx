@@ -11,7 +11,7 @@ import { sendSiteLinks } from '../api/site'
 import toast from 'react-hot-toast'
 import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
 import {
-  TONE, customerLines, dateLine, JOB_NAME, linkStatus, shortDay, SITE_LINK_JOBS,
+  TONE, customerLines, dateLine, JOB_NAME, linkStatus, shortDay, SITE_LINK_JOBS, jobAllSent,
 } from './today/shared'
 
 import { fmtDate } from '../utils/format'
@@ -534,7 +534,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   async function onAssign(job, worker) {
     const p = assign?.person || {}
     const old = p.assigned?.[job]
-    const oldLink = old && old !== worker && SITE_LINK_JOBS.has(job) && !p.site_sent?.[job] ? p.links?.[old] : null
+    const oldLink = old && old !== worker && SITE_LINK_JOBS.has(job) && !jobAllSent(p, job) ? p.links?.[old] : null
     if (oldLink) {
       const ok = await confirm({
         title: worker ? `Give ${JOB_LABEL[job]} to ${worker}?` : `Take ${JOB_LABEL[job]} off ${old}?`,

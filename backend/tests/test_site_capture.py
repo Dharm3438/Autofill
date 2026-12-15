@@ -261,7 +261,7 @@ class TodayLinkTest(_SiteBase):
         with self.assertRaises(HTTPException) as e:
             run(site.open_site_link(self.token))                       # the old all-parts link
         self.assertEqual(e.exception.status_code, 410)
-        self.assertEqual(self.scope(new), ["panels"])
+        self.assertEqual(self.scope(new), ["panels", "wiring", "inverter"])   # panels bring wiring & inverter
 
     def test_reassigning_moves_the_part_between_links(self):
         self.assign("structure", "Ramesh")
@@ -317,7 +317,7 @@ class TodayLinkTest(_SiteBase):
         self.assertEqual(jobs["structure"]["step"]["by"], "Ramesh")
         self.assertEqual((jobs["wiring"]["status"], jobs["wiring"]["worker"]), ("link_sent", "Sunil"))
         self.assertEqual(jobs["grouting"]["status"], "none")
-        self.assertEqual(rows[0]["waiting"], ["panels", "wiring"])
+        self.assertEqual(rows[0]["waiting"], ["panels", "wiring", "inverter"])
         self.assertEqual(rows[0]["sent"], 1)
 
     def locked(self, token):
@@ -364,48 +364,108 @@ class TodayLinkTest(_SiteBase):
         self.send_photos(token, "structure", ["photo_1", "photo_2"])
         self.assertIn("structure", self.steps_done())
 
-    def test_inverter_worker_sees_the_wiring_done(self):
-        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
-        self.assign("wiring", "Sunil")                                  # inverter not in stock: wiring only
-        sunil = self.token_of(self.send_links("Sunil")[self.id])
-        self.send_photos(sunil, "wiring", ["acdb_dcdb"])
-        self.assertEqual(self.scope(sunil), ["wiring"])                 # sent; the inverter isn't his now
-        self.assign("inverter", "Ramesh")                               # later, someone goes for the inverter
-        ramesh2 = self.token_of(self.send_links("Ramesh")[self.id])
-        self.assertEqual(self.scope(ramesh2), ["wiring", "inverter"])
-        self.assertEqual(self.locked(ramesh2), {"wiring": {"why": "sent", "by": "Sunil"}})
-        with self.assertRaises(HTTPException):
-            self.send_photos(ramesh2, "wiring", ["earthing"])
-        self.assertEqual(self.scope(sunil), ["wiring"])                 # the inverter went to Ramesh
+    # ── Wiring & inverter: one job; the panels worker may send it too ──
 
-    def test_wiring_ticked_in_manage_shows_done_to_the_inverter_worker(self):
-        from app.services import work_steps
-        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
-        with mock.patch.object(work_steps.activity, "record", mock.AsyncMock()):
-            run(installations_group_done(self, "2026-12-01"))
-        self.assign("inverter", "Ramesh")
-        ramesh2 = self.token_of(self.send_links("Ramesh")[self.id])
-        self.assertEqual(self.scope(ramesh2), ["wiring", "inverter"])
-        self.assertEqual(self.locked(ramesh2)["wiring"]["why"], "done")
-        self.assertEqual(self.locked(ramesh2)["wiring"]["date"], "2026-12-01")
-
-    def test_pair_given_to_someone_else_is_locked(self):
+    def test_wiring_and_inverter_are_one_job_both_stay_until_both_are_sent(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
         self.assign("wiring", "Sunil")
-        self.assign("inverter", "Ramesh")
         sunil = self.token_of(self.send_links("Sunil")[self.id])
         self.assertEqual(self.scope(sunil), ["wiring", "inverter"])
-        self.assertEqual(self.locked(sunil), {"inverter": {"why": "given", "to": "Ramesh"}})
-        with self.assertRaises(HTTPException) as e:
-            self.send_photos(sunil, "inverter", ["inverter"])
-        self.assertIn("Ramesh", e.exception.detail)
+        self.send_photos(sunil, "wiring", ["acdb_dcdb"])                # wiring first…
+        self.assertIn("wiring", self.stored()["today_assign"])         # …the job is still his (inverter left)
+        self.assertEqual(self.scope(sunil), ["wiring", "inverter"])
+        self.assertEqual(self.locked(sunil), {})
+        self.send_photos(sunil, "inverter", ["inverter"])               # …then the inverter: not refused
+        done = self.steps_done()
+        self.assertEqual(done["inverter"]["performed_by"], "Sunil")
+        self.assertTrue(all(k in done for k in site.PART_STEPS["wiring"]))
+        self.assertNotIn("wiring", self.stored().get("today_assign") or {})   # both in: job finished
+        self.assertEqual(self.scope(sunil), ["wiring", "inverter"])     # still shown, to look at
+        self.assertEqual(self.locked(sunil), {"wiring": {"why": "sent", "by": "Sunil"},
+                                              "inverter": {"why": "sent", "by": "Sunil"}})
 
-    def test_wiring_worker_may_send_the_inverter_too(self):
+    def test_inverter_first_then_wiring_is_not_refused(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
         self.assign("wiring", "Sunil")
         sunil = self.token_of(self.send_links("Sunil")[self.id])
-        self.send_photos(sunil, "inverter", ["inverter"])               # inverter in stock: same visit
-        self.assertEqual(self.stored()["site"]["inverter"]["worker"], "Sunil")
+        self.send_photos(sunil, "inverter", ["inverter"])
+        self.assertNotIn("wiring", self.steps_done())                  # each send ticks only its own steps
+        self.send_photos(sunil, "wiring", ["earthing"])
+        self.assertIn("wiring", self.steps_done())
+
+    def test_wiring_ticked_in_manage_is_shown_done(self):
+        from app.services import work_steps
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("wiring", "Ramesh")
+        ramesh = self.token_of(self.send_links("Ramesh")[self.id])
+        with mock.patch.object(work_steps.activity, "record", mock.AsyncMock()):
+            run(installations_group_done(self, "2026-12-01"))
+        self.assertEqual(self.scope(ramesh), ["wiring", "inverter"])    # inverter still open: job still his
+        self.assertEqual(self.locked(ramesh)["wiring"]["why"], "done")
+        self.assertEqual(self.locked(ramesh)["wiring"]["date"], "2026-12-01")
+        self.assertNotIn("inverter", self.locked(ramesh))
+        with self.assertRaises(HTTPException):
+            self.send_photos(ramesh, "wiring", ["earthing"])
+        self.send_photos(ramesh, "inverter", ["inverter"])
+
+    def test_panels_worker_may_send_wiring_and_inverter(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("panels", "Ramesh")
+        self.assign("wiring", "Sunil")                                  # given to Sunil, nothing sent yet
+        ramesh = self.token_of(self.send_links("Ramesh")[self.id])
+        sunil = self.token_of(self.send_links("Sunil")[self.id])
+        self.assertEqual(self.scope(ramesh), ["panels", "wiring", "inverter"])
+        self.assertEqual(self.locked(ramesh), {})
+        self.send_photos(ramesh, "inverter", ["inverter"])              # Ramesh had it: he sends it
+        self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Ramesh")
+        self.assertEqual(self.locked(sunil), {"inverter": {"why": "sent", "by": "Ramesh"}})
+        with self.assertRaises(HTTPException) as e:                    # Sunil can only look at it now
+            self.send_photos(sunil, "inverter", ["inverter"])
+        self.assertIn("Ramesh", e.exception.detail)
+        self.send_photos(sunil, "wiring", ["acdb_dcdb"])                # the wiring is still Sunil's to send
+        self.assertEqual(self.locked(ramesh), {"wiring": {"why": "sent", "by": "Sunil"}})
+
+    def test_panels_worker_keeps_wiring_after_the_panels_are_done(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("panels", "Ramesh")
+        ramesh = self.token_of(self.send_links("Ramesh")[self.id])
+        self.upload("panels", "installation")
+        with mock.patch.object(site, "_later"):
+            run(site.site_send(ramesh, "panels", site.SendIn(
+                device_key=PHONE_A, serials=[{"how": "scan", "value": v} for v in ("41434022", "41434319")],
+                photos={"installation": True})))
+        self.assertNotIn("panels", self.stored().get("today_assign") or {})   # panels job finished
+        self.assertEqual(self.scope(ramesh), ["panels", "wiring", "inverter"])
+        self.assertEqual(self.locked(ramesh), {"panels": {"why": "sent", "by": "Ramesh"}})
+        self.send_photos(ramesh, "wiring", ["acdb_dcdb"])               # same visit, sent afterwards
+        self.assertEqual(self.steps_done()["wiring"]["performed_by"], "Ramesh")
+        self.assign("wiring", "Sunil")                                  # given to Sunil later: the panels
+        self.assertEqual(self.scope(ramesh), ["panels", "wiring", "inverter"])   # worker still sees both,
+        self.assertEqual(self.locked(ramesh), {"panels": {"why": "sent", "by": "Ramesh"},   # wiring as sent,
+                                               "wiring": {"why": "sent", "by": "Ramesh"}})  # inverter open
+
+    def test_panels_sent_keeps_wiring_even_if_the_link_was_sent_for_something_else(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("structure", "Ramesh")
+        ramesh = self.token_of(self.send_links("Ramesh")[self.id])     # link sent for the structure only
+        self.assign("panels", "Ramesh")                                 # panels given later, not sent again
+        self.upload("panels", "installation")
+        with mock.patch.object(site, "_later"):
+            run(site.site_send(ramesh, "panels", site.SendIn(
+                device_key=PHONE_A, serials=[{"how": "scan", "value": v} for v in ("41434022", "41434319")],
+                photos={"installation": True})))
+        self.assertIn("wiring", self.scope(ramesh))                     # he sent the panels: still his to send
+        self.send_photos(ramesh, "inverter", ["inverter"])
+
+    def test_old_link_jobs_naming_the_inverter_still_work(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("wiring", "Sunil")
+        link = self.send_links("Sunil")[self.id]
+        self.raw.customers.update_one({"_id": self.oid, "site.links.worker": "Sunil"},
+                                      {"$set": {"site.links.$.jobs": ["inverter"]}})
+        again = self.send_links("Sunil")[self.id]
+        self.assertEqual(again["url"], link["url"])
+        self.assertEqual(again["jobs"], ["wiring"])
 
 
 async def installations_group_done(test, day):

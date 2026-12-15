@@ -116,8 +116,11 @@ class TickTest(_Base):
 
     def test_tick_clears_the_today_assignment_of_a_finished_job(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$set": {"today_assign": {
-            "inverter": {"name": "Ramesh"}, "panels": {"name": "Suresh"}}}})
+            "wiring": {"name": "Ramesh"}, "panels": {"name": "Suresh"}}}})
         self.manage("inverter", status="done", completed_date="2026-12-01")
+        # Wiring & inverter is one job: still open while the wiring is not done.
+        self.assertEqual(set(self.raw.customers.find_one({"_id": self.oid})["today_assign"]), {"wiring", "panels"})
+        run(work_steps.tick(database.db, self.id, WIRING, source="manage"))
         self.assertEqual(set(self.raw.customers.find_one({"_id": self.oid})["today_assign"]), {"panels"})
 
 

@@ -124,7 +124,7 @@ async def _drop_retired(database):
 # STARTUP_JOBS_VERSION for any other change to a job. Scripts that write outside
 # the API (db_backup.py restore, customer_data.py import) call
 # forget_startup_jobs so the next boot repairs their data and indexes.
-STARTUP_JOBS_VERSION = 2
+STARTUP_JOBS_VERSION = 3   # 3: separate inverter assignments folded into Wiring & inverter
 STARTUP_JOBS_ID = "startup_jobs"
 
 
@@ -142,6 +142,29 @@ def forget_startup_jobs(sync_db) -> None:
         sync_db.app_meta.delete_one({"_id": STARTUP_JOBS_ID})
     except Exception as e:
         print(f"Could not reset startup jobs (the next deploy runs them anyway): {e}")
+
+
+async def merge_inverter_assignments(database) -> int:
+    """Wiring & inverter became one Today job ("wiring"): an older separate
+    inverter assignment (`today_assign.inverter`) becomes the Wiring &
+    inverter one when that has nobody, and is removed. Where both had a
+    worker, the wiring one is kept. Returns how many customers changed."""
+    changed = 0
+    try:
+        async for c in database.customers.find({"today_assign.inverter": {"$exists": True}}, {"today_assign": 1}):
+            ta = c.get("today_assign") or {}
+            inv = ta.get("inverter")
+            update = {"$unset": {"today_assign.inverter": ""}}
+            if isinstance(inv, dict) and inv.get("name") and not (ta.get("wiring") or {}).get("name"):
+                update["$set"] = {"today_assign.wiring": inv}
+            res = await database.customers.update_one(
+                {"_id": c["_id"], "today_assign.inverter": inv}, update)
+            changed += res.modified_count
+        if changed:
+            print(f"Inverter assignments merged into Wiring & inverter: {changed}")
+    except Exception as e:
+        print(f"Inverter assignment merge warning: {e}")
+    return changed
 
 
 async def run_startup_jobs(database, force: bool = False) -> bool:
@@ -163,6 +186,7 @@ async def run_startup_jobs(database, force: bool = False) -> bool:
     await seed_catalog(database)
     await sync_registered_dates(database)
     await sync_new_from_date(database)
+    await merge_inverter_assignments(database)
     failed = await ensure_indexes(database)
     if failed:
         print(f"Startup jobs done, but {len(failed)} index(es) missing; will retry on the next start")

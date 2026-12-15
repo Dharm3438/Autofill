@@ -89,10 +89,12 @@ class PlacementTest(unittest.TestCase):
         ])
         self.assertEqual(jobs_of(d, "New"), ["structure"])
         # Grouting, colour and wiring can all start once the structure is up.
-        self.assertEqual(jobs_of(d, "Structure up"), ["grouting", "inverter", "painting", "panels", "wiring"])
+        self.assertEqual(jobs_of(d, "Structure up"), ["grouting", "painting", "panels", "wiring"])
+        self.assertEqual(row_of(d, "wiring", "Structure up")["actions"], ["group:wiring", "inverter"])
         self.assertFalse(row_of(d, "panels", "Structure up")["ready"])
-        self.assertEqual(jobs_of(d, "Wired"), ["inverter", "panels"])
-        self.assertEqual(row_of(d, "inverter", "Wired")["actions"], ["inverter"])
+        # Wiring & inverter is one list: the row stays until the inverter is in too.
+        self.assertEqual(jobs_of(d, "Wired"), ["panels", "wiring"])
+        self.assertEqual(row_of(d, "wiring", "Wired")["actions"], ["inverter"])
         self.assertEqual(jobs_of(d, "Panels next"), ["panels"])
         self.assertEqual(jobs_of(d, "Installed"), ["office"])
         # One button per pending office step: Documents ready first, then DCR, RTS.
@@ -174,18 +176,25 @@ class PanelsGateTest(unittest.TestCase):
         self.assertEqual([n["text"] for n in r["notes"] if n["tone"] == "warn"],
                          ["Grouting not done yet", "Colour not done yet"])
 
-    def test_inverter_is_ready_once_the_structure_is_up(self):
+    def test_wiring_and_inverter_share_one_row(self):
         d = board([customer("Both left", on("2026-11-25", "structure")),
-                   customer("Inverter left", on("2026-11-25", "structure", *WIRING))])
-        for name in ("Both left", "Inverter left"):
-            inv = row_of(d, "inverter", name)
-            self.assertEqual((inv["ready"], inv["actions"], inv["notes"]), (True, ["inverter"], []))
+                   customer("Inverter left", on("2026-11-25", "structure", *WIRING)),
+                   customer("Wiring left", on("2026-11-25", "structure", "inverter")),
+                   customer("Both in", on("2026-11-25", "structure", *WIRING, "inverter"))])
+        r = row_of(d, "wiring", "Both left")
+        self.assertEqual((r["ready"], r["actions"], r["notes"]), (True, ["group:wiring", "inverter"], []))
+        r = row_of(d, "wiring", "Inverter left")
+        self.assertEqual((r["actions"], [n["text"] for n in r["notes"]]), (["inverter"], ["Wiring done — inverter left"]))
+        r = row_of(d, "wiring", "Wiring left")
+        self.assertEqual((r["actions"], [n["text"] for n in r["notes"]]), (["group:wiring"], ["Inverter done — wiring left"]))
+        self.assertNotIn("wiring", jobs_of(d, "Both in"))
+        self.assertNotIn("inverter", d["jobs"])
         self.assertNotIn("in stock", str(d))
 
     def test_inverter_without_make_can_still_be_ticked(self):
         r = row_of(board([customer("No make", on("2026-11-25", "structure"), INVERTER_MAKE=None)]),
-                   "inverter", "No make")
-        self.assertEqual((r["ready"], r["actions"]), (True, ["inverter"]))
+                   "wiring", "No make")
+        self.assertEqual((r["ready"], r["actions"]), (True, ["group:wiring", "inverter"]))
         self.assertEqual(r["notes"][0]["text"], "Inverter make not set")
 
     def test_left_lists_the_work_still_to_do(self):
@@ -375,7 +384,7 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual(by_name["Unpaid"]["registered"], "2026-11-25")
         self.assertIn("Sonu Jadhav", d["workers"]["grouting"])
         # Nobody is set to do an office task: those jobs aren't offered.
-        self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "inverter", "panels",
+        self.assertEqual(set(d["workers"]), {"structure", "grouting", "painting", "wiring", "panels",
                                              "net_meter"})
         self.assertEqual(d["worker_phones"], {"Sonu Jadhav": "9000000001"})
 

@@ -567,7 +567,7 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without
   Subsidy Received lands on each job list it can be worked on now: Structure (nothing
-  done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; no stock is
+  done) → Cement grouting / Colour / Wiring & inverter (one list; all once the structure is up; no stock is
   checked) → Panels (structure
   up; wiring/inverter not needed first) → Office (panels done; one button each for Documents ready, DCR ready, RTS uploaded, in any order;
   the row stays until all three are done) → Net meter (all three office steps done;
@@ -590,7 +590,9 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   remembered per device in `localStorage` `today.view`). The old Plan / Team's day / How it went tabs, their
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
-  structure, grouting, colour, wiring, inverter, panels, net meter (every worker), and two on Office papers:
+  structure, grouting, colour, **Wiring & inverter** (job `wiring`: one list, one assignment for the wiring group and the
+  inverter, kept until both are done; Manage's inverter step uses the same box — `STEP_JOB`; old `today_assign.inverter`
+  values are folded into it at startup, `merge_inverter_assignments`), panels, net meter (every worker), and two on Office papers:
   `office` = Documents ready and `dcr_rts` = DCR ready + RTS upload together, each offered to the workers set to do
   that task (a task nobody does is left out of `workers`: no Assign box). An Office papers
   row has an Assign box + Send for each part (`ASSIGN_JOBS` in `TodayPage.jsx`) and stays one flat list with no Hold) — the site jobs
@@ -741,12 +743,17 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   customer_ids}`): one per worker and customer (`site.links[]` {token, worker, scoped: true, jobs, issued_at, sent_at, sends,
   opened_at, expires_at, cancelled_at}); Send again reuses and renews it; a worker's older unscoped link (made from the
   retired Manage → Site link window) is cancelled then. Nothing is made for a worker with no site job assigned there.
-  **The page shows only that worker's parts, one to one with Today** (`link_view` → `scope` + `locked`): a part assigned to
-  them now (they send it); **wiring and inverter go together**: either one assigned shows both, and the other is theirs to
-  send too unless it is done or given to someone else (then `locked`, look only: "Sent by …" with the photos, "Done …",
-  "Given to …"); a part they sent earlier stays, locked ("You sent this"), only while its step is still done. Nothing else: a part
+  **The page shows only that worker's jobs, one to one with Today** (`link_view` → `scope` + `locked`; `LINK_JOBS` /
+  `PART_JOB` in `routers/site.py`): Structure, Cement grouting, Colour and Panels are one to one (the job assigned to them
+  now; they send it). **Wiring & inverter is one job** (both sections on the link; sending either ticks only its own
+  steps; it stays assigned, so both stay on the link, until both are done). **The panels worker's link shows Wiring &
+  inverter too** (while panels are assigned to them, and after the panels are done if their link was sent for panels —
+  the link's `jobs`): they may send a section nobody has sent yet, even when Wiring & inverter is assigned to someone else.
+  A section sent by someone else is `locked` ("Sent by …", look only) on every other link; one done in Manage without a
+  send is locked "Done …". A part they sent earlier stays, locked ("You sent this"), only while its step is still done. Nothing else: a part
   ticked in Manage, given to someone else, or un-ticked in Manage after they sent it leaves the link (assign it again and
-  it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was given to Y. Ask the office."). Reassigning on Today moves the part to the new worker's link; an empty scope
+  it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was already sent by Y" / "X was given to Y.
+  Ask the office."). Reassigning on Today moves the job to the new worker's link; an empty scope
   shows "Nothing to send here right now". Six parts in page order: **Structure** (2 required photos: whole structure,
   base / legs), **Cement grouting** (1), **Colour** (1) — each + up to 2 optional photos (`PHOTO_PARTS`, slots
   `photo_<n>` / `extra_<n>`, no geo-tag, `clean_photo_part`), sending ticks the step (structure / cement_grouting /

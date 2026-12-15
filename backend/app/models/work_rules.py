@@ -46,8 +46,8 @@ JOB_STEPS: Dict[str, tuple] = {
     "structure": ("structure",),
     "grouting": ("cement_grouting",),
     "painting": ("painting",),
-    "wiring": WIRING_KEYS,
-    "inverter": ("inverter",),
+    # Wiring & inverter: one job, one assignment, finished once both are in.
+    "wiring": (*WIRING_KEYS, "inverter"),
     "panels": ("panels",),
     "office": ("document_upload",),
     "dcr_rts": ("dcr_ready", "rts_upload"),

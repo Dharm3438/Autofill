@@ -359,9 +359,11 @@ Not yet:
   (WhatsApp) for a site job on the Today page, `POST /api/site-links` makes or renews that worker's link for each customer
   in the message and the link goes in the WhatsApp text. A link lasts 30 days and is renewed on every Send.
 - **Each link shows only that worker's work, one to one with Today** (`link_view`): the parts assigned to them now.
-  Wiring and inverter are a pair (one visit when the inverter is in stock): either one assigned shows both, and the
-  other can be sent too unless it is done or assigned to someone else, in which case it is `locked` (shown, not
-  sendable). Parts they sent earlier stay, locked, while their step is still done, so they see it went through. A part
+  Structure, cement grouting, colour and panels are one to one. **Wiring & inverter is one job** (one assignment on
+  Today and in Manage, both sections on the link, each send ticks only its own steps, assigned until both are done).
+  **The panels worker's link also shows wiring & inverter**: they may send a section nobody has sent yet (even when the
+  job is assigned to someone else); a section sent by someone else is `locked` (shown, not sendable), and one done in
+  Manage without a send is locked "done". Parts they sent earlier stay, locked, while their step is still done, so they see it went through. A part
   ticked in Manage, given to someone else, or un-ticked in Manage after it was sent leaves the link. Reassigning moves the part to the new worker's link; the old link answers 403 for it.
 - **Structure, cement grouting and colour** are site parts too: photos only (2 / 1 / 1 required + up to 2 optional,
   no geo-tag). Sending ticks the step like the other parts (first tick wins; a Manage tick is never overwritten).

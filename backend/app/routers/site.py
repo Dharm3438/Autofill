@@ -7,11 +7,14 @@ serials + customer installation photo, inverter serial, wiring photos
   • The link (/site/<token>, SITE_LINK_DAYS) needs no login: the token is the
     key. It is made (or the worker's open one renewed) only when the admin
     taps Send for that worker on the Today page (POST /site-links).
-  • It shows only the parts given to that worker (`link_view`): the Today
-    page's Assign (`today_assign.<part>`) is read every time the link opens,
+  • It shows only the jobs given to that worker (`link_view`): the Today
+    page's Assign (`today_assign.<job>`) is read every time the link opens,
     so giving a job to someone else takes it off this link at once, and
-    giving it back brings it back. Wiring and inverter go together (either
-    one shows both). Parts the worker already sent stay on it, to look at.
+    giving it back brings it back. Structure, grouting and colour are one to
+    one. Wiring & inverter is ONE job (both sections, each send ticks its
+    own steps) and stays on the link until both are done. The panels
+    worker's link shows wiring & inverter too: they may send whatever nobody
+    has sent yet. Parts the worker already sent stay on it, to look at.
   • Photos never pass through Render: the page asks for one-object R2 upload
     links (presigned PUT) and uploads straight to R2; a send carries only text
     and is checked against what is really in R2 (exists, ≤ MAX_PHOTO_BYTES).
@@ -112,48 +115,85 @@ def _live(link: dict) -> bool:
     return bool(link.get("token")) and not link.get("cancelled_at") and (link.get("expires_at") or "") > _iso(_now())
 
 
+# The Today jobs a site link can carry, and the job each link part is
+# assigned under: wiring and the inverter are one job ("wiring" = Wiring &
+# inverter), every other part is its own job.
+LINK_JOBS = ("structure", "grouting", "painting", "wiring", "panels")
+PART_JOB = {"structure": "structure", "grouting": "grouting", "painting": "painting",
+            "panels": "panels", "wiring": "wiring", "inverter": "wiring"}
+WI_PARTS = ("wiring", "inverter")
+# Jobs whose link shows the wiring & inverter sections: their own job, and
+# the panels (the panels worker may send them too, if nobody has yet).
+WI_JOBS = frozenset({"wiring", "panels"})
+
+
+def _assigned_job(c: dict, job: str) -> Optional[str]:
+    """Who the Today page gives this job to."""
+    return ((c.get("today_assign") or {}).get(job) or {}).get("name")
+
+
 def _assigned(c: dict, part: str) -> Optional[str]:
-    """Who the Today page gives this part to (its job has the part's name)."""
-    return ((c.get("today_assign") or {}).get(part) or {}).get("name")
+    """Who the Today page gives this part's job to."""
+    return _assigned_job(c, PART_JOB[part])
 
 
-# Wiring and the inverter are one visit when the inverter is in stock, so a
-# worker given either one sees both (the other one to send too, or to see
-# that it is done). Every other part is one to one.
-PAIRED = {"wiring": "inverter", "inverter": "wiring"}
+def _part_finished(work: Work, part: str) -> bool:
+    return work.all_reached(PART_STEPS[part])
+
+
+def link_jobs(link: dict) -> list:
+    """The jobs a link was sent for (links sent before Wiring & inverter
+    became one job may name "inverter")."""
+    return list(dict.fromkeys(PART_JOB.get(j, j) for j in link.get("jobs") or []))
 
 
 def link_view(c: dict, link: dict) -> tuple[list, dict]:
     """(scope, locked) for a worker's link. `scope` = the parts the page
     shows, in page order; `locked` = those of them it may only look at, part →
-    {why: sent | done | given, …}. One to one with the Today page:
-      • a part assigned to this worker now: they send it;
-      • its pair (wiring ↔ inverter): shown too, and sent by them as well
-        unless it is done or given to someone else (then locked);
+    {why: sent | done, …}. One to one with the Today page:
+      • structure, grouting, colour, panels: shown while that job is assigned
+        to this worker now, and they send it;
+      • wiring & inverter (both sections) on the link of the worker the
+        Wiring & inverter job is assigned to, AND on the panels worker's
+        link. Either may send a section nobody else has sent; a section sent
+        by someone else, or done in Manage without a send, is look only.
+        Wiring & inverter stays assigned until both are done, so sending one
+        never takes the other off the link. A panels worker keeps the two
+        sections after the panels are done (their link was sent for panels).
       • a part they sent earlier, no longer theirs to do and still done:
         locked, so they can see it went through.
     Nothing else: a part ticked in Manage, given to someone else, or sent
-    but un-ticked in Manage since (no longer done), is gone from the link. Links made before links came from the Today page (no
-    `scoped`) show every part."""
+    but un-ticked in Manage since (no longer done), is gone from the link.
+    Links made before links came from the Today page (no `scoped`) show
+    every part."""
     if not link.get("scoped"):
         return list(sc.PARTS), {}
     worker = link.get("worker")
     site = c.get("site") or {}
     work = Work(merge_steps(c.get("installation_steps")))
-    mine = {p for p in sc.PARTS if _assigned(c, p) == worker}
+    now = {j for j in LINK_JOBS if _assigned_job(c, j) == worker}
+    # Jobs this link was sent for, or that this worker sent a part of, that
+    # are finished (their assignment is cleared when the job is done) and not
+    # given to anyone else since.
+    theirs = set(link_jobs(link)) | {PART_JOB[p] for p in sc.PARTS
+                                     if (site.get(p) or {}).get("worker") == worker}
+    held = {j for j in theirs
+            if j not in now and _assigned_job(c, j) is None and work.job_finished(j)}
+    wi_open = bool(WI_JOBS & now)
+    wi_shown = wi_open or bool(WI_JOBS & held)
     scope, locked = [], {}
     for p in sc.PARTS:
         doc = site.get(p) or {}
-        if p in mine:
+        if p in WI_PARTS and wi_shown:
             scope.append(p)
-        elif PAIRED.get(p) in mine:
-            scope.append(p)
-            who = _assigned(c, p)
-            if who:
-                locked[p] = {"why": "given", "to": who}
-            elif work.job_finished(p):
+            other = _owned_by_other(doc, link) if doc else None
+            if other:
+                locked[p] = {"why": "sent", "by": other}
+            elif _part_finished(work, p) and (not doc or not wi_open):
                 locked[p] = {"why": "sent", "by": doc.get("worker")} if doc else {"why": "done", **_done_by(work, p)}
-        elif doc.get("worker") == worker and work.job_finished(p):
+        elif p not in WI_PARTS and PART_JOB[p] in now:
+            scope.append(p)
+        elif doc.get("worker") == worker and _part_finished(work, p):
             scope.append(p)
             locked[p] = {"why": "sent", "by": worker}
     return scope, locked
@@ -176,10 +216,13 @@ def _in_scope(c: dict, link: dict, part: str) -> None:
         return
     who = _assigned(c, part)
     label = sc.PART_LABELS[part]
-    if who and who != link.get("worker"):
-        detail = f"{label} was given to {who}. Ask the office."
+    lock = locked.get(part) or {}
+    if lock.get("why") == "sent" and lock.get("by") and lock["by"] != link.get("worker"):
+        detail = f"{label} was already sent by {lock['by']}. Ask the office if something needs changing."
     elif part in scope:
         detail = f"{label} is already done. Ask the office if something needs changing."
+    elif who and who != link.get("worker"):
+        detail = f"{label} was given to {who}. Ask the office."
     else:
         detail = f"{label} is not on your list for this customer. Ask the office."
     raise HTTPException(status_code=403, detail=detail)
@@ -596,7 +639,7 @@ def link_out(link: dict) -> dict:
     """A link as the admin pages show it (Today's status pill, Site work)."""
     return {"worker": link.get("worker"), "url": site_url(link["token"]), "issued_at": link.get("issued_at"),
             "sent_at": link.get("sent_at") or link.get("issued_at"), "opened_at": link.get("opened_at"),
-            "expires_at": link.get("expires_at"), "jobs": link.get("jobs") or [],
+            "expires_at": link.get("expires_at"), "jobs": link_jobs(link),
             "scoped": bool(link.get("scoped"))}
 
 
@@ -617,12 +660,12 @@ async def _link_target(db, customer_id: str) -> dict:
 async def issue_link(db, customer_id: str, worker: str, user: dict) -> Optional[dict]:
     """The worker's link for this customer, at the moment the admin sends it:
     their open link (renewed for SITE_LINK_DAYS), or a new one. None when no
-    site part of this customer is assigned to them (nothing for a link to
-    show). Remembers the parts it was sent for (`jobs`, see link_scope). A
+    site job of this customer is assigned to them (nothing for a link to
+    show). Remembers the jobs it was sent for (`jobs`, see link_view). A
     link of theirs made before links came from the Today page is cancelled."""
     for _ in range(3):
         c = await _link_target(db, customer_id)
-        jobs = [p for p in sc.PARTS if _assigned(c, p) == worker]
+        jobs = [j for j in LINK_JOBS if _assigned_job(c, j) == worker]
         if not jobs:
             return None
         stored = (c.get("site") or {}).get("links")
@@ -636,7 +679,7 @@ async def issue_link(db, customer_id: str, worker: str, user: dict) -> Optional[
         renew = {"expires_at": _iso(now + timedelta(days=SITE_LINK_DAYS)), "sent_at": _iso(now)}
         if keep is not None:
             old = links[keep]
-            link = {**old, **renew, "jobs": [p for p in sc.PARTS if p in set(old.get("jobs") or []) | set(jobs)],
+            link = {**old, **renew, "jobs": [j for j in LINK_JOBS if j in set(link_jobs(old)) | set(jobs)],
                     "sends": (old.get("sends") or 1) + 1}
             links[keep] = link
         else:

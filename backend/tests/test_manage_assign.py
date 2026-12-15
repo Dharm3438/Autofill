@@ -80,6 +80,10 @@ class ManageAssignTest(unittest.TestCase):
         a = self.manage(self.admin)["assign"]
         for key in today.WIRING_KEYS:
             self.assertEqual(a["step_job"][key], "wiring")
+        # Wiring & inverter is one job: the inverter step's box is the same assignment.
+        self.assertEqual(a["step_job"]["inverter"], "wiring")
+        self.assertNotIn("inverter", a["workers"])
+
 
     def test_assigning_shows_in_manage_and_on_today(self):
         self.assign("structure", "Ravi")
@@ -88,6 +92,23 @@ class ManageAssignTest(unittest.TestCase):
         self.assertEqual(board["customers"][self.cid]["assigned"], {"structure": "Ravi"})
         self.assign("structure", None)
         self.assertEqual(self.manage(self.admin)["assign"]["person"]["assigned"], {})
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class MergeInverterAssignmentsTest(unittest.TestCase):
+    def test_old_inverter_assignments_join_wiring(self):
+        raw = mongomock.MongoClient().db
+        db = type("DB", (), {"customers": _Coll(raw.customers)})()
+        only_inv = raw.customers.insert_one({"today_assign": {"inverter": {"name": "Ramesh", "at": "x"}}}).inserted_id
+        both = raw.customers.insert_one({"today_assign": {"inverter": {"name": "Ramesh"},
+                                                          "wiring": {"name": "Sunil"}}}).inserted_id
+        none = raw.customers.insert_one({"today_assign": {"panels": {"name": "Sunil"}}}).inserted_id
+        self.assertEqual(run(database.merge_inverter_assignments(db)), 2)
+        self.assertEqual(raw.customers.find_one({"_id": only_inv})["today_assign"],
+                         {"wiring": {"name": "Ramesh", "at": "x"}})
+        self.assertEqual(raw.customers.find_one({"_id": both})["today_assign"], {"wiring": {"name": "Sunil"}})
+        self.assertEqual(raw.customers.find_one({"_id": none})["today_assign"], {"panels": {"name": "Sunil"}})
+        self.assertEqual(run(database.merge_inverter_assignments(db)), 0)   # runs once, then nothing to do
 
 
 if __name__ == "__main__":
