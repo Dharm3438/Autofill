@@ -11,7 +11,14 @@
 //   View       Groups (default) / List (one table, most days first) /
 //              Priority (only customers more than 30 days past the portal
 //              date, no groups: one list per dealer, the dealer with the most
-//              customers past 45 days first, an empty Action / remarks column)
+//              customers past 45 days first, an empty Action / remarks column) /
+//              Collect payment (payments users only: more than 15 days past the
+//              portal date and less than ₹1,00,000 received — or less than the
+//              total when the system costs under ₹1 lakh; same layout, the
+//              dealer with the most still to collect first, a "To collect"
+//              column, "Cost not set" for customers without a total)
+//   A customer on both sheets stays on both: Collect marks "Also 30+
+//   (priority)", Priority marks "Under ₹1L paid".
 //   ☐ Each dealer on own pages   page 1 = one line per dealer, then each
 //                                dealer on pages of their own
 //
@@ -45,6 +52,11 @@ import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays.js'
 
 // Priority view: customers more than this many days past the portal date.
 export const PRIORITY_DAYS = PORTAL_WARN_DAYS
+
+// Collect payment view: more than this many days past the portal date …
+export const COLLECT_DAYS = 15
+// … and less than this received (₹1,00,000, or the total if it is smaller).
+export const COLLECT_TARGET = 100000
 
 export const NO_DEALER = 'Dealer not set'
 
@@ -242,7 +254,8 @@ function holdLine(row) {
   return bits ? `<div class="hold-line">On hold ${bits}</div>` : ''
 }
 
-function rowHtml({ row, days, left, kind }, n, { showMoney, showDealer = true, remarks = false, markMissing = false }) {
+function rowHtml(it, n, { showMoney, showDealer = true, remarks = false, markMissing = false, collect = false, badges = null }) {
+  const { row, days, left, kind } = it
   const noCost = row.payment_status === 'no_cost'
   const balance = Number(row.remaining_payment || 0)
   const sub = [row.CONSUMER_PHONE, row.CONSUMER_NO, row.SUBSIDY_APP_NO].filter(Boolean).map(esc).join(' · ')
@@ -263,7 +276,8 @@ function rowHtml({ row, days, left, kind }, n, { showMoney, showDealer = true, r
     <td class="cust">
       <div class="name"><b>${esc(row.CONSUMER_NAME || 'Unnamed')}</b>
         ${row.NAME_CHANGE ? '<span class="tag nc">Name change</span>' : ''}${holdTag(row)}${inspectionTag(row)}${
-  markMissing && kind === 'missing' ? '<span class="tag pm" title="Not on the portal\'s application list">Portal missing</span>' : ''}</div>
+  markMissing && kind === 'missing' ? '<span class="tag pm" title="Not on the portal\'s application list">Portal missing</span>' : ''}${
+  badges ? badges(it) : ''}</div>
       ${holdLine(row)}
       <div class="sub">${sub || '—'}</div>
       ${row.INSTALLATION_CITY ? `<div class="sub">${esc(row.INSTALLATION_CITY)}</div>` : ''}
@@ -279,16 +293,18 @@ function rowHtml({ row, days, left, kind }, n, { showMoney, showDealer = true, r
     : row.REGISTERED_DATE ? `<div class="due">Registered ${esc(fmtDate(row.REGISTERED_DATE))}</div>` : ''}</td>
     ${daysCell}
     ${money}
+    ${collect ? `<td class="amt due-amt"><b>${esc(fmtINR(toCollect(row)))}</b></td>` : ''}
     ${remarks ? '<td class="remarks"></td>' : ''}
   </tr>`
 }
 
-export function tableHead(showMoney, showDealer = true, remarks = false) {
+export function tableHead(showMoney, showDealer = true, remarks = false, collect = false) {
   return `<tr>
     <th class="num">#</th><th>Customer · steps</th><th>Inverter / panels</th>${showDealer ? '<th>Dealer</th>' : ''}<th class="c">kW</th>
     <th class="c">Portal date</th><th class="c">Days</th>
     ${showMoney ? '<th class="amt">Total</th><th class="amt">Received</th><th class="amt">Balance</th>' : ''}
-    ${remarks ? '<th class="remarks">Action / remarks</th>' : ''}
+    ${collect ? '<th class="amt">To collect</th>' : ''}
+    ${remarks ? `<th class="remarks">${collect ? 'Collected / remarks' : 'Action / remarks'}</th>` : ''}
   </tr>`
 }
 
@@ -390,6 +406,9 @@ export const PLAN_CSS = `
   .tag.com { color: #7c2d12; border-color: #fdba74; }
   .tag.nc { color: #6d28d9; border-color: #c4b5fd; margin-left: 4px; }
   .tag.pm { color: #8a4b00; border-color: #fcd34d; background: #fffbeb; margin-left: 4px; }
+  .tag.p30 { color: #b91c1c; border-color: #fca5a5; margin-left: 4px; }
+  .tag.pay { color: #8a4b00; border-color: #fcd34d; background: #fffbeb; margin-left: 4px; }
+  .tag.nocost { color: #475569; border-color: #cbd5e1; background: #f1f5f9; margin-left: 4px; }
   .tag.hold { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; margin-left: 4px; }
   .tag.insp-done { color: #1f7a4d; border-color: #86efac; margin-left: 4px; }
   .tag.insp-pending { color: #c2410c; border-color: #fdba74; background: #fff7ed; margin-left: 4px; }
@@ -482,7 +501,10 @@ const FILTER_CSS = `
 // ── Filters ────────────────────────────────────────────────────────────────
 
 export const PORTAL_CHOICES = [['found', 'On portal'], ['missing', 'Portal missing'], ['hold', 'On hold'], ['all', 'All']]
-export const VIEW_CHOICES = [['groups', 'Groups'], ['list', 'List'], ['priority', `Priority (${PRIORITY_DAYS}+ days)`]]
+export const VIEW_CHOICES = [['groups', 'Groups'], ['list', 'List'], ['priority', `Priority (${PRIORITY_DAYS}+ days)`],
+  ['collect', `Collect payment (${COLLECT_DAYS}+ days)`]]
+// Views that need payment amounts (offered only to payments users).
+export const MONEY_VIEWS = ['collect']
 export const LOAN_ANY = '*any'
 export const LOAN_NONE = '*none'
 export const TYPE_CHOICES = ['Residential', 'Commercial']
@@ -494,6 +516,15 @@ const isOver = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS
 const isSoon = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS - 7 && i.days <= PORTAL_TARGET_DAYS
 const isOk = (i) => i.days != null && i.days <= PORTAL_TARGET_DAYS - 7
 const isPriority = (i) => i.days != null && i.days > PRIORITY_DAYS
+
+/** What to collect before starting: ₹1 lakh, or the total when it is smaller (no total: ₹1 lakh). */
+export function collectTarget(row) {
+  return row.payment_status === 'no_cost' ? COLLECT_TARGET : Math.min(Number(row.total_payment || 0), COLLECT_TARGET)
+}
+/** Still to collect towards that target (0 = enough received). */
+export const toCollect = (row) => Math.max(0, collectTarget(row) - Number(row.received_payment || 0))
+export const isCollect = (i) => i.days != null && i.days > COLLECT_DAYS && toCollect(i.row) > 0
+const noCost = (i) => i.row.payment_status === 'no_cost'
 
 function itemsMoney(items) {
   return items.reduce((a, { row }) => {
@@ -526,8 +557,10 @@ function loanMatch(row, loan) {
 /** The items the filters keep; `skip` leaves one filter out (to count a picker's options). Pure. */
 export function filterPlan(items, f, skip = '') {
   const priority = f.view === 'priority'
+  const collect = f.view === 'collect'
   return items.filter((it) => (skip === 'portal' || f.portal === 'all' || it.kind === f.portal)
     && (!priority || (it.kind !== 'hold' && isPriority(it))) // Priority: 30+ days, never on hold
+    && (!collect || (it.kind !== 'hold' && isCollect(it))) // Collect: 15+ days, under ₹1 lakh, never on hold
     && (skip === 'dealer' || !f.dealer || dealerOf(it.row) === f.dealer)
     && (skip === 'loan' || loanMatch(it.row, f.loan))
     && (skip === 'type' || !f.type || typeOf(it.row) === f.type))
@@ -570,7 +603,8 @@ const portalLabel = (p) => (PORTAL_CHOICES.find(([k]) => k === p) || PORTAL_CHOI
 
 /** "45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial" */
 export function planTitle(f) {
-  return ['45-day plan', f.view === 'priority' ? `Priority (${PRIORITY_DAYS}+ days)` : '',
+  return ['45-day plan', f.view === 'priority' ? `Priority (${PRIORITY_DAYS}+ days)`
+    : f.view === 'collect' ? `Collect payment (${COLLECT_DAYS}+ days)` : '',
     f.portal !== 'found' ? portalLabel(f.portal) : '', f.dealer, loanLabel(f.loan), f.type]
     .filter(Boolean).join(' · ')
 }
@@ -661,7 +695,8 @@ function filterLine(f) {
     f.dealer ? `Dealer: <b>${esc(f.dealer)}</b>` : 'All dealers',
     f.loan ? `<b>${esc(loanLabel(f.loan))}</b>` : '',
     f.type ? `<b>${esc(f.type)}</b>` : '',
-    f.view === 'list' ? 'One list' : f.view === 'priority' ? `Priority: ${PRIORITY_DAYS}+ days, by dealer` : 'Groups',
+    f.view === 'list' ? 'One list' : f.view === 'priority' ? `Priority: ${PRIORITY_DAYS}+ days, by dealer`
+      : f.view === 'collect' ? `Collect payment: ${COLLECT_DAYS}+ days, under ${fmtINR(COLLECT_TARGET)} received, by dealer` : 'Groups',
     f.byDealer ? 'each dealer on own pages' : '',
   ].filter(Boolean).join(' · ')
 }
@@ -878,7 +913,92 @@ function priorityHtml(shown, f, { showMoney, printedText, dealerPhones }) {
         </div>
       </div>
       <table><thead>${tableHead(showMoney, false, true)}</thead>
-        <tbody>${d.items.map((it, i) => rowHtml(it, i + 1, { showMoney, showDealer: false, remarks: true, markMissing })).join('')}</tbody></table>
+        <tbody>${d.items.map((it, i) => rowHtml(it, i + 1, { showMoney, showDealer: false, remarks: true, markMissing,
+    badges: showMoney ? priorityBadges : null })).join('')}</tbody></table>
+    </section>`
+  }).join('')
+  return head + sections
+}
+
+// The overlap between the two sheets is kept: each marks the other.
+const priorityBadges = (it) => (it.days != null && it.days > COLLECT_DAYS && toCollect(it.row) > 0
+  ? `<span class="tag pay" title="${esc(fmtINR(toCollect(it.row)))} still to collect before work (Collect payment sheet)">Under ₹1L paid</span>` : '')
+const collectBadges = (it) => (noCost(it) ? '<span class="tag nocost" title="No system cost entered">Cost not set</span>' : '')
+  + (isPriority(it) ? `<span class="tag p30" title="Also on the Priority (${PRIORITY_DAYS}+ days) sheet">Also ${PRIORITY_DAYS}+ (priority)</span>` : '')
+
+/**
+ * Collect payment view: the shown items by dealer, each most days first; the
+ * dealer with the most still to collect first, then the most customers, then
+ * A–Z ("Dealer not set" last). Pure.
+ */
+export function collectByDealer(items) {
+  const m = new Map()
+  for (const it of items) {
+    const d = dealerOf(it.row)
+    if (!m.has(d)) m.set(d, [])
+    m.get(d).push(it)
+  }
+  return [...m.entries()]
+    .map(([dealer, list]) => ({ dealer, items: [...list].sort(planOrder), due: list.reduce((a, i) => a + toCollect(i.row), 0) }))
+    .sort((a, b) => (a.dealer === NO_DEALER) - (b.dealer === NO_DEALER)
+      || b.due - a.due || b.items.length - a.items.length || a.dealer.localeCompare(b.dealer))
+}
+
+const COLLECT_NOTE = `Customers more than ${COLLECT_DAYS} days past the portal date who have paid less than
+  ${fmtINR(COLLECT_TARGET)} (or less than the total, when the system costs less): collect this first, then start the work.
+  Work up to the net meter not finished, subsidy not in; on-hold customers and customers without a portal date are left out.
+  “To collect” = ${fmtINR(COLLECT_TARGET)} (or the total) − received. Dealers with the most to collect come first; inside each dealer, most days first.`
+
+function collectHtml(shown, f, { showMoney, printedText, dealerPhones }) {
+  const dealers = collectByDealer(shown)
+  const markMissing = f.portal === 'all'
+  const cells = (items) => {
+    const m = itemsMoney(items)
+    const oldest = items.reduce((a, i) => Math.max(a, i.days ?? 0), 0)
+    return `<td class="c"><b>${items.length}</b></td>
+      <td class="c bad">${items.filter(isPriority).length || ''}</td>
+      <td class="c muted">${items.filter(noCost).length || ''}</td>
+      <td class="c">${items.length ? oldest : ''}</td>
+      <td class="amt got">${esc(fmtINR(m.received))}</td>
+      <td class="amt due-amt"><b>${esc(fmtINR(items.reduce((a, i) => a + toCollect(i.row), 0)))}</b></td>`
+  }
+  const head = `<section class="summary">
+    <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
+    <h1>Installations — ${esc(planTitle(f))}</h1>
+    <p class="meta">${filterLine(f)}</p>
+    <p class="meta">${COLLECT_NOTE}</p>
+    <table class="sum">
+      <thead><tr><th>Dealer</th><th>Mobile</th><th class="c">Customers</th>
+        <th class="c">Also ${PRIORITY_DAYS}+ (priority)</th><th class="c">Cost not set</th><th class="c">Most days</th>
+        <th class="amt">Received</th><th class="amt">To collect</th></tr></thead>
+      <tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>
+        <td>${esc(dealerPhones[d.dealer] || '')}</td>${cells(d.items)}</tr>`).join('')
+  || `<tr><td colspan="8" class="muted c">Nobody to collect from under these filters</td></tr>`}</tbody>
+      ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealer${dealers.length === 1 ? '' : 's'})</td><td></td>${cells(shown)}</tr></tfoot>` : ''}
+    </table>
+    ${legend(false)}
+  </section>`
+  const tile = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`
+  const sections = dealers.map((d) => {
+    const m = itemsMoney(d.items)
+    const phone = dealerPhones[d.dealer]
+    return `<section class="pdealer${f.byDealer ? ' dealer' : ''}" data-dealer="${esc(d.dealer)}">
+      <div class="dhead">
+        <div>
+          <div class="kicker">${esc(planTitle({ ...f, dealer: '' }))} · ${esc(printedText)}</div>
+          <h2>${esc(d.dealer)}</h2>
+          ${phone ? `<div class="sub">Mobile: <b>${esc(phone)}</b></div>` : ''}
+        </div>
+        <div class="tiles">
+          ${tile('Customers', d.items.length)}
+          ${tile(`Also ${PRIORITY_DAYS}+`, d.items.filter(isPriority).length, 'bad')}
+          ${tile('Received', esc(fmtINR(m.received)), 'got')}
+          ${tile('To collect', esc(fmtINR(d.due)), 'due-amt')}
+        </div>
+      </div>
+      <table><thead>${tableHead(showMoney, false, true, true)}</thead>
+        <tbody>${d.items.map((it, i) => rowHtml(it, i + 1, { showMoney, showDealer: false, remarks: true, markMissing,
+    collect: true, badges: collectBadges })).join('')}</tbody></table>
     </section>`
   }).join('')
   return head + sections
@@ -897,6 +1017,17 @@ export function planReportHtml(items, f, { showMoney = true, now = new Date(), d
         <p class="empty">The Priority view leaves out on-hold customers. Pick another Portal choice, or the Groups / List view to see who is on hold.</p></section>`
     }
     return priorityHtml(shown, f, { showMoney, printedText, dealerPhones })
+  }
+  if (f.view === 'collect') {
+    if (!showMoney) {
+      return `<section class="summary"><h1>Installations — ${esc(planTitle(f))}</h1>
+        <p class="empty">The Collect payment view needs the payment amounts.</p></section>`
+    }
+    if (f.portal === 'hold') {
+      return `<section class="summary"><h1>Installations — ${esc(planTitle(f))}</h1>
+        <p class="empty">The Collect payment view leaves out on-hold customers. Pick another Portal choice, or the Groups / List view to see who is on hold.</p></section>`
+    }
+    return collectHtml(shown, f, { showMoney, printedText, dealerPhones })
   }
   if (f.byDealer) {
     const dealers = planByDealer(shown, f)
@@ -943,6 +1074,8 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
   const showMoney = opts.showMoney !== false
   const storage = (() => { try { return window.localStorage } catch { return null } })()
   const f = { ...PLAN_FILTER_DEFAULTS, ...readPrefs(storage), dealer: opts.dealer || '' }
+  const views = VIEW_CHOICES.filter(([k]) => showMoney || !MONEY_VIEWS.includes(k))
+  if (!views.some(([k]) => k === f.view)) f.view = PLAN_FILTER_DEFAULTS.view
 
   win.document.open()
   win.document.write(`<!doctype html>
@@ -956,7 +1089,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     <label><span>Dealer</span><select id="f-dealer"></select></label>
     <label><span>Bank loan</span><select id="f-loan"></select></label>
     <label><span>Type</span><select id="f-type"></select></label>
-    <label><span>View</span><select id="f-view">${VIEW_CHOICES.map(([k, l]) => opt(k, l, k === f.view)).join('')}</select></label>
+    <label><span>View</span><select id="f-view">${views.map(([k, l]) => opt(k, l, k === f.view)).join('')}</select></label>
     <label class="tick"><input type="checkbox" id="f-split"${f.byDealer ? ' checked' : ''} /> Each dealer on own pages</label>
     <button type="button" onclick="window.print()">Print</button>
   </div>
