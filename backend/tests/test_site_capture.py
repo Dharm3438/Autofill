@@ -91,6 +91,12 @@ class ShapeTest(unittest.TestCase):
         panels["geo"] = {**gallery, "taken_at": "2026-12-02T10:00:00Z"}   # a new photo comes in
         self.assertTrue(sc.needs_attention({"panels": panels}, {"PIN_CODE": "424101"}))
 
+    def test_inverter_scan_keeps_its_label_picture(self):
+        out = sc.clean_inverter({"serial": {"how": "scan", "value": "A09A520EAFE7", "format": "code_128"},
+                                 "photos": {"label": True, "inverter": True}})
+        self.assertEqual(out["serial"]["photo"], "label")
+        self.assertEqual(set(out["photos"]), {"label", "inverter"})
+
     def test_panels_send_rules(self):
         ok = {"serials": [{"how": "scan", "value": "41434022\r"}, {"how": "photo"}],
               "photos": {"installation": True, "label_2": True}}
