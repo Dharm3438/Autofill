@@ -422,6 +422,22 @@ def panel_values(panels: dict | None) -> list[str]:
     return [s["value"] for s in (panels or {}).get("serials") or [] if s.get("value")]
 
 
+def look_sig(panels: dict | None) -> str:
+    """What the office looks at when it checks the panels: the installation
+    photo's location + the serials. A look is remembered against this, so a
+    new photo or a corrected serial is looked at again."""
+    panels = panels or {}
+    geo = panels.get("geo") or {}
+    raw = "|".join([str(geo.get("taken_at") or ""), str(geo.get("source") or ""), str(geo.get("postcode") or ""),
+                    str(geo.get("accuracy") or ""), str(bool(geo.get("missing"))), ",".join(panel_values(panels))])
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def looked_at(panels: dict | None) -> bool:
+    """The office already opened the photo / serials as they are now."""
+    return bool(((panels or {}).get("looked") or {}).get("sig")) and panels["looked"]["sig"] == look_sig(panels)
+
+
 def needs_attention(site: dict, customer: dict) -> list[str]:
     """Short reasons the review page lists a customer under "Needs a look"."""
     out = []
@@ -429,15 +445,19 @@ def needs_attention(site: dict, customer: dict) -> list[str]:
     todo = sum(1 for s in panels.get("serials") or [] if not s.get("value"))
     if todo:
         out.append(f"{todo} panel serial{'s' if todo != 1 else ''} to read from photo")
-    odd = odd_serials(panel_values(panels))
+    seen = looked_at(panels)   # opened by the office: the photo / serial notes go away
+    odd = [] if seen else odd_serials(panel_values(panels))
     if odd:
         out.append(f"{len(odd)} panel serial{'s' if len(odd) != 1 else ''} look different from the others "
                    f"({', '.join(odd[:3])}{'…' if len(odd) > 3 else ''})")
-    if panels.get("panel_count"):
+    # Compared with the record as it is now: once the record is corrected to
+    # the site's count, the note is gone.
+    if panels.get("panel_count") and panels["panel_count"] != customer.get("NO_OF_PANEL"):
         out.append(f"Site says {panels['panel_count']} panels (record: {customer.get('NO_OF_PANEL') or '—'})")
     if panels.get("photo_waiting"):
         out.append("Installation photo waiting (office photo kept)")
-    out += geo_warnings(panels.get("geo"), customer.get("PIN_CODE"))
+    if not seen:
+        out += geo_warnings(panels.get("geo"), customer.get("PIN_CODE"))
     inv = site.get("inverter") or {}
     if inv and not inv.get("serial"):
         out.append("Inverter serial not sent")

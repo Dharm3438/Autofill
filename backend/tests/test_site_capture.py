@@ -77,6 +77,20 @@ class ShapeTest(unittest.TestCase):
         site = {"panels": {"serials": [{"value": v} for v in same + ["WS102690796"]]}}
         self.assertTrue(any("look different" in t for t in sc.needs_attention(site, {})))
 
+    def test_panel_count_note_goes_when_record_is_corrected(self):
+        site = {"panels": {"panel_count": 6, "serials": []}}
+        self.assertTrue(any("Site says 6" in t for t in sc.needs_attention(site, {"NO_OF_PANEL": 4})))
+        self.assertFalse(any("Site says" in t for t in sc.needs_attention(site, {"NO_OF_PANEL": 6})))
+
+    def test_looking_at_the_photo_clears_notes_until_it_changes(self):
+        gallery = {"source": "gallery", "taken_at": "2026-12-01T10:00:00Z", "postcode": "424101"}
+        panels = {"serials": [], "geo": gallery}
+        self.assertTrue(sc.needs_attention({"panels": panels}, {"PIN_CODE": "424101"}))
+        panels["looked"] = {"sig": sc.look_sig(panels)}
+        self.assertEqual(sc.needs_attention({"panels": panels}, {"PIN_CODE": "424101"}), [])
+        panels["geo"] = {**gallery, "taken_at": "2026-12-02T10:00:00Z"}   # a new photo comes in
+        self.assertTrue(sc.needs_attention({"panels": panels}, {"PIN_CODE": "424101"}))
+
     def test_panels_send_rules(self):
         ok = {"serials": [{"how": "scan", "value": "41434022\r"}, {"how": "photo"}],
               "photos": {"installation": True, "label_2": True}}
