@@ -44,7 +44,7 @@ _PAYMENT_FIELDS = ("received_payments", "payments_saved", "invoice")
 # Only for users who work on documents.
 _DOCUMENT_FIELDS = ("doc_status", "signing_status", "signing_problem", "signed_docs_at",
                     "signing_link_sent_at", "signing_link_sent_via",
-                    "uploads", "AGREEMENT_SYSTEM_COST", "dcr")
+                    "uploads", "AGREEMENT_SYSTEM_COST", "dcr", "docs_held")
 # Customer data fields that only document users may write. Silently dropped for
 # everyone else so a form sending "" for them can't blank or set the value.
 _DOCUMENT_WRITE_FIELDS = ("AGREEMENT_SYSTEM_COST",)

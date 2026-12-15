@@ -1019,7 +1019,15 @@ submitted_at, ip_address
 - `DELETE /api/customers/{id}`    — delete
 
 ### Documents
-- `POST /api/documents/generate/{customer_id}`  — trigger doc generation
+- `POST /api/documents/generate/{customer_id}`  — trigger doc generation. Details known only after installation
+  (`AFTER_INSTALLATION_FIELDS` in `doc_generation.py`: INVERTER_SR_NO, INSTALLATION_DATE) don't stop it: a document
+  lacking only those is left out (`documents_on_hold`; no inverter serial = no WCR and no Aadhaar Declaration, which
+  are one file, `DELIVERED_WITH`; no installation date = no Annexure-1), so the NP Agreement can be made before
+  installation. The answer's `held_message` is shown as a toast; the run stores `docs_held` [{document, fields}]
+  (cleared by a full run; shown in the Customers details panel). Any other missing field still gives the 422 popup.
+  `send-link` refuses (400) while `docs_held` and the details are still blank, and remakes the documents first
+  (409 `refreshing`) once they are filled in. A signed customer's run never leaves anything out. Tests:
+  `backend/tests/test_docs_held.py`.
 - `GET  /api/documents/status/{customer_id}`    — check status
 - `GET  /api/documents/download/{customer_id}`  — zip download all docs
 - `GET  /api/documents/download/{customer_id}/links` — the same bundle as short-lived R2 links

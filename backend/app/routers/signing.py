@@ -108,7 +108,20 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
     })
     if generation_running(customer):
         raise refreshing
-    if (customer.get("r2_prefix") and customer.get("docs_version") != DOCS_VERSION
+    # Some documents were left out of the last generation (they wait for the
+    # inverter serial / installation date): the customer signs the whole set or
+    # nothing. Once those details are filled in, the documents are remade here.
+    held_before = bool(customer.get("docs_held"))
+    if held_before:
+        from ..services.doc_generation import documents_on_hold, held_message
+        held = documents_on_hold(customer)
+        if held:
+            raise HTTPException(status_code=400, detail=(
+                f"{held_message(held)} The signing link can be sent once every document is made."))
+        if validate_customer_for_generation(customer):
+            raise HTTPException(status_code=400, detail=(
+                "Some documents aren't made yet. Generate the documents, then send the link."))
+    if (customer.get("r2_prefix") and (held_before or customer.get("docs_version") != DOCS_VERSION)
             and not validate_customer_for_generation(customer)):
         # Claimed in one step: the window retries every 3 s, so only one remake starts.
         if not await claim_generation(db, oid):
@@ -116,7 +129,8 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
         from .documents import _generate_task
         _start_background(_generate_task(customer_id, customer))
         raise HTTPException(status_code=409, detail={
-            "message": "Updating the documents to the latest layout. The link will be ready in a moment…",
+            "message": ("Making the remaining documents. The link will be ready in a moment…" if held_before
+                        else "Updating the documents to the latest layout. The link will be ready in a moment…"),
             "refreshing": True,
         })
 
