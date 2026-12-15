@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
 import PortalBadge from './PortalBadge'
-import SimilarBadge from './SimilarBadge'
 import PortalDays from './PortalDays'
 import { Pencil, Settings2, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
@@ -513,12 +512,13 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
               <td className="pl-5 pr-3 py-[7px]">
                 <button onClick={() => setOpenId(c.id)} className="block max-w-full text-left group" title="Show details">
                   <span className="flex items-center gap-2 min-w-0">
-                    <span title={c.CONSUMER_NAME} className="font-semibold text-gray-900 dark:text-gray-100 truncate group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-300">{c.CONSUMER_NAME}</span>
+                    <span title={c.CONSUMER_NAME} className="font-semibold text-gray-900 dark:text-gray-100 break-words group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-300">{c.CONSUMER_NAME}</span>
                     <HoldBadge c={c} />
-                    <PortalBadge customer={c} />
-                    <SimilarBadge customer={c} />
                   </span>
-                  <span className="block text-xs text-gray-500 dark:text-gray-400 truncate tabular-nums">{place(c) || '—'}</span>
+                  <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                    <PortalBadge customer={c} />
+                    <span className="truncate">{place(c) || '—'}</span>
+                  </span>
                 </button>
               </td>
               <td className="px-3 py-[7px]">
@@ -557,13 +557,12 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
         {customers.map((c) => (
           <div key={c.id} className="p-4">
             <button onClick={() => setOpenId(c.id)} className="w-full text-left">
-              <span className="flex items-center gap-2 min-w-0">
-                <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">{c.CONSUMER_NAME}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                <span className="font-semibold text-gray-900 dark:text-gray-100 break-words">{c.CONSUMER_NAME}</span>
                 <HoldBadge c={c} />
-                <PortalBadge customer={c} />
-                <SimilarBadge customer={c} />
               </span>
-              <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+              <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                <PortalBadge customer={c} />
                 {place(c) && <span>{place(c)}</span>}
                 {c.CONSUMER_NO && <span>#{c.CONSUMER_NO}</span>}
                 {c.SUBSIDY_APP_DATE && <span>Portal {fmtDate(c.SUBSIDY_APP_DATE)}</span>}
@@ -599,13 +598,13 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
                 {(open.CONSUMER_NAME || '?')[0].toUpperCase()}
               </span>
               <div className="flex-1 min-w-0">
-                <p className="flex items-center gap-2 min-w-0">
-                  <span className="text-base font-bold text-gray-900 dark:text-gray-100 truncate">{open.CONSUMER_NAME}</span>
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                  <span className="text-base font-bold text-gray-900 dark:text-gray-100 break-words">{open.CONSUMER_NAME}</span>
                   <HoldBadge c={open} />
-                  <PortalBadge customer={open} />
                 </p>
-                <p className="text-[13px] text-gray-500 dark:text-gray-400 truncate">
-                  {[open.INSTALLATION_CITY, open.INSTALLATION_DISTRICT].filter(Boolean).join(', ') || 'No city set'}
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-gray-500 dark:text-gray-400">
+                  <PortalBadge customer={open} />
+                  <span>{[open.INSTALLATION_CITY, open.INSTALLATION_DISTRICT].filter(Boolean).join(', ') || 'No city set'}</span>
                 </p>
               </div>
               <button
