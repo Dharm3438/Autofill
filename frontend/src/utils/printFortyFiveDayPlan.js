@@ -43,6 +43,7 @@
 
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays'
 import { NO_DEALER } from './printPendingByDealer'
+import { addDealerSend } from './dealerReportShare'
 
 // The four site jobs the groups are built on ("Wiring" = the Solar Wiring step).
 export const SITE_JOBS = [
@@ -799,5 +800,34 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
   win.document.open()
   win.document.write(html)
   win.document.close()
+  if (opts.byDealer) addDealerSend(win, dealerSendInfo(rows, { showMoney, dealerPhones: opts.dealerPhones }))
   return true
+}
+
+// What "Send to dealers" needs for the dealer-wise plan: per dealer the
+// mobile and the WhatsApp summary lines.
+function dealerSendInfo(rows, { showMoney, dealerPhones = {}, now = new Date() }) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const dateText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  return {
+    title: '45-day plan',
+    dateText,
+    dealers: groupPlanByDealer(rows, today).map((d) => {
+      const m = itemsMoney([...d.items, ...d.missing])
+      const n = d.items.length + d.missing.length
+      return {
+        dealer: d.dealer,
+        phone: dealerPhones[d.dealer],
+        count: `${n} customer${n === 1 ? '' : 's'}`,
+        lines: [
+          `Customers on the 45-day plan: *${d.items.length}*`,
+          d.items.length ? `• Past ${PORTAL_TARGET_DAYS} days: ${d.items.filter(isOver).length}` : '',
+          d.items.length ? `• ${PORTAL_TARGET_DAYS - 6}–${PORTAL_TARGET_DAYS} days: ${d.items.filter(isSoon).length}` : '',
+          d.items.length ? `• Under ${PORTAL_TARGET_DAYS - 6} days: ${d.items.filter(isOk).length}` : '',
+          d.missing.length ? `Not on the portal yet: ${d.missing.length}` : '',
+          showMoney ? `Received ${fmtINR(m.received)} · Balance ${fmtINR(m.balance)}` : '',
+        ],
+      }
+    }),
+  }
 }

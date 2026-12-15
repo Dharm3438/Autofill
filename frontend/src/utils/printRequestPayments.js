@@ -14,6 +14,8 @@
 
 export const NO_DEALER = 'Dealer not set'
 
+import { addDealerSend } from './dealerReportShare'
+
 const fmtINR = (n) => `${n < 0 ? '−' : ''}₹${Math.abs(Number(n || 0)).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 
 function fmtDate(d) {
@@ -309,5 +311,25 @@ export function printRequestPayments(rows, opts = {}) {
   win.document.open()
   win.document.write(html)
   win.document.close()
+  const dateText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  addDealerSend(win, {
+    title: 'Payment status',
+    dateText,
+    width: 1240, // wider than the paper so payment dates and receipt numbers aren't cut off
+    dealers: groups.map((g) => {
+      const t = totals(g.rows)
+      return {
+        dealer: g.dealer,
+        phone: phones[g.dealer],
+        count: `${t.count} customer${t.count === 1 ? '' : 's'}${t.due > 0 ? ` · due now ${fmtINR(t.due)}` : ''}`,
+        lines: [
+          filterText,
+          `Customers: *${t.count}*`,
+          `Total ${fmtINR(t.total)} · Received ${fmtINR(t.received)} · Balance ${fmtINR(t.balance)}`,
+          t.due > 0 ? `*Due now: ${fmtINR(t.due)}* (${t.owing} customer${t.owing === 1 ? '' : 's'})` : 'Nothing due right now.',
+        ],
+      }
+    }),
+  })
   return true
 }

@@ -32,6 +32,8 @@ export const PENDING_COLUMNS = [
 
 export const NO_DEALER = 'Dealer not set'
 
+import { addDealerSend } from './dealerReportShare'
+
 const fmtINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 
 function fmtDate(d) {
@@ -327,5 +329,23 @@ export function printPendingByDealer(rows, opts = {}) {
   win.document.open()
   win.document.write(html)
   win.document.close()
+  addDealerSend(win, {
+    title: 'Pending work',
+    dateText: printedText,
+    dealers: groups.map((g) => {
+      const n = g.structure.length + g.other.length
+      return {
+        dealer: g.dealer,
+        phone: phones[g.dealer],
+        count: `${n} customer${n === 1 ? '' : 's'}`,
+        lines: [
+          `Customers with work pending: *${n}*`,
+          `• Structure pending: ${g.structure.length}`,
+          `• Structure done, other work pending: ${g.other.length}`,
+          showMoney ? `Received ${fmtINR(g.money.received)} · Balance ${fmtINR(g.money.balance)}` : '',
+        ],
+      }
+    }),
+  })
   return true
 }

@@ -563,6 +563,19 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   system, stage + since + subsidy (portal / by kW / commercial), payments by date, Total / Received / Balance / Due now,
   a blank Collected / remarks box and signature lines; the window's Show picker prints one dealer.
   Tests: `backend/tests/test_payment_due.py`.
+- **Send to dealers** (the dealer-wise printouts: Installations' Pending by dealer and 45-day plan by dealer, and
+  Request payments' Print; `utils/dealerReportShare.js`, `addDealerSend` called by each print file after writing the
+  window): a button beside Print ("WhatsApp to <dealer>" while Show picks one) lists every dealer in the report with
+  their mobile (dealer list); two taps each, like receipts: **1 · Message** opens wa.me/<dealer mobile> with a summary
+  (lines built per report: counts, Received / Balance only with `payments:manage` — the Request payments one always
+  has money, like its page), **2 · Send PDF** shares that dealer's own section only (never the summary page or another
+  dealer) as a PDF via the share menu, or downloads it where files can't be shared. The PDF is a picture of the
+  printed section: copied off-screen at A4-landscape width (1047 px; Request payments at 1240 px so payment dates
+  aren't cut off), drawn with html2canvas-pro (loaded on demand), cut into pages only between table rows, repeating the
+  table header on continued pages (`pageBreaks` / `headAt`, `node frontend/scripts/check-dealer-pages.mjs`), JPEGs in
+  pdf-lib with a "dealer · page n of m" footer; ~170 KB a page. Nothing is logged or stored. It also gives these print
+  windows a phone viewport (toolbar wraps, each section scrolls sideways on its own). To add it to another dealer-wise
+  report: `<section class="dealer" data-dealer="…">` per dealer and an `addDealerSend(win, {title, dateText, dealers})` call.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without
