@@ -577,9 +577,10 @@ export default function InstallationsPage() {
   }
 
   // 45-day plan: one window with its own filters (Portal, Dealer, Bank loan,
-  // View, each dealer on own pages) that redraw it in the browser. Loads every
-  // new customer once (+ on-hold ones for the Portal missing part, admins
-  // only); ignores the page's filters except the Dealer, which it starts on.
+  // View incl. Priority, each dealer on own pages) that redraw it in the
+  // browser. Loads every new customer once (+ every on-hold one for the On
+  // hold list, admins only); ignores the page's filters except the Dealer,
+  // which it starts on.
   async function handlePrintPlan() {
     const win = openPrintWindow()
     if (!win) {
@@ -592,7 +593,7 @@ export default function InstallationsPage() {
         category, ...(portal ? { portal } : {}),
         sort: 'portal_date_asc', all: true, summary: false, meta: false,
       }).then((r) => r.data.data)
-      const lists = await Promise.all([ask('new'), canHold ? ask('on_hold', 'missing') : []])
+      const lists = await Promise.all([ask('new'), canHold ? ask('on_hold') : []])
       const dealerPhones = Object.fromEntries(
         (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
       )
@@ -658,7 +659,7 @@ export default function InstallationsPage() {
           <button
             onClick={handlePrintPlan}
             disabled={printingPlan}
-            title="45-day plan: customers still in progress, most days since the portal date first. Filter it in the window: on portal / portal missing, dealer, bank loan, groups or one list, each dealer on own pages"
+            title="45-day plan: customers still in progress, most days since the portal date first. Filter it in the window: on portal / portal missing / on hold, dealer, bank loan, groups, one list or the Priority sheet (30+ days by dealer), each dealer on own pages"
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {printingPlan ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
