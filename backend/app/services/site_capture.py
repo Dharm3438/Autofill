@@ -141,21 +141,29 @@ def serial_problem(value: str) -> str | None:
 # learned from what earlier customers with that make carry (same length, same
 # leading letters). A serial that doesn't fit is a warning, never a refusal.
 
-def serial_shape(values, *, min_samples: int = 3) -> dict | None:
-    """{length, prefix, samples} when most known serials share a length
-    (prefix = their common leading letters, may be ""); None if too few."""
+SHAPE_PREFIX_MAX = 8   # how many leading characters are compared
+
+
+def serial_shape(values, *, min_samples: int = 3, share: float = 0.8) -> dict | None:
+    """{length, prefix, samples}: what most of a make's serials have in common.
+
+    length = the usual length (must be `share` of them, else None);
+    prefix = the LONGEST start (letters or digits, up to SHAPE_PREFIX_MAX
+    characters) that `share` of the same-length serials carry, "" if none.
+    One odd serial in the list can't spoil it. None when too few."""
     vals = [clean_serial(v) for v in values or [] if clean_serial(v)]
     if len(vals) < min_samples:
         return None
     length, n = Counter(len(v) for v in vals).most_common(1)[0]
-    if n / len(vals) < 0.8:
+    if n / len(vals) < share:
         return None
     same = [v for v in vals if len(v) == length]
-    prefix = same[0]
-    for v in same[1:]:
-        while prefix and not v.startswith(prefix):
-            prefix = prefix[:-1]
-    prefix = re.match(r"^[A-Z]*", prefix).group(0)[:6]
+    prefix = ""
+    for k in range(min(length, SHAPE_PREFIX_MAX), 0, -1):
+        start, count = Counter(v[:k] for v in same).most_common(1)[0]
+        if count / len(same) >= share:
+            prefix = start
+            break
     return {"length": length, "prefix": prefix, "samples": len(vals)}
 
 
@@ -166,6 +174,17 @@ def shape_warning(value: str, shape: dict | None) -> str | None:
         start = f"start with {shape['prefix']}, " if shape["prefix"] else ""
         return f"Other serials of this make {start}{shape['length']} characters long"
     return None
+
+
+def odd_serials(values) -> list[str]:
+    """Serials of ONE customer's panels that differ from the rest (same make, so
+    they should look alike): a different length or a different start than most
+    of that customer's other panels. Needs 4+ serials and a clear majority."""
+    vals = [clean_serial(v) for v in values or [] if clean_serial(v)]
+    shape = serial_shape(vals, min_samples=4, share=0.6)
+    if not shape:
+        return []
+    return [v for v in vals if shape_warning(v, shape)]
 
 
 # ── Sends ─────────────────────────────────────────────────────────────────────
@@ -410,6 +429,10 @@ def needs_attention(site: dict, customer: dict) -> list[str]:
     todo = sum(1 for s in panels.get("serials") or [] if not s.get("value"))
     if todo:
         out.append(f"{todo} panel serial{'s' if todo != 1 else ''} to read from photo")
+    odd = odd_serials(panel_values(panels))
+    if odd:
+        out.append(f"{len(odd)} panel serial{'s' if len(odd) != 1 else ''} look different from the others "
+                   f"({', '.join(odd[:3])}{'…' if len(odd) > 3 else ''})")
     if panels.get("panel_count"):
         out.append(f"Site says {panels['panel_count']} panels (record: {customer.get('NO_OF_PANEL') or '—'})")
     if panels.get("photo_waiting"):

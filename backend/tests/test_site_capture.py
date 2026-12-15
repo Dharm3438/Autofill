@@ -49,10 +49,33 @@ class ShapeTest(unittest.TestCase):
     def test_shape_learned_from_other_customers(self):
         shape = sc.serial_shape(["WS10269079601510", "WS10269079621342", "WS10269079590316"])
         self.assertEqual(shape["length"], 16)
-        self.assertEqual(shape["prefix"], "WS")
+        self.assertEqual(shape["prefix"], "WS102690")
         self.assertIsNone(sc.shape_warning("WS10269079601599", shape))
         self.assertTrue(sc.shape_warning("A09A520EAFE7", shape))
         self.assertIsNone(sc.serial_shape(["A", "B"]))
+
+    def test_shape_prefix_is_longest_common_start_with_digits(self):
+        vals = ["TP1234567A0001", "TP1234567A0950", "TP1234567B0420", "TP1234567C0007"]
+        shape = sc.serial_shape(vals)
+        self.assertEqual(shape["length"], 14)
+        self.assertEqual(shape["prefix"], "TP123456")   # capped at 8 characters
+        self.assertIsNone(sc.shape_warning("TP1234567D1111", shape))
+        self.assertTrue(sc.shape_warning("TP9999999A0001", shape))   # same length, other start
+        self.assertTrue(sc.shape_warning("TP1234567A001", shape))    # shorter
+
+    def test_one_odd_stored_serial_does_not_spoil_the_shape(self):
+        vals = ["WS10269079601510"] * 1 + ["WS10269079621342", "WS10269079590316", "WS10269079611111",
+                                           "WS10269079622222", "XX10269079633333"]
+        shape = sc.serial_shape(vals, share=0.8)
+        self.assertEqual(shape["prefix"], "WS102690")
+
+    def test_odd_serials_within_one_customer(self):
+        same = ["WS10269079601510", "WS10269079621342", "WS10269079590316", "WS10269079611111"]
+        self.assertEqual(sc.odd_serials(same), [])
+        self.assertEqual(sc.odd_serials(same + ["AB10269079999999"]), ["AB10269079999999"])
+        self.assertEqual(sc.odd_serials(same[:3]), [])   # too few to judge
+        site = {"panels": {"serials": [{"value": v} for v in same + ["WS102690796"]]}}
+        self.assertTrue(any("look different" in t for t in sc.needs_attention(site, {})))
 
     def test_panels_send_rules(self):
         ok = {"serials": [{"how": "scan", "value": "41434022\r"}, {"how": "photo"}],
