@@ -23,7 +23,8 @@ except ImportError:  # pragma: no cover
 
 from app.core import database  # noqa: E402
 from app.services.fuzzy_search import (  # noqa: E402
-    allowed_edits, can_be_fuzzy, edit_distance, fuzzy_matches, normalize, search_filter, search_plan,
+    allowed_edits, can_be_fuzzy, edit_distance, fuzzy_matches, normalize, page_exact_first, search_filter,
+    search_plan, similar_ids, similar_last,
 )
 from test_new_customer_focus import _Coll, steps  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
@@ -131,6 +132,18 @@ class SearchFilterTest(unittest.TestCase):
         q = run(search_filter(self.coll, "Patil", scope=scope))
         found = sorted(d["CONSUMER_NAME"] for d in self.raw.customers.find({"$and": [q, scope]}))
         self.assertEqual(found, ["Ramesh Patel"])
+
+    def test_helpers_put_exact_matches_first(self):
+        plan = run(search_plan(self.coll, "Chaudhary"))
+        docs = run(page_exact_first(self.coll, plan.filter, plan, [("CONSUMER_NAME", 1)], 0, 10))
+        self.assertEqual([(d["CONSUMER_NAME"], d["_similar"]) for d in docs],
+                         [("Sunil Chaudhary", False), ("Anil Chowdhary", True), ("Vimalbai Chaudhari", True)])
+        ids = run(similar_ids(self.coll, plan.filter, plan))
+        rows = [{"id": str(d["_id"]), "name": d["CONSUMER_NAME"]}
+                for d in self.raw.customers.find(plan.filter).sort("CONSUMER_NAME", 1)]
+        self.assertEqual([(r["name"], bool(r.get("similar"))) for r in similar_last(rows, ids)],
+                         [("Sunil Chaudhary", False), ("Anil Chowdhary", True), ("Vimalbai Chaudhari", True)])
+        self.assertEqual(run(similar_ids(self.coll, {}, run(search_plan(self.coll, "")))), set())
 
     def test_customer_list_uses_it(self):
         from app.routers import customers

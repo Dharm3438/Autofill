@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..core.database import get_db
 from ..core.permissions import P, require
 from ..models.customer import NEW_NOT_ON_HOLD
-from ..services.fuzzy_search import search_filter
+from ..services.fuzzy_search import search_plan, similar_ids, similar_last
 from ..services.receipts import is_tally
 from ..models.installation import (
     PANELS_STEP,
@@ -285,7 +285,8 @@ async def receipt_customers(
     if filter not in RECEIPT_FILTERS:
         raise HTTPException(status_code=400, detail=f"Unknown filter: {filter}")
     db = get_db()
-    query = (await search_filter(db.customers, search)) if search.strip() else dict(NEW_NOT_ON_HOLD)
+    plan = await search_plan(db.customers, search)
+    query = plan.filter if search.strip() else dict(NEW_NOT_ON_HOLD)
     fields = {
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "DEALER_NAME": 1,
         "SOLAR_CAPACITY": 1, "SYSTEM_COST": 1, "customer_category": 1, "on_hold": 1,
@@ -299,6 +300,8 @@ async def receipt_customers(
     rows.sort(key=lambda r: r["name"].lower())
     rows.sort(key=lambda r: (r["last_payment"] or {}).get("date") or "", reverse=True)
     rows.sort(key=lambda r: r["last_payment"] is None)
+    # A search lists the exact matches first, then similar spellings (marked).
+    rows = similar_last(rows, await similar_ids(db.customers, query, plan))
     return {"success": True, "data": {
         "customers": rows[:RECEIPT_LIST_LIMIT],
         "total": len(rows),

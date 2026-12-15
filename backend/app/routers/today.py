@@ -62,7 +62,7 @@ from ..models.customer import registered_date
 from ..models.work_rules import OFFICE_KEYS, WIRING_KEYS, Work, label as step_label
 from ..models.inventory import line_label
 from ..services.formatting import fmt_inr
-from ..services.fuzzy_search import search_filter
+from ..services.fuzzy_search import page_exact_first, search_plan
 from ..services import site_capture as sc
 from .site import live_links
 from ..services.workers import worker_roster
@@ -536,16 +536,20 @@ async def today_lookup(search: str = Query("", max_length=200), user=Depends(req
     if not search.strip():
         return {"success": True, "data": {"customers": {}, "more": False}}
     db = get_db()
-    query = {"$and": [await search_filter(db.customers, search), OFF_TODAY_QUERY]}
+    plan = await search_plan(db.customers, search)
+    query = {"$and": [plan.filter, OFF_TODAY_QUERY]}
     fields = {**TODAY_FIELDS, "on_hold": 1, "import_batch": 1}
     show_money = has_perm(user, P.PAYMENTS_MANAGE)
-    found = [c async for c in db.customers.find(query, fields).sort([("CONSUMER_NAME", 1)]).limit(LOOKUP_LIMIT + 1)]
+    # Exact matches first, then similar spellings, so the limit keeps the exact ones.
+    found = await page_exact_first(db.customers, query, plan, [("CONSUMER_NAME", 1), ("_id", 1)],
+                                   0, LOOKUP_LIMIT + 1, fields)
     people = {}
     for c in found[:LOOKUP_LIMIT]:
         _, by_key, done = _checklist(c)
         off = off_reason(c, by_key, done)
         if off:
-            people[str(c["_id"])] = {**person(c, by_key, done, show_money), "off": off}
+            people[str(c["_id"])] = {**person(c, by_key, done, show_money), "off": off,
+                                     **({"similar": True} if c.get("_similar") else {})}
     return {"success": True, "data": {"customers": people, "more": len(found) > LOOKUP_LIMIT}}
 
 

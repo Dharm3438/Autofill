@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AmountInput from '../components/AmountInput'
+import SimilarBadge from '../components/SimilarBadge'
 import {
   FileText, Download, MessageCircle, Check, Save, Plus, Trash2, Search, RefreshCw, Eye, Pencil,
   Printer, X, ChevronLeft, ChevronRight, AlertCircle, CheckCircle2,
@@ -869,6 +870,7 @@ export default function QuotationsPage() {
                     <button className="min-w-0 text-left" onClick={() => open(q)} title={mine ? 'Open to edit' : 'Open (view only)'}>
                       <span className="flex items-center gap-2 text-[14px] font-semibold text-gray-900 dark:text-white">
                         <span className="truncate">{q.customer_name}</span>
+                        <SimilarBadge customer={q} shape="tag" />
                         {current && <span className="shrink-0 px-1.5 py-px rounded text-[10px] font-semibold bg-[#1a3a2a] text-white dark:bg-emerald-500 dark:text-[#0f2419]">Open</span>}
                       </span>
                       <span className={`block text-[12px] ${muted} truncate tabular-nums`}>

@@ -13,7 +13,8 @@ import ComboBox from '../components/ComboBox'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
-import { searchWords, searchPlan, matchesWords } from '../utils/search'
+import { searchWords, searchPlan, matchesWords, onlySimilar, exactFirst } from '../utils/search'
+import SimilarBadge from '../components/SimilarBadge'
 import InstallationModal from '../components/InstallationModal'
 import { openPrintWindow } from '../utils/printInstallations'
 import { printRequestPayments } from '../utils/printRequestPayments'
@@ -248,7 +249,15 @@ export default function PaymentsPage() {
     (c) => (searching ? matchesWords(words, searchable(c)) : inPeriod(c, period.period, period.from, period.to)),
     [searching, words, period],
   )
-  const customers = useMemo(() => allCustomers.filter(keep), [allCustomers, keep])
+  // A search lists exact matches first, then similar spellings (tagged).
+  const customers = useMemo(() => {
+    const kept = allCustomers.filter(keep)
+    if (!searching) return kept
+    return exactFirst(
+      kept.map((c) => (onlySimilar(query, searchable(c)) ? { ...c, similar: true } : c)),
+      (c) => c.similar,
+    )
+  }, [allCustomers, keep, searching, query])
   // "System cost not set" cuts across the cards: started or not.
   const noCost = useMemo(() => customers.filter((c) => !c.cost_set), [customers])
   const shownNoCost = noCost.filter((c) => !dealer || dealerKey(c.dealer) === dealer)
@@ -612,7 +621,7 @@ export default function PaymentsPage() {
                     <ul className="border-t border-gray-100 dark:border-white/5 divide-y divide-gray-100 dark:divide-white/5">
                       {rows
                         .slice()
-                        .sort((a, b) => STAGE[a.stage].n - STAGE[b.stage].n || b.due - a.due || a.name.localeCompare(b.name))
+                        .sort((a, b) => !!a.similar - !!b.similar || STAGE[a.stage].n - STAGE[b.stage].n || b.due - a.due || a.name.localeCompare(b.name))
                         .map((c) => (
                           <CustomerRow key={c.id} c={c} onOpen={() => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
                         ))}
@@ -764,6 +773,7 @@ function NoCostRow({ c, onSaved, onOpen }) {
         <button onClick={onOpen} className="text-left text-[14px] font-semibold text-gray-900 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-300 hover:underline underline-offset-2 break-words">
           {c.work === 'subsidy' && <SubsidyTick />}{c.name}
         </button>
+        {c.similar && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
         <p className={`text-[12px] ${muted} tabular-nums`}>
           {[c.dealer || 'No dealer', c.kw ? `${c.kw} kW` : null, WORK_LABEL[c.work],
             c.registered ? `registered ${fmtDate(c.registered)}` : null,
@@ -827,6 +837,7 @@ function CustomerRow({ c, onOpen }) {
         <button onClick={onOpen} className="max-w-full text-left text-[13px] font-semibold text-gray-900 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-300 hover:underline underline-offset-2 break-words sm:truncate">
           {c.stage === 'balance' && !c.subsidy_pending && <SubsidyTick />}{c.name}
         </button>
+        {c.similar && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
         <p className={`text-[11.5px] ${muted} truncate tabular-nums`}>
           {[
             c.kw ? `${c.kw} kW` : '',

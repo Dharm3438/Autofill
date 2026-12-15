@@ -7,8 +7,10 @@ const SHAPE = {
   tag: 'text-[10.5px] font-semibold px-1.5 py-px rounded', // Installations rows
 }
 
-export default function SimilarBadge({ customer: c, shape = 'pill' }) {
-  if (!c?.similar) return null
+// `similar` (when given) wins over `customer.similar`: pages that search in the
+// browser work it out themselves (utils/search.js onlySimilar).
+export default function SimilarBadge({ customer: c, similar, shape = 'pill' }) {
+  if (!(similar ?? c?.similar)) return null
   return (
     <span
       title="Found by a similar spelling of your search, not the exact text"

@@ -15,7 +15,7 @@ from ..core.database import get_db
 from ..core.permissions import P, has_perm, parse_object_id, require
 from ..models.quotation import QuotationIn, quotation_doc, quotation_out
 from ..services import activity
-from ..services.fuzzy_search import search_filter
+from ..services.fuzzy_search import page_exact_first, search_plan
 
 router = APIRouter(prefix="/quotations", tags=["quotations"])
 
@@ -49,15 +49,18 @@ async def list_quotations(
         query["created_by"] = me
     elif created_by:
         query["created_by"] = created_by
-    query.update(await search_filter(
+    plan = await search_plan(
         db_quotations(), search, scope=dict(query),
         fields=("customer_name", "mobile"), name_field="customer_name",
-    ))
+    )
+    query.update(plan.filter)
     total = await db_quotations().count_documents(query)
+    # Newest first; a search lists exact matches first, then similar spellings (marked).
     rows = []
-    cursor = db_quotations().find(query).sort([("created_at", -1), ("_id", -1)]).skip((page - 1) * limit).limit(limit)
-    async for doc in cursor:
-        rows.append(quotation_out(doc, me))
+    for doc in await page_exact_first(db_quotations(), query, plan, [("created_at", -1), ("_id", -1)],
+                                      (page - 1) * limit, limit):
+        similar = doc.pop("_similar")
+        rows.append({**quotation_out(doc, me), **({"similar": True} if similar else {})})
     return {"success": True, "data": rows, "total": total, "page": page, "limit": limit, "message": ""}
 
 

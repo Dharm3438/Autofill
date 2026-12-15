@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Copy, Ban, RefreshCw, Search, X, Loader2 } from 'lucide-react'
+import SimilarBadge from '../components/SimilarBadge'
 import toast from 'react-hot-toast'
 import { cancelSiteLink, listSiteWork, siteWorkTeam } from '../api/site'
 import SiteReviewPanel from '../components/site/SiteReviewPanel'
@@ -295,6 +296,7 @@ function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
                       <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id) }}
                         className="font-semibold text-gray-900 dark:text-gray-100 text-left hover:underline underline-offset-2">{r.name}</button>
                       {r.attention.length > 0 && <LookBadge why={r.attention} />}
+                      <SimilarBadge customer={r} shape="tag" />
                     </div>
                     <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{[r.city, r.phone].filter(Boolean).join(' · ')}</div>
                   </td>
@@ -327,6 +329,7 @@ function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-gray-900 dark:text-gray-100">{r.name}</span>
                     {r.attention.length > 0 && <LookBadge why={r.attention} />}
+                    <SimilarBadge customer={r} shape="tag" />
                   </div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{[r.consumer_no, r.np_no, r.city].filter(Boolean).join(' · ')}</div>
                   <div className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">{[r.dealer, kwText(r.kw), r.inverter, r.panels].filter(Boolean).join(' · ')}</div>
@@ -431,6 +434,7 @@ function WaitingView({ data, loading, filtersOn, onOpen, onChanged }) {
                   <td className={td}>
                     <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id) }}
                       className="font-semibold text-gray-900 dark:text-gray-100 text-left hover:underline underline-offset-2 truncate max-w-full">{r.name}</button>
+                    {r.similar && <div><SimilarBadge similar shape="tag" /></div>}
                     <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{[r.consumer_no, r.city].filter(Boolean).join(' · ')}</div>
                   </td>
                   <td className={`${td} font-medium text-gray-800 dark:text-gray-200`}>{r.job_label}</td>
@@ -449,7 +453,7 @@ function WaitingView({ data, loading, filtersOn, onOpen, onChanged }) {
             {data.rows.map((r) => (
               <li key={r.key} className="flex items-start gap-3 px-4 py-3">
                 <button type="button" onClick={() => onOpen(r.id)} className="flex-1 min-w-0 text-left">
-                  <div className="font-semibold text-gray-900 dark:text-gray-100">{r.name}</div>
+                  <div className="font-semibold text-gray-900 dark:text-gray-100">{r.name} <SimilarBadge customer={r} shape="tag" /></div>
                   <div className="text-xs text-gray-500 dark:text-gray-400">{[r.consumer_no, r.city, r.dealer].filter(Boolean).join(' · ')}</div>
                   <div className="text-[13px] mt-1 text-gray-800 dark:text-gray-200"><b className="font-semibold">{r.job_label}</b> · {r.worker}</div>
                   <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500">

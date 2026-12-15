@@ -389,12 +389,17 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   letter equal** (Chavan never finds Pavan; Santosh ≠ Sandesh). Words with digits are never fuzzy. The server reads the
   distinct names / places once (one `$group` aggregation within the caller's scope, kept `VOCAB_TTL` = 30 s),
   compares each distinct word once (rapidfuzz OSA, `word_matches` cached) and sends the hits back as `$in` lists, so
-  filters, sorts, paging and counts are unchanged. **Exact matches come first**: `SearchPlan.exact` = the old
-  exact-only filter (None when spelling added nobody); Customers pages through exact then similar (`_page_parts`,
-  each part in the chosen sort), Installations sorts on `_similar` first; those rows carry `similar: true` and show a
-  "Similar spelling" tag (`components/SimilarBadge.jsx`). `filterBySearch` in the browser also lists exact rows first,
-  and the pick-boxes (`ComboBox.jsx`) list the options containing the text, then similar spellings under a
-  "Similar spelling" heading ("Did you mean" when nothing contains it).
+  filters, sorts, paging and counts are unchanged. **Exact matches come first on every page**, then those found only
+  by a similar spelling, tagged "Similar spelling" (`components/SimilarBadge.jsx`; `similar` prop or `customer.similar`).
+  `SearchPlan.exact` = the exact-only filter (None when spelling added nobody). Server: Customers pages through exact
+  then similar (`_page_parts`, each part in the chosen sort), Installations sorts on `_similar` first, Quotations and
+  Today's lookup use `page_exact_first`, Payment Receipt and Site work (sorted in Python) use `similar_ids` +
+  `similar_last`; rows carry `similar: true`. Browser: `onlySimilar(text, values)` / `exactFirst(rows, isSimilar)` in
+  `utils/search.js` — Today (every table, Done tables, off-list note), Request payments (cards and dealer lists),
+  Users; `filterBySearch` itself returns exact rows first (Users, Dropdown Lists, Inventory & Orders, all tagged).
+  Activity is a timeline: kept in time order, similar entries only tagged. Pick-boxes (`ComboBox.jsx`) list the
+  options containing the text, then similar spellings under a "Similar spelling" heading ("Did you mean" when
+  nothing contains it). A new search box uses these, never its own matching.
   Shared cases: `backend/tests/fuzzy_search_cases.json` (`tests/test_fuzzy_search.py`; `node
   frontend/scripts/check-search.mjs` for the JS copy) — add real misspellings there.
 - **Registered date** (`REGISTERED_DATE`, `registered_date()` in `models/customer.py`) = the one date every

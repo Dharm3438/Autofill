@@ -214,3 +214,20 @@ export function filterBySearch(list, text, valuesOf) {
   }
   return exact.concat(similar)
 }
+
+// Whether a row matching the search does so only through a similar spelling
+// (not every word as typed): listed after the exact matches and tagged
+// "Similar spelling" (components/SimilarBadge.jsx), like the server's lists.
+export function onlySimilar(text, values) {
+  const words = searchWords(text)
+  return words.length > 0 && !matchesWords(words, values)
+}
+
+// `rows` with those found only by a similar spelling moved after the rest,
+// each part keeping its own order.
+export function exactFirst(rows, isSimilar) {
+  const exact = []
+  const similar = []
+  for (const r of rows) (isSimilar(r) ? similar : exact).push(r)
+  return similar.length ? exact.concat(similar) : rows
+}

@@ -248,6 +248,50 @@ async def search_plan(collection, text: str, *, scope: dict | None = None,
     return SearchPlan({"$and": clauses}, exact_filter if similar else None)
 
 
+async def similar_ids(collection, query: dict, plan: SearchPlan) -> set:
+    """Ids of the documents matching `query` (which includes `plan.filter`)
+    only through a similar spelling: listed after the exact matches and
+    marked `similar`. Empty when the spelling found nobody more."""
+    if not plan.exact:
+        return set()
+    q = {"$and": [query, {"$nor": [plan.exact]}]} if query else {"$nor": [plan.exact]}
+    return {d["_id"] async for d in collection.find(q, {"_id": 1})}
+
+
+async def page_exact_first(collection, query: dict, plan: SearchPlan, sort, skip: int, limit: int,
+                           projection=None) -> list:
+    """One page of `query` in `sort` order, exact matches first, then those
+    found only by a similar spelling (each document carries `_similar`)."""
+    parts = [(query, False)]
+    if plan.exact:
+        parts = [({"$and": [query, plan.exact]}, False), ({"$and": [query, {"$nor": [plan.exact]}]}, True)]
+    out = []
+    for i, (q, similar) in enumerate(parts):
+        if len(out) >= limit:
+            break
+        if i < len(parts) - 1:
+            n = await collection.count_documents(q)
+            if skip >= n:
+                skip -= n
+                continue
+        cursor = collection.find(q, projection).sort(sort).skip(skip).limit(limit - len(out))
+        out += [{**d, "_similar": similar} async for d in cursor]
+        skip = 0
+    return out
+
+
+def similar_last(rows: list, ids: set, key: str = "id") -> list:
+    """Rows found only by a similar spelling moved after the rest (order
+    otherwise kept) and marked `similar: True`. `ids` from `similar_ids`."""
+    if not ids:
+        return rows
+    ids = {str(i) for i in ids}
+    for r in rows:
+        if str(r.get(key)) in ids:
+            r["similar"] = True
+    return sorted(rows, key=lambda r: bool(r.get("similar")))
+
+
 async def search_filter(collection, text: str, **kwargs) -> dict:
     """Mongo filter for a search box, spelling forgiven ("" = no filter).
     See `search_plan` (which also tells exact matches from similar ones)."""
