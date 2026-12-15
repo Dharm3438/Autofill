@@ -807,7 +807,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   barcode — or a photo of the label when it won't scan; **every scan also keeps the camera frame it read** (`snap()` from
   `BarcodeScanner.jsx`, the label around the guide frame, ~20-100 KB) as that panel's `label_<n>` photo, stored on the serial as
   `photo` so the office checks every serial against its label — + the required **geo-tagged** customer installation photo) and
-  **Wiring & inverter**: section 1 **Inverter** (serial scanned or label photo, and the inverter photo — both optional for now, either one is enough; filled
+  **Wiring & inverter**: section 1 **Inverter** (serial scanned — **the camera frame the barcode was read from is kept as the `label` photo**, like each panel's `label_<n>`, so the office cross-checks it — or label photo, and the inverter photo — both optional for now, either one is enough; filled
   when the inverter is up) and section 2 **Wiring** (optional for now: generation meter, ACDB + DCDB in one photo, earthing,
   2 other), with **one Send** for both (`WiSendBar` / `wiPlan` in `SitePage.jsx`): it sends each section that has
   something new on the phone and is complete — the inverter once it has a serial or a photo (a label-photo serial needs its label

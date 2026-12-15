@@ -342,7 +342,8 @@ function partPayload(part, draft, slots) {
     const labels = Object.fromEntries(Object.entries(draft.labels || {}).filter(([k, v]) => photos[k] && v))
     return { photos, labels }
   }
-  const p = { ...(draft.serial?.how === 'photo' && draft.photos.label ? { label: true } : {}),
+  // The label picture goes for a scanned serial too (the frame the code was read from), so the office can cross-check it.
+  const p = { ...(draft.photos.label ? { label: true } : {}),
     ...(draft.photos.inverter ? { inverter: true } : {}) }
   return { serial: draft.serial?.how === 'photo' ? { how: 'photo' } : draft.serial, photos: p }
 }
@@ -1527,7 +1528,7 @@ function InverterEditor({ info, draft, update }) {
   const shape = info.shapes?.inverter
   const s = draft.serial
 
-  const onCode = useCallback((text, format) => {
+  const onCode = useCallback((text, format, snap) => {
     const value = cleanSerial(text)
     const problem = serialProblem(value)
     if (problem) return { ok: false, message: `${problem}. That may be the WiFi code: scan the barcode under MODEL.` }
@@ -1538,7 +1539,19 @@ function InverterEditor({ info, draft, update }) {
     if (/qr/i.test(format || '') && (!shape || warn)) {
       return { ok: false, message: 'That is a QR code (usually the WiFi code). Scan the barcode under MODEL, or tap “Can\'t scan”.' }
     }
-    update((d) => ({ ...d, serial: { how: 'scan', value, format, at: new Date().toISOString() } }))
+    update((d) => {
+      const photos = { ...d.photos }
+      delete photos.label   // a label photo from before belongs to the old entry
+      return { ...d, serial: { how: 'scan', value, format, at: new Date().toISOString() }, photos }
+    })
+    // The picture the code was read from goes with it (office cross-check), like the panels.
+    snap?.().then((blob) => {
+      if (!blob) return
+      update((d) => (d.serial?.value === value
+        ? { ...d, photos: { ...d.photos, label: { blob, uploaded: false, at: Date.now(),
+          taken_at: new Date().toISOString(), taken_how: 'camera' } } }
+        : d))
+    }).catch(() => {})
     return { ok: true, message: warn ? `Saved — check: ${warn}` : 'Saved', done: true }
   }, [shape, update])
 
@@ -1551,8 +1564,9 @@ function InverterEditor({ info, draft, update }) {
         </div>
         {s?.how === 'scan' && (
           <div className="flex items-center gap-2 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] pl-3.5 pr-1.5 py-2">
+            {draft.photos.label && <Thumb photo={draft.photos.label} className="w-12 h-12 shrink-0" />}
             <div className="flex-1 font-mono text-lg font-bold break-all">{s.value}</div>
-            <button type="button" onClick={() => update((d) => ({ ...d, serial: null }))} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
+            <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
         )}
         {s?.how === 'scan' && shapeWarning(s.value, shape) && <div className="text-xs text-amber-700 mb-3">Check: {shapeWarning(s.value, shape)}</div>}
