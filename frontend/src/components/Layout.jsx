@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Menu, Sun } from 'lucide-react'
 import Sidebar from './Sidebar'
 import { VerifyEmailBanner } from './AccountNotices'
+import ErrorBoundary from './ErrorBoundary'
 
 // Icons-only side menu by default; opening it is remembered on this device.
 // Storage can be unavailable (private window).
@@ -16,6 +18,7 @@ function saveExpanded(v) {
 export default function Layout({ children }) {
   const [expanded, setExpanded] = useState(loadExpanded)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const { pathname } = useLocation()
   // The phone menu closes itself when one of its links is tapped.
 
   function toggle() {
@@ -51,7 +54,8 @@ export default function Layout({ children }) {
           <span className="font-bold tracking-tight">Rajlaxmi Agency</span>
         </header>
         <VerifyEmailBanner />
-        <main className="flex-1 min-w-0">{children}</main>
+        {/* A page that crashes shows a Reload message here; the menu stays usable. */}
+        <main className="flex-1 min-w-0"><ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary></main>
       </div>
     </div>
   )
