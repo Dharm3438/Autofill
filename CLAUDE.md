@@ -441,7 +441,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   never on hold or without a portal date; no groups — page 1 one line per dealer (mobile, 30+, past 45, 31–45, most days,
   money), then each dealer's customers in one table, most days first, with an empty "Action / remarks" column and a
   "Portal missing" tag under All; dealers ordered by most past 45 days, then most 30+ (`priorityByDealer`); continuous,
-  or each dealer on own pages with the tick; Portal = On hold shows a note);
+  or each dealer on own pages with the tick; Portal = On hold shows a note; with money, a row still under ₹1 lakh paid
+  carries an "Under ₹1L paid" badge) / **Collect payment (15+ days)** (only for `payments:manage`, `MONEY_VIEWS`: the same
+  layout over customers more than `COLLECT_DAYS` = 15 days past the portal date who have received less than
+  `COLLECT_TARGET` = ₹1,00,000, or less than SYSTEM_COST when it is smaller (`collectTarget` / `toCollect`; no cost = ₹1 lakh and
+  a "Cost not set" badge), never on hold or without a portal date; a "To collect" column and a "Collected / remarks" column;
+  dealers ordered by most to collect (`collectByDealer`); a customer also past 30 days stays on both sheets, marked
+  "Also 30+ (priority)");
   **Each dealer on own pages** (tick): page 1 = one line per dealer (customers per group, past 45 / 39–45 / under 39
   days, Portal missing / On hold with All, money for `payments:manage`), then each dealer on pages of their own
   (`<section class="dealer" data-dealer>`, mobile from the dealer list, tiles, only the groups they have, no Dealer
