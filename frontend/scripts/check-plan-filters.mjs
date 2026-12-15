@@ -1,11 +1,11 @@
 // node scripts/check-plan-filters.mjs — the 45-day plan window's filters
-// (Portal, Dealer, Bank loan, Type, View incl. Priority and Collect payment, each dealer on own pages) in
+// (Portal, Dealer, Bank loan, Type, View incl. Priority, Collect payment and Work plan, each dealer on own pages) in
 // src/utils/printFortyFiveDayPlan.js.
 import assert from 'node:assert/strict'
 import {
   planItems, filterPlan, planChoices, planByDealer, planTitle, planReportHtml,
   PLAN_FILTER_DEFAULTS, LOAN_ANY, LOAN_NONE, NO_DEALER, typeOf, priorityByDealer,
-  collectByDealer, toCollect,
+  collectByDealer, toCollect, workPlan, ownShare, needMore, subsidyOf,
 } from '../src/utils/printFortyFiveDayPlan.js'
 
 const KEYS = ['structure', 'wiring', 'inverter', 'panels', 'document_upload', 'dcr_ready', 'rts_upload', 'net_meter']
@@ -99,12 +99,42 @@ const ph = planReportHtml(pitems, F({ view: 'priority' }), { now: today })
 assert.ok(ph.includes('<b>Q</b>') && ph.includes('Under ₹1L paid</span>') && !ph.includes('<b>R</b>'))
 assert.ok(!planReportHtml(pitems, F({ view: 'collect' }), { now: today, showMoney: false }).includes('<b>M</b>'))
 
+// Work plan: job open + payment bar (25k / 50k / 75k, or the own share = total − subsidy when smaller).
+const kw = (r, k, extra = {}) => ({ ...r, SOLAR_CAPACITY: k, ...extra })
+const wrow = [
+  kw(pay(row('W1', { date: '2026-10-20' }), 200000, 30000), 3), // nothing up, ₹30k: structure ready
+  kw(pay(row('W2'), 200000, 20000), 3), // ₹20k: structure waits, ₹5k more
+  kw(pay(row('W3', { done: 1 }), 200000, 60000), 3), // structure up, ₹60k: wiring ready, panels wait ₹15k
+  kw(pay(row('W4', { done: 1, date: '2026-11-30' }), 150000, 72000), 3), // own share 72k paid: wiring + panels, first
+  kw(pay(row('W5', { done: 1, type: 'Commercial' }), 300000, 80000), 5), // commercial, no subsidy: panels ready
+  kw(pay(row('W6', { done: 1 }), null, 50000), 3), // cost not set: wiring ready, panels wait ₹25k
+  kw(pay(row('W7', { done: 4 }), 200000, 200000), 3), // site work done: on no list
+  kw(pay(row('W8', { hold: true }), 200000, 200000), 3), // on hold: off
+  kw(pay(row('W9', { done: 1 }), 100000, 40000), 2, { subsidy: 60000, subsidy_source: 'portal' }), // own 40k paid: all jobs
+]
+const witems = planItems(wrow, today)
+const wshown = filterPlan(witems, F({ view: 'work' }))
+assert.equal(names(wshown), 'W1W2W3W4W5W6W9')
+assert.deepEqual(wrow.map((r) => subsidyOf(r)), [78000, 78000, 78000, 78000, 0, 78000, 78000, 78000, 60000])
+assert.deepEqual(wrow.slice(0, 6).map(ownShare), [122000, 122000, 122000, 72000, 300000, null])
+const wp = Object.fromEntries(workPlan(wshown).map((p) => [p.job.id,
+  [p.ready.map((i) => i.row.CONSUMER_NAME).join(' '), p.waiting.map((i) => `${i.row.CONSUMER_NAME}:${needMore(i.row, p.job.id)}`).join(' ')]]))
+assert.deepEqual(wp, {
+  structure: ['W1', 'W2:5000'],
+  wiring: ['W9 W4 W3 W5 W6', ''], // own share paid first (W9 has more days than W4), then most days
+  panels: ['W9 W4 W5', 'W3:15000 W6:25000'],
+})
+const wh = planReportHtml(witems, F({ view: 'work' }), { now: today })
+assert.ok(wh.includes('Own share paid</span>') && wh.includes('Needs ₹5,000 more') && wh.includes('Cost not set</span>')
+  && wh.includes('Subsidy ₹60,000 (portal)') && wh.includes('Subsidy ₹78,000 (est. by kW)') && wh.includes('Assigned to / date'))
+assert.ok(!planReportHtml(witems, F({ view: 'work' }), { now: today, showMoney: false }).includes('<b>W1</b>'))
+
 // Every combination renders, shows exactly the filtered customers, and the
 // dealer pages carry their data-dealer.
 const now = new Date(2026, 11, 15)
 const items0 = items
 for (const portal of ['found', 'missing', 'hold', 'all']) {
-  for (const view of ['groups', 'list', 'priority', 'collect']) for (const items of [items0, pitems]) {
+  for (const view of ['groups', 'list', 'priority', 'collect', 'work']) for (const items of [items0, pitems, witems]) {
     for (const byDealer of [false, true]) {
       for (const loan of ['', LOAN_ANY, LOAN_NONE, 'SBI']) for (const type of ['', 'Residential', 'Commercial']) {
         const f = F({ portal, view, byDealer, loan, type })
@@ -114,10 +144,10 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
           assert.equal(shown, filterPlan(items, f).includes(it), `${it.row.CONSUMER_NAME} ${JSON.stringify(f)}`)
         }
         if (view === 'collect') for (const d of collectByDealer(filterPlan(items, f))) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
-        if (byDealer && view !== 'priority' && view !== 'collect') for (const d of planByDealer(filterPlan(items, f), f)) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
+        if (byDealer && !['priority', 'collect', 'work'].includes(view)) for (const d of planByDealer(filterPlan(items, f), f)) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
         if (view === 'priority') for (const d of priorityByDealer(filterPlan(items, f))) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
         // On hold is never counted with the rest: its rows sit in their own table.
-        if (portal === 'all' && view !== 'priority' && view !== 'collect' && filterPlan(items, f).some((i) => i.kind === 'hold')) assert.ok(html.includes('section class="group held"') || html.includes('dgroup held'))
+        if (portal === 'all' && !['priority', 'collect', 'work'].includes(view) && filterPlan(items, f).some((i) => i.kind === 'hold')) assert.ok(html.includes('section class="group held"') || html.includes('dgroup held'))
       }
     }
   }

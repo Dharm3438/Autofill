@@ -237,6 +237,20 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(row["payment_status"], "due")
         self.assertEqual(row["paid_percent"], 20)
 
+    def test_rows_carry_subsidy_for_payments_users(self):
+        # Portal amount wins; Commercial gets ₹0; else by kW (3 kW+ → ₹78,000).
+        self.add("a_portal", SOLAR_CAPACITY=3, portal={"subsidy_amount": 60000, "status": "x"})
+        self.add("b_comm", SOLAR_CAPACITY=5, INSTALLATION_TYPE="Commercial")
+        self.add("c_kw", SOLAR_CAPACITY=2)
+        self.add("d_big", SOLAR_CAPACITY=5)
+        rows = {r["CONSUMER_NAME"]: r for r in self.overview()["data"]}
+        got = {n: (r["subsidy"], r["subsidy_source"]) for n, r in rows.items()}
+        self.assertEqual(got, {"a_portal": (60000, "portal"), "b_comm": (0, "commercial"),
+                               "c_kw": (60000, "kw"), "d_big": (78000, "kw")})
+        self.assertNotIn("portal", rows["a_portal"])  # the portal data itself never goes out
+        for r in self.overview(roles=["installation"])["data"]:
+            self.assertNotIn("subsidy", r)
+
     def test_payments_hidden_from_installers(self):
         from fastapi import HTTPException
         self.add("payer", SYSTEM_COST=100000, received_payments=[{"amount": 20000, "date": "2026-01-01"}])

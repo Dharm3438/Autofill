@@ -17,6 +17,20 @@
 //              total when the system costs under ₹1 lakh; same layout, the
 //              dealer with the most still to collect first, a "To collect"
 //              column, "Cost not set" for customers without a total)
+//              Work plan (payments users only: what can be done today with the
+//              money in hand — three job lists, each customer on every list
+//              whose job is open and whose payment reaches its bar:
+//                Structure          structure not up        ₹25,000 received
+//                Wiring & inverter  structure up, wiring /  ₹50,000
+//                                   inverter not done
+//                Panels             structure up, panels    ₹75,000
+//                                   not in
+//              each bar capped at the customer's own share = total − subsidy
+//              (the subsidy comes after the work, so nobody pays it first;
+//              `subsidy` on the row: the portal's amount, else ₹0 Commercial,
+//              else by kW, 3 kW+ ₹78,000). Own share paid first, then most
+//              days. Under each list, "Waiting for money": the job is open but
+//              the bar isn't reached, with how much more is needed.)
 //   A customer on both sheets stays on both: Collect marks "Also 30+
 //   (priority)", Priority marks "Under ₹1L paid".
 //   ☐ Each dealer on own pages   page 1 = one line per dealer, then each
@@ -57,6 +71,13 @@ export const PRIORITY_DAYS = PORTAL_WARN_DAYS
 export const COLLECT_DAYS = 15
 // … and less than this received (₹1,00,000, or the total if it is smaller).
 export const COLLECT_TARGET = 100000
+
+// Work plan view: the jobs, each with the payment that lets it start.
+export const WORK_JOBS = [
+  { id: 'structure', title: 'Structure', bar: 25000, note: 'Structure not up yet.' },
+  { id: 'wiring', title: 'Wiring & inverter', bar: 50000, note: 'Structure up; wiring or inverter not done.' },
+  { id: 'panels', title: 'Panels', bar: 75000, note: 'Structure up; panels not in.' },
+]
 
 export const NO_DEALER = 'Dealer not set'
 
@@ -254,7 +275,7 @@ function holdLine(row) {
   return bits ? `<div class="hold-line">On hold ${bits}</div>` : ''
 }
 
-function rowHtml(it, n, { showMoney, showDealer = true, remarks = false, markMissing = false, collect = false, badges = null }) {
+function rowHtml(it, n, { showMoney, showDealer = true, remarks = false, markMissing = false, collect = false, badges = null, work = null }) {
   const { row, days, left, kind } = it
   const noCost = row.payment_status === 'no_cost'
   const balance = Number(row.remaining_payment || 0)
@@ -294,17 +315,19 @@ function rowHtml(it, n, { showMoney, showDealer = true, remarks = false, markMis
     ${daysCell}
     ${money}
     ${collect ? `<td class="amt due-amt"><b>${esc(fmtINR(toCollect(row)))}</b></td>` : ''}
+    ${work ? workCell(row, work) : ''}
     ${remarks ? '<td class="remarks"></td>' : ''}
   </tr>`
 }
 
-export function tableHead(showMoney, showDealer = true, remarks = false, collect = false) {
+export function tableHead(showMoney, showDealer = true, remarks = false, collect = false, work = false) {
   return `<tr>
     <th class="num">#</th><th>Customer · steps</th><th>Inverter / panels</th>${showDealer ? '<th>Dealer</th>' : ''}<th class="c">kW</th>
     <th class="c">Portal date</th><th class="c">Days</th>
     ${showMoney ? '<th class="amt">Total</th><th class="amt">Received</th><th class="amt">Balance</th>' : ''}
     ${collect ? '<th class="amt">To collect</th>' : ''}
-    ${remarks ? `<th class="remarks">${collect ? 'Collected / remarks' : 'Action / remarks'}</th>` : ''}
+    ${work ? '<th class="amt">Own share</th>' : ''}
+    ${remarks ? `<th class="remarks">${collect ? 'Collected / remarks' : work ? 'Assigned to / date' : 'Action / remarks'}</th>` : ''}
   </tr>`
 }
 
@@ -408,6 +431,7 @@ export const PLAN_CSS = `
   .tag.pm { color: #8a4b00; border-color: #fcd34d; background: #fffbeb; margin-left: 4px; }
   .tag.p30 { color: #b91c1c; border-color: #fca5a5; margin-left: 4px; }
   .tag.pay { color: #8a4b00; border-color: #fcd34d; background: #fffbeb; margin-left: 4px; }
+  .tag.paid { color: #1f7a4d; border-color: #86efac; background: #f0fdf4; margin-left: 4px; }
   .tag.nocost { color: #475569; border-color: #cbd5e1; background: #f1f5f9; margin-left: 4px; }
   .tag.hold { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; margin-left: 4px; }
   .tag.insp-done { color: #1f7a4d; border-color: #86efac; margin-left: 4px; }
@@ -488,6 +512,7 @@ const FILTER_CSS = `
   .toolbar label.tick input { width: 16px; height: 16px; accent-color: #1a3a2a; }
   .toolbar button { margin-left: auto; }
   tr.extra td { border-top: 2px solid #d5e0d9; }
+  h3.waiting { color: #b45309; margin-top: 14px; }
   p.empty { margin: 14px 0; font-size: 13px; color: #b45309; font-weight: 600; }
   @media (max-width: 700px) {
     body { margin: 12px; }
@@ -502,9 +527,9 @@ const FILTER_CSS = `
 
 export const PORTAL_CHOICES = [['found', 'On portal'], ['missing', 'Portal missing'], ['hold', 'On hold'], ['all', 'All']]
 export const VIEW_CHOICES = [['groups', 'Groups'], ['list', 'List'], ['priority', `Priority (${PRIORITY_DAYS}+ days)`],
-  ['collect', `Collect payment (${COLLECT_DAYS}+ days)`]]
+  ['collect', `Collect payment (${COLLECT_DAYS}+ days)`], ['work', 'Work plan (by payment)']]
 // Views that need payment amounts (offered only to payments users).
-export const MONEY_VIEWS = ['collect']
+export const MONEY_VIEWS = ['collect', 'work']
 export const LOAN_ANY = '*any'
 export const LOAN_NONE = '*none'
 export const TYPE_CHOICES = ['Residential', 'Commercial']
@@ -525,6 +550,62 @@ export function collectTarget(row) {
 export const toCollect = (row) => Math.max(0, collectTarget(row) - Number(row.received_payment || 0))
 export const isCollect = (i) => i.days != null && i.days > COLLECT_DAYS && toCollect(i.row) > 0
 const noCost = (i) => i.row.payment_status === 'no_cost'
+
+// ── Work plan maths ──
+// PM Surya Ghar subsidy by kW — a copy of subsidy_for_kw (models/installation.py)
+// and subsidyForKw (quotationPdf.js), used only when a row has no `subsidy`.
+function subsidyByKw(kw) {
+  const n = Number(kw)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.round(30000 * Math.min(n, 2) + 18000 * Math.max(Math.min(n, 3) - 2, 0))
+}
+/** The subsidy the customer will get: the server's (portal amount, else ₹0 Commercial, else by kW). */
+export function subsidyOf(row) {
+  if (typeof row.subsidy === 'number') return row.subsidy
+  return typeOf(row) === 'Commercial' ? 0 : subsidyByKw(row.SOLAR_CAPACITY)
+}
+const subsidySource = (row) => row.subsidy_source || (typeOf(row) === 'Commercial' ? 'commercial' : 'kw')
+/** What the customer pays before the subsidy: total − subsidy; null without a total. */
+export function ownShare(row) {
+  if (row.payment_status === 'no_cost' || !(Number(row.total_payment) > 0)) return null
+  return Math.max(0, Number(row.total_payment) - subsidyOf(row))
+}
+const received = (row) => Number(row.received_payment || 0)
+export const ownSharePaid = (row) => ownShare(row) != null && received(row) >= ownShare(row)
+const jobOf = (id) => WORK_JOBS.find((j) => j.id === id)
+/** The payment that lets a job start: the job's bar, or the own share when smaller. */
+export function jobBar(row, jobId) {
+  const own = ownShare(row)
+  const bar = jobOf(jobId).bar
+  return own == null ? bar : Math.min(bar, own)
+}
+/** Still needed before the job can start (0 = ready). */
+export const needMore = (row, jobId) => Math.max(0, jobBar(row, jobId) - received(row))
+/** Is the job still open for this customer? */
+export function jobOpen(row, jobId) {
+  const up = isDone(row, 'structure')
+  if (jobId === 'structure') return !up
+  if (jobId === 'wiring') return up && (!isDone(row, 'wiring') || !isDone(row, 'inverter'))
+  return up && !isDone(row, 'panels')
+}
+// Own share paid first, then most days (no portal date last).
+const workOrder = (a, b) => ownSharePaid(b.row) - ownSharePaid(a.row) || planOrder(a, b)
+
+/**
+ * Work plan view: per job {job, ready, waiting}; ready = the job is open and
+ * enough is received (own share paid first, then most days), waiting = open
+ * but not enough yet (most days first). A customer can be on several jobs. Pure.
+ */
+export function workPlan(items) {
+  return WORK_JOBS.map((job) => {
+    const open = items.filter((it) => jobOpen(it.row, job.id))
+    return {
+      job,
+      ready: open.filter((it) => needMore(it.row, job.id) === 0).sort(workOrder),
+      waiting: open.filter((it) => needMore(it.row, job.id) > 0).sort(planOrder),
+    }
+  })
+}
 
 function itemsMoney(items) {
   return items.reduce((a, { row }) => {
@@ -561,6 +642,7 @@ export function filterPlan(items, f, skip = '') {
   return items.filter((it) => (skip === 'portal' || f.portal === 'all' || it.kind === f.portal)
     && (!priority || (it.kind !== 'hold' && isPriority(it))) // Priority: 30+ days, never on hold
     && (!collect || (it.kind !== 'hold' && isCollect(it))) // Collect: 15+ days, under ₹1 lakh, never on hold
+    && (f.view !== 'work' || (it.kind !== 'hold' && WORK_JOBS.some((j) => jobOpen(it.row, j.id)))) // Work plan: a site job open, never on hold
     && (skip === 'dealer' || !f.dealer || dealerOf(it.row) === f.dealer)
     && (skip === 'loan' || loanMatch(it.row, f.loan))
     && (skip === 'type' || !f.type || typeOf(it.row) === f.type))
@@ -604,7 +686,8 @@ const portalLabel = (p) => (PORTAL_CHOICES.find(([k]) => k === p) || PORTAL_CHOI
 /** "45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial" */
 export function planTitle(f) {
   return ['45-day plan', f.view === 'priority' ? `Priority (${PRIORITY_DAYS}+ days)`
-    : f.view === 'collect' ? `Collect payment (${COLLECT_DAYS}+ days)` : '',
+    : f.view === 'collect' ? `Collect payment (${COLLECT_DAYS}+ days)`
+      : f.view === 'work' ? 'Work plan (by payment)' : '',
     f.portal !== 'found' ? portalLabel(f.portal) : '', f.dealer, loanLabel(f.loan), f.type]
     .filter(Boolean).join(' · ')
 }
@@ -696,8 +779,9 @@ function filterLine(f) {
     f.loan ? `<b>${esc(loanLabel(f.loan))}</b>` : '',
     f.type ? `<b>${esc(f.type)}</b>` : '',
     f.view === 'list' ? 'One list' : f.view === 'priority' ? `Priority: ${PRIORITY_DAYS}+ days, by dealer`
-      : f.view === 'collect' ? `Collect payment: ${COLLECT_DAYS}+ days, under ${fmtINR(COLLECT_TARGET)} received, by dealer` : 'Groups',
-    f.byDealer ? 'each dealer on own pages' : '',
+      : f.view === 'collect' ? `Collect payment: ${COLLECT_DAYS}+ days, under ${fmtINR(COLLECT_TARGET)} received, by dealer`
+        : f.view === 'work' ? 'Work plan: by job and payment received' : 'Groups',
+    f.byDealer && f.view !== 'work' ? 'each dealer on own pages' : '',
   ].filter(Boolean).join(' · ')
 }
 
@@ -1004,6 +1088,68 @@ function collectHtml(shown, f, { showMoney, printedText, dealerPhones }) {
   return head + sections
 }
 
+// ── Work plan view ─────────────────────────────────────────────────────────
+
+const SUBSIDY_HOW = { portal: 'portal', kw: 'est. by kW', commercial: 'commercial' }
+
+// The Own share cell: own share, the subsidy it leaves out, and what the job still needs.
+function workCell(row, { job, need }) {
+  const own = ownShare(row)
+  const sub = `Subsidy ${fmtINR(subsidyOf(row))} (${SUBSIDY_HOW[subsidySource(row)] || 'est.'})`
+  const state = need > 0
+    ? `<div class="bad"><b>Needs ${esc(fmtINR(need))} more</b></div><div class="due">for ${esc(job.title.toLowerCase())} (${esc(fmtINR(jobBar(row, job.id)))})</div>`
+    : ownSharePaid(row) ? '<div class="ok"><b>Own share paid</b></div>' : '<div class="ok">Ready</div>'
+  return `<td class="amt">${own == null ? '<span class="muted">Cost not set</span>' : `<b>${esc(fmtINR(own))}</b>`}
+    <div class="due">${esc(sub)}</div>${state}</td>`
+}
+
+const workBadges = (it) => (ownSharePaid(it.row) ? '<span class="tag paid" title="Paid everything except the subsidy">Own share paid</span>' : '')
+  + (noCost(it) ? '<span class="tag nocost" title="No system cost entered: judged on the ₹ amounts alone">Cost not set</span>' : '')
+
+const WORK_NOTE = `What can be done now with the money received. A customer is on every list whose job is still open:
+  ${WORK_JOBS.map((j) => `<b>${esc(j.title)}</b> from ${esc(fmtINR(j.bar))} received`).join(', ')}
+  — or from their own share (total − subsidy) when that is smaller, as the subsidy is paid only after it reaches them.
+  Subsidy = the portal's amount, else by kW (₹30,000/kW up to 2 kW, ₹18,000/kW from 2 to 3 kW, ${fmtINR(78000)} from 3 kW),
+  ₹0 for Commercial. Own share paid first, then most days since the portal date; no portal date last.
+  Under each list, "Waiting for money": the job is open but not enough is received yet. On-hold customers are left out.`
+
+function workHtml(shown, f, { showMoney, printedText }) {
+  const plan = workPlan(shown)
+  const sumNeed = (p) => p.waiting.reduce((a, i) => a + needMore(i.row, p.job.id), 0)
+  const head = `<section class="summary">
+    <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
+    <h1>Installations — ${esc(planTitle(f))}</h1>
+    <p class="meta">${filterLine(f)}</p>
+    <p class="meta">${WORK_NOTE}</p>
+    <table class="sum">
+      <thead><tr><th>Job</th><th class="amt">Starts from</th><th class="c">Ready now</th><th class="c">Own share paid</th>
+        <th class="c">Past ${PORTAL_TARGET_DAYS} days</th><th class="c">Waiting for money</th><th class="amt">Needed to start them</th></tr></thead>
+      <tbody>${plan.map((p) => `<tr><td><b>${esc(p.job.title)}</b></td><td class="amt">${esc(fmtINR(p.job.bar))}</td>
+        <td class="c"><b>${p.ready.length}</b></td>
+        <td class="c ok">${p.ready.filter((i) => ownSharePaid(i.row)).length || ''}</td>
+        <td class="c bad">${p.ready.filter(isOver).length || ''}</td>
+        <td class="c warn">${p.waiting.length || ''}</td>
+        <td class="amt due-amt">${p.waiting.length ? esc(fmtINR(sumNeed(p))) : ''}</td></tr>`).join('')}</tbody>
+    </table>
+    <p class="note">A customer can be on more than one list (for example wiring and panels, once the structure is up).</p>
+    ${legend(false)}
+  </section>`
+  const table = (items, job) => `<table><thead>${tableHead(showMoney, true, true, false, true)}</thead>
+    <tbody>${items.map((it, i) => rowHtml(it, i + 1, { showMoney, showDealer: true, remarks: true,
+    markMissing: f.portal === 'all', badges: workBadges, work: { job, need: needMore(it.row, job.id) } })).join('')}</tbody></table>`
+  const sections = plan.map((p) => `<section class="group work" data-job="${esc(p.job.id)}">
+    <h3>${esc(p.job.title)} — ready now <span class="count">${p.ready.length}</span>
+      ${p.ready.filter(isOver).length ? `<span class="late-count">${p.ready.filter(isOver).length} past 45 days</span>` : ''}</h3>
+    <p class="note">${esc(p.job.note)} Received at least ${esc(fmtINR(p.job.bar))} (or the own share). Own share paid first, then most days.</p>
+    ${p.ready.length ? table(p.ready, p.job) : '<p class="empty">Nobody is ready for this job under these filters.</p>'}
+    ${p.waiting.length ? `<h3 class="waiting">${esc(p.job.title)} — waiting for money <span class="count">${p.waiting.length}</span>
+      <span class="late-count">${esc(fmtINR(sumNeed(p)))} needed</span></h3>
+      <p class="note">The job is open but less than ${esc(fmtINR(p.job.bar))} (or the own share) is received. Collect the amount shown, then they move up.</p>
+      ${table(p.waiting, p.job)}` : ''}
+  </section>`).join('')
+  return head + sections
+}
+
 /**
  * The report under the filters `f`, as the HTML that goes under the filter
  * bar. Pure (given `now`).
@@ -1028,6 +1174,17 @@ export function planReportHtml(items, f, { showMoney = true, now = new Date(), d
         <p class="empty">The Collect payment view leaves out on-hold customers. Pick another Portal choice, or the Groups / List view to see who is on hold.</p></section>`
     }
     return collectHtml(shown, f, { showMoney, printedText, dealerPhones })
+  }
+  if (f.view === 'work') {
+    if (!showMoney) {
+      return `<section class="summary"><h1>Installations — ${esc(planTitle(f))}</h1>
+        <p class="empty">The Work plan view needs the payment amounts.</p></section>`
+    }
+    if (f.portal === 'hold') {
+      return `<section class="summary"><h1>Installations — ${esc(planTitle(f))}</h1>
+        <p class="empty">The Work plan view leaves out on-hold customers. Pick another Portal choice, or the Groups / List view to see who is on hold.</p></section>`
+    }
+    return workHtml(shown, f, { showMoney, printedText })
   }
   if (f.byDealer) {
     const dealers = planByDealer(shown, f)

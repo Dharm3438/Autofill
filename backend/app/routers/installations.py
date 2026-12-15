@@ -12,6 +12,7 @@ from ..models.installation import (
     hold_query,
     HoldUpdate,
     payment_info,
+    customer_subsidy_info,
     PAYMENT_EXPRESSIONS,
     PAYMENT_STATUSES,
     compute_serials_update,
@@ -59,6 +60,9 @@ _OVERVIEW_FIELDS = (
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
     "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found", "INSTALLATION_TYPE",
     "SUBSIDY_APP_NO", "INSPECTION_DONE",
+    # The portal's own subsidy amount (MIS import): the 45-day plan's Work plan
+    # view works out each customer's own share with it (customer_subsidy_info).
+    "portal.subsidy_amount",
 )
 
 # The "Only" filter (Bank loan / Name change / Inspection pending / done):
@@ -226,6 +230,16 @@ def _payment_fields(c: dict, user: dict, perm: str = P.PAYMENTS_MANAGE) -> dict:
     return payment_info(c) if has_perm(user, perm) else {}
 
 
+def _subsidy_fields(c: dict, user: dict) -> dict:
+    """The subsidy the customer gets (portal amount, else ₹0 for Commercial, else
+    by kW) and where it came from, for payments users: the 45-day plan's Work
+    plan view takes it off the total to get the customer's own share."""
+    if not has_perm(user, P.PAYMENTS_MANAGE):
+        return {}
+    amount, source = customer_subsidy_info(c)
+    return {"subsidy": amount, "subsidy_source": source}
+
+
 # What a payment receipt prints about the customer (payments users only).
 _RECEIPT_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "CONSUMER_ADDRESS", "SOLAR_CAPACITY")
 
@@ -301,6 +315,7 @@ def _overview_row(c: dict, user: dict) -> dict:
         **_summarize(steps),
         "steps": [{k: st[k] for k in _ROW_STEP_FIELDS} for st in steps],
         **_payment_fields(c, user),
+        **_subsidy_fields(c, user),
         **_hold_fields(c, user),
     }
 
