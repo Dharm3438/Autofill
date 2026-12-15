@@ -7,11 +7,14 @@ serials + customer installation photo, inverter serial, wiring photos
   • The link (/site/<token>, SITE_LINK_DAYS) needs no login: the token is the
     key. It is made (or the worker's open one renewed) only when the admin
     taps Send for that worker on the Today page (POST /site-links).
-  • It shows only the parts given to that worker (`link_view`): the Today
-    page's Assign (`today_assign.<part>`) is read every time the link opens,
+  • It shows only the jobs given to that worker (`link_view`): the Today
+    page's Assign (`today_assign.<job>`) is read every time the link opens,
     so giving a job to someone else takes it off this link at once, and
-    giving it back brings it back. Wiring and inverter go together (either
-    one shows both). Parts the worker already sent stay on it, to look at.
+    giving it back brings it back. Structure, grouting and colour are one to
+    one. Wiring & inverter is ONE job (both sections, each send ticks its
+    own steps) and stays on the link until both are done. The panels
+    worker's link shows wiring & inverter too: they may send whatever nobody
+    has sent yet. Parts the worker already sent stay on it, to look at.
   • Photos never pass through Render: the page asks for one-object R2 upload
     links (presigned PUT) and uploads straight to R2; a send carries only text
     and is checked against what is really in R2 (exists, ≤ MAX_PHOTO_BYTES).
@@ -45,7 +48,8 @@ from ..core import rate_limit
 from ..core.config import settings
 from ..core.database import get_db
 from ..core.permissions import P, parse_object_id, require
-from ..models.installation import group_step_keys, merge_steps
+from ..core.localtime import local_today
+from ..models.installation import compute_installation_date, merge_steps
 from ..models.work_rules import Work
 from ..services import activity, storage, work_steps
 from ..services import site_capture as sc
@@ -62,21 +66,14 @@ UPLOAD_URLS_PER_HOUR = 300   # per link (the page asks while the worker works)
 REVIEW_LIST_MAX = 300
 VIEW_LINK_SECONDS = 3600
 
-# Steps a part's send ticks done.
-PART_STEPS = {
-    "structure": ("structure",),
-    "grouting": ("cement_grouting",),
-    "painting": ("painting",),
-    "panels": ("panels",),
-    "wiring": tuple(group_step_keys("wiring")),
-    "inverter": ("inverter",),
-}
+PART_STEPS = sc.PART_STEPS   # the steps a part's send ticks done
 
 _SITE_READ = {
     "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_ADDRESS": 1, "INSTALLATION_CITY": 1,
     "INSTALLATION_DISTRICT": 1, "PIN_CODE": 1, "SOLAR_CAPACITY": 1, "NO_OF_PANEL": 1, "PANEL_COMPANY": 1,
     "PANEL_WATT": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1, "INVERTER_SR_NO": 1, "today_assign": 1, "DEALER_NAME": 1,
     "site": 1, "site_panel_serials": 1, "uploads": 1, "installation_steps": 1, "dcr.serials": 1,
+    "doc_started_at": 1, "INSTALLATION_DATE": 1,
 }
 
 
@@ -112,56 +109,96 @@ def _live(link: dict) -> bool:
     return bool(link.get("token")) and not link.get("cancelled_at") and (link.get("expires_at") or "") > _iso(_now())
 
 
+# The Today jobs a site link can carry, and the job each link part is
+# assigned under: wiring and the inverter are one job ("wiring" = Wiring &
+# inverter), every other part is its own job.
+LINK_JOBS = ("structure", "grouting", "painting", "wiring", "panels")
+PART_JOB = {"structure": "structure", "grouting": "grouting", "painting": "painting",
+            "panels": "panels", "wiring": "wiring", "inverter": "wiring"}
+WI_PARTS = ("wiring", "inverter")
+# Jobs whose link shows the wiring & inverter sections: their own job, and
+# the panels (the panels worker may send them too, if nobody has yet).
+WI_JOBS = frozenset({"wiring", "panels"})
+
+
+def _assigned_job(c: dict, job: str) -> Optional[str]:
+    """Who the Today page gives this job to."""
+    return ((c.get("today_assign") or {}).get(job) or {}).get("name")
+
+
 def _assigned(c: dict, part: str) -> Optional[str]:
-    """Who the Today page gives this part to (its job has the part's name)."""
-    return ((c.get("today_assign") or {}).get(part) or {}).get("name")
+    """Who the Today page gives this part's job to."""
+    return _assigned_job(c, PART_JOB[part])
 
 
-# Wiring and the inverter are one visit when the inverter is in stock, so a
-# worker given either one sees both (the other one to send too, or to see
-# that it is done). Every other part is one to one.
-PAIRED = {"wiring": "inverter", "inverter": "wiring"}
+def _part_finished(work: Work, part: str) -> bool:
+    return work.all_reached(PART_STEPS[part])
+
+
+def link_jobs(link: dict) -> list:
+    """The jobs a link was sent for (links sent before Wiring & inverter
+    became one job may name "inverter")."""
+    return list(dict.fromkeys(PART_JOB.get(j, j) for j in link.get("jobs") or []))
 
 
 def link_view(c: dict, link: dict) -> tuple[list, dict]:
     """(scope, locked) for a worker's link. `scope` = the parts the page
     shows, in page order; `locked` = those of them it may only look at, part →
-    {why: sent | done | given, …}. One to one with the Today page:
-      • a part assigned to this worker now: they send it;
-      • its pair (wiring ↔ inverter): shown too, and sent by them as well
-        unless it is done or given to someone else (then locked);
-      • a part they sent earlier, no longer theirs to do and still done:
-        locked, so they can see it went through.
-    Nothing else: a part ticked in Manage, given to someone else, or sent
-    but un-ticked in Manage since (no longer done), is gone from the link. Links made before links came from the Today page (no
-    `scoped`) show every part."""
+    {why: "sent", by}. One to one with the Today page:
+      • structure, grouting, colour, panels: shown while that job is assigned
+        to this worker now, and they send it;
+      • wiring & inverter (both sections) on the link of the worker the
+        Wiring & inverter job is assigned to, AND on the panels worker's
+        link. Either may send a section nobody else has sent; a section sent
+        by someone else is look only. Wiring & inverter stays assigned until
+        both are done, so sending one never takes the other off the link. A
+        panels worker keeps the two sections after the panels are done
+        (their link was sent for panels).
+      • a job this link was sent for that is now done and given to nobody
+        else stays: ticked in Manage without photos it can still be sent
+        (the send then takes over the Manage tick, with the photos' date);
+        once sent, it is look only ("You sent this").
+    Nothing else: a part given to someone else, or done and un-ticked in
+    Manage since (no longer done, not assigned), is gone from the link.
+    Links made before links came from the Today page (no `scoped`) show
+    every part."""
     if not link.get("scoped"):
         return list(sc.PARTS), {}
     worker = link.get("worker")
     site = c.get("site") or {}
     work = Work(merge_steps(c.get("installation_steps")))
-    mine = {p for p in sc.PARTS if _assigned(c, p) == worker}
+    now = {j for j in LINK_JOBS if _assigned_job(c, j) == worker}
+    # Jobs this link was sent for, or that this worker sent a part of, that
+    # are finished (their assignment is cleared when the job is done) and not
+    # given to anyone else since.
+    theirs = set(link_jobs(link)) | {PART_JOB[p] for p in sc.PARTS
+                                     if (site.get(p) or {}).get("worker") == worker}
+    held = {j for j in theirs
+            if j not in now and _assigned_job(c, j) is None and work.job_finished(j)}
+    wi_open = bool(WI_JOBS & now)
+    wi_shown = wi_open or bool(WI_JOBS & held)
     scope, locked = [], {}
     for p in sc.PARTS:
         doc = site.get(p) or {}
-        if p in mine:
+        if p in WI_PARTS and wi_shown:
             scope.append(p)
-        elif PAIRED.get(p) in mine:
+            other = _owned_by_other(doc, link) if doc else None
+            if other:
+                locked[p] = {"why": "sent", "by": other}
+            elif doc and not wi_open and _part_finished(work, p):
+                locked[p] = {"why": "sent", "by": doc.get("worker")}
+        elif p in WI_PARTS:
+            continue
+        elif PART_JOB[p] in now:
             scope.append(p)
-            who = _assigned(c, p)
-            if who:
-                locked[p] = {"why": "given", "to": who}
-            elif work.job_finished(p):
-                locked[p] = {"why": "sent", "by": doc.get("worker")} if doc else {"why": "done", **_done_by(work, p)}
-        elif doc.get("worker") == worker and work.job_finished(p):
+        elif PART_JOB[p] in held:
+            scope.append(p)
+            if doc:
+                locked[p] = {"why": "sent", "by": doc.get("worker")}
+        elif doc.get("worker") == worker and _part_finished(work, p):
             scope.append(p)
             locked[p] = {"why": "sent", "by": worker}
     return scope, locked
-
-
-def _done_by(work: Work, part: str) -> dict:
-    s = next((work.by_key[k] for k in PART_STEPS[part] if work.is_done(k)), None) or {}
-    return {"date": s.get("completed_date"), "by": s.get("performed_by")}
 
 
 def link_scope(c: dict, link: dict) -> list:
@@ -176,10 +213,15 @@ def _in_scope(c: dict, link: dict, part: str) -> None:
         return
     who = _assigned(c, part)
     label = sc.PART_LABELS[part]
-    if who and who != link.get("worker"):
-        detail = f"{label} was given to {who}. Ask the office."
+    lock = locked.get(part) or {}
+    if lock.get("why") == "sent" and lock.get("by") and lock["by"] != link.get("worker"):
+        detail = f"{label} was already sent by {lock['by']}. Ask the office if something needs changing."
+    elif lock.get("why") == "sent":
+        detail = f"You already sent {label}. Ask the office if something needs changing."
     elif part in scope:
         detail = f"{label} is already done. Ask the office if something needs changing."
+    elif who and who != link.get("worker"):
+        detail = f"{label} was given to {who}. Ask the office."
     else:
         detail = f"{label} is not on your list for this customer. Ask the office."
     raise HTTPException(status_code=403, detail=detail)
@@ -303,6 +345,11 @@ def _part_out(cid: str, part: str, doc: dict | None, link: Optional[dict] = None
         "labels": doc.get("labels") or {},
         "panel_count": doc.get("panel_count"),
         "rotations": rotations(doc),
+        # The day its steps were ticked with = the day the photos were taken.
+        "work_day": doc.get("work_day"),
+        "day_notes": doc.get("day_notes") or [],
+        "taken": {slot: m["taken_at"] for slot, m in (doc.get("photos") or {}).items()
+                  if isinstance(m, dict) and m.get("taken_at")},
     }
 
 
@@ -407,6 +454,9 @@ class SendIn(BaseModel):
     labels: dict[str, str] = Field(default_factory=dict)
     panel_count: Optional[int] = None
     geo: Optional[dict] = None
+    # When each photo (slot) / the scanned serial ("serial") was taken:
+    # {key: {at: ISO time, how: camera | exif | file}} (sc.clean_taken).
+    taken: dict[str, dict] = Field(default_factory=dict, max_length=sc.MAX_TAKEN)
 
 
 async def _check_photos(cid: str, part: str, photos: dict) -> dict:
@@ -435,21 +485,47 @@ async def _check_photos(cid: str, part: str, photos: dict) -> dict:
     return sizes
 
 
-async def _tick_steps(db, cid: str, part: str, keys, worker: str, user: Optional[dict] = None) -> None:
-    """Tick the part's steps (only those still pending, services/work_steps)
-    with the worker as "Done by" where the Workers list allows it, and
-    remember on the part which ones the site ticked (`ticked`), so a reset
-    unticks exactly those. `user` = who did it when it isn't the worker's own
-    send (an admin correcting the serial in review); the worker by default."""
+async def _tick_steps(db, cid: str, part: str, keys, worker: str, user: Optional[dict] = None,
+                      day: Optional[str] = None) -> Optional[dict]:
+    """Tick the part's steps with the worker as "Done by" where the Workers
+    list allows it, and remember on the part which ones the site ticked
+    (`ticked`), so a reset unticks exactly those.
+
+    With `day` (a worker's send: the day its photos were taken) the photos
+    are the proof: the steps become done on that day by that worker even
+    when someone ticked them by hand in Manage (work_steps.site_tick).
+    Without it (an admin typing the serial in review) only steps still
+    pending are ticked. `user` = who did it when it isn't the worker's own
+    send; the worker by default. Returns the work_steps answer, None when
+    nothing could be ticked."""
     try:
-        out = await work_steps.tick(db, cid, keys, source="site", user=user or _site_user(worker),
-                                    performed_by=worker or work_steps.UNSET, by_if_allowed=True)
+        if day:
+            out = await work_steps.site_tick(db, cid, keys, worker=worker, day=day,
+                                             user=user or _site_user(worker))
+        else:
+            out = await work_steps.tick(db, cid, keys, source="site", user=user or _site_user(worker),
+                                        performed_by=worker or work_steps.UNSET, by_if_allowed=True)
     except HTTPException as e:  # never fail a send that is already saved
         print(f"site: steps not ticked for {cid}: {e.detail}")
-        return
+        return None
     if out["ticked"]:
         await db.customers.update_one({"_id": parse_object_id(cid), f"site.{part}": {"$type": "object"}},
                                       {"$addToSet": {f"site.{part}.ticked": {"$each": out["ticked"]}}})
+    return out
+
+
+async def _note_install_date(db, c: dict, part: str, out: Optional[dict], now: str) -> None:
+    """The send moved INSTALLATION_DATE (printed on Annexure-1 and the
+    guarantee certificate) on a customer whose documents were already made:
+    Site work review says to make them again (sc.needs_attention)."""
+    if not out or not c.get("doc_started_at"):
+        return
+    was = compute_installation_date(out["before"]) or None
+    new = compute_installation_date(out["steps"]) or None
+    if was == new:
+        return
+    await db.customers.update_one({"_id": c["_id"], f"site.{part}": {"$type": "object"}},
+                                  {"$set": {f"site.{part}.install_date_changed": {"from": was, "to": new, "at": now}}})
 
 
 _background: set = set()
@@ -499,12 +575,30 @@ async def site_send(token: str, part: str, body: SendIn):
     cid = str(c["_id"])
     sizes = await _check_photos(cid, part, clean["photos"])
     clean["photos"] = {slot: {"bytes": sizes[slot]} for slot in clean["photos"]}
-    # The office's rotation stays on a photo sent again unchanged (same size);
-    # a retaken photo starts upright.
+    taken = sc.clean_taken(body.taken, set(clean["photos"]))
+    # The office's rotation, and the capture time, stay on a photo sent again
+    # unchanged (same size); a retaken photo starts upright.
     for slot, meta in clean["photos"].items():
         before = (old.get("photos") or {}).get(slot)
-        if isinstance(before, dict) and before.get("rotate") and before.get("bytes") == meta["bytes"]:
+        same = isinstance(before, dict) and before.get("bytes") == meta["bytes"]
+        if same and before.get("rotate"):
             meta["rotate"] = before["rotate"]
+        if slot not in taken and same and before.get("taken_at"):
+            taken[slot] = {"at": before["taken_at"], "how": before.get("taken_how") or "file"}
+        if slot in taken:
+            meta["taken_at"], meta["taken_how"] = taken[slot]["at"], taken[slot]["how"]
+    if part == "inverter":
+        serial = clean.get("serial") or {}
+        if "serial" in taken and serial.get("how") == "scan":
+            serial["taken_at"] = taken["serial"]["at"]
+        elif serial.get("how") == "scan" and serial.get("value") == ((old.get("serial") or {}).get("value")) \
+                and (old.get("serial") or {}).get("taken_at"):
+            serial["taken_at"] = old["serial"]["taken_at"]
+            taken["serial"] = {"at": serial["taken_at"], "how": "camera"}
+        else:
+            taken.pop("serial", None)
+    # The day the work was done = the day its photos were taken.
+    day, day_notes = sc.work_day(taken, local_today())
 
     now = _iso(_now())
     doc = {
@@ -516,6 +610,8 @@ async def site_send(token: str, part: str, body: SendIn):
         "first_sent_at": old.get("first_sent_at") or now,
         "send_count": (old.get("send_count") or 0) + 1,
         "ticked": list(old.get("ticked") or []),
+        "work_day": day,
+        "day_notes": day_notes,
     }
     if old and ("ticked" not in old or old.get("ticks_unknown")):
         doc["ticks_unknown"] = True   # sent before ticks were recorded: a reset asks which to untick
@@ -568,12 +664,14 @@ async def site_send(token: str, part: str, body: SendIn):
         # Turning the photo into the PDF document takes a few seconds on
         # Render: done after answering, so the worker isn't kept waiting.
         _later(_apply_installation_photo(db, cid))
-    # Every send ticks its part's steps. The inverter too when only its photo
-    # (or a label photo) came: like a panel serial, the office types the
-    # serial afterwards (Site work review → "Inverter serial …" needs a look).
-    await _tick_steps(db, cid, part, PART_STEPS[part], worker)
+    # Every send ticks its part's steps, on the day the photos were taken,
+    # over a tick made by hand in Manage. The inverter too when only its
+    # photo (or a label photo) came: like a panel serial, the office types
+    # the serial afterwards (Site work review → "Inverter serial …" needs a look).
+    out = await _tick_steps(db, cid, part, PART_STEPS[part], worker, day=day)
+    await _note_install_date(db, c, part, out, now)
 
-    detail = {"part": part, "worker": worker, "send": doc["send_count"]}
+    detail = {"part": part, "worker": worker, "send": doc["send_count"], "day": day}
     if part == "panels":
         detail["serials"] = len(doc["serials"])
         detail["from_photo"] = sum(1 for s in doc["serials"] if s["how"] == "photo")
@@ -596,7 +694,7 @@ def link_out(link: dict) -> dict:
     """A link as the admin pages show it (Today's status pill, Site work)."""
     return {"worker": link.get("worker"), "url": site_url(link["token"]), "issued_at": link.get("issued_at"),
             "sent_at": link.get("sent_at") or link.get("issued_at"), "opened_at": link.get("opened_at"),
-            "expires_at": link.get("expires_at"), "jobs": link.get("jobs") or [],
+            "expires_at": link.get("expires_at"), "jobs": link_jobs(link),
             "scoped": bool(link.get("scoped"))}
 
 
@@ -617,12 +715,12 @@ async def _link_target(db, customer_id: str) -> dict:
 async def issue_link(db, customer_id: str, worker: str, user: dict) -> Optional[dict]:
     """The worker's link for this customer, at the moment the admin sends it:
     their open link (renewed for SITE_LINK_DAYS), or a new one. None when no
-    site part of this customer is assigned to them (nothing for a link to
-    show). Remembers the parts it was sent for (`jobs`, see link_scope). A
+    site job of this customer is assigned to them (nothing for a link to
+    show). Remembers the jobs it was sent for (`jobs`, see link_view). A
     link of theirs made before links came from the Today page is cancelled."""
     for _ in range(3):
         c = await _link_target(db, customer_id)
-        jobs = [p for p in sc.PARTS if _assigned(c, p) == worker]
+        jobs = [j for j in LINK_JOBS if _assigned_job(c, j) == worker]
         if not jobs:
             return None
         stored = (c.get("site") or {}).get("links")
@@ -636,7 +734,7 @@ async def issue_link(db, customer_id: str, worker: str, user: dict) -> Optional[
         renew = {"expires_at": _iso(now + timedelta(days=SITE_LINK_DAYS)), "sent_at": _iso(now)}
         if keep is not None:
             old = links[keep]
-            link = {**old, **renew, "jobs": [p for p in sc.PARTS if p in set(old.get("jobs") or []) | set(jobs)],
+            link = {**old, **renew, "jobs": [j for j in LINK_JOBS if j in set(link_jobs(old)) | set(jobs)],
                     "sends": (old.get("sends") or 1) + 1}
             links[keep] = link
         else:

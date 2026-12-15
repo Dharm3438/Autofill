@@ -239,6 +239,8 @@ _PAYMENT_READ = {"CONSUMER_NAME": 1, "SYSTEM_COST": 1, "received_payments": 1}
 _DETAIL_READ = {
     **{f: 1 for f in _RECEIPT_FIELDS}, **_STEPS_READ, **_PAYMENT_READ,
     "INVERTER_SR_NO": 1, "INSTALLATION_DATE": 1, "on_hold": 1, "DEALER_NAME": 1, "BANK_LOAN": 1,
+    **{f"site.{p}.{f}": 1 for p in ("structure", "grouting", "painting", "panels", "wiring", "inverter")
+       for f in ("sent_at", "worker")},   # which steps Manage may not un-tick (work_steps.site_locks)
     **{f"invoice.{k}": 1 for k in ("invoice_no", "date", "total", "sent_at", "printed_at")},
 }
 
@@ -461,6 +463,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     steps = merge_steps(c.get("installation_steps"), await worker_roster(db))
+    work_steps.mark_locks(steps, work_steps.site_locks(c))
     return {
         "success": True,
         "data": {
@@ -782,7 +785,7 @@ async def update_installation_step(
         performed_by=body.performed_by if "performed_by" in body.model_fields_set else work_steps.UNSET,
         base=body.base.model_dump() if body.base else None, user=user,
     )
-    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"])}
+    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"], out["locks"])}
 
 
 @router.put("/{customer_id}/groups/{group_key}")
@@ -802,4 +805,4 @@ async def update_installation_group(
         base={k: v.model_dump() for k, v in body.base.items()} if body.base is not None else None,
         user=user,
     )
-    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"])}
+    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"], out["locks"])}

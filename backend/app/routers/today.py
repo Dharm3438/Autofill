@@ -7,10 +7,13 @@ installation checklist and (for panels) the money received. No stock is kept:
   structure      nothing started yet                        — structure team
   grouting       structure done, grouting pending           — grouting person
   painting       structure done, colour pending             — colour person
-  wiring         structure done, wiring group pending       — wiring & fitting team
-  inverter       structure done, inverter pending          — wiring & fitting team
+  wiring         Wiring & inverter: structure done, the wiring group or the
+                 inverter pending — one row and ONE assignment for both (the
+                 worker's site link shows both; each send ticks its own steps)
+                                                            — wiring & fitting team
   panels         structure done, panels pending; ready once their own share is
-                 paid (wiring / inverter not needed first, only a warning)
+                 paid (wiring / inverter not needed first, only a warning).
+                 The panels worker's link also shows wiring & inverter.
                                                             — wiring & fitting team
   office         panels done, documents ready / DCR / RTS pending — documents
                  assigned to whoever does Documents ready; DCR and RTS
@@ -73,10 +76,11 @@ STUCK_DAYS = 10
 TARGET_DAYS = 30
 # A row's wait turns red after this many days.
 LATE_DAYS = {
-    "structure": 7, "grouting": 7, "painting": 7, "wiring": 7, "inverter": 7, "panels": 7,
+    "structure": 7, "grouting": 7, "painting": 7, "wiring": 7, "panels": 7,
     "office": 7, "net_meter": 14, "subsidy": 60,
 }
-JOBS = ("structure", "grouting", "painting", "wiring", "inverter", "panels", "office", "net_meter", "subsidy", "stuck")
+# "wiring" = the Wiring & inverter list (one job for both).
+JOBS = ("structure", "grouting", "painting", "wiring", "panels", "office", "net_meter", "subsidy", "stuck")
 
 # "Left:" line on each row: the work still to do, in checklist order (the
 # wiring group counts as one).
@@ -98,7 +102,8 @@ LEFT_LABEL = {
 # job → the checklist step whose worker list applies.
 JOB_WORKER_STEP = {
     "structure": "structure", "grouting": "cement_grouting", "painting": "painting",
-    "wiring": WIRING_KEYS[0], "inverter": "inverter", "panels": "panels",
+    # Wiring & inverter is one job: one worker for the wiring group and the inverter.
+    "wiring": WIRING_KEYS[0], "panels": "panels",
     # Office papers has two assignments: Documents Ready ("office") and DCR
     # Ready + RTS Upload together ("dcr_rts"), each offering the workers set
     # to do that task in Dropdown Lists → Workers.
@@ -108,11 +113,12 @@ JOB_WORKER_STEP = {
 
 
 # Checklist step → the Today job it is assigned under: Installations → Manage
-# shows an "Assign to…" box on these steps (the wiring group's parts all map to
-# "wiring"; DCR Ready and RTS Upload share "dcr_rts").
+# shows an "Assign to…" box on these steps (the wiring group's parts and the
+# inverter all map to "wiring"; DCR Ready and RTS Upload share "dcr_rts").
 STEP_JOB = {
     **{step: job for job, step in JOB_WORKER_STEP.items()},
     **{k: "wiring" for k in WIRING_KEYS},
+    "inverter": "wiring",
     "rts_upload": "dcr_rts",
 }
 
@@ -360,17 +366,22 @@ def build_today(customers: list, today: date, show_money: bool, workers=None) ->
         if not work.is_done("painting"):
             row("painting", structure_on, actions=["painting"])
 
+        # Wiring & inverter: one row (one assignment) while either is open.
         wiring_left = work.wiring_left()
-        if wiring_left:
-            r = row("wiring", structure_on, actions=["group:wiring"], wiring_left=wiring_left)
-            if len(wiring_left) < len(WIRING_KEYS):
-                note(r, "warn", f"{len(WIRING_KEYS) - len(wiring_left)} of {len(WIRING_KEYS)} done — left: "
+        inverter_left = not work.reached("inverter")
+        if wiring_left or inverter_left:
+            r = row("wiring", structure_on, actions=["group:wiring"] if wiring_left else [],
+                    wiring_left=wiring_left)
+            if wiring_left and len(wiring_left) < len(WIRING_KEYS):
+                note(r, "warn", f"Wiring {len(WIRING_KEYS) - len(wiring_left)} of {len(WIRING_KEYS)} done — left: "
                                 + ", ".join(step_label(k) for k in wiring_left))
-        if not work.reached("inverter"):
-            # Usually fitted on the wiring visit, but it doesn't have to be.
-            r = row("inverter", structure_on)
-            r["_eq"] = eq
-            inverter_rows.append(r)
+            if not wiring_left:
+                note(r, "ok", "Wiring done — inverter left")
+            elif not inverter_left:
+                note(r, "ok", "Inverter done — wiring left")
+            if inverter_left:
+                r["_eq"] = eq
+                inverter_rows.append(r)
         if not work.reached("panels"):
             # Panels can go up once the structure is: only payment blocks them.
             # Missing wiring / inverter is just a reminder.

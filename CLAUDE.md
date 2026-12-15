@@ -268,9 +268,12 @@ documents / dcr_rts; none = site worker), active, added_from_customer_form?, cre
 ### Installation steps — READ `docs/INSTALLATION_STEPS.md` FIRST
 - One field: `installation_steps` on the customer (what Manage shows; each step stamped with
   `tick_id`, `source`, `ticked_at`, `ticked_by`). **Only `services/work_steps.py` writes it**
-  (`tick` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
-  pending" (never overwrites), Manage edits carry `base` and
-  get a 409 `{conflict: "steps", steps}` if someone else changed the step. **Only
+  (`tick` / `site_tick` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
+  pending" (never overwrites), except a site-link send (`site_tick`), whose photos override a Manage tick
+  (done on the day the photos were taken, "Done by" = the worker). Manage edits carry `base` and
+  get a 409 `{conflict: "steps", steps}` if someone else changed the step; Manage can't untick a step
+  whose site photos came in (409, `site_locks`; steps carry `site_lock` = the worker, the tick is greyed out;
+  date / Done by stay editable; Site work → Reset unticks it with the photos). **Only
   `models/work_rules.py` (`Work`) decides progress** (`done`, `reached` = ticked or proven by a later
   tick, `not_ticked`, `job_finished`) — Today, Request payments and Inventory use it. New
   automatic ticks (site/signing links, uploads) call `work_steps.tick`/`auto_tick` with a `source`.
@@ -567,7 +570,7 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without
   Subsidy Received lands on each job list it can be worked on now: Structure (nothing
-  done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; no stock is
+  done) → Cement grouting / Colour / Wiring & inverter (one list; all once the structure is up; no stock is
   checked) → Panels (structure
   up; wiring/inverter not needed first) → Office (panels done; one button each for Documents ready, DCR ready, RTS uploaded, in any order;
   the row stays until all three are done) → Net meter (all three office steps done;
@@ -590,7 +593,9 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   remembered per device in `localStorage` `today.view`). The old Plan / Team's day / How it went tabs, their
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
-  structure, grouting, colour, wiring, inverter, panels, net meter (every worker), and two on Office papers:
+  structure, grouting, colour, **Wiring & inverter** (job `wiring`: one list, one assignment for the wiring group and the
+  inverter, kept until both are done; Manage's inverter step uses the same box — `STEP_JOB`; old `today_assign.inverter`
+  values are folded into it at startup, `merge_inverter_assignments`), panels, net meter (every worker), and two on Office papers:
   `office` = Documents ready and `dcr_rts` = DCR ready + RTS upload together, each offered to the workers set to do
   that task (a task nobody does is left out of `workers`: no Assign box). An Office papers
   row has an Assign box + Send for each part (`ASSIGN_JOBS` in `TodayPage.jsx`) and stays one flat list with no Hold) — the site jobs
@@ -741,12 +746,18 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   customer_ids}`): one per worker and customer (`site.links[]` {token, worker, scoped: true, jobs, issued_at, sent_at, sends,
   opened_at, expires_at, cancelled_at}); Send again reuses and renews it; a worker's older unscoped link (made from the
   retired Manage → Site link window) is cancelled then. Nothing is made for a worker with no site job assigned there.
-  **The page shows only that worker's parts, one to one with Today** (`link_view` → `scope` + `locked`): a part assigned to
-  them now (they send it); **wiring and inverter go together**: either one assigned shows both, and the other is theirs to
-  send too unless it is done or given to someone else (then `locked`, look only: "Sent by …" with the photos, "Done …",
-  "Given to …"); a part they sent earlier stays, locked ("You sent this"), only while its step is still done. Nothing else: a part
-  ticked in Manage, given to someone else, or un-ticked in Manage after they sent it leaves the link (assign it again and
-  it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was given to Y. Ask the office."). Reassigning on Today moves the part to the new worker's link; an empty scope
+  **The page shows only that worker's jobs, one to one with Today** (`link_view` → `scope` + `locked`; `LINK_JOBS` /
+  `PART_JOB` in `routers/site.py`): Structure, Cement grouting, Colour and Panels are one to one (the job assigned to them
+  now; they send it). **Wiring & inverter is one job** (both sections on the link; sending either ticks only its own
+  steps; it stays assigned, so both stay on the link, until both are done). **The panels worker's link shows Wiring &
+  inverter too** (while panels are assigned to them, and after the panels are done if their link was sent for panels —
+  the link's `jobs`): they may send a section nobody has sent yet, even when Wiring & inverter is assigned to someone else.
+  A section sent by someone else is `locked` ("Sent by …", look only) on every other link. **A job the link was sent
+  for stays on it after it is ticked in Manage** (done, given to nobody else): with no photos yet it can still be sent,
+  and the send takes over the Manage tick; once sent it is locked ("You sent this") while its step is still done. Nothing
+  else: a part given to someone else, or un-ticked (Site work → Reset) after they sent it, leaves the link (assign it
+  again and it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was already sent by Y" / "X was given to Y.
+  Ask the office."). Reassigning on Today moves the job to the new worker's link; an empty scope
   shows "Nothing to send here right now". Six parts in page order: **Structure** (2 required photos: whole structure,
   base / legs), **Cement grouting** (1), **Colour** (1) — each + up to 2 optional photos (`PHOTO_PARTS`, slots
   `photo_<n>` / `extra_<n>`, no geo-tag, `clean_photo_part`), sending ticks the step (structure / cement_grouting /
@@ -767,8 +778,14 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   customers by index; a serial on another customer's site list or DCR is refused, 409), the inverter serial into
   INVERTER_SR_NO (never over a different saved one: `conflict`), the installation photo as the installation photo document
   (not over an office upload: `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels,
-  Wiring → the wiring group, Inverter → inverter, with or without a serial; date today, Done by = the worker; a done step is
-  untouched). A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
+  Wiring → the wiring group, Inverter → inverter, with or without a serial; `work_steps.site_tick`: Done by = the worker,
+  **date = the day the photos were taken**, over a Manage tick too). **Capture date**: the page records each photo's
+  `taken_at` / `taken_how` (camera = now; gallery = the EXIF date, else the file's date, a guess) and the inverter scan's
+  time, sent as `taken` {slot: {at, how}}; `sc.work_day` takes the latest India day among them (future or pre-2020 times
+  dropped; none = the send day), stored as the part's `work_day` + `day_notes` ("Needs a look": different days, guessed,
+  impossible, unknown) and per photo `taken_at`; a resend keeps a same-size photo's stored time. If that moves
+  INSTALLATION_DATE on a customer whose documents were already made (`doc_started_at`), `install_date_changed`
+  {from, to, at} → "Needs a look: make the documents again" until they are made again. A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
   the installation photo is taken with the camera; GPS starts when the camera opens; "Pick geo-tagged photo from gallery"
   is always offered beside it (a photo already stamped by a GPS camera app: kept
   as it is, its EXIF GPS + date read by `utils/exifGps.js` before shrinking, `source: gallery`, always "Needs a look"); the address comes from

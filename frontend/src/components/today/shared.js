@@ -59,19 +59,35 @@ export function customerLines(p, n) {
   return out
 }
 
-// Today's site jobs that have a site link (the job and the link part share a
-// name: backend routers/site.link_scope). Sending one of these lists makes the
-// worker's link; Office papers and Net meter are sent without one.
-export const SITE_LINK_JOBS = new Set(['structure', 'grouting', 'painting', 'wiring', 'inverter', 'panels'])
-export const JOB_NAME = { structure: 'Structure', grouting: 'Cement grouting', painting: 'Colour', wiring: 'Wiring', inverter: 'Inverter', panels: 'Panels' }
+// Today's site jobs that have a site link (backend routers/site.LINK_JOBS).
+// Sending one of these lists makes the worker's link; Office papers and Net
+// meter are sent without one. "wiring" is Wiring & inverter: one job, one
+// assignment, both parts on the link (JOB_PARTS).
+export const SITE_LINK_JOBS = new Set(['structure', 'grouting', 'painting', 'wiring', 'panels'])
+export const JOB_NAME = { structure: 'Structure', grouting: 'Cement grouting', painting: 'Colour', wiring: 'Wiring & inverter', panels: 'Panels' }
+// The site-link parts a job covers (routers/site.PART_JOB, the other way).
+export const JOB_PARTS = { wiring: ['wiring', 'inverter'] }
+const PART_NAME = { wiring: 'Wiring', inverter: 'Inverter' }
+export const jobParts = (job) => JOB_PARTS[job] || [job]
+// Every part of the job sent from the site (by anyone): nothing left for a link.
+export const jobAllSent = (p, job) => jobParts(job).every((part) => p.site_sent?.[part])
 export const shortDay = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '')
 // A row's site-link status for its job's worker: photos sent / link sent
 // (opened or not) / not sent yet. Null when the list has no site link.
 export function linkStatus(p, job, who) {
   if (!SITE_LINK_JOBS.has(job) || !who) return null
-  const sent = p.site_sent?.[job]
-  if (sent && sent[1] === who) return { tone: 'ok', text: `Photos sent ${shortDay(sent[0])}` }
+  const parts = jobParts(job)
+  const mine = parts.map((part) => p.site_sent?.[part]).filter((s) => s && s[1] === who)
+  if (mine.length) {
+    const last = mine.map((s) => s[0]).sort().pop()
+    const all = mine.length === parts.length
+    return { tone: 'ok', text: `${all ? 'Photos sent' : `${mine.length} of ${parts.length} sent`} ${shortDay(last)}` }
+  }
+  // A part someone else sent (the panels worker may send wiring / inverter).
+  const others = parts.filter((part) => p.site_sent?.[part] && p.site_sent[part][1] !== who)
+    .map((part) => `${PART_NAME[part] || part} sent by ${p.site_sent[part][1]}`)
+  const pre = others.length ? `${others.join(', ')} · ` : ''
   const link = p.links?.[who]
-  if (!link) return { tone: 'plain', text: 'Link not sent' }
-  return { tone: 'acc', text: `Link sent ${shortDay(link.sent_at)} · ${link.opened_at ? 'opened' : 'not opened yet'}`, url: link.url }
+  if (!link) return { tone: others.length ? 'ok' : 'plain', text: `${pre}Link not sent` }
+  return { tone: 'acc', text: `${pre}Link sent ${shortDay(link.sent_at)} · ${link.opened_at ? 'opened' : 'not opened yet'}`, url: link.url }
 }

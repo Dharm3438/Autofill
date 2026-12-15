@@ -26,7 +26,7 @@ from app.services import pdf_work  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parent.parent
 JOBS = ["_migrate_user_roles", "_migrate_user_emails", "rename_catalog_values", "seed_catalog",
-        "sync_registered_dates", "sync_new_from_date", "ensure_indexes"]
+        "sync_registered_dates", "sync_new_from_date", "merge_inverter_assignments", "ensure_indexes"]
 
 
 class _Meta:
