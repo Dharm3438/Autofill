@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import PortalBadge from './PortalBadge'
+import SimilarBadge from './SimilarBadge'
 import PortalDays from './PortalDays'
 import { Pencil, Settings2, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
@@ -515,6 +516,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
                     <span title={c.CONSUMER_NAME} className="font-semibold text-gray-900 dark:text-gray-100 truncate group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-300">{c.CONSUMER_NAME}</span>
                     <HoldBadge c={c} />
                     <PortalBadge customer={c} />
+                    <SimilarBadge customer={c} />
                   </span>
                   <span className="block text-xs text-gray-500 dark:text-gray-400 truncate tabular-nums">{place(c) || '—'}</span>
                 </button>
@@ -558,7 +560,8 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
               <span className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">{c.CONSUMER_NAME}</span>
                 <HoldBadge c={c} />
-                    <PortalBadge customer={c} />
+                <PortalBadge customer={c} />
+                <SimilarBadge customer={c} />
               </span>
               <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
                 {place(c) && <span>{place(c)}</span>}

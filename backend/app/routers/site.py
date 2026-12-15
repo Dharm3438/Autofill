@@ -54,7 +54,7 @@ from ..models.work_rules import Work
 from ..services import activity, storage, work_steps
 from ..services import site_capture as sc
 from ..services.doc_generation import INSTALLATION_UPLOAD_KEY
-from ..services.fuzzy_search import search_filter
+from ..services.fuzzy_search import search_plan, similar_ids, similar_last
 from .uploads import store_installation_photo
 
 router = APIRouter(prefix="/site", tags=["site"])
@@ -997,7 +997,8 @@ async def list_site_work(_user=Depends(require(P.SITE_REVIEW)), view: str = "bac
     limit = limit if limit in SITE_WORK_LIMITS else 20
     page = max(int(page or 1), 1)
     db = get_db()
-    found = await search_filter(db.customers, (search or "").strip()[:100], scope=_site_work_query())
+    plan = await search_plan(db.customers, (search or "").strip()[:100], scope=_site_work_query())
+    found = plan.filter
     entries = await _site_entries(db, found or None)
     workers = sorted({w for e in entries for w in
                       [j["worker"] for j in e["jobs"] if j["worker"]] + list(e["links"]) if w})
@@ -1019,6 +1020,9 @@ async def list_site_work(_user=Depends(require(P.SITE_REVIEW)), view: str = "bac
         rows = waiting
         key = (lambda r: (r["name"] or "").lower()) if sort == "name" else (lambda r: r["sent_at"] or "")
     rows.sort(key=key, reverse=sort == "latest")
+    # A search lists the exact matches first, then similar spellings (marked).
+    rows = similar_last(rows, await similar_ids(db.customers, {"$and": [_site_work_query(), found]}, plan)
+                        if plan.exact else set())
     total = len(rows)
     pages = max((total + limit - 1) // limit, 1)
     page = min(page, pages)

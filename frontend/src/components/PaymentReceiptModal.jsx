@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { X, Search, Receipt, Loader2, ArrowLeft, ExternalLink } from 'lucide-react'
+import SimilarBadge from './SimilarBadge'
 import toast from 'react-hot-toast'
 import { getReceiptCustomers } from '../api/payments'
 import { getInstallation } from '../api/installations'
@@ -234,6 +235,7 @@ export default function PaymentReceiptModal({ onClose }) {
                             <span className="min-w-0 flex items-center gap-1.5">
                               <span className="text-[13px] font-semibold text-gray-900 dark:text-gray-100 truncate">{c.name || '—'}</span>
                               {badge && <span className={`flex-shrink-0 text-[10px] font-semibold px-1.5 py-px rounded ${badge.cls}`}>{badge.label}</span>}
+                              <SimilarBadge customer={c} shape="tag" />
                             </span>
                             <span className={`flex-shrink-0 text-[12px] font-semibold tabular-nums ${c.balance == null ? 'text-gray-400' : c.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                               {c.balance == null ? 'No cost set' : c.balance > 0 ? `${fmtINR(c.balance)} due` : 'Fully paid'}

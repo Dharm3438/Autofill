@@ -261,6 +261,15 @@ class PaymentsDueTest(unittest.TestCase):
         self.assertEqual(rows[1]["unsent"], 0)
         self.assertEqual(data["counts"], {"all": 3, "due": 3, "unsent": 1, "paid": 0})
 
+    def test_receipts_search_lists_exact_matches_first(self):
+        self.add("Anil Chowdhary", payments=[{**pay(10_000)[0], "date": "2026-11-20"}])
+        self.add("Sunil Chaudhary", payments=[{**pay(10_000)[0], "date": "2026-10-01"}])
+        self.add("Ganesh Patil")
+        rows = self.receipts(search="Chaudhary")["customers"]
+        # Sunil's payment is older, but his name is the exact match.
+        self.assertEqual([(r["name"], bool(r.get("similar"))) for r in rows],
+                         [("Sunil Chaudhary", False), ("Anil Chowdhary", True)])
+
     def test_receipts_filters(self):
         self.add("Due, unsent", payments=pay(10_000))
         self.add("Fully paid", payments=[{**pay(185_000)[0], "receipt_printed_at": "2026-11-02T10:00:00"}])

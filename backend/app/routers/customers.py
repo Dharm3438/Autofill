@@ -7,7 +7,7 @@ from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
 from ..services import activity, storage
 from ..services.pdf_work import run_pdf
-from ..services.fuzzy_search import search_filter
+from ..services.fuzzy_search import search_plan
 from ..models.customer import (
     NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, inspection_done, is_imported,
     missing_required_fields,
@@ -120,7 +120,7 @@ LIST_SORTS = {
     "capacity_desc": [("SOLAR_CAPACITY", -1), ("_id", -1)],
     # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
     # The pages' default. Customers without a portal date go last either way
-    # (the ascending one pages through _portal_date_asc_page).
+    # (the ascending one reads them as a second part, `_sort_parts`).
     "portal_date_desc": [("SUBSIDY_APP_DATE", -1), ("REGISTERED_DATE", -1), ("_id", -1)],
     "portal_date_asc":  [("SUBSIDY_APP_DATE", 1), ("_id", 1)],
 }
@@ -128,20 +128,33 @@ _HAS_PORTAL_DATE = {"SUBSIDY_APP_DATE": {"$nin": [None, ""]}}
 _NO_PORTAL_DATE = {"SUBSIDY_APP_DATE": {"$in": [None, ""]}}
 
 
-async def _portal_date_asc_page(coll, query: dict, skip: int, limit: int) -> list:
-    """Oldest portal date first, then customers without one (a plain ascending
-    sort would put those first). Pages through the two parts in turn."""
-    with_date = {"$and": [query, _HAS_PORTAL_DATE]}
-    n_with = await coll.count_documents(with_date)
+def _sort_parts(query: dict, sort: str) -> list:
+    """[(filter, sort spec)] read one after the other. Oldest portal date first
+    puts customers without one after the rest (a plain ascending sort would
+    put them first)."""
+    if sort == "portal_date_asc":
+        return [({"$and": [query, _HAS_PORTAL_DATE]}, [("SUBSIDY_APP_DATE", 1), ("_id", 1)]),
+                ({"$and": [query, _NO_PORTAL_DATE]}, [("REGISTERED_DATE", 1), ("_id", 1)])]
+    return [(query, LIST_SORTS[sort])]
+
+
+async def _page_parts(coll, parts: list, skip: int, limit: int, collation=None) -> list:
+    """One page over several (filter, sort) parts read in turn, so each part
+    keeps its own order. Each document comes back with its part's index as
+    `_part`."""
     out = []
-    if skip < n_with:
-        cur = coll.find(with_date, _LIST_EXCLUDED).sort([("SUBSIDY_APP_DATE", 1), ("_id", 1)]).skip(skip).limit(limit)
-        out = [c async for c in cur]
-    rest = limit - len(out)
-    if rest > 0:
-        cur = (coll.find({"$and": [query, _NO_PORTAL_DATE]}, _LIST_EXCLUDED)
-               .sort([("REGISTERED_DATE", 1), ("_id", 1)]).skip(max(0, skip - n_with)).limit(rest))
-        out += [c async for c in cur]
+    for i, (q, spec) in enumerate(parts):
+        if len(out) >= limit:
+            break
+        n = await coll.count_documents(q) if len(parts) > 1 and i < len(parts) - 1 else None
+        if n is not None and skip >= n:
+            skip -= n
+            continue
+        cur = coll.find(q, _LIST_EXCLUDED).sort(spec).skip(skip).limit(limit - len(out))
+        if collation:
+            cur = cur.collation(collation)
+        out += [{**c, "_part": i} async for c in cur]
+        skip = 0
     return out
 
 # Names sort case-insensitively (English, case-insensitive collation).
@@ -186,21 +199,31 @@ async def list_customers(
             **hold_query(category),
             **portal_date_query(date_from, date_to),
             **portal_query(portal),
-            **(await search_filter(db.customers, search, scope=customer_scope(user))),
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    plan = await search_plan(db.customers, search, scope=customer_scope(user))
+    if plan.filter:
+        query = {"$and": [query, plan.filter]} if query else plan.filter
     query = scoped(user, query)
 
     total = await db.customers.count_documents(query)
-    if sort == "portal_date_asc":
-        docs = await _portal_date_asc_page(db.customers, query, (page - 1) * limit, limit)
-        customers = [customer_to_out(c, user) for c in docs]
-    else:
-        cursor = db.customers.find(query, _LIST_EXCLUDED).sort(sort_spec).skip((page - 1) * limit).limit(limit)
-        if sort == "name":
-            cursor = cursor.collation(_NAME_COLLATION)
-        customers = [customer_to_out(c, user) async for c in cursor]
+    # A search lists the exact matches first, then those found only by a
+    # similar spelling (marked `similar`), each part in the chosen order.
+    parts = _sort_parts(query, sort)
+    if plan.exact:
+        parts = ([({"$and": [q, plan.exact]}, spec) for q, spec in parts]
+                 + [({"$and": [q, {"$nor": [plan.exact]}]}, spec) for q, spec in parts])
+    docs = await _page_parts(db.customers, parts, (page - 1) * limit, limit,
+                             _NAME_COLLATION if sort == "name" else None)
+    exact_parts = len(parts) // 2 if plan.exact else len(parts)
+    customers = []
+    for c in docs:
+        similar = c.pop("_part") >= exact_parts
+        out = customer_to_out(c, user)
+        if similar:
+            out["similar"] = True
+        customers.append(out)
 
     return {"success": True, "data": customers, "total": total, "page": page, "limit": limit}
 

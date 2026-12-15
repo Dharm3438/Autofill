@@ -11,6 +11,7 @@ import { PERM, canWorkAnywhere } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
 import PortalBadge from '../components/PortalBadge'
+import SimilarBadge from '../components/SimilarBadge'
 import PortalDays from '../components/PortalDays'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
@@ -961,6 +962,7 @@ export default function InstallationsPage() {
                       <TypeTag customer={c} />
                       <FlagBadges customer={c} />
                       <PortalBadge customer={c} shape="tag" />
+                      <SimilarBadge customer={c} shape="tag" />
                     </div>
                     <p className="mt-0.5 text-[12px] text-gray-500 dark:text-gray-400 truncate">
                       {/* Below xl the dealer and city ride on this line. */}

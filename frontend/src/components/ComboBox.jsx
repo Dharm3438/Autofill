@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { fuzzyMatches, searchWords } from '../utils/search'
 
@@ -76,13 +76,17 @@ export default function ComboBox({
   const q = norm(text)
   const exact = options.find((o) => norm(o) === q)
 
-  const { rows, suggestions } = useMemo(() => {
-    if (!q) return { rows: options, suggestions: false }
+  // Options containing the text first, then similar spellings (the same rule
+  // as every search box: a similar spelling shows even when something matches
+  // exactly). `similarFrom` = where the similar ones start.
+  const { rows, similarFrom } = useMemo(() => {
+    if (!q) return { rows: options, similarFrom: -1 }
     const hits = options.filter((o) => norm(o).includes(q))
     hits.sort((a, b) => Number(!norm(a).startsWith(q)) - Number(!norm(b).startsWith(q)))
-    if (hits.length) return { rows: hits, suggestions: false }
-    return { rows: closeMatches(text, options), suggestions: true }
+    const similar = closeMatches(text, options.filter((o) => !hits.includes(o)))
+    return { rows: hits.concat(similar), similarFrom: similar.length ? hits.length : -1 }
   }, [q, text, options])
+  const exactHits = similarFrom === -1 ? rows.length : similarFrom
 
   // Typed text that isn't an option (and isn't the value the box started with).
   const unknown = Boolean(q) && !exact && norm(committedRef.current) !== q
@@ -122,7 +126,7 @@ export default function ComboBox({
       e.preventDefault()
       if (open && active >= 0 && active < rows.length) choose(rows[active])
       else if (exact) choose(exact)
-      else if (open && rows.length === 1 && !suggestions) choose(rows[0])
+      else if (open && q && exactHits === 1) choose(rows[0])
     } else if (e.key === 'Escape' && open) {
       e.stopPropagation()
       setOpen(false)
@@ -200,14 +204,14 @@ export default function ComboBox({
             dropUp ? 'bottom-full mb-1' : 'top-full mt-1'
           }`}
         >
-          {suggestions && rows.length > 0 && (
-            <li className="px-3 pt-1 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">
-              Did you mean
-            </li>
-          )}
           {rows.map((o, i) => (
+            <Fragment key={o}>
+            {i === similarFrom && (
+              <li className={`px-3 pt-1 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500 ${i > 0 ? 'mt-1 border-t border-gray-100 dark:border-white/10' : ''}`}>
+                {i === 0 ? 'Did you mean' : 'Similar spelling'}
+              </li>
+            )}
             <li
-              key={o}
               role="option"
               aria-selected={i === active}
               onClick={() => choose(o)}
@@ -218,6 +222,7 @@ export default function ComboBox({
             >
               {o}
             </li>
+            </Fragment>
           ))}
         </ul>
       )}

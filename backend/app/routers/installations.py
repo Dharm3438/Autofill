@@ -37,7 +37,7 @@ from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
 from ..services import activity
-from ..services.fuzzy_search import search_filter
+from ..services.fuzzy_search import search_plan
 from ..models.customer import (
     EXPECTED_CUSTOMER_FIELDS, INSPECTION_QUERIES, category_query, field_label, inspection_done,
     portal_date_query, portal_query,
@@ -306,6 +306,8 @@ def _overview_row(c: dict, user: dict) -> dict:
         # Badges on the row: the loan's bank, and whether the name has changed.
         "BANK_LOAN": c.get("BANK_LOAN") or None,
         "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
+        # Found only by a similar spelling of the search (listed after the exact matches).
+        **({"similar": True} if c.get("_similar") else {}),
         # Inspection done / pending: a badge on the row and on every printout.
         "INSPECTION_DONE": inspection_done(c),
         # On the portal's application list (scripts/mark_portal_found.py)?
@@ -381,10 +383,12 @@ async def installations_overview(
             **hold_query(category),
             **portal_date_query(date_from, date_to),
             **portal_query(portal),
-            **(await search_filter(db.customers, search)),
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    plan = await search_plan(db.customers, search)
+    if plan.filter:
+        query = {"$and": [query, plan.filter]} if query else plan.filter
     if dealer:
         query["DEALER_NAME"] = dealer
     if flag:
@@ -435,7 +439,15 @@ async def installations_overview(
     if sort_spec is None:
         # (`status` here is the query param, not the fastapi module.)
         raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")
-    page_rows = row_match + [{"$sort": sort_spec}]
+    if plan.exact:
+        # A search lists the exact matches first, then those found only by a
+        # similar spelling (rows marked `similar`).
+        similar_ids = [d["_id"] async for d in db.customers.find(
+            {"$and": [query, {"$nor": [plan.exact]}]}, {"_id": 1})]
+        page_rows = row_match + [{"$addFields": {"_similar": {"$in": ["$_id", similar_ids]}}},
+                                 {"$sort": {"_similar": 1, **sort_spec}}]
+    else:
+        page_rows = row_match + [{"$sort": sort_spec}]
     if not fetch_all:
         page_rows += [{"$skip": (page - 1) * limit}, {"$limit": limit}]
 

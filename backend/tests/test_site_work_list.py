@@ -85,6 +85,17 @@ class SiteWorkListTest(_SiteBase):
         self.assertEqual(self.page(search="Customer 07")["total"], 1)
         self.assertEqual(sorted(self.page()["workers"]), ["Ramesh", "Sunil"])
 
+    def test_search_lists_exact_matches_first(self):
+        for i, name in enumerate(["Sunil Chaudhary", "Anil Chowdhary"]):
+            oid = self.raw.customers.insert_one({"CONSUMER_NAME": name, "NO_OF_PANEL": 2}).inserted_id
+            # Anil sent later, so "latest first" alone would list him first.
+            sent = (datetime.now(timezone.utc) - timedelta(hours=5 - i)).isoformat()
+            self.raw.customers.update_one({"_id": oid}, {"$set": {
+                "site.last_sent_at": sent, "site.structure": {"worker": "Ramesh", "sent_at": sent, "photos": {}}}})
+        rows = self.page(search="Chaudhary")["rows"]
+        self.assertEqual([(r["name"], bool(r.get("similar"))) for r in rows],
+                         [("Sunil Chaudhary", False), ("Anil Chowdhary", True)])
+
     def test_summary_counts(self):
         self.assign("structure", "Ramesh")
         self.send_links("Ramesh")

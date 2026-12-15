@@ -13,10 +13,11 @@ import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
 import { portalDays, portalDaysTone } from '../utils/portalDays'
 import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
-import { searchWords, searchPlan, matchesWords } from '../utils/search'
+import { searchWords, searchPlan, matchesWords, onlySimilar, exactFirst } from '../utils/search'
 import { useConfirm } from '../utils/useConfirm'
 import InstallationModal from '../components/InstallationModal'
 import PortalBadge from '../components/PortalBadge'
+import SimilarBadge from '../components/SimilarBadge'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
@@ -411,6 +412,13 @@ export default function TodayPage() {
     (id, p) => !!extra[id] || matchesWords(words, todaySearchable(p)),
     [extra, words],
   )
+  // Found only by a similar spelling: after the exact matches, tagged. A
+  // customer from the lookup carries the server's answer.
+  const isSimilar = useCallback((id) => {
+    if (!searching) return false
+    if (extra[id] && !people[id]) return !!extra[id].similar
+    return !!people[id] && onlySimilar(query, todaySearchable(people[id]))
+  }, [searching, extra, people, query])
   // A list's Done table: latest first. Without a search, the last DONE_DAYS
   // days within the filters; with one, every match whatever the date.
   const doneRows = useCallback((job) => {
@@ -423,9 +431,10 @@ export default function TodayPage() {
       if (searching ? !matchesSearch(id, p) : (!inFilters(p) || ago == null || ago > DONE_DAYS)) continue
       out.push({ id, ...d, ago })
     }
-    return out.sort((a, b) => (b.date || '').localeCompare(a.date || '')
+    out.sort((a, b) => (b.date || '').localeCompare(a.date || '')
       || (everyone[a.id].name || '').localeCompare(everyone[b.id].name || ''))
-  }, [searching, everyone, people, data, matchesSearch, inFilters])
+    return exactFirst(out, (r) => isSimilar(r.id))
+  }, [searching, everyone, people, data, matchesSearch, inFilters, isSimilar])
   // While searching: matches on no job list that are in no Done table either
   // (on hold before any step was done). Everyone else on no list shows in the
   // Done tables, with the reason on their row.
@@ -433,6 +442,7 @@ export default function TodayPage() {
     ? Object.entries(everyone).filter(([id, p]) => p.off && !Object.keys(p.done || {}).length && matchesSearch(id, p))
       .sort(([, a], [, b]) => (a.name || '').localeCompare(b.name || ''))
     : []
+  const offNowhereRanked = exactFirst(offNowhere, ([id]) => isSimilar(id))
   // Which lists each customer is on ("Now on" in the Done tables).
   const listsOf = useMemo(() => {
     const m = {}
@@ -460,7 +470,8 @@ export default function TodayPage() {
   const sortBy = SORTS.some(([v]) => v === savedSort) && (canMoney || savedSort !== 'money') ? savedSort : DEFAULT_SORT
   function pickSort(v) { setSavedSort(v); save('today.sort', v) }
   const sortHint = SORTS.find(([v]) => v === sortBy)[2]
-  const rows = sortRows(rowsFor(current.id), people, sortBy)
+  // A search lists exact matches first in every table, then similar spellings.
+  const rows = exactFirst(sortRows(rowsFor(current.id), people, sortBy), (r) => isSimilar(r.id))
   const open = (id) => setManageCustomer({ id, CONSUMER_NAME: everyone[id]?.name })
   // Edit customer details: load the full record, then open the same customer
   // form as the Customers page. After a save only that customer is refreshed
@@ -649,7 +660,7 @@ export default function TodayPage() {
   const renderRows = (list) => (
     <ul className="divide-y divide-gray-100 dark:divide-white/5">
       {list.map((r) => (
-        <Row key={r.id} r={r} p={people[r.id]} {...rowProps} canHold={rowProps.canHold && !!split && !people[r.id]?.paid} onOpen={() => open(r.id)} onEdit={() => openEdit(r.id)} />
+        <Row key={r.id} r={r} p={people[r.id]} similar={isSimilar(r.id)} {...rowProps} canHold={rowProps.canHold && !!split && !people[r.id]?.paid} onOpen={() => open(r.id)} onEdit={() => openEdit(r.id)} />
       ))}
     </ul>
   )
@@ -972,7 +983,7 @@ export default function TodayPage() {
                     {doneOpen && (done.length ? (
                       <ul className="divide-y divide-gray-100 dark:divide-white/5">
                         {done.map((d) => (
-                          <DoneRow key={d.id} d={d} p={everyone[d.id]} lists={listsOf[d.id]} slots={slots} opening={openingEdit === d.id} onOpen={() => open(d.id)} onEdit={() => openEdit(d.id)} />
+                          <DoneRow key={d.id} d={d} p={everyone[d.id]} similar={isSimilar(d.id)} lists={listsOf[d.id]} slots={slots} opening={openingEdit === d.id} onOpen={() => open(d.id)} onEdit={() => openEdit(d.id)} />
                         ))}
                       </ul>
                     ) : (
@@ -984,12 +995,13 @@ export default function TodayPage() {
                 )}
                 {offNowhere.length > 0 && (
                   <div className={`border-t border-gray-200 dark:border-white/10 px-4 sm:px-5 py-2.5 text-[12px] ${muted} space-y-1`}>
-                    {offNowhere.map(([id, p]) => (
+                    {offNowhereRanked.map(([id, p]) => (
                       <p key={id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <button onClick={() => open(id)} className="font-semibold text-gray-900 dark:text-gray-100 hover:underline underline-offset-2">
                           {p.name}
                         </button>
                         <PortalBadge customer={p} shape="tag" />
+                        <SimilarBadge similar={isSimilar(id)} shape="tag" />
                         <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`}>{offText(p.off)}</span>
                         <span>No step done yet.</span>
                       </p>
@@ -1032,7 +1044,7 @@ export default function TodayPage() {
 // One customer in a list's Done table: who, when it was done and by whom
 // (Office papers: each part), which lists they are on now, or why they are on
 // none. Only Open: undoing a step is done in Installations → Manage.
-function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
+function DoneRow({ d, p, similar, lists, slots, opening, onOpen, onEdit }) {
   const equipment = [p.panels, p.inverter ? `${p.inverter} inverter` : null].filter(Boolean).join(' · ')
   const doneChip = (key, label, date, by) => (
     <span key={key} className={`${chip} ${TONE.ok} inline-flex items-center gap-1`}>
@@ -1051,6 +1063,7 @@ function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
             {p.name}
           </button>
           <span className="self-center"><PortalBadge customer={p} shape="tag" /></span>
+          {similar && <span className="self-center"><SimilarBadge similar shape="tag" /></span>}
           <span className={`text-[12px] ${muted} truncate shrink-0 max-w-[50%]`}>
             {[p.kw ? `${p.kw} kW` : null, p.dealer].filter(Boolean).join(' · ')}
           </span>
@@ -1105,7 +1118,7 @@ function DoneRow({ d, p, lists, slots, opening, onOpen, onEdit }) {
 // One customer on a list: who (name, size, dealer; phone, consumer no,
 // equipment), what's in the way (chips), how long they've waited, and the
 // actions (Assign, Send, Hold, Edit, Open).
-function Row({ r, p, team, canWrite, busy, jobs, slots, canHold, openingEdit, onAssign, onHold, onSend, onOpen, onEdit }) {
+function Row({ r, p, similar, team, canWrite, busy, jobs, slots, canHold, openingEdit, onAssign, onHold, onSend, onOpen, onEdit }) {
   const assignedTo = (job) => p.assigned?.[job] || ''
   // Office papers: assigning a part only matters while it is pending.
   const canAssign = (j) => !j.actions || j.actions.some((a) => r.actions.includes(a)) || !!assignedTo(j.job)
@@ -1152,6 +1165,7 @@ function Row({ r, p, team, canWrite, busy, jobs, slots, canHold, openingEdit, on
             {p.name}
           </button>
           <span className="self-center"><PortalBadge customer={p} shape="tag" /></span>
+          {similar && <span className="self-center"><SimilarBadge similar shape="tag" /></span>}
           <span className={`text-[12px] ${muted} truncate shrink-0 max-w-[50%]`}>
             {[p.kw ? `${p.kw} kW` : null, p.dealer].filter(Boolean).join(' · ')}
           </span>
