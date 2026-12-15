@@ -427,23 +427,30 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   counts only when a filter other than status changes or a change was saved, and for the step
   list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). **45-day plan** (the only other button beside Print, same
   `installations:print`; `utils/printFortyFiveDayPlan.js`; Pending by dealer, the 45-day list, 45-day plan by dealer and
-  the Portal missing plan were folded into it): one call `all=true&category=new` (+ `category=on_hold&portal=missing`
-  for admins — on-hold customers appear only under Portal missing), then a window with a **filter bar** that redraws
+  the Portal missing plan were folded into it): one call `all=true&category=new` (+ `category=on_hold`
+  for admins), then a window with a **filter bar** that redraws
   the report in the browser, no new request (`planItems` → `filterPlan` → `planReportHtml`; `planChoices` counts each
-  picker's options under the other filters): **Portal** On portal (default, `portal_found`) / Portal missing / Both
-  (portal-missing customers then come last in a "Portal missing" table, a sub-heading per group); **Dealer** All / one
+  picker's options under the other filters): **Portal** On portal (default, `portal_found`) / Portal missing / On hold / All
+  (each customer is one `kindOf`: found / missing / hold; with All the portal-missing customers follow in a "Portal missing"
+  table and the on-hold ones last in an "On hold" table, a sub-heading per group; on-hold customers, on the portal or not,
+  are never counted in the 45-day numbers, tiles or totals — a separate "not counted" line); **Dealer** All / one
   (starts on the page's Dealer filter; "Dealer not set" = `NO_DEALER`); **Bank loan** All / any bank / no bank loan /
   one bank (`BANK_LOAN`, case ignored); **Type** All / Residential / Commercial (`INSTALLATION_TYPE`, `typeOf`: blank
-  counts as Residential, also in the row's R/C tag); **View** Groups (default) / List (one table, most days first);
+  counts as Residential, also in the row's R/C tag); **View** Groups (default) / List (one table, most days first) /
+  **Priority (30+ days)** (the priority sheet: only customers more than `PRIORITY_DAYS` = 30 days past the portal date,
+  never on hold or without a portal date; no groups — page 1 one line per dealer (mobile, 30+, past 45, 31–45, most days,
+  money), then each dealer's customers in one table, most days first, with an empty "Action / remarks" column and a
+  "Portal missing" tag under All; dealers ordered by most past 45 days, then most 30+ (`priorityByDealer`); continuous,
+  or each dealer on own pages with the tick; Portal = On hold shows a note);
   **Each dealer on own pages** (tick): page 1 = one line per dealer (customers per group, past 45 / 39–45 / under 39
-  days, Portal missing with Both, money for `payments:manage`), then each dealer on pages of their own
+  days, Portal missing / On hold with All, money for `payments:manage`), then each dealer on pages of their own
   (`<section class="dealer" data-dealer>`, mobile from the dealer list, tiles, only the groups they have, no Dealer
   column). Title follows the filters ("45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial"). Portal,
-  Bank loan, Type, View and the tick are remembered per device (`localStorage` `plan45.filters`). Who is listed: work up to the net meter
-  not finished, in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
+  Bank loan, Type, View and the tick are remembered per device (`localStorage` `plan45.filters`). Who is listed: new customers only (old never,
+  on hold too), work up to the net meter not finished and Subsidy Received not ticked (subsidy in = off), in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
   done = paperwork & net meter pending first, none = Not started last), each most days since the portal date first
   (target 45, green/amber/red like `portalDays.js`); no portal date = no day count, last, oldest `REGISTERED_DATE`
-  first, "Registered <date>". Page 1 (not split): counts per group (+ No portal date / On hold columns unless On portal;
+  first, "Registered <date>". Page 1 (not split): counts per group (+ a No portal date column unless On portal;
   money for `payments:manage`) and panels / inverters still to install per make + size over what is shown
   (`stillToInstall`: structure up vs all listed). Rows: name, name change, On hold (who / when / why), inspection,
   phone · consumer no · NP application no (`SUBSIDY_APP_NO`), city, "Bank loan: <bank>", one box per step, "Left:" line;
