@@ -362,10 +362,33 @@ Not yet:
   Structure, cement grouting, colour and panels are one to one. **Wiring & inverter is one job** (one assignment on
   Today and in Manage, both sections on the link, each send ticks only its own steps, assigned until both are done).
   **The panels worker's link also shows wiring & inverter**: they may send a section nobody has sent yet (even when the
-  job is assigned to someone else); a section sent by someone else is `locked` (shown, not sendable), and one done in
-  Manage without a send is locked "done". Parts they sent earlier stay, locked, while their step is still done, so they see it went through. A part
-  ticked in Manage, given to someone else, or un-ticked in Manage after it was sent leaves the link. Reassigning moves the part to the new worker's link; the old link answers 403 for it.
+  job is assigned to someone else); a section sent by someone else is `locked` (shown, not sendable). A job the link was
+  sent for stays after a Manage tick and can still be sent (see "Photos are the proof" below). Parts they sent earlier
+  stay, locked, while their step is still done, so they see it went through. A part given to someone else, or un-ticked
+  (Site work → Reset) after it was sent, leaves the link. Reassigning moves the part to the new worker's link; the old link answers 403 for it.
 - **Structure, cement grouting and colour** are site parts too: photos only (2 / 1 / 1 required + up to 2 optional,
-  no geo-tag). Sending ticks the step like the other parts (first tick wins; a Manage tick is never overwritten).
+  no geo-tag). Sending ticks the step like the other parts.
 - **Status everywhere**: each link records `sent_at`, `sends` and `opened_at` (first open). Today shows a chip per site
   row; `/site-work` lists one customer per row with a line per job.
+
+## Photos are the proof (December 2026)
+
+The app is moving from ticking by hand in Manage to ticking from the site links. Manage still ticks for now, so:
+
+- **A send overrides a Manage tick** (`work_steps.site_tick`): the part's steps become done with `source: "site"`, the
+  worker as "Done by" and **the day the photos were taken** as the date. The part's `ticked` lists every step it set or
+  took over, so a reset unticks them.
+- **The capture date is the source of truth.** The site page records when each photo was taken (`taken_at` /
+  `taken_how`: `camera` = the moment it was taken on the page, `exif` = the date inside a gallery photo, `file` = a
+  gallery file's date, a guess) and when the inverter code was scanned, and sends them as `taken`. `sc.work_day` takes
+  the latest India day among them; times in the future or before 2020 are dropped; with none, the send day is used.
+  Notes go to "Needs a look" (photos taken on different days, a guessed date, an impossible date, no date). Stored as
+  the part's `work_day`, `day_notes` and each photo's `taken_at`; a photo sent again unchanged keeps its time.
+- **The link keeps a job after a Manage tick.** A job the link was sent for, done and given to nobody else, stays on the
+  link; with no photos yet it can be sent (and the send overrides the tick). To send a link for work already ticked by
+  hand and given to someone else, untick it in Manage, assign it and send.
+- **Manage can't untick a step whose photos came in** (409, the tick is greyed out with the worker's name). Its date and
+  "Done by" can still be corrected. Site work → Reset removes the photos and the tick together.
+- **Installation date.** If a send moves INSTALLATION_DATE (from the inverter / panels dates) on a customer whose
+  documents were already made, the part records `install_date_changed` and Site Work says "make the documents again"
+  until they are made again (Annexure-1 and the guarantee certificate print that date).

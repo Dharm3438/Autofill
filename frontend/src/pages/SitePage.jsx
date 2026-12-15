@@ -154,11 +154,11 @@ function PhotoButtons({ onPhoto, camera = true, title, again = false }) {
           <ImageIcon className="w-4 h-4" /> Gallery
         </button>
         <input ref={fileRef} type="file" accept="image/*" className="hidden"
-          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f) }} />
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f, 'gallery') }} />
       </div>
       {open && (
         <FullScreenCamera title={title} onClose={() => setOpen(false)}
-          onCapture={(file) => { setOpen(false); onPhoto(file) }} />
+          onCapture={(file) => { setOpen(false); onPhoto(file, 'camera') }} />
       )}
     </>
   )
@@ -256,12 +256,25 @@ function draftFromServer(part, sent) {
   return { serial: s && (s.how === 'photo' ? { how: 'photo' } : { how: 'scan', value: s.value, format: s.format }), photos }
 }
 
-async function prepPhoto(file, slot) {
+// When a photo was taken: the server ticks the part's steps on that day
+// (the day the work was done, not the day it was sent).
+//   camera  taken here (or a code scanned here): now
+//   exif    from the gallery: the date inside the photo
+//   file    from the gallery without one: the file's date (a guess)
+async function takenOf(file, how) {
+  if (how !== 'gallery') return { taken_at: new Date().toISOString(), taken_how: 'camera' }
+  const exif = await readExifGps(file)   // before shrinking: that drops EXIF
+  if (exif.taken_at) return { taken_at: exif.taken_at, taken_how: 'exif' }
+  return { taken_at: new Date(file.lastModified || Date.now()).toISOString(), taken_how: 'file' }
+}
+
+async function prepPhoto(file, slot, how = 'camera') {
+  const taken = await takenOf(file, how)
   // The installation photo keeps more detail (it becomes a document).
   const big = slot === 'installation'
   let out = await shrinkPhoto(file, big ? 1600 : 1280, big ? 0.8 : 0.72)
   if (out.size > (big ? 280 : 200) * 1024) out = await shrinkPhoto(out, big ? 1280 : 1024, 0.6)
-  return { blob: out, uploaded: false, at: Date.now() }
+  return { blob: out, uploaded: false, at: Date.now(), ...taken }
 }
 
 // What Send needs before it can go.
@@ -286,7 +299,26 @@ function missing(part, draft, slots) {
   return []
 }
 
+// {slot: {at, how}} for the photos this send carries that were taken on this
+// phone (+ "serial": when the inverter code was scanned). Photos sent before
+// keep the time the server stored for them.
+function takenPayload(part, draft, slots) {
+  const out = {}
+  for (const slot of Object.keys(partPayload(part, draft, slots).photos || {})) {
+    const p = draft.photos[slot]
+    if (p?.taken_at) out[slot] = { at: p.taken_at, how: p.taken_how || 'file' }
+  }
+  if (part === 'inverter' && draft.serial?.how === 'scan' && draft.serial.at) {
+    out.serial = { at: draft.serial.at, how: 'camera' }
+  }
+  return out
+}
+
 function payload(part, draft, slots) {
+  return { ...partPayload(part, draft, slots), taken: takenPayload(part, draft, slots) }
+}
+
+function partPayload(part, draft, slots) {
   const photos = Object.fromEntries(Object.keys(draft.photos).map((s) => [s, true]))
   if (part === 'panels') {
     // Every panel's label picture goes: the photo of a label that wouldn't
@@ -327,7 +359,7 @@ function geoPayload(photo) {
 // The photos a send uses (unused ones, e.g. a label photo for a slot scanned
 // later, are not uploaded).
 function photosToSend(part, draft, slots) {
-  return Object.keys(payload(part, draft, slots).photos || {})
+  return Object.keys(partPayload(part, draft, slots).photos || {})
 }
 
 // The Wiring & inverter screen has one Send for both sections: it sends each
@@ -339,7 +371,7 @@ const WI_PARTS = ['inverter', 'wiring']
 function hasContent(part, draft) {
   if (!draft) return false
   if (part === 'inverter') return !!draft.serial || Object.keys(draft.photos || {}).length > 0
-  return Object.keys(payload(part, draft, 0).photos).length > 0
+  return Object.keys(partPayload(part, draft, 0).photos).length > 0
 }
 
 function wiPlan(info, drafts) {
@@ -1137,8 +1169,8 @@ function PartEditor({ part, info, draft, slots, update, status, onSend, bar = tr
 }
 
 function setPhoto(update, slot) {
-  return async (file) => {
-    const photo = await prepPhoto(file, slot)
+  return async (file, how) => {
+    const photo = await prepPhoto(file, slot, how)
     update((d) => ({ ...d, photos: { ...d.photos, [slot]: photo } }))
   }
 }
@@ -1192,7 +1224,8 @@ function GeoPhotoSlot({ photo, update, note }) {
         fresh: !meta?.fallback || Date.now() - (file.lastModified || 0) < 10 * 60 * 1000,
       }
       const { blob, geo } = await makeGeoPhoto(raw, base, note)
-      update((d) => ({ ...d, photos: { ...d.photos, installation: { blob, raw, geo, uploaded: false, at: Date.now() } } }))
+      update((d) => ({ ...d, photos: { ...d.photos, installation: {
+        blob, raw, geo, uploaded: false, at: Date.now(), taken_at: base.taken_at, taken_how: 'camera' } } }))
     } finally {
       setBusy(false)
     }
@@ -1211,7 +1244,8 @@ function GeoPhotoSlot({ photo, update, note }) {
         source: 'gallery',
         fresh: Date.now() - takenMs < 24 * 3600 * 1000,
       }
-      update((d) => ({ ...d, photos: { ...d.photos, installation: { ...prepared, geo } } }))
+      update((d) => ({ ...d, photos: { ...d.photos, installation: {
+        ...prepared, geo, taken_at: geo.taken_at, taken_how: exif.taken_at ? 'exif' : 'file' } } }))
     } finally {
       setBusy(false)
     }
@@ -1326,7 +1360,8 @@ function PanelsEditor({ info, draft, slots, update }) {
     snap?.().then((blob) => {
       if (!blob) return
       update((d) => (d.serials[target]?.value === value
-        ? { ...d, photos: { ...d.photos, [slot]: { blob, uploaded: false, at: Date.now() } } }
+        ? { ...d, photos: { ...d.photos, [slot]: { blob, uploaded: false, at: Date.now(),
+          taken_at: new Date().toISOString(), taken_how: 'camera' } } }
         : d))
     }).catch(() => {})
     const left = next.slice(0, slots).filter((s) => !s).length
@@ -1503,7 +1538,7 @@ function InverterEditor({ info, draft, update }) {
     if (/qr/i.test(format || '') && (!shape || warn)) {
       return { ok: false, message: 'That is a QR code (usually the WiFi code). Scan the barcode under MODEL, or tap “Can\'t scan”.' }
     }
-    update((d) => ({ ...d, serial: { how: 'scan', value, format } }))
+    update((d) => ({ ...d, serial: { how: 'scan', value, format, at: new Date().toISOString() } }))
     return { ok: true, message: warn ? `Saved — check: ${warn}` : 'Saved', done: true }
   }, [shape, update])
 
