@@ -56,7 +56,14 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
   const missingFields = report.missing_fields || []
   const documents = report.documents || []
   const canSave = Boolean(onSaveAndGenerate)
-  const inlineFields = canSave ? missingFields.filter((f) => editableField(f.key)) : []
+  const requiredInline = canSave ? missingFields.filter((f) => editableField(f.key)) : []
+  // Details known only after installation (inverter serial): never required.
+  // Filled in, they're saved too and their documents (WCR + Aadhaar) are made;
+  // left blank, those documents wait and everything else is made.
+  const optionalAll = report.optional_fields || []
+  const optionalInline = canSave ? optionalAll.filter((f) => editableField(f.key)) : []
+  const optionalNotes = optionalAll.filter((f) => !optionalInline.includes(f))
+  const inlineFields = [...requiredInline, ...optionalInline.map((f) => ({ ...f, optional: true }))]
   const otherFields = missingFields.filter((f) => !inlineFields.includes(f))
   // Derived fields that will be calculated once the inputs above are saved
   // (e.g. Total Panel Capacity from Panel Watt + No of Panels) don't block.
@@ -73,11 +80,11 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
     e.preventDefault()
     const data = {}
     const errs = {}
-    for (const { key } of inlineFields) {
+    for (const { key, optional } of inlineFields) {
       const field = editableField(key)
       const v = String(values[key] ?? '').trim()
       if (!v) {
-        errs[key] = 'Required.'
+        if (!optional) errs[key] = 'Required.'
       } else if (NUMERIC[field.kind]) {
         const n = Number(v)
         if (!Number.isFinite(n) || n < 0) errs[key] = 'Enter a valid number.'
@@ -144,6 +151,11 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
                   >
                     <label htmlFor={id} className="block text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1.5">
                       {field.label}
+                      {f.optional && (
+                        <span className="ml-1.5 text-xs font-normal text-gray-500 dark:text-gray-400">
+                          Optional · leave blank to make the other documents now
+                        </span>
+                      )}
                     </label>
                     {FIELD_HELP[f.key] && (
                       <p className="text-xs text-gray-500 dark:text-gray-400 -mt-0.5 mb-2">{FIELD_HELP[f.key]}</p>
@@ -186,7 +198,7 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
                     {err && <p className="mt-1 text-xs text-red-500 dark:text-red-400">{err}</p>}
                     {f.documents?.length > 0 && (
                       <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">
-                        Needed in: {f.documents.join(', ')}
+                        {f.optional ? 'Made only once filled in' : 'Needed in'}: {f.documents.join(', ')}
                       </p>
                     )}
                   </div>
@@ -194,6 +206,16 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
               })}
             </form>
           )}
+
+          {/* After-installation details that can't be typed here (installation date) */}
+          {optionalNotes.map((f) => (
+            <p key={f.key} className="flex items-start gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+              <Info className="w-3.5 h-3.5 mt-px flex-shrink-0" />
+              <span>
+                {f.documents.join(', ')} will be made once {f.label} is set. {DERIVED_HELP[f.key] || ''}
+              </span>
+            </p>
+          ))}
 
           {/* Missing fields that can't be typed in here */}
           {otherFields.length > 0 && (

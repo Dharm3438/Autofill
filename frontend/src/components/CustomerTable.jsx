@@ -227,9 +227,14 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
     try {
       try {
         const res = await getBundleLinks(customer.id)
-        const { files, datasheet } = res.data.data
-        const zip = await zipFromLinks(files, datasheet)
+        const { files, datasheet, quotation } = res.data.data
+        const zip = await zipFromLinks(files, datasheet, quotation, customer.CONSUMER_NAME)
         saveBlob(zip.blob, filename)
+        // The quotation (drawn here from the customer's details, no date).
+        if (quotation?.missing) toast(quotation.missing, { icon: '⚠️', duration: 8000 })
+        else if (quotation && !zip.quotation) {
+          toast('The quotation could not be added this time. Download again.', { icon: '⚠️' })
+        }
         // Inverter + panel datasheet: both sheets or nothing (services/datasheets.py).
         if (datasheet?.missing) toast(datasheet.missing, { icon: '⚠️', duration: 8000 })
         else if (datasheet && !zip.datasheet) {
