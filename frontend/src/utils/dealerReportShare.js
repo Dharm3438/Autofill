@@ -1,5 +1,5 @@
-// "Send to dealers" for the dealer-wise printouts (Installations: Pending by
-// dealer, 45-day plan by dealer; Request payments: Print). The print window
+// "Send to dealers" for the dealer-wise printouts (Installations: 45-day plan
+// with "Each dealer on own pages" ticked; Request payments: Print). The print window
 // gets a button beside Print that lists every dealer in the report; each is
 // sent in two WhatsApp taps, like receipts and quotations (utils/share.js):
 //   1 · Message  opens wa.me/<dealer mobile> with a short summary,
@@ -280,14 +280,18 @@ export async function dealerPdfBytes(win, dealer, { title, dateText, width = REP
  * @param {Window} win  the print window (its toolbar has a Print button and,
  *                      optionally, the Show picker; each dealer is a
  *                      <section class="dealer" data-dealer="…">)
- * @param {Object} opts { title (e.g. "Pending work"), dateText, width (layout px, default 1047),
- *                        dealers: [{dealer, phone, count (text), lines: [message lines]}] }
+ * @param {Object} opts { title (e.g. "Payment status"), dateText, width (layout px, default 1047),
+ *                        dealers: [{dealer, phone, count (text), lines: [message lines]}],
+ *                        picker (CSS selector of the dealer picker; default the toolbar's first select) }
+ * @returns {null | ((next: {title?, dealers}) => void)} call it after the report
+ *          was redrawn (filters changed): the list is rebuilt, PDFs made from the
+ *          old report are thrown away, and the button hides while `dealers` is empty.
  */
-export function addDealerSend(win, { title, dateText, width, dealers = [] }) {
+export function addDealerSend(win, { title, dateText, width, dealers = [], picker: pickerSel } = {}) {
   const doc = win?.document
-  if (!doc || !doc.body) return
+  if (!doc || !doc.body) return null
   const toolbar = doc.querySelector('.toolbar')
-  if (!toolbar || !dealers.length) return
+  if (!toolbar) return null
   doc.head.appendChild(el(doc, 'style', { text: CSS }))
   // Phones: lay the window out at the screen's width so the toolbar (Send,
   // Print) and the dealer list fit on screen; the wide tables scroll sideways.
@@ -306,17 +310,18 @@ export function addDealerSend(win, { title, dateText, width, dealers = [] }) {
 
   // PDFs are made one at a time (one off-screen copy, less memory on phones)
   // and kept for the window's life.
-  const files = new Map()
+  let files = new Map()
   let queue = Promise.resolve()
   function makeFile(dealer) {
     if (!files.has(dealer)) {
+      const mine = files
       const job = queue.then(async () => {
         const bytes = await dealerPdfBytes(win, dealer, { title, dateText, width })
         return new win.File([bytes], reportFileName(dealer, title), { type: 'application/pdf' })
       })
       queue = job.catch(() => {})
       files.set(dealer, job)
-      job.catch(() => files.delete(dealer))
+      job.catch(() => mine.delete(dealer))
     }
     return files.get(dealer)
   }
@@ -330,7 +335,7 @@ export function addDealerSend(win, { title, dateText, width, dealers = [] }) {
     win.setTimeout(() => win.URL.revokeObjectURL(url), 10_000)
   }
 
-  const rows = dealers.map((d) => {
+  const makeRow = (d) => {
     const state = el(doc, 'span', { class: 'ds-state' })
     const setState = (text, cls = '') => { state.textContent = text; state.className = `ds-state ${cls}` }
     const sendable = !!waNumber(d.phone)
@@ -383,11 +388,14 @@ export function addDealerSend(win, { title, dateText, width, dealers = [] }) {
     ])
     const row = el(doc, 'div', { class: 'ds-row' }, [who, el(doc, 'div', { class: 'ds-acts' }, [msgBtn, pdfBtn])])
     return { dealer: d.dealer, row }
-  })
+  }
+  let rows = []
+  const list = el(doc, 'div', { class: 'ds-list' })
+  const heading = el(doc, 'h2')
 
   const showAll = el(doc, 'button', { type: 'button', text: 'Show every dealer' })
   const foot = el(doc, 'div', { class: 'ds-foot' }, [
-    el(doc, 'span', { text: 'Showing the dealer picked in Show. ' }),
+    el(doc, 'span', { text: 'Showing the picked dealer only. ' }),
     showAll,
   ])
   const back = el(doc, 'div', { class: 'ds-back', style: 'display:none' })
@@ -395,7 +403,7 @@ export function addDealerSend(win, { title, dateText, width, dealers = [] }) {
   back.appendChild(el(doc, 'div', { class: 'ds-panel', role: 'dialog', 'aria-label': 'Send to dealers' }, [
     el(doc, 'div', { class: 'ds-top' }, [
       el(doc, 'div', {}, [
-        el(doc, 'h2', { text: `Send ${title} to dealers` }),
+        heading,
         el(doc, 'p', {
           text: probe
             ? 'Two taps per dealer: 1 opens their WhatsApp chat with a short summary; 2 shares their own pages as a PDF — pick their chat in the share menu. No other dealer\'s customers are in it.'
@@ -404,19 +412,19 @@ export function addDealerSend(win, { title, dateText, width, dealers = [] }) {
       ]),
       el(doc, 'button', { type: 'button', class: 'ds-x', 'aria-label': 'Close', text: '×', onclick: close }),
     ]),
-    el(doc, 'div', { class: 'ds-list' }, rows.map((r) => r.row)),
+    list,
     foot,
   ]))
   back.addEventListener('click', (e) => { if (e.target === back) close() })
   doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') close() })
   doc.body.appendChild(back)
 
-  const picker = toolbar.querySelector('select')
+  const picker = pickerSel ? doc.querySelector(pickerSel) : toolbar.querySelector('select')
   const picked = () => (picker && picker.value) || ''
   let showEveryone = false
   function render() {
     const one = picked()
-    const only = !showEveryone && one && rows.some((r) => r.dealer === one)
+    const only = !showEveryone && one && rows.length > 1 && rows.some((r) => r.dealer === one)
     for (const r of rows) r.row.style.display = only && r.dealer !== one ? 'none' : ''
     foot.style.display = only ? '' : 'none'
   }
@@ -436,4 +444,18 @@ export function addDealerSend(win, { title, dateText, width, dealers = [] }) {
   picker?.addEventListener('change', label)
   const printBtn = [...toolbar.querySelectorAll('button')].pop()
   toolbar.insertBefore(openBtn, printBtn || null)
+
+  function update(next) {
+    if (next.title) title = next.title
+    files = new Map() // the report changed: PDFs from before are stale
+    rows = (next.dealers || []).map(makeRow)
+    list.replaceChildren(...rows.map((r) => r.row))
+    heading.textContent = `Send ${title} to dealers`
+    openBtn.style.display = rows.length ? '' : 'none'
+    if (!rows.length) close()
+    label()
+    render()
+  }
+  update({ dealers })
+  return update
 }

@@ -145,7 +145,10 @@ class ProjectionTest(unittest.TestCase):
     def test_step_and_payment_saves_read_only_what_they_use(self):
         run(installations.update_installation_step(
             str(self.cid), "painting", InstallationStepUpdate(status="done"), user=self.admin))
-        self.assertEqual(set(self.db.customers.projections[-1]) - {"_id"}, {"CONSUMER_NAME", "installation_steps", "today_assign"})
+        read = set(self.db.customers.projections[-1]) - {"_id"}
+        site_read = {f for f in read if f.startswith("site.")}   # which steps can't be un-ticked
+        self.assertEqual(read - site_read, {"CONSUMER_NAME", "installation_steps", "today_assign"})
+        self.assertTrue(all(f.endswith((".sent_at", ".worker")) for f in site_read))
         stored = self.raw.customers.find_one({"_id": self.cid})
         self.assertEqual({s["key"] for s in stored["installation_steps"] if s["status"] == "done"},
                          {"structure", "painting"})

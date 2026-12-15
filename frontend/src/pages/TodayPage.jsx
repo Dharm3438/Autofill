@@ -22,7 +22,7 @@ import CustomerModal from '../components/CustomerModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
   card, muted, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
-  dateLine, copyText, customerLines, SITE_LINK_JOBS, JOB_NAME, shortDay, linkStatus,
+  dateLine, copyText, customerLines, SITE_LINK_JOBS, JOB_NAME, jobAllSent, shortDay, linkStatus,
 } from '../components/today/shared'
 
 // Today page: the server (GET /api/today) decides which list each customer is
@@ -46,12 +46,10 @@ const TEAMS = [
     rule: 'Structure done, grouting not done. Can be done the same day as the structure.' },
   { id: 'painting', name: 'Colour / coating', who: 'Colour', section: 'Site work',
     rule: 'Structure done, colour not done. Can be done the same day as the structure.' },
-  { id: 'wiring', name: 'Wiring', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done, wiring not done. The inverter usually goes in on the same visit (see Inverter).' },
-  { id: 'inverter', name: 'Inverter', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done, inverter not installed.' },
+  { id: 'wiring', name: 'Wiring & inverter', who: 'Wiring & fitting team', section: 'Site work',
+    rule: 'Structure done; wiring or inverter not done. One assignment for both: the worker\'s link shows both, and each one they send is ticked. Leaves this list once both are done.' },
   { id: 'panels', name: 'Panels', who: 'Wiring & fitting team', section: 'Site work',
-    rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be assigned. Wiring and inverter can come before or after.' },
+    rule: 'Structure done. Ready once their share (cost − subsidy) is paid; the rest show what is missing, but can still be assigned. The panels worker\'s link also shows wiring & inverter, to send whatever nobody has sent yet.' },
   // Office papers: two assignments (ASSIGN_JOBS): Documents ready, and DCR
   // ready + RTS upload. One flat list (no payment split, no Hold).
   { id: 'office', name: 'Office papers', who: 'Documents ready · DCR & RTS (assign each)', section: 'After installation',
@@ -74,11 +72,11 @@ const OFFICE_LABEL = { document_upload: 'Documents', dcr_ready: 'DCR', rts_uploa
 // Done tables: which entries of a customer's `done` (routers/today.done_record)
 // make them done for a list. Office papers = all three parts.
 const JOB_DONE = {
-  structure: ['structure'], grouting: ['grouting'], painting: ['painting'], wiring: ['wiring'],
-  inverter: ['inverter'], panels: ['panels'], office: ['documents', 'dcr', 'rts'],
+  structure: ['structure'], grouting: ['grouting'], painting: ['painting'], wiring: ['wiring', 'inverter'],
+  panels: ['panels'], office: ['documents', 'dcr', 'rts'],
   net_meter: ['net_meter'], subsidy: ['subsidy'],
 }
-const DONE_PART_LABEL = { documents: 'Documents', dcr: 'DCR', rts: 'RTS' }
+const DONE_PART_LABEL = { documents: 'Documents', dcr: 'DCR', rts: 'RTS', wiring: 'Wiring', inverter: 'Inverter' }
 const DONE_DAYS = 30   // routers/today.DONE_DAYS: without a search, Done shows this many days back
 const NO_CUSTOMERS = {}
 
@@ -445,7 +443,8 @@ export default function TodayPage() {
   const districts = useMemo(() => [...new Set(Object.values(people).map((p) => p.district).filter(Boolean))].sort(), [people])
   const dealers = useMemo(() => [...new Set(Object.values(people).map((p) => p.dealer).filter(Boolean))].sort(), [people])
 
-  const current = TEAMS.find((t) => t.id === team) || TEAMS[0]
+  // 'inverter' (remembered from before Wiring & inverter became one list) → 'wiring'.
+  const current = TEAMS.find((t) => t.id === (team === 'inverter' ? 'wiring' : team)) || TEAMS[0]
   // Phones: keep the chosen list's pill in view in the sideways strip (moves
   // only the strip, never the page).
   const stripRef = useRef(null)
@@ -517,7 +516,7 @@ export default function TodayPage() {
     // the new worker until Send. Ask first.
     const p = people[row.id]
     const old = p?.assigned?.[job]
-    const oldLink = old && old !== worker && SITE_LINK_JOBS.has(job) && !p.site_sent?.[job] ? p.links?.[old] : null
+    const oldLink = old && old !== worker && SITE_LINK_JOBS.has(job) && !jobAllSent(p, job) ? p.links?.[old] : null
     if (oldLink) {
       const ok = await confirm({
         title: worker ? `Give ${JOB_NAME[job]} to ${worker}?` : `Take ${JOB_NAME[job]} off ${old}?`,

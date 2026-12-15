@@ -119,7 +119,7 @@ UPLOAD_KINDS = {"installation": "Installation photo", "np_stamp": "Stamped NP pa
                 "aadhar": "Aadhaar photo"}
 PAYMENT_MODES = {"cash": "Cash", "online": "Online", "cheque": "Cheque"}
 JOB_LABELS = {"structure": "Solar Structure", "grouting": "Cement Grouting", "colour": "Painting / Coating",
-              "wiring": "Wiring & Electrical", "inverter": "Inverter", "panels": "Solar Panels",
+              "wiring": "Wiring & Inverter", "inverter": "Inverter", "panels": "Solar Panels",
               "painting": "Painting / Coating", "office": "Documents Ready", "dcr_rts": "DCR Ready & RTS Upload",
               "net_meter": "Net Meter Installation"}
 OTHER_LABELS = {"roles": "Roles", "is_active": "Active", "email": "Email", "username": "Username",
@@ -262,7 +262,7 @@ def describe(a: dict, created: dict | None = None) -> dict:
         changes = [{"label": f"Worker · {job}", "from": w.get("from") or DASH, "to": w.get("to") or DASH}]
     elif action == "site_link_sent":
         if d.get("worker"):
-            jobs = ", ".join(PART_LABELS.get(j, j) for j in d.get("jobs") or [])
+            jobs = ", ".join(JOB_LABELS.get(j) or PART_LABELS.get(j, j) for j in d.get("jobs") or [])
             note = f"Link for {d['worker']}" + (f": {jobs}" if jobs else "") + (" (new link)" if d.get("renew") or d.get("new") else "")
     elif action == "site_link_cancelled":
         note = "Link of " + ", ".join(d.get("workers") or []) if d.get("workers") else ""

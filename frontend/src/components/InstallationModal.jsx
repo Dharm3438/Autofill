@@ -11,7 +11,7 @@ import { sendSiteLinks } from '../api/site'
 import toast from 'react-hot-toast'
 import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
 import {
-  TONE, customerLines, dateLine, JOB_NAME, linkStatus, shortDay, SITE_LINK_JOBS,
+  TONE, customerLines, dateLine, JOB_NAME, linkStatus, shortDay, SITE_LINK_JOBS, jobAllSent,
 } from './today/shared'
 
 import { fmtDate } from '../utils/format'
@@ -353,8 +353,20 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     setGroupEdits((prev) => ({ ...prev, [gkey]: { ...prev[gkey], [field]: value } }))
   }
 
+  // A step whose site-link photos came in can't be unticked here (the server
+  // refuses it too): Site work → Reset removes the photos and the tick
+  // together. Its date and "Done by" stay editable.
+  function siteLocked(key) {
+    const saved = steps.find((st) => st.key === key)
+    if (saved?.status !== 'done' || !saved.site_lock) return false
+    toast.error(`${saved.label} came in with photos from ${saved.site_lock}'s site link, so it can't be unticked here. `
+      + 'If that work isn\'t done, use Site work → Reset.', { duration: 7000 })
+    return true
+  }
+
   function toggleGroupMember(gkey, key) {
     const markingDone = edits[key]?.status !== 'done'
+    if (!markingDone && siteLocked(key)) return
     setEdits((prev) => ({
       ...prev,
       [key]: { ...prev[key], status: markingDone ? 'done' : 'pending' },
@@ -424,6 +436,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   }
 
   function toggleDone(key) {
+    if (edits[key]?.status === 'done' && siteLocked(key)) return
     setEdits((prev) => {
       const cur = prev[key]
       const nextStatus = cur.status === 'done' ? 'pending' : 'done'
@@ -534,7 +547,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
   async function onAssign(job, worker) {
     const p = assign?.person || {}
     const old = p.assigned?.[job]
-    const oldLink = old && old !== worker && SITE_LINK_JOBS.has(job) && !p.site_sent?.[job] ? p.links?.[old] : null
+    const oldLink = old && old !== worker && SITE_LINK_JOBS.has(job) && !jobAllSent(p, job) ? p.links?.[old] : null
     if (oldLink) {
       const ok = await confirm({
         title: worker ? `Give ${JOB_LABEL[job]} to ${worker}?` : `Take ${JOB_LABEL[job]} off ${old}?`,
@@ -634,7 +647,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
       >
         <button
           onClick={() => toggleDone(step.key)}
-          title={done ? 'Mark as pending' : 'Mark as done'}
+          title={done ? (step.site_lock ? `Photos came from ${step.site_lock}'s site link: untick with Site work → Reset` : 'Mark as pending') : 'Mark as done'}
           aria-pressed={done}
           className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${done
             ? 'bg-emerald-500 text-white hover:bg-emerald-600'
@@ -743,7 +756,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
               <button
                 key={m.key}
                 onClick={() => toggleGroupMember(item.key, m.key)}
-                title={done ? 'Mark as pending' : 'Mark as done'}
+                title={done ? (m.site_lock ? `Photos came from ${m.site_lock}'s site link: untick with Site work → Reset` : 'Mark as pending') : 'Mark as done'}
                 aria-pressed={done}
                 className={`inline-flex items-center gap-1.5 h-7 pl-1.5 pr-2.5 rounded-lg border text-[12px] font-medium transition-colors ${done
                   ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200'

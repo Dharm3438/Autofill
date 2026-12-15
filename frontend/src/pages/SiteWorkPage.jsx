@@ -441,7 +441,8 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
 
   const partHead = (p) => parts[p] && (
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 mb-2">
-      <span>By <b className="text-gray-700 dark:text-gray-300">{parts[p].worker}</b> · {when(parts[p].sent_at)}{parts[p].send_count > 1 ? ` · sent ${parts[p].send_count} times` : ''}</span>
+      <span>By <b className="text-gray-700 dark:text-gray-300">{parts[p].worker}</b> · {when(parts[p].sent_at)}{parts[p].send_count > 1 ? ` · sent ${parts[p].send_count} times` : ''}
+        {parts[p].work_day && <> · work done <b className="text-gray-700 dark:text-gray-300" title="The day the photos were taken: the step is ticked with it">{parts[p].work_day.split('-').reverse().join('-')}</b></>}</span>
       {!parts[p].owner_cleared && (
         <button type="button" onClick={() => clearOwner(p)} className="flex items-center gap-1 text-gray-500 hover:text-gray-800"><Unlock className="w-3.5 h-3.5" /> Let someone else send</button>
       )}

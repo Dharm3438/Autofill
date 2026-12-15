@@ -268,9 +268,12 @@ documents / dcr_rts; none = site worker), active, added_from_customer_form?, cre
 ### Installation steps — READ `docs/INSTALLATION_STEPS.md` FIRST
 - One field: `installation_steps` on the customer (what Manage shows; each step stamped with
   `tick_id`, `source`, `ticked_at`, `ticked_by`). **Only `services/work_steps.py` writes it**
-  (`tick` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
-  pending" (never overwrites), Manage edits carry `base` and
-  get a 409 `{conflict: "steps", steps}` if someone else changed the step. **Only
+  (`tick` / `site_tick` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
+  pending" (never overwrites), except a site-link send (`site_tick`), whose photos override a Manage tick
+  (done on the day the photos were taken, "Done by" = the worker). Manage edits carry `base` and
+  get a 409 `{conflict: "steps", steps}` if someone else changed the step; Manage can't untick a step
+  whose site photos came in (409, `site_locks`; steps carry `site_lock` = the worker, the tick is greyed out;
+  date / Done by stay editable; Site work → Reset unticks it with the photos). **Only
   `models/work_rules.py` (`Work`) decides progress** (`done`, `reached` = ticked or proven by a later
   tick, `not_ticked`, `job_finished`) — Today, Request payments and Inventory use it. New
   automatic ticks (site/signing links, uploads) call `work_steps.tick`/`auto_tick` with a `source`.
@@ -309,7 +312,7 @@ INSPECTION_DONE (bool)                         — tick box "Inspection Done" (f
   `INSPECTION_QUERIES` in `models/customer.py`; customer answers and overview rows always carry a yes / no; the portal
   import stores it from the category). Installations rows show an "Inspection done / pending" badge and the Filters
   menu's "Only" box filters on it (`flag=inspection_pending|inspection_done`); every Installations print (Print list +
-  its Excel "Inspection" column, Pending by dealer, 45-day plan, by dealer, Portal missing plan) tags each customer.
+  its Excel "Inspection" column, and the 45-day plan) tags each customer.
 INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
   wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),
   any other text is a 422. **Required** (REQUIRED_CUSTOMER_FIELDS; older customers may have null until edited);
@@ -422,35 +425,33 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   sets the status filter). `summary=false` /
   `meta=false` leave out the counts / the step list + missing-field options: the page asks for the
   counts only when a filter other than status changes or a change was saved, and for the step
-  list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). **Pending by dealer** (next to Print, same
-  `installations:print`; `utils/printPendingByDealer.js`): every new customer (not on hold) with a step before Subsidy
-  Received still to do (`PENDING_COLUMNS`: structure, colour, grouting, the Solar Wiring step only, inverter, panels,
-  Docs, DCR, RTS, net meter), from the overview with `all=true&category=new` (follows only the Dealer filter). Page 1 =
-  a per-dealer summary; then each dealer on pages of their own (dealer mobile from the dealer list), in two sections —
-  Structure pending / Structure done, other work pending — each customer once, oldest first (days since registered /
-  since the structure), ✓ or an empty box per step, Total / Received / Balance (`payments:manage` only) and a blank
-  Remarks column. Landscape A4; the window's Show picker prints one dealer. Overview rows carry `SOLAR_CAPACITY` and
-  `REGISTERED_DATE` for it. **45-day plan** (next to it, same `installations:print`; `utils/printFortyFiveDayPlan.js`):
-  new customers on the portal (`all=true&category=new&portal=found`, ignores the page's filters) whose work up to the net
-  meter isn't finished, in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
+  list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). **45-day plan** (the only other button beside Print, same
+  `installations:print`; `utils/printFortyFiveDayPlan.js`; Pending by dealer, the 45-day list, 45-day plan by dealer and
+  the Portal missing plan were folded into it): one call `all=true&category=new` (+ `category=on_hold&portal=missing`
+  for admins — on-hold customers appear only under Portal missing), then a window with a **filter bar** that redraws
+  the report in the browser, no new request (`planItems` → `filterPlan` → `planReportHtml`; `planChoices` counts each
+  picker's options under the other filters): **Portal** On portal (default, `portal_found`) / Portal missing / Both
+  (portal-missing customers then come last in a "Portal missing" table, a sub-heading per group); **Dealer** All / one
+  (starts on the page's Dealer filter; "Dealer not set" = `NO_DEALER`); **Bank loan** All / any bank / no bank loan /
+  one bank (`BANK_LOAN`, case ignored); **Type** All / Residential / Commercial (`INSTALLATION_TYPE`, `typeOf`: blank
+  counts as Residential, also in the row's R/C tag); **View** Groups (default) / List (one table, most days first);
+  **Each dealer on own pages** (tick): page 1 = one line per dealer (customers per group, past 45 / 39–45 / under 39
+  days, Portal missing with Both, money for `payments:manage`), then each dealer on pages of their own
+  (`<section class="dealer" data-dealer>`, mobile from the dealer list, tiles, only the groups they have, no Dealer
+  column). Title follows the filters ("45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial"). Portal,
+  Bank loan, Type, View and the tick are remembered per device (`localStorage` `plan45.filters`). Who is listed: work up to the net meter
+  not finished, in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
   done = paperwork & net meter pending first, none = Not started last), each most days since the portal date first
-  (target 45, green/amber/red like `portalDays.js`). Page 1: counts per group (past 45 / 39–45 / under 39 days, money for
-  `payments:manage`) and panels / inverters still to install per make + size (`stillToInstall`: structure up vs all
-  listed). Rows: name, name change, phone · consumer no · NP application no (`SUBSIDY_APP_NO`, on overview rows), city, "Bank loan: <bank>", one box per step, "Left:" line;
-  inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`
-  on overview rows), portal date + due date, days. Release order is not tracked yet. **Portal missing plan** (next to it, same file,
-  `portal: 'missing'` → `?portal=missing`): the same report for customers not on the portal's list, **new and on hold** (two overview calls, `category=new` +
-  `category=on_hold` — admins only, any category; marked "On hold" with since / by / reason, own summary column) (`PLAN_MODES`); same
-  groups and rows; those without a portal date have no day count, come last in their group (oldest `REGISTERED_DATE` first),
-  show "Registered <date>" and are counted in a "No portal date" summary column. Row `steps` carry only key/status/date/who —
-  labels come from the step list. **45-day list** (next to it, same file, `flat: true` → `flatPlanHtml` / `flatFortyFiveDayPlan`): the 45-day plan's customers, rows, badges and page-1 figures in **one table, no groups**, most days since the portal date first (no portal date last). **45-day plan by dealer** (next to it, same file, `byDealer: true`;
-follows the page's Dealer filter; one overview call with no `portal` + `on_hold&portal=missing` for admins): the same
-customers, groups and rows split by dealer (`groupPlanByDealer`) — page 1 =
-one line per dealer (customers per group, past 45 / 39–45 / under 39 days, money for `payments:manage`, Portal missing
-count) + panels / inverters still to install (portal found only); then each dealer on pages of their own (mobile from the
-dealer list, tiles, only the groups they have, no Dealer column, numbered from 1) and, last, one **Portal missing** table
-(`missing`: the Portal missing plan's customers of that dealer, new and on hold, a sub-heading per group); a dealer with
-only portal-missing customers gets pages too; the window's Show picker prints one dealer. Customer endpoints read only the fields they use (projections;
+  (target 45, green/amber/red like `portalDays.js`); no portal date = no day count, last, oldest `REGISTERED_DATE`
+  first, "Registered <date>". Page 1 (not split): counts per group (+ No portal date / On hold columns unless On portal;
+  money for `payments:manage`) and panels / inverters still to install per make + size over what is shown
+  (`stillToInstall`: structure up vs all listed). Rows: name, name change, On hold (who / when / why), inspection,
+  phone · consumer no · NP application no (`SUBSIDY_APP_NO`), city, "Bank loan: <bank>", one box per step, "Left:" line;
+  inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`),
+  portal date + due date, days, Total / Received / Balance (`payments:manage`). Row `steps` carry only
+  key/status/date/who — labels come from the step list. The window has a phone viewport (filter bar wraps and isn't
+  pinned there; each section scrolls sideways). `node frontend/scripts/check-plan-filters.mjs` checks the filters and
+  every combination's customers. Overview rows carry `SOLAR_CAPACITY` and `REGISTERED_DATE` for it. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.
 - **In portal / Portal missing** (`portal_found`, bool): is the customer's consumer number on the government
@@ -563,9 +564,11 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   system, stage + since + subsidy (portal / by kW / commercial), payments by date, Total / Received / Balance / Due now,
   a blank Collected / remarks box and signature lines; the window's Show picker prints one dealer.
   Tests: `backend/tests/test_payment_due.py`.
-- **Send to dealers** (the dealer-wise printouts: Installations' Pending by dealer and 45-day plan by dealer, and
-  Request payments' Print; `utils/dealerReportShare.js`, `addDealerSend` called by each print file after writing the
-  window): a button beside Print ("WhatsApp to <dealer>" while Show picks one) lists every dealer in the report with
+- **Send to dealers** (the dealer-wise printouts: Installations' 45-day plan with "Each dealer on own pages" ticked,
+  and Request payments' Print; `utils/dealerReportShare.js`, `addDealerSend` called by each print file after writing the
+  window; it returns an `update({title, dealers})` the 45-day plan calls after every redraw — `dealerSendList` builds
+  the list from the current filters, the button hides without the tick, PDFs made before are dropped): a button beside
+  Print ("WhatsApp to <dealer>" while the dealer picker picks one) lists every dealer in the report with
   their mobile (dealer list); two taps each, like receipts: **1 · Message** opens wa.me/<dealer mobile> with a summary
   (lines built per report: counts, Received / Balance only with `payments:manage` — the Request payments one always
   has money, like its page), **2 · Send PDF** shares that dealer's own section only (never the summary page or another
@@ -575,12 +578,12 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   table header on continued pages (`pageBreaks` / `headAt`, `node frontend/scripts/check-dealer-pages.mjs`), JPEGs in
   pdf-lib with a "dealer · page n of m" footer; ~170 KB a page. Nothing is logged or stored. It also gives these print
   windows a phone viewport (toolbar wraps, each section scrolls sideways on its own). To add it to another dealer-wise
-  report: `<section class="dealer" data-dealer="…">` per dealer and an `addDealerSend(win, {title, dateText, dealers})` call.
+  report: `<section class="dealer" data-dealer="…">` per dealer and an `addDealerSend(win, {title, dateText, dealers, picker?})` call.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without
   Subsidy Received lands on each job list it can be worked on now: Structure (nothing
-  done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; no stock is
+  done) → Cement grouting / Colour / Wiring & inverter (one list; all once the structure is up; no stock is
   checked) → Panels (structure
   up; wiring/inverter not needed first) → Office (panels done; one button each for Documents ready, DCR ready, RTS uploaded, in any order;
   the row stays until all three are done) → Net meter (all three office steps done;
@@ -603,7 +606,9 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   remembered per device in `localStorage` `today.view`). The old Plan / Team's day / How it went tabs, their
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
-  structure, grouting, colour, wiring, inverter, panels, net meter (every worker), and two on Office papers:
+  structure, grouting, colour, **Wiring & inverter** (job `wiring`: one list, one assignment for the wiring group and the
+  inverter, kept until both are done; Manage's inverter step uses the same box — `STEP_JOB`; old `today_assign.inverter`
+  values are folded into it at startup, `merge_inverter_assignments`), panels, net meter (every worker), and two on Office papers:
   `office` = Documents ready and `dcr_rts` = DCR ready + RTS upload together, each offered to the workers set to do
   that task (a task nobody does is left out of `workers`: no Assign box). An Office papers
   row has an Assign box + Send for each part (`ASSIGN_JOBS` in `TodayPage.jsx`) and stays one flat list with no Hold) — the site jobs
@@ -754,12 +759,18 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   customer_ids}`): one per worker and customer (`site.links[]` {token, worker, scoped: true, jobs, issued_at, sent_at, sends,
   opened_at, expires_at, cancelled_at}); Send again reuses and renews it; a worker's older unscoped link (made from the
   retired Manage → Site link window) is cancelled then. Nothing is made for a worker with no site job assigned there.
-  **The page shows only that worker's parts, one to one with Today** (`link_view` → `scope` + `locked`): a part assigned to
-  them now (they send it); **wiring and inverter go together**: either one assigned shows both, and the other is theirs to
-  send too unless it is done or given to someone else (then `locked`, look only: "Sent by …" with the photos, "Done …",
-  "Given to …"); a part they sent earlier stays, locked ("You sent this"), only while its step is still done. Nothing else: a part
-  ticked in Manage, given to someone else, or un-ticked in Manage after they sent it leaves the link (assign it again and
-  it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was given to Y. Ask the office."). Reassigning on Today moves the part to the new worker's link; an empty scope
+  **The page shows only that worker's jobs, one to one with Today** (`link_view` → `scope` + `locked`; `LINK_JOBS` /
+  `PART_JOB` in `routers/site.py`): Structure, Cement grouting, Colour and Panels are one to one (the job assigned to them
+  now; they send it). **Wiring & inverter is one job** (both sections on the link; sending either ticks only its own
+  steps; it stays assigned, so both stay on the link, until both are done). **The panels worker's link shows Wiring &
+  inverter too** (while panels are assigned to them, and after the panels are done if their link was sent for panels —
+  the link's `jobs`): they may send a section nobody has sent yet, even when Wiring & inverter is assigned to someone else.
+  A section sent by someone else is `locked` ("Sent by …", look only) on every other link. **A job the link was sent
+  for stays on it after it is ticked in Manage** (done, given to nobody else): with no photos yet it can still be sent,
+  and the send takes over the Manage tick; once sent it is locked ("You sent this") while its step is still done. Nothing
+  else: a part given to someone else, or un-ticked (Site work → Reset) after they sent it, leaves the link (assign it
+  again and it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was already sent by Y" / "X was given to Y.
+  Ask the office."). Reassigning on Today moves the job to the new worker's link; an empty scope
   shows "Nothing to send here right now". Six parts in page order: **Structure** (2 required photos: whole structure,
   base / legs), **Cement grouting** (1), **Colour** (1) — each + up to 2 optional photos (`PHOTO_PARTS`, slots
   `photo_<n>` / `extra_<n>`, no geo-tag, `clean_photo_part`), sending ticks the step (structure / cement_grouting /
@@ -780,8 +791,14 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   customers by index; a serial on another customer's site list or DCR is refused, 409), the inverter serial into
   INVERTER_SR_NO (never over a different saved one: `conflict`), the installation photo as the installation photo document
   (not over an office upload: `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels,
-  Wiring → the wiring group, Inverter → inverter, with or without a serial; date today, Done by = the worker; a done step is
-  untouched). A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
+  Wiring → the wiring group, Inverter → inverter, with or without a serial; `work_steps.site_tick`: Done by = the worker,
+  **date = the day the photos were taken**, over a Manage tick too). **Capture date**: the page records each photo's
+  `taken_at` / `taken_how` (camera = now; gallery = the EXIF date, else the file's date, a guess) and the inverter scan's
+  time, sent as `taken` {slot: {at, how}}; `sc.work_day` takes the latest India day among them (future or pre-2020 times
+  dropped; none = the send day), stored as the part's `work_day` + `day_notes` ("Needs a look": different days, guessed,
+  impossible, unknown) and per photo `taken_at`; a resend keeps a same-size photo's stored time. If that moves
+  INSTALLATION_DATE on a customer whose documents were already made (`doc_started_at`), `install_date_changed`
+  {from, to, at} → "Needs a look: make the documents again" until they are made again. A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
   the installation photo is taken with the camera; GPS starts when the camera opens; "Pick geo-tagged photo from gallery"
   is always offered beside it (a photo already stamped by a GPS camera app: kept
   as it is, its EXIF GPS + date read by `utils/exifGps.js` before shrinking, `source: gallery`, always "Needs a look"); the address comes from
