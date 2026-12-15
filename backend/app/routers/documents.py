@@ -7,6 +7,7 @@ from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
 from ..services import activity, datasheets, storage
 from bson import ObjectId
+from ..models.quotation import CUSTOMER_QUOTATION_FIELDS, customer_quotation
 from ..services.doc_status import claim_generation, effective_doc_status, generation_running
 
 from ..services.doc_generation import (
@@ -19,6 +20,7 @@ from ..services.doc_generation import (
     documents_on_hold,
     held_summary,
     held_message,
+    optional_fields_report,
     NP_FIRST_PAGE_SUFFIX as _NP_FIRST_PAGE_SUFFIX,
     NP_AGREEMENT_SUFFIX as _NP_AGREEMENT_SUFFIX,
     UPLOAD_PREFIX as _UPLOAD_PREFIX,
@@ -56,6 +58,8 @@ async def generate_documents(
             detail={
                 "message": "Some required fields are missing. Fill them in before generating documents.",
                 **missing,
+                # Inverter serial / installation date: shown as optional, never required.
+                "optional_fields": optional_fields_report(customer),
             },
         )
 
@@ -213,11 +217,13 @@ async def download_links(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     files = await bundle_links(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not files:
         raise HTTPException(status_code=404, detail="No documents found")
-    return {"success": True, "data": {"files": files, "datasheet": datasheet_links(customer)}}
+    # The quotation (bank loans) is drawn in the browser from these values and
+    # added to the zip; {missing} when the customer lacks what it needs.
+    return {"success": True, "data": {"files": files, "datasheet": datasheet_links(customer),
+                                      "quotation": customer_quotation(customer)}}
 
 
-_LINKS_FIELDS = {"r2_prefix": 1, "CONSUMER_NAME": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
-                 "PANEL_COMPANY": 1, "PANEL_WATT": 1}
+_LINKS_FIELDS = {"r2_prefix": 1, **{f: 1 for f in CUSTOMER_QUOTATION_FIELDS}}
 
 
 def datasheet_links(customer: dict) -> dict:

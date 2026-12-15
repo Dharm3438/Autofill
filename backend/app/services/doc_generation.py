@@ -308,6 +308,21 @@ def documents_on_hold(customer: dict) -> dict[str, list[str]]:
     return held
 
 
+def optional_fields_report(customer: dict) -> list[dict]:
+    """The blank after-installation details, for the missing-fields popup: they
+    don't stop the run, but filling them in there makes the held documents too.
+    [{key, label, documents: [label, ...]}]"""
+    held = documents_on_hold(customer)
+    by_field: dict[str, list[str]] = {}
+    for doc_type, keys in held.items():
+        for key in keys:
+            by_field.setdefault(key, []).append(document_label(doc_type))
+    return [
+        {"key": key, "label": field_label(key), "documents": sorted(docs)}
+        for key, docs in sorted(by_field.items(), key=lambda kv: field_label(kv[0]))
+    ]
+
+
 def held_summary(held: dict[str, list[str]]) -> list[dict]:
     """documents_on_hold as stored on the customer / shown to the admin:
     [{document, fields: [label, ...]}] in a fixed order."""

@@ -151,3 +151,28 @@ class SigningLinkWaitsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OptionalFieldsInPopupTest(unittest.TestCase):
+    """The missing-fields popup (422) still offers the inverter serial, as optional."""
+
+    def test_serial_listed_as_optional(self):
+        report = dg.optional_fields_report(full_customer(INVERTER_SR_NO=None))
+        self.assertEqual([f["key"] for f in report], ["INVERTER_SR_NO"])
+        self.assertIn("Work Completion Report", report[0]["documents"])
+
+    def test_nothing_optional_when_filled(self):
+        self.assertEqual(dg.optional_fields_report(full_customer()), [])
+
+    def test_generate_422_carries_optional_fields(self):
+        from fastapi import BackgroundTasks
+        from app.routers import documents
+        db = mongo_db()
+        cid = db.raw.customers.insert_one(full_customer(CONSUMER_APP_NO=None, INVERTER_SR_NO=None)).inserted_id
+        with mock.patch.object(documents, "get_db", lambda: db):
+            with self.assertRaises(HTTPException) as e:
+                run(documents.generate_documents(str(cid), BackgroundTasks(), make_user("admin")))
+        detail = e.exception.detail
+        self.assertEqual(e.exception.status_code, 422)
+        self.assertEqual([f["key"] for f in detail["missing_fields"]], ["CONSUMER_APP_NO"])
+        self.assertEqual([f["key"] for f in detail["optional_fields"]], ["INVERTER_SR_NO"])

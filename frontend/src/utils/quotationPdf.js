@@ -168,7 +168,8 @@ function layoutQuotation(q, reg, bold) {
   t.centered(title, W / 2, y, { font: 'bold', size: 14, color: DARK })
   const tw = t.widthOf(title, 'bold', 14)
   line(W / 2 - tw / 2, y - 5, W / 2 + tw / 2, y - 5, 1.2, DARK)
-  t.right(`Date: ${fmtQuoteDate(q.date)}`, R, y, { font: 'bold', size: 10.5 })
+  // A customer's quotation (bank loans, made with the documents) carries no date.
+  if (q.date) t.right(`Date: ${fmtQuoteDate(q.date)}`, R, y, { font: 'bold', size: 10.5 })
   y -= 24
 
   // ── To ──

@@ -1023,11 +1023,22 @@ submitted_at, ip_address
   (`AFTER_INSTALLATION_FIELDS` in `doc_generation.py`: INVERTER_SR_NO, INSTALLATION_DATE) don't stop it: a document
   lacking only those is left out (`documents_on_hold`; no inverter serial = no WCR and no Aadhaar Declaration, which
   are one file, `DELIVERED_WITH`; no installation date = no Annexure-1), so the NP Agreement can be made before
-  installation. The answer's `held_message` is shown as a toast; the run stores `docs_held` [{document, fields}]
+  installation. When the 422 missing-fields popup opens for other fields, it also lists the blank after-installation
+  details as `optional_fields` (`optional_fields_report`): the inverter serial as an **optional** box (filled = saved
+  and the WCR + Aadhaar made; blank = the rest made), the installation date as a note. The answer's `held_message` is shown as a toast; the run stores `docs_held` [{document, fields}]
   (cleared by a full run; shown in the Customers details panel). Any other missing field still gives the 422 popup.
   `send-link` refuses (400) while `docs_held` and the details are still blank, and remakes the documents first
   (409 `refreshing`) once they are filled in. A signed customer's run never leaves anything out. Tests:
   `backend/tests/test_docs_held.py`.
+- **Customer quotation** (bank loans; every customer): `/links` also answers `quotation` =
+  `customer_quotation(customer)` (`models/quotation.py`): the Quotations page's fields from the record — name,
+  address + PIN, mobile, SOLAR_CAPACITY, type, phase, inverter / panels + guarantees, **SYSTEM_COST** as the total
+  (the one place the real price prints; documents templates still never carry it), subsidy = `customer_subsidy`,
+  panel type `DEFAULT_PANEL_TYPE`, units = kW × `UNITS_PER_KW` (120), our header, cable by kW, **no date** (the PDF
+  leaves the date line out when `date` is null) — or `{missing}` (shown as a toast). The browser draws it with
+  `buildQuotationPdf` and adds `<Name>_Quotation.pdf` to the Download zip (`quotationEntry` in
+  `utils/directDownload.js`); not saved in `quotations`, not in the signing bundle or the server `/zip` fallback.
+  Tests: `backend/tests/test_customer_quotation.py`.
 - `GET  /api/documents/status/{customer_id}`    — check status
 - `GET  /api/documents/download/{customer_id}`  — zip download all docs
 - `GET  /api/documents/download/{customer_id}/links` — the same bundle as short-lived R2 links
