@@ -862,7 +862,7 @@ _LIST_READ = {
     "installation_steps": 1, "doc_started_at": 1, "site.links": 1, "site.last_sent_at": 1,
     **{f"site.{p}.{f}": 1 for p in sc.PARTS for f in _PART_LIST_FIELDS},
     **{f"site.{p}.photos": 1 for p in sc.PARTS if p != "panels"},
-    "site.panels.serials": 1, "site.panels.panel_count": 1, "site.panels.photo_waiting": 1, "site.panels.geo": 1,
+    "site.panels.serials": 1, "site.panels.panel_count": 1, "site.panels.photo_waiting": 1, "site.panels.geo": 1, "site.panels.looked": 1,
     "site.inverter.serial": 1, "site.inverter.conflict": 1,
 }
 
@@ -1139,6 +1139,7 @@ async def _review(db, c: dict) -> dict:
         "inverter": {**inv_serial, "conflict": inv.get("conflict"),
                      "warnings": [w for w in (sc.shape_warning(inv_serial.get("value"), shapes["inverter"]),) if w]},
         "photo_waiting": bool(panels.get("photo_waiting")),
+        "looked": sc.looked_at(panels),
         "attention": sc.needs_attention(site, c),
         "shapes": shapes,
     }
@@ -1255,6 +1256,26 @@ async def use_site_photo(customer_id: str, user=Depends(require(P.SITE_REVIEW)))
         raise HTTPException(status_code=502, detail="Could not use the photo. Please try again.")
     await activity.record("site_photo_used", user, customer=c, detail={})
     return {"success": True, "message": "Installation photo replaced",
+            "data": await _review(db, await _review_customer(db, customer_id))}
+
+
+@admin_router.post("/site-work/{customer_id}/panels/looked")
+async def panels_looked(customer_id: str, user=Depends(require(P.SITE_REVIEW))):
+    """The office opened the installation photo / serials: their "Needs a look"
+    notes go away. Remembered against what was looked at, so a new photo or a
+    corrected serial is flagged again if it still needs it."""
+    db = get_db()
+    c = await _review_customer(db, customer_id)
+    panels = (c.get("site") or {}).get("panels")
+    if not panels:
+        raise HTTPException(status_code=404, detail="Nothing sent for the panels")
+    if not sc.looked_at(panels):
+        await db.customers.update_one(
+            {"_id": c["_id"]},
+            {"$set": {"site.panels.looked": {"sig": sc.look_sig(panels), "at": _iso(_now()),
+                                             "by": str(user["_id"])}}})
+        await activity.record("site_look_done", user, customer=c, detail={})
+    return {"success": True, "message": "Marked as looked at",
             "data": await _review(db, await _review_customer(db, customer_id))}
 
 

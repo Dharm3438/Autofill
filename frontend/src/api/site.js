@@ -34,6 +34,7 @@ export const editSitePanels = (customerId, serials, base) =>
 export const editSiteInverter = (customerId, value, base) =>
   api.put(`/site-work/${customerId}/inverter`, { value, base })
 export const applySitePhoto = (customerId) => api.post(`/site-work/${customerId}/panels/use-photo`)
+export const markPanelsLooked = (customerId) => api.post(`/site-work/${customerId}/panels/looked`)
 export const rotateSitePhoto = (customerId, part, slot, degrees) => api.put(`/site-work/${customerId}/${part}/rotate`, { slot, degrees })
 export const clearSiteOwner = (customerId, part) => api.post(`/site-work/${customerId}/${part}/clear-owner`)
 // Reset (undo what the site link did): what it would clear, then do it.

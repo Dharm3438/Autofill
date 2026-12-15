@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
-  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, rotateSitePhoto,
+  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, markPanelsLooked, rotateSitePhoto,
 } from '../../api/site'
 import InstallationModal from '../InstallationModal'
 import PhotoViewer from './PhotoViewer'
@@ -122,6 +122,17 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
       onClose()
     }), [customerId, show, onClose])
   useEffect(() => { load() }, [load])
+
+  // Opening the installation photo / the panel labels counts as looking at
+  // them: the photo and serial notes under "Needs a look" go away (a new photo
+  // or a corrected serial is flagged again if it still needs it).
+  const looked = useRef(false)
+  useEffect(() => { looked.current = false }, [customerId])
+  const markLooked = useCallback(() => {
+    if (looked.current || d?.looked) return
+    looked.current = true
+    markPanelsLooked(customerId).then(({ data }) => { show(data.data); onChanged() }).catch(() => { looked.current = false })
+  }, [customerId, d, show, onChanged])
 
   useEffect(() => {
     const esc = (e) => { if (e.key === 'Escape' && !viewer && !resetScope && !manage) onClose() }
@@ -251,6 +262,7 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
   const scannedWithPhoto = d.panel_rows.filter((r) => r.how === 'scan' && r.photo).length
   const openLabels = (key) => {
     const start = key ? labelItems.findIndex((it) => it.key === key) : labelItems.indexOf(unread[0] || labelItems[0])
+    markLooked()
     setViewer({ items: labelItems, index: Math.max(start, 0), kind: 'panels' })
   }
   const inverterItems = parts.inverter
@@ -412,7 +424,7 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
           {parts.panels && (
             <>
               <PhotoGrid part="panels" rot={rot} photos={Object.fromEntries(Object.entries(parts.panels.photos).filter(([s]) => s === 'installation'))}
-                onOpen={(items, index) => setViewer({ items, index, kind: null })} />
+                onOpen={(items, index) => { markLooked(); setViewer({ items, index, kind: null }) }} />
               <GeoLine geo={parts.panels.geo} pin={c.pin} />
               {d.photo_waiting && (
                 <div className="mt-2 text-[13px] flex flex-wrap items-center gap-2">
