@@ -21,7 +21,13 @@ export const sendSiteLinks = (worker, customerIds) =>
 // worker = cancel that worker's link; none = every link of the customer.
 export const cancelSiteLink = (customerId, worker) =>
   api.delete(`/site-link/${customerId}`, { params: worker ? { worker } : {} })
-export const listSiteWork = () => api.get('/site-work')
+// One page of the Site work list: {view: back|waiting, search, worker, job,
+// look, sort, page, limit} → {rows, total, pages, counts, workers, …}.
+export const listSiteWork = (params) => api.get('/site-work', { params })
+// The counts alone ({back, look, waiting}): the side menu's badge.
+export const siteWorkSummary = () => api.get('/site-work/summary')
+// Per worker, what came back between two India days (YYYY-MM-DD).
+export const siteWorkTeam = (dateFrom, dateTo) => api.get('/site-work/team', { params: { date_from: dateFrom, date_to: dateTo } })
 export const getSiteWork = (customerId) => api.get(`/site-work/${customerId}`)
 export const editSitePanels = (customerId, serials, base) =>
   api.put(`/site-work/${customerId}/panels`, { serials, base })
