@@ -447,7 +447,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `COLLECT_TARGET` = ₹1,00,000, or less than SYSTEM_COST when it is smaller (`collectTarget` / `toCollect`; no cost = ₹1 lakh and
   a "Cost not set" badge), never on hold or without a portal date; a "To collect" column and a "Collected / remarks" column;
   dealers ordered by most to collect (`collectByDealer`); a customer also past 30 days stays on both sheets, marked
-  "Also 30+ (priority)");
+  "Also 30+ (priority)") / **Work plan (by payment)** (`payments:manage` too: what can be done today with the money in;
+  `WORK_JOBS` Structure (structure not up) from ₹25,000 received, Wiring & inverter (structure up, either not done) from
+  ₹50,000, Panels (structure up, panels not in) from ₹75,000, each bar capped at the **own share** = SYSTEM_COST − subsidy
+  (`ownShare` / `jobBar` / `needMore`; the subsidy comes after the work; overview rows carry `subsidy` + `subsidy_source`
+  from `customer_subsidy_info` for payments users, the projection reads `portal.subsidy_amount`); a customer is on every
+  list whose job is open (`workPlan`); ready rows "Own share paid" first, then most days; under each list "Waiting for
+  money" with "Needs ₹X more"; same rows as the plan + an Own share column (subsidy portal / est. by kW / commercial) and
+  an empty "Assigned to / date" column; page 1 one line per job; never on hold);
   **Each dealer on own pages** (tick): page 1 = one line per dealer (customers per group, past 45 / 39–45 / under 39
   days, Portal missing / On hold with All, money for `payments:manage`), then each dealer on pages of their own
   (`<section class="dealer" data-dealer>`, mobile from the dealer list, tiles, only the groups they have, no Dealer
