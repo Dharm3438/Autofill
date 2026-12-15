@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle, Camera, Check, CheckCircle2, ChevronRight, ClipboardCopy, HardHat, Link2, Loader2, MapPin, RefreshCw,
   ScanText, Search, Trash2, Unlock, Wrench, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
-  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, listSiteWork,
+  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, listSiteWork, rotateSitePhoto,
 } from '../api/site'
 import InstallationModal from '../components/InstallationModal'
 import PhotoViewer from '../components/site/PhotoViewer'
@@ -186,16 +186,20 @@ function sentText(part, s) {
 
 const slotName = (slot, labels = {}) => labels[slot] || SLOT_NAMES[slot] || slot.replace('label_', 'Panel label ')
 
+// How the office turned a photo (saved per photo, `rotations` per part).
+const rotKey = (part, slot) => `${part}/${slot}`
+const turnStyle = (deg) => (deg ? { transform: `rotate(${deg}deg)` } : undefined)
+
 // Photos as tiles; a click opens them big on this page (PhotoViewer).
-function PhotoGrid({ photos, labels = {}, onOpen }) {
+function PhotoGrid({ part, photos, labels = {}, rot = {}, onOpen }) {
   const entries = Object.entries(photos || {})
   if (!entries.length) return <div className="text-sm text-gray-400">No photos</div>
-  const items = entries.map(([slot, url]) => ({ key: slot, url, label: slotName(slot, labels) }))
+  const items = entries.map(([slot, url]) => ({ key: slot, part, url, label: slotName(slot, labels), rotate: rot[rotKey(part, slot)] || 0 }))
   return (
     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
       {items.map((it, i) => (
         <button key={it.key} type="button" onClick={() => onOpen(items, i)} className="block text-left">
-          {it.url ? <img src={it.url} alt="" className="w-full aspect-square object-cover rounded-lg bg-gray-100" /> : <div className="w-full aspect-square rounded-lg bg-gray-100" />}
+          {it.url ? <img src={it.url} alt="" style={turnStyle(it.rotate)} className="w-full aspect-square object-cover rounded-lg bg-gray-100" /> : <div className="w-full aspect-square rounded-lg bg-gray-100" />}
           <div className="text-[11px] text-gray-600 dark:text-gray-400 mt-0.5 truncate">{it.label}</div>
         </button>
       ))}
@@ -234,9 +238,21 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
   const [viewer, setViewer] = useState(null)   // {items, index, kind: 'panels' | 'inverter' | null}
   const [resetScope, setResetScope] = useState(null)   // RESET_SCOPES key
   const [confirm, dialog] = useConfirm()
+  // Photo rotations ({part/slot: degrees}); a turn is saved ~0.6 s after the
+  // last click on that photo, so several clicks are one save.
+  const [rot, setRot] = useState({})
+  const rotTimers = useRef({})
 
   const show = useCallback((data) => {
     setD(data)
+    setRot((before) => {
+      const next = {}
+      for (const [part, p] of Object.entries(data.parts || {})) {
+        for (const [slot, deg] of Object.entries(p?.rotations || {})) next[rotKey(part, slot)] = deg
+      }
+      for (const k of Object.keys(rotTimers.current)) next[k] = before[k] || 0   // not saved yet: keep it
+      return next
+    })
     setPanelEdits(data.panel_rows.map((r) => r.value || ''))
     setInv(data.inverter?.value || '')
   }, [])
@@ -268,6 +284,18 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  function rotatePhoto(item, deg) {
+    if (!item.part) return
+    const k = rotKey(item.part, item.key)
+    setRot((r) => ({ ...r, [k]: deg }))
+    clearTimeout(rotTimers.current[k])
+    rotTimers.current[k] = setTimeout(() => {
+      delete rotTimers.current[k]
+      rotateSitePhoto(customerId, item.part, item.key, deg)
+        .catch((e) => toast.error(e.response?.data?.detail || 'Could not save the rotation'))
+    }, 600)
   }
 
   if (!d) {
@@ -358,7 +386,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
     .map((r, idx) => ({ r, idx }))
     .filter(({ r }) => r.photo && parts.panels?.photos?.[r.photo])
     .map(({ r, idx }) => ({
-      key: r.photo, url: parts.panels.photos[r.photo], idx,
+      key: r.photo, part: 'panels', rotate: rot[rotKey('panels', r.photo)] || 0, url: parts.panels.photos[r.photo], idx,
       label: `Panel ${r.slot} · ${r.how === 'scan' ? `scanned ${r.value || ''}${r.read_by_office ? ' (edited)' : ''}` : 'label photo'}`,
     }))
   const unread = labelItems.filter((it) => !(panelEdits[it.idx] || '').trim())
@@ -369,7 +397,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
   }
   const inverterItems = parts.inverter
     ? Object.entries(parts.inverter.photos || {}).sort(([a]) => (a === 'label' ? -1 : 1))
-      .map(([slot, url]) => ({ key: slot, url, label: slotName(slot) }))
+      .map(([slot, url]) => ({ key: slot, part: 'inverter', rotate: rot[rotKey('inverter', slot)] || 0, url, label: slotName(slot) }))
     : []
 
   function viewerField(item, { next, last }) {
@@ -466,7 +494,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
           <section key={k}>
             <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">{PARTS[k]}</h3>
             {partHead(k)}
-            <PhotoGrid photos={parts[k].photos} onOpen={(items, index) => setViewer({ items, index, kind: null })} />
+            <PhotoGrid part={k} rot={rot} photos={parts[k].photos} onOpen={(items, index) => setViewer({ items, index, kind: null })} />
           </section>
         ))}
 
@@ -489,7 +517,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
                       <td className="py-1.5 w-24 text-xs text-gray-500">
                         {r.photo && parts.panels.photos[r.photo] && (
                           <button type="button" onClick={() => openLabels(r.photo)} title={r.how === 'scan' ? 'Open big: check the scan against the label' : 'Open big and type the serial'}>
-                            <img src={parts.panels.photos[r.photo]} alt="label" className="w-20 h-14 object-cover rounded" />
+                            <img src={parts.panels.photos[r.photo]} alt="label" style={turnStyle(rot[rotKey('panels', r.photo)])} className="w-20 h-14 object-cover rounded" />
                           </button>
                         )}
                         {r.how === 'photo' ? (
@@ -513,7 +541,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
                 <button type="button" disabled={!changedSlots.length || busy} onClick={savePanels}
                   className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save serials{changedSlots.length ? ` (${changedSlots.length})` : ''}</button>
               </div>
-              <PhotoGrid photos={Object.fromEntries(Object.entries(parts.panels.photos).filter(([s]) => s === 'installation'))}
+              <PhotoGrid part="panels" rot={rot} photos={Object.fromEntries(Object.entries(parts.panels.photos).filter(([s]) => s === 'installation'))}
                 onOpen={(items, index) => setViewer({ items, index, kind: null })} />
               <GeoLine geo={parts.panels.geo} pin={c.pin} />
               {d.photo_waiting && (
@@ -546,7 +574,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
               </div>
               <div className="text-xs text-gray-500 mb-2">Saved on the customer: <span className="font-mono">{c.inverter_sr_no || '—'}</span></div>
               {d.inverter.warnings.map((w) => <div key={w} className="text-xs text-amber-700 mb-1">{w}</div>)}
-              <PhotoGrid photos={parts.inverter.photos}
+              <PhotoGrid part="inverter" rot={rot} photos={parts.inverter.photos}
                 onOpen={(items, index) => setViewer({ items: inverterItems, index: Math.max(inverterItems.findIndex((it) => it.key === items[index].key), 0), kind: 'inverter' })} />
             </>
           )}
@@ -554,7 +582,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
           {!parts.wiring ? <div className="text-sm text-gray-400">Not sent yet</div> : (
             <>
               {partHead('wiring')}
-              <PhotoGrid photos={parts.wiring.photos} labels={parts.wiring.labels}
+              <PhotoGrid part="wiring" rot={rot} photos={parts.wiring.photos} labels={parts.wiring.labels}
                 onOpen={(items, index) => setViewer({ items, index, kind: null })} />
             </>
           )}
@@ -585,7 +613,7 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
           }} />
       )}
       {viewer && (
-        <PhotoViewer items={viewer.items} index={viewer.index} onClose={() => setViewer(null)}
+        <PhotoViewer items={viewer.items} index={viewer.index} onClose={() => setViewer(null)} onRotate={rotatePhoto}
           field={viewer.kind ? viewerField : null} footer={viewerFooter || null} />
       )}
       {manage && (

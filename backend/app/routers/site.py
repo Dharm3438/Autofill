@@ -302,7 +302,22 @@ def _part_out(cid: str, part: str, doc: dict | None, link: Optional[dict] = None
         "photos": _photo_links(cid, part, doc),
         "labels": doc.get("labels") or {},
         "panel_count": doc.get("panel_count"),
+        "rotations": rotations(doc),
     }
+
+
+ROTATIONS = (0, 90, 180, 270)
+
+
+def rotations(doc: dict) -> dict:
+    """{slot: degrees} the office turned each photo to (Site work review), so
+    it opens the right way up next time. Only turned photos are listed."""
+    out = {}
+    for slot, meta in (doc.get("photos") or {}).items():
+        r = (meta or {}).get("rotate") if isinstance(meta, dict) else None
+        if r in ROTATIONS and r:
+            out[slot] = r
+    return out
 
 
 def _customer_head(c: dict) -> dict:
@@ -484,6 +499,12 @@ async def site_send(token: str, part: str, body: SendIn):
     cid = str(c["_id"])
     sizes = await _check_photos(cid, part, clean["photos"])
     clean["photos"] = {slot: {"bytes": sizes[slot]} for slot in clean["photos"]}
+    # The office's rotation stays on a photo sent again unchanged (same size);
+    # a retaken photo starts upright.
+    for slot, meta in clean["photos"].items():
+        before = (old.get("photos") or {}).get(slot)
+        if isinstance(before, dict) and before.get("rotate") and before.get("bytes") == meta["bytes"]:
+            meta["rotate"] = before["rotate"]
 
     now = _iso(_now())
     doc = {
@@ -917,6 +938,38 @@ async def clear_part_owner(customer_id: str, part: str, user=Depends(require(P.S
     await activity.record("site_owner_cleared", user, customer=c, detail={"part": part, "worker": doc.get("worker")})
     return {"success": True, "message": "Anyone can send it again now",
             "data": await _review(db, await _review_customer(db, customer_id))}
+
+
+class RotateIn(BaseModel):
+    slot: str = Field(min_length=1, max_length=40)
+    degrees: int
+
+
+@admin_router.put("/site-work/{customer_id}/{part}/rotate")
+async def rotate_site_photo(customer_id: str, part: str, body: RotateIn, user=Depends(require(P.SITE_REVIEW))):
+    """Remember how a site photo is turned (0 / 90 / 180 / 270, clockwise), so
+    the review shows it that way for everyone from now on. The photo itself
+    in R2 is not changed."""
+    if part not in sc.PARTS:
+        raise HTTPException(status_code=404, detail="Unknown part")
+    if body.degrees not in ROTATIONS:
+        raise HTTPException(status_code=422, detail="Rotation must be 0, 90, 180 or 270")
+    db = get_db()
+    c = await _review_customer(db, customer_id)
+    photo = (((c.get("site") or {}).get(part) or {}).get("photos") or {}).get(body.slot)
+    if not isinstance(photo, dict):
+        raise HTTPException(status_code=404, detail="No such photo")
+    before = photo.get("rotate") or 0
+    if before == body.degrees:
+        return {"success": True, "data": {"slot": body.slot, "degrees": body.degrees}}
+    key = f"site.{part}.photos.{body.slot}"
+    res = await db.customers.update_one({"_id": c["_id"], key: {"$exists": True}},
+                                        {"$set": {f"{key}.rotate": body.degrees}})
+    if res.matched_count != 1:
+        raise HTTPException(status_code=409, detail="This photo was just sent again. Reload to see it.")
+    await activity.record("site_photo_rotated", user, customer=c, detail={
+        "part": part, "slot": body.slot, "from": before, "to": body.degrees})
+    return {"success": True, "data": {"slot": body.slot, "degrees": body.degrees}}
 
 
 # ── Admin: reset ──────────────────────────────────────────────────────────────

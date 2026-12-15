@@ -790,7 +790,7 @@ only portal-missing customers gets pages too; the window's Show picker prints on
   refused unless it fits the make's learned shape (UTL's QR codes are the WiFi codes). No per-make rules yet:
   `serial_shape` learns length + leading letters from earlier customers of the make (warnings only). Review: `/site-work` (one row per customer with a line per job: worker, link sent / opened / photos sent, step done by whom; filters Needs a look / Waiting for photos / All; the review panel lists each worker's link with Copy / Cancel)
   (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look" (`needs_attention`); a photo opens big on the page
-  (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →) with the serial box under every panel photo ("Check panel
+  (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →; **a rotation is saved per photo** — `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` 0/90/180/270, stored as `site.<part>.photos.<slot>.rotate`, sent back as the part's `rotations`, ~0.6 s after the last click; thumbnails show it too; the file in R2 is untouched; a resend keeps it only for a photo of the same size, a retaken one starts upright; activity `site_photo_rotated`) with the serial box under every panel photo ("Check panel
   photos": label photos to type, scanned ones to check / correct; Enter = next, Save serials). The confirm popup
   (`ConfirmDialog`) is drawn on `document.body`, so it shows above that viewer; correct, **Copy serials for portal**, DCR comparison, the
   photo's location with an Open map link. **Reset** (bottom of the review: Reset panels only / Reset wiring & inverter only /
@@ -1036,6 +1036,7 @@ submitted_at, ip_address
   customer, `jobs` = a line per part: worker, status sent / opened / link_sent / assigned / none, step done) · `GET /api/site-work/{id}` ·
   `PUT /api/site-work/{id}/panels` `{serials, base}` · `PUT /api/site-work/{id}/inverter` `{value, base}` ·
   `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` ·
+  `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` ·
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
 
 ### Bank letter

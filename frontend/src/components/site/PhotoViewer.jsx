@@ -6,17 +6,28 @@ import { ChevronLeft, ChevronRight, ExternalLink, RotateCw, X, ZoomIn, ZoomOut }
 // pinch, buttons, double-click), drag to move, rotate, ← / → through the
 // photos. `field(item, {next})` puts a box under the photo — the panel or
 // inverter serial read from that label — so the office types it while looking
-// at it. `footer` is shown under that (e.g. Save serials).
+// at it. `footer` is shown under that (e.g. Save serials). Rotation is the
+// photo's own (`item.rotate`, saved by the page through `onRotate(item, deg)`),
+// so a photo opens the way the office last turned it.
 
 const MAX_ZOOM = 8
-const START = { s: 1, x: 0, y: 0, r: 0 }
+const START = { s: 1, x: 0, y: 0 }
+const photoId = (item) => `${item.part || ''}/${item.key}`
 
-export default function PhotoViewer({ items, index = 0, onClose, field, footer }) {
+export default function PhotoViewer({ items, index = 0, onClose, field, footer, onRotate }) {
   const [i, setI] = useState(Math.min(Math.max(index, 0), items.length - 1))
   const [view, setView] = useState(START)
+  const [turned, setTurned] = useState({})   // photoId -> degrees, turned while open
   const pointers = useRef(new Map())
   const pinch = useRef(null)
   const item = items[i]
+  const r = item ? (turned[photoId(item)] ?? item.rotate ?? 0) : 0
+
+  function rotate() {
+    const deg = (r + 90) % 360
+    setTurned((t) => ({ ...t, [photoId(item)]: deg }))
+    onRotate?.(item, deg)
+  }
 
   // A new photo starts unzoomed.
   const go = useCallback((step) => {
@@ -82,7 +93,7 @@ export default function PhotoViewer({ items, index = 0, onClose, field, footer }
         </div>
         <button type="button" className={btn} onClick={() => zoom(1 / 1.5)} title="Zoom out"><ZoomOut className="w-4 h-4" /></button>
         <button type="button" className={btn} onClick={() => zoom(1.5)} title="Zoom in"><ZoomIn className="w-4 h-4" /></button>
-        <button type="button" className={btn} onClick={() => setView((v) => ({ ...v, r: (v.r + 90) % 360 }))} title="Rotate"><RotateCw className="w-4 h-4" /></button>
+        <button type="button" className={btn} onClick={rotate} title="Rotate (saved)"><RotateCw className="w-4 h-4" /></button>
         {item.url && <a href={item.url} target="_blank" rel="noreferrer" className={btn} title="Open original"><ExternalLink className="w-4 h-4" /></a>}
         <button type="button" className={btn} onClick={onClose} title="Close (Esc)"><X className="w-5 h-5" /></button>
       </div>
@@ -95,7 +106,7 @@ export default function PhotoViewer({ items, index = 0, onClose, field, footer }
         {item.url ? (
           <img src={item.url} alt={item.label} draggable={false}
             className="absolute inset-0 m-auto max-w-full max-h-full object-contain"
-            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s}) rotate(${view.r}deg)`, cursor: view.s > 1 ? 'grab' : 'zoom-in' }} />
+            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s}) rotate(${r}deg)`, cursor: view.s > 1 ? 'grab' : 'zoom-in' }} />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center text-white/60 text-sm">Photo not available</div>
         )}
