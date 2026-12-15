@@ -11,6 +11,8 @@
 //   View       Groups (default) / List (one table, most days first)
 //   ☐ Each dealer on own pages   page 1 = one line per dealer, then each
 //                                dealer on pages of their own
+//                                (and Send to dealers beside Print: each
+//                                dealer's own pages on WhatsApp)
 //
 // Who is listed: every new customer (not on hold) whose work up to the net
 // meter isn't finished, plus — only under Portal missing — customers on hold
@@ -36,6 +38,7 @@
 // the page opens the window inside the click (openPrintWindow) and fills it here.
 
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays.js'
+import { addDealerSend } from './dealerReportShare.js'
 
 export const NO_DEALER = 'Dealer not set'
 
@@ -785,6 +788,39 @@ export function planReportHtml(items, f, { showMoney = true, now = new Date(), d
     + bodyHtml(main, extra, f, { showMoney, showDealer: true, newPage: true }).html
 }
 
+// ── Send to dealers ────────────────────────────────────────────────────────
+
+/**
+ * What "Send to dealers" offers for the report as filtered now (only with
+ * "Each dealer on own pages"): per dealer the mobile and the WhatsApp summary.
+ * Pure. `title` leaves the dealer out (each message names its dealer).
+ */
+export function dealerSendList(items, f, { showMoney, dealerPhones = {} } = {}) {
+  const title = planTitle({ ...f, dealer: '' })
+  if (!f.byDealer) return { title, dealers: [] }
+  const onlyMissing = f.portal === 'missing'
+  const dealers = planByDealer(filterPlan(items, f), f).map((d) => {
+    const all = [...d.main, ...d.extra]
+    const n = all.length
+    const m = itemsMoney(all)
+    const dated = onlyMissing ? [] : d.main
+    return {
+      dealer: d.dealer,
+      phone: dealerPhones[d.dealer],
+      count: `${n} customer${n === 1 ? '' : 's'}`,
+      lines: [
+        onlyMissing ? `Not on the portal yet: *${n}*` : `Customers on the 45-day plan: *${d.main.length}*`,
+        dated.length ? `• Past ${PORTAL_TARGET_DAYS} days: ${dated.filter(isOver).length}` : '',
+        dated.length ? `• ${PORTAL_TARGET_DAYS - 6}–${PORTAL_TARGET_DAYS} days: ${dated.filter(isSoon).length}` : '',
+        dated.length ? `• Under ${PORTAL_TARGET_DAYS - 6} days: ${dated.filter(isOk).length}` : '',
+        d.extra.length ? `Not on the portal yet: ${d.extra.length}` : '',
+        showMoney ? `Received ${fmtINR(m.received)} · Balance ${fmtINR(m.balance)}` : '',
+      ],
+    }
+  })
+  return { title, dealers }
+}
+
 // ── The window ─────────────────────────────────────────────────────────────
 
 const opt = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`
@@ -861,10 +897,18 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     }
     doc.title = planTitle(f)
     $('report').innerHTML = planReportHtml(items, f, { showMoney, now, dealerPhones: opts.dealerPhones || {} })
+    send?.(dealerSendList(items, f, { showMoney, dealerPhones: opts.dealerPhones || {} }))
     try {
       storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, byDealer: f.byDealer }))
     } catch { /* private mode: not remembered */ }
   }
+  // Send to dealers: a button beside Print while "Each dealer on own pages"
+  // is ticked; its list follows the filters.
+  const send = addDealerSend(win, {
+    title: '45-day plan',
+    dateText: now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    picker: '#f-dealer',
+  })
   const on = (id, key, read = (el) => el.value) => $(id).addEventListener('change', (e) => {
     f[key] = read(e.target)
     render()

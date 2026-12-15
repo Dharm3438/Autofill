@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import {
   planItems, filterPlan, planChoices, planByDealer, planTitle, planReportHtml,
-  PLAN_FILTER_DEFAULTS, LOAN_ANY, LOAN_NONE, NO_DEALER, typeOf,
+  PLAN_FILTER_DEFAULTS, LOAN_ANY, LOAN_NONE, NO_DEALER, typeOf, dealerSendList,
 } from '../src/utils/printFortyFiveDayPlan.js'
 
 const KEYS = ['structure', 'wiring', 'inverter', 'panels', 'document_upload', 'dcr_ready', 'rts_upload', 'net_meter']
@@ -74,4 +74,11 @@ for (const portal of ['found', 'missing', 'both']) {
     }
   }
 }
+// Send to dealers: only with the tick; one entry per dealer shown, title without the dealer.
+assert.deepEqual(dealerSendList(items, F({ portal: 'both' })).dealers, [])
+const send = dealerSendList(items, F({ portal: 'both', byDealer: true, loan: LOAN_ANY }), { dealerPhones: { Sai: '9876543210' } })
+assert.equal(send.title, '45-day plan · Both · Bank loan (any bank)')
+assert.deepEqual(send.dealers.map((d) => [d.dealer, d.phone, d.count]), [['Om', undefined, '1 customer'], ['Sai', '9876543210', '2 customers']])
+assert.ok(send.dealers[1].lines.includes('Not on the portal yet: 1'))
+assert.equal(dealerSendList(items, F({ portal: 'missing', byDealer: true, dealer: 'Sai' })).dealers[0].lines[0], 'Not on the portal yet: *1*')
 console.log('45-day plan filters: ok')
