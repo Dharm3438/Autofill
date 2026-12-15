@@ -128,12 +128,31 @@ class SigningLinkWaitsTest(unittest.TestCase):
     def link(self):
         return run(signing.create_signing_link(str(self.cid), self.user))
 
-    def test_refused_while_a_document_is_missing(self):
+    def test_link_goes_out_without_the_inverter_serial(self):
+        # Only the WCR + Aadhaar wait (for the serial): the rest can be signed now.
+        self.assertTrue(self.link()["data"]["token"])
+        self.assertEqual(self.started, [])
+
+    def test_refused_while_another_detail_is_missing(self):
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {
+            "INSTALLATION_DATE": None,
+            "docs_held": [{"document": "Work Completion Report"},
+                          {"document": "Annexure-1 — Solar Installation Declaration"}]}}))
         with self.assertRaises(HTTPException) as e:
             self.link()
         self.assertEqual(e.exception.status_code, 400)
-        self.assertIn("Inverter Serial No", e.exception.detail)
+        self.assertIn("Installation Date", e.exception.detail)
         self.assertEqual(self.started, [])
+
+    def test_installation_date_filled_in_remakes_first(self):
+        # Annexure-1 was left out; the date is in now: remade before the link.
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {
+            "docs_held": [{"document": "Work Completion Report"},
+                          {"document": "Annexure-1 — Solar Installation Declaration"}]}}))
+        with self.assertRaises(HTTPException) as e:
+            self.link()
+        self.assertEqual(e.exception.status_code, 409)
+        self.assertEqual(len(self.started), 1)
 
     def test_filled_in_later_remakes_the_documents_first(self):
         run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"INVERTER_SR_NO": "A1"}}))
@@ -176,3 +195,64 @@ class OptionalFieldsInPopupTest(unittest.TestCase):
         self.assertEqual(e.exception.status_code, 422)
         self.assertEqual([f["key"] for f in detail["missing_fields"]], ["CONSUMER_APP_NO"])
         self.assertEqual([f["key"] for f in detail["optional_fields"]], ["INVERTER_SR_NO"])
+
+
+class SignedWithoutSerialTest(unittest.TestCase):
+    """A customer who signed before the inverter serial was known: signed, the WCR +
+    Aadhaar wait; a later Generate makes them with the stored signature."""
+
+    def setUp(self):
+        from app.services import workers as workers_service
+        self.db = mongo_db()
+        self.db.catalog_items = _Coll(self.db.raw.catalog_items)
+        self.db.raw.catalog_items.insert_one({"type": "worker", "value": "Ayush", "active": True,
+                                              "tasks": ["documents"]})
+        workers_service.forget_workers()
+        self.oid = self.db.raw.customers.insert_one(full_customer(
+            INVERTER_SR_NO=None, signing_status="finalizing", r2_prefix="customers/x/")).inserted_id
+        self.seen = []
+        self.patches = [
+            mock.patch.object(dg, "manifest_refresh", mock.AsyncMock(return_value={})),
+            mock.patch.object(activity, "record", mock.AsyncMock()),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def customer(self):
+        return self.db.raw.customers.find_one({"_id": self.oid})
+
+    def make(self):
+        async def gen(customer, image_bytes=None, *, signed=False, report=None):
+            self.seen.append(signed)
+            held = dg.documents_on_hold(customer)
+            report.update(missing_images=[], held=held)
+            return "customers/x/"
+        with mock.patch.object(dg, "generate_for_customer", gen):
+            return run(signed_docs.make_documents(self.db, self.customer()))
+
+    def documents_ready(self):
+        steps = self.customer().get("installation_steps") or []
+        return next((s for s in steps if s.get("key") == "document_upload"), {}).get("status")
+
+    def test_signed_now_wcr_later_with_the_signature(self):
+        self.assertEqual(self.make(), "signed")
+        c = self.customer()
+        self.assertEqual({h["document"] for h in c["docs_held"]},
+                         {"Work Completion Report", "Aadhaar Declaration"})
+        self.assertNotEqual(self.documents_ready(), "done")     # not the whole set yet
+
+        self.db.raw.customers.update_one({"_id": self.oid}, {"$set": {"INVERTER_SR_NO": "A1"}})
+        self.assertEqual(self.make(), "signed")
+        self.assertEqual(self.seen, [True, True])               # both runs carry the signature
+        self.assertNotIn("docs_held", self.customer())
+        self.assertEqual(self.documents_ready(), "done")
+
+    def test_other_missing_detail_stops_a_signed_run(self):
+        self.db.raw.customers.update_one({"_id": self.oid}, {"$set": {"INSTALLATION_DATE": None}})
+        self.assertEqual(self.make(), "incomplete")
+        self.assertIn("Installation Date", self.customer()["signing_problem"])
+        self.assertEqual(self.seen, [])

@@ -287,6 +287,19 @@ def _has_value(customer: dict, key: str) -> bool:
 # Agreement (its first page goes on stamp paper) can be made before installation.
 # The signing link waits until every document exists (routers/signing.py).
 AFTER_INSTALLATION_FIELDS = frozenset({"INVERTER_SR_NO", "INSTALLATION_DATE"})
+# The one detail the customer may sign without: the WCR (and the Aadhaar
+# Declaration, delivered with it) waits for it. The signing link goes out once
+# everything else is made; when the serial is filled in later, Generate makes
+# the WCR + Aadhaar with the signature already on file (no new signing).
+SIGNING_MAY_WAIT_FOR = frozenset({"INVERTER_SR_NO"})
+
+
+def signing_blockers(held: dict[str, list[str]]) -> dict[str, list[str]]:
+    """The held documents that stop the signing link: those waiting for
+    anything but SIGNING_MAY_WAIT_FOR (e.g. Annexure-1 without the installation date)."""
+    return {d: keys for d, keys in held.items() if set(keys) - SIGNING_MAY_WAIT_FOR}
+
+
 # Documents delivered as one file: leaving out the first leaves out the others.
 DELIVERED_WITH = {WCR_DOC_TYPE: (AADHAR_DOC_TYPE,)}
 
@@ -764,9 +777,11 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
         report = {}
     report["missing_images"] = []
     # Documents waiting for after-installation details are left out of this run.
-    # Never for a signed customer: they get the whole set, and make_documents
-    # refuses to start one while any detail is missing.
-    held = {} if signed else documents_on_hold(customer)
+    # A signed customer may only be missing the inverter serial (make_documents
+    # checks first): the WCR + Aadhaar wait, everything else carries the signature.
+    held = documents_on_hold(customer)
+    if signed:
+        held = {d: keys for d, keys in held.items() if d not in signing_blockers(held)}
     report["held"] = held
     customer_id = str(customer.get("_id", "unknown"))
     safe_name = sanitize(customer.get("CONSUMER_NAME", "customer"))

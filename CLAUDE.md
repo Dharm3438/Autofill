@@ -1027,9 +1027,14 @@ submitted_at, ip_address
   details as `optional_fields` (`optional_fields_report`): the inverter serial as an **optional** box (filled = saved
   and the WCR + Aadhaar made; blank = the rest made), the installation date as a note. The answer's `held_message` is shown as a toast; the run stores `docs_held` [{document, fields}]
   (cleared by a full run; shown in the Customers details panel). Any other missing field still gives the 422 popup.
-  `send-link` refuses (400) while `docs_held` and the details are still blank, and remakes the documents first
-  (409 `refreshing`) once they are filled in. A signed customer's run never leaves anything out. Tests:
-  `backend/tests/test_docs_held.py`.
+  **The signing link may go out without the inverter serial only** (`SIGNING_MAY_WAIT_FOR`, `signing_blockers`):
+  the customer signs everything but the WCR + Aadhaar Declaration (kept together, both wait). Any other held
+  document (Annexure-1 without the installation date) makes `send-link` refuse (400); once a held document can be
+  made, `send-link` remakes the documents first (409 `refreshing`). A signed customer stays **signed** with
+  `docs_held` = the WCR + Aadhaar; when the serial is filled in, Generate (a signed run: the stored signature and
+  Aadhaar photos are read from R2) makes them signed — no new signing. A signed run with anything else missing is
+  refused (`incomplete`, as before). Documents Ready is ticked only once the whole signed set exists (on signing,
+  or by the later Generate that makes the WCR). Tests: `backend/tests/test_docs_held.py`.
 - **Customer quotation** (bank loans; every customer): `/links` also answers `quotation` =
   `customer_quotation(customer)` (`models/quotation.py`): the Quotations page's fields from the record — name,
   address + PIN, mobile, SOLAR_CAPACITY, type, phase, inverter / panels + guarantees, **SYSTEM_COST** as the total
