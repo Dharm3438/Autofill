@@ -312,7 +312,7 @@ INSPECTION_DONE (bool)                         — tick box "Inspection Done" (f
   `INSPECTION_QUERIES` in `models/customer.py`; customer answers and overview rows always carry a yes / no; the portal
   import stores it from the category). Installations rows show an "Inspection done / pending" badge and the Filters
   menu's "Only" box filters on it (`flag=inspection_pending|inspection_done`); every Installations print (Print list +
-  its Excel "Inspection" column, Pending by dealer, 45-day plan, by dealer, Portal missing plan) tags each customer.
+  its Excel "Inspection" column, and the 45-day plan) tags each customer.
 INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
   wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),
   any other text is a 422. **Required** (REQUIRED_CUSTOMER_FIELDS; older customers may have null until edited);
@@ -425,35 +425,33 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   sets the status filter). `summary=false` /
   `meta=false` leave out the counts / the step list + missing-field options: the page asks for the
   counts only when a filter other than status changes or a change was saved, and for the step
-  list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). **Pending by dealer** (next to Print, same
-  `installations:print`; `utils/printPendingByDealer.js`): every new customer (not on hold) with a step before Subsidy
-  Received still to do (`PENDING_COLUMNS`: structure, colour, grouting, the Solar Wiring step only, inverter, panels,
-  Docs, DCR, RTS, net meter), from the overview with `all=true&category=new` (follows only the Dealer filter). Page 1 =
-  a per-dealer summary; then each dealer on pages of their own (dealer mobile from the dealer list), in two sections —
-  Structure pending / Structure done, other work pending — each customer once, oldest first (days since registered /
-  since the structure), ✓ or an empty box per step, Total / Received / Balance (`payments:manage` only) and a blank
-  Remarks column. Landscape A4; the window's Show picker prints one dealer. Overview rows carry `SOLAR_CAPACITY` and
-  `REGISTERED_DATE` for it. **45-day plan** (next to it, same `installations:print`; `utils/printFortyFiveDayPlan.js`):
-  new customers on the portal (`all=true&category=new&portal=found`, ignores the page's filters) whose work up to the net
-  meter isn't finished, in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
+  list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). **45-day plan** (the only other button beside Print, same
+  `installations:print`; `utils/printFortyFiveDayPlan.js`; Pending by dealer, the 45-day list, 45-day plan by dealer and
+  the Portal missing plan were folded into it): one call `all=true&category=new` (+ `category=on_hold&portal=missing`
+  for admins — on-hold customers appear only under Portal missing), then a window with a **filter bar** that redraws
+  the report in the browser, no new request (`planItems` → `filterPlan` → `planReportHtml`; `planChoices` counts each
+  picker's options under the other filters): **Portal** On portal (default, `portal_found`) / Portal missing / Both
+  (portal-missing customers then come last in a "Portal missing" table, a sub-heading per group); **Dealer** All / one
+  (starts on the page's Dealer filter; "Dealer not set" = `NO_DEALER`); **Bank loan** All / any bank / no bank loan /
+  one bank (`BANK_LOAN`, case ignored); **Type** All / Residential / Commercial (`INSTALLATION_TYPE`, `typeOf`: blank
+  counts as Residential, also in the row's R/C tag); **View** Groups (default) / List (one table, most days first);
+  **Each dealer on own pages** (tick): page 1 = one line per dealer (customers per group, past 45 / 39–45 / under 39
+  days, Portal missing with Both, money for `payments:manage`), then each dealer on pages of their own
+  (`<section class="dealer" data-dealer>`, mobile from the dealer list, tiles, only the groups they have, no Dealer
+  column). Title follows the filters ("45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial"). Portal,
+  Bank loan, Type, View and the tick are remembered per device (`localStorage` `plan45.filters`). Who is listed: work up to the net meter
+  not finished, in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
   done = paperwork & net meter pending first, none = Not started last), each most days since the portal date first
-  (target 45, green/amber/red like `portalDays.js`). Page 1: counts per group (past 45 / 39–45 / under 39 days, money for
-  `payments:manage`) and panels / inverters still to install per make + size (`stillToInstall`: structure up vs all
-  listed). Rows: name, name change, phone · consumer no · NP application no (`SUBSIDY_APP_NO`, on overview rows), city, "Bank loan: <bank>", one box per step, "Left:" line;
-  inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`
-  on overview rows), portal date + due date, days. Release order is not tracked yet. **Portal missing plan** (next to it, same file,
-  `portal: 'missing'` → `?portal=missing`): the same report for customers not on the portal's list, **new and on hold** (two overview calls, `category=new` +
-  `category=on_hold` — admins only, any category; marked "On hold" with since / by / reason, own summary column) (`PLAN_MODES`); same
-  groups and rows; those without a portal date have no day count, come last in their group (oldest `REGISTERED_DATE` first),
-  show "Registered <date>" and are counted in a "No portal date" summary column. Row `steps` carry only key/status/date/who —
-  labels come from the step list. **45-day list** (next to it, same file, `flat: true` → `flatPlanHtml` / `flatFortyFiveDayPlan`): the 45-day plan's customers, rows, badges and page-1 figures in **one table, no groups**, most days since the portal date first (no portal date last). **45-day plan by dealer** (next to it, same file, `byDealer: true`;
-follows the page's Dealer filter; one overview call with no `portal` + `on_hold&portal=missing` for admins): the same
-customers, groups and rows split by dealer (`groupPlanByDealer`) — page 1 =
-one line per dealer (customers per group, past 45 / 39–45 / under 39 days, money for `payments:manage`, Portal missing
-count) + panels / inverters still to install (portal found only); then each dealer on pages of their own (mobile from the
-dealer list, tiles, only the groups they have, no Dealer column, numbered from 1) and, last, one **Portal missing** table
-(`missing`: the Portal missing plan's customers of that dealer, new and on hold, a sub-heading per group); a dealer with
-only portal-missing customers gets pages too; the window's Show picker prints one dealer. Customer endpoints read only the fields they use (projections;
+  (target 45, green/amber/red like `portalDays.js`); no portal date = no day count, last, oldest `REGISTERED_DATE`
+  first, "Registered <date>". Page 1 (not split): counts per group (+ No portal date / On hold columns unless On portal;
+  money for `payments:manage`) and panels / inverters still to install per make + size over what is shown
+  (`stillToInstall`: structure up vs all listed). Rows: name, name change, On hold (who / when / why), inspection,
+  phone · consumer no · NP application no (`SUBSIDY_APP_NO`), city, "Bank loan: <bank>", one box per step, "Left:" line;
+  inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`),
+  portal date + due date, days, Total / Received / Balance (`payments:manage`). Row `steps` carry only
+  key/status/date/who — labels come from the step list. The window has a phone viewport (filter bar wraps and isn't
+  pinned there; each section scrolls sideways). `node frontend/scripts/check-plan-filters.mjs` checks the filters and
+  every combination's customers. Overview rows carry `SOLAR_CAPACITY` and `REGISTERED_DATE` for it. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.
 - **In portal / Portal missing** (`portal_found`, bool): is the customer's consumer number on the government

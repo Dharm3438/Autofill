@@ -15,7 +15,6 @@ import PortalDays from '../components/PortalDays'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
-import { printPendingByDealer } from '../utils/printPendingByDealer'
 import { printFortyFiveDayPlan } from '../utils/printFortyFiveDayPlan'
 import toast from 'react-hot-toast'
 
@@ -330,10 +329,9 @@ export default function InstallationsPage() {
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(loadLimit)
   const [printing, setPrinting] = useState(false)
-  const [printingPending, setPrintingPending] = useState(false)
   // Which plan print is loading: '' | 'found' (45-day plan) | 'dealer' (45-day plan by
   // dealer) | 'missing' (Portal missing plan) | 'flat' (45-day list: one table, most days first).
-  const [printingPlan, setPrintingPlan] = useState('')
+  const [printingPlan, setPrintingPlan] = useState(false)
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
   const [search, setSearch] = useState('')
@@ -578,76 +576,35 @@ export default function InstallationsPage() {
     }
   }
 
-  // Pending work by dealer: every new customer (not on hold) with a step
-  // before Subsidy Received still to do, one page per dealer. Follows only
-  // the Dealer filter (to print one dealer's pages); the other filters don't apply.
-  async function handlePrintPending() {
+  // 45-day plan: one window with its own filters (Portal, Dealer, Bank loan,
+  // View, each dealer on own pages) that redraw it in the browser. Loads every
+  // new customer once (+ on-hold ones for the Portal missing part, admins
+  // only); ignores the page's filters except the Dealer, which it starts on.
+  async function handlePrintPlan() {
     const win = openPrintWindow()
     if (!win) {
       toast.error('Allow pop-ups to print the report')
       return
     }
-    setPrintingPending(true)
+    setPrintingPlan(true)
     try {
-      const res = await getInstallationOverview({
-        category: 'new', dealer: dealerFilter, sort: 'registered_asc', all: true, summary: false, meta: false,
-      })
+      const ask = (category, portal) => getInstallationOverview({
+        category, ...(portal ? { portal } : {}),
+        sort: 'portal_date_asc', all: true, summary: false, meta: false,
+      }).then((r) => r.data.data)
+      const lists = await Promise.all([ask('new'), canHold ? ask('on_hold', 'missing') : []])
       const dealerPhones = Object.fromEntries(
         (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
       )
-      const ok = printPendingByDealer(res.data.data, {
-        win, dealerPhones, showMoney: canPayments, dealerFilter,
-      })
-      if (!ok) toast.error('The print window was closed')
-    } catch {
-      win.close()
-      toast.error('Failed to load customers for printing')
-    } finally {
-      setPrintingPending(false)
-    }
-  }
-
-  // 45-day plan: new customers on the portal (not on hold) whose work up to
-  // the net meter isn't finished, in priority groups (most site work done
-  // first), most days since the portal date first. Ignores the page's filters.
-  // portal='missing' = the same report for customers not on the portal's list,
-  // new and on hold (on hold: admins only; any category).
-  // 'dealer' = the 45-day plan (portal found) split by dealer, one dealer per
-  // page, each dealer's portal-missing customers in one table at the end;
-  // follows the Dealer filter (to print one dealer's pages).
-  // 'flat' = the 45-day plan's customers in one table, most days first.
-  async function handlePrintPlan(which = 'found') {
-    const byDealer = which === 'dealer'
-    const flat = which === 'flat'
-    const portal = byDealer ? '' : flat ? 'found' : which // dealer-wise: found + missing in one call
-    const win = openPrintWindow()
-    if (!win) {
-      toast.error('Allow pop-ups to print the report')
-      return
-    }
-    setPrintingPlan(which)
-    try {
-      const ask = (category, portalFor = portal) => getInstallationOverview({
-        category, ...(portalFor ? { portal: portalFor } : {}),
-        sort: 'portal_date_asc', all: true, summary: false, meta: false,
-        ...(byDealer && dealerFilter ? { dealer: dealerFilter } : {}),
-      }).then((r) => r.data.data)
-      const lists = await Promise.all([
-        ask('new'),
-        (portal === 'missing' || byDealer) && canHold ? ask('on_hold', 'missing') : [],
-      ])
-      const dealerPhones = byDealer ? Object.fromEntries(
-        (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
-      ) : undefined
       const ok = printFortyFiveDayPlan(lists.flat(), {
-        win, showMoney: canPayments, portal: portal || 'found', byDealer, flat, dealerPhones, dealerFilter: byDealer ? dealerFilter : '',
+        win, showMoney: canPayments, dealerPhones, dealer: dealerFilter,
       })
       if (!ok) toast.error('The print window was closed')
     } catch {
       win.close()
       toast.error('Failed to load customers for printing')
     } finally {
-      setPrintingPlan('')
+      setPrintingPlan(false)
     }
   }
 
@@ -699,57 +656,13 @@ export default function InstallationsPage() {
         )}
         {canPrint && (
           <button
-            onClick={handlePrintPending}
-            disabled={printingPending}
-            title="Print the work still to do (before subsidy) for new customers, one page per dealer"
+            onClick={handlePrintPlan}
+            disabled={printingPlan}
+            title="45-day plan: customers still in progress, most days since the portal date first. Filter it in the window: on portal / portal missing, dealer, bank loan, groups or one list, each dealer on own pages"
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {printingPending ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-            Pending by dealer
-          </button>
-        )}
-        {canPrint && (
-          <button
-            onClick={() => handlePrintPlan('found')}
-            disabled={!!printingPlan}
-            title="Print the 45-day plan: customers on the portal still in progress, most site work done first, most days since the portal date first"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {printingPlan === 'found' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            {printingPlan ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             45-day plan
-          </button>
-        )}
-        {canPrint && (
-          <button
-            onClick={() => handlePrintPlan('flat')}
-            disabled={!!printingPlan}
-            title="Print the 45-day plan's customers in one table (no groups), the most days since the portal date first"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {printingPlan === 'flat' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-            45-day list
-          </button>
-        )}
-        {canPrint && (
-          <button
-            onClick={() => handlePrintPlan('dealer')}
-            disabled={!!printingPlan}
-            title="Print the 45-day plan dealer-wise: customers on the portal still in progress, one dealer per page (follows the Dealer filter)"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {printingPlan === 'dealer' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-            45-day plan by dealer
-          </button>
-        )}
-        {canPrint && (
-          <button
-            onClick={() => handlePrintPlan('missing')}
-            disabled={!!printingPlan}
-            title="Print the same plan for Portal missing customers (new and on hold): in the app but not on the portal's list, still in progress"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {printingPlan === 'missing' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-            Portal missing plan
           </button>
         )}
       </div>

@@ -1,9 +1,23 @@
-// "45-day plan" printout (Installations page → 45-day plan).
+// "45-day plan" printout (Installations page → 45-day plan): the one
+// work-planning report. It opens a window with a filter bar; every filter
+// redraws the report at once in the browser (no new request) and is
+// remembered per device (localStorage `plan45.filters`; the dealer starts from
+// the page's Dealer filter instead).
 //
-// Every new customer (not on hold) who is on the government portal and whose
-// work up to the net meter isn't finished, in priority groups so the office
-// sees what to push next. Target: everything done within 45 days of the
-// portal date (SUBSIDY_APP_DATE).
+//   Portal     On portal (default) / Portal missing / Both
+//   Dealer     All dealers / one dealer
+//   Bank loan  All / Bank loan (any bank) / No bank loan / one bank
+//   Type       All / Residential / Commercial (blank = Residential)
+//   View       Groups (default) / List (one table, most days first)
+//   ☐ Each dealer on own pages   page 1 = one line per dealer, then each
+//                                dealer on pages of their own
+//
+// Who is listed: every new customer (not on hold) whose work up to the net
+// meter isn't finished, plus — only under Portal missing — customers on hold
+// (any category; admins only, marked "On hold" with who / when / why, because
+// some of them have work done that was forgotten). On portal / missing =
+// `portal_found` (the portal's application list). Target: everything done
+// within 45 days of the portal date (SUBSIDY_APP_DATE).
 //
 // Groups (by the four site jobs: Structure, Wiring, Inverter, Panels):
 //   1. Site work done — paperwork / net meter pending (Docs, DCR, RTS, Net meter)
@@ -12,37 +26,18 @@
 //   4. Three site jobs left     (usually only the structure is up)
 //   5. Not started
 // Customers with all four site jobs and all four paperwork steps done are left
-// out. Inside a group: most days since the portal date first.
+// out. Inside a group / list: most days since the portal date first; no portal
+// date last (no day count; oldest registered first, "Registered <date>").
+// With Portal = Both, the portal-missing customers come after the others in a
+// last "Portal missing" table (a sub-heading per group in the Groups view).
 //
-// Rows come from GET /api/installations/overview?all=true&category=new&portal=found
-// (no on-hold customers). Opened like the other prints: the page opens the
-// window inside the click (openPrintWindow) and fills it here.
-//
-// The same report for **Portal missing** customers (`portal: 'missing'`: in the
-// app but not on the portal's application list, `?portal=missing`): same groups,
-// rows and summary. Many have no portal date, so no day count: they come after
-// the dated ones in each group, oldest registered first, and show the
-// registered date instead. This version also lists customers **on hold**
-// (`?category=on_hold`, any category; admins only), marked "On hold" with
-// who / when / why, because some of them have work done that was forgotten.
-//
-// **Dealer-wise 45-day plan** (`byDealer: true`): the same
-// customers, groups and rows as the 45-day plan, split by dealer so each
-// dealer can be handed their own pages. Page 1 = one line per dealer (group
-// counts, past 45 / 39–45 / under 39 days, money); then each dealer starts on
-// a new page (name, mobile from the dealer list, tiles) with their customers in
-// the same five groups, numbered from 1, then one last table "Portal missing":
-// the dealer's customers not on the portal's list (the Portal missing plan's
-// rules, new and on hold), with a sub-heading per group, numbered on. Dealers
-// with only portal-missing customers get pages too. The window's Show picker
-// prints one dealer.
-//
-// **45-day plan, one list** (`flat: true`): the 45-day plan's customers, rows
-// and badges in one table with no groups, the most days since the portal date
-// first.
+// Rows come from GET /api/installations/overview?all=true&category=new (+
+// category=on_hold&portal=missing for admins). Opened like the other prints:
+// the page opens the window inside the click (openPrintWindow) and fills it here.
 
-import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays'
-import { NO_DEALER } from './printPendingByDealer'
+import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays.js'
+
+export const NO_DEALER = 'Dealer not set'
 
 // The four site jobs the groups are built on ("Wiring" = the Solar Wiring step).
 export const SITE_JOBS = [
@@ -121,20 +116,6 @@ function dueDate(day) {
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + PORTAL_TARGET_DAYS)
   const p = (n) => String(n).padStart(2, '0')
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}`
-}
-
-// The two versions of the report (`portal` option).
-export const PLAN_MODES = {
-  found: {
-    title: '45-day plan',
-    heading: 'Installations — 45-day plan',
-    meta: "New customers on the portal (not on hold) whose work up to the net meter isn't finished.",
-  },
-  missing: {
-    title: 'Portal missing plan',
-    heading: 'Installations — Portal missing plan',
-    meta: "New and on-hold customers in the app who are not on the portal's application list and whose work up to the net meter isn't finished. On-hold customers are marked “On hold”. Customers without a portal date have no day count: they come last in each group, oldest registered first.",
-  },
 }
 
 const isDone = (row, key) => (row.steps || []).some((s) => s.key === key && s.status === 'done')
@@ -216,10 +197,13 @@ function equipmentHtml(row) {
     <div class="eq">${pnl} ${state(isDone(row, 'panels'))}</div>`
 }
 
-function typeTag(t) {
-  if (t === 'Commercial') return '<span class="tag com" title="Commercial">C</span>'
-  if (t === 'Residential') return '<span class="tag res" title="Residential">R</span>'
-  return ''
+// Residential / Commercial (INSTALLATION_TYPE); blank counts as Residential.
+export const typeOf = (row) => (clean(row.INSTALLATION_TYPE).toLowerCase() === 'commercial' ? 'Commercial' : 'Residential')
+
+function typeTag(row) {
+  return typeOf(row) === 'Commercial'
+    ? '<span class="tag com" title="Commercial">C</span>'
+    : '<span class="tag res" title="Residential">R</span>'
 }
 
 // Inspection done / pending (INSPECTION_DONE on the overview rows).
@@ -277,7 +261,7 @@ function rowHtml({ row, days, left }, n, { showMoney, showDealer = true }) {
     </td>
     <td class="equip">${equipmentHtml(row)}</td>
     ${showDealer ? `<td class="dealer">${esc(row.DEALER_NAME || '') || '<span class="muted">Not set</span>'}</td>` : ''}
-    <td class="c">${row.SOLAR_CAPACITY ? esc(row.SOLAR_CAPACITY) : '—'} ${typeTag(row.INSTALLATION_TYPE)}</td>
+    <td class="c">${row.SOLAR_CAPACITY ? esc(row.SOLAR_CAPACITY) : '—'} ${typeTag(row)}</td>
     <td class="c">${esc(fmtDate(row.SUBSIDY_APP_DATE)) || '—'}
       ${row.SUBSIDY_APP_DATE ? `<div class="due">Due ${esc(dueDate(row.SUBSIDY_APP_DATE))}</div>`
     : row.REGISTERED_DATE ? `<div class="due">Registered ${esc(fmtDate(row.REGISTERED_DATE))}</div>` : ''}</td>
@@ -360,64 +344,6 @@ function needTable(title, unit, list) {
     </table>`
 }
 
-function summary(groups, printedText, showMoney, mode) {
-  const noDateCol = mode === PLAN_MODES.missing
-  const count = (g, f) => g.items.filter(f).length
-  const over = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS
-  const soon = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS - 7 && i.days <= PORTAL_TARGET_DAYS
-  const ok = (i) => i.days != null && i.days <= PORTAL_TARGET_DAYS - 7
-  const noDate = (i) => i.days == null
-  const held = (i) => i.row.on_hold
-  const money = (g) => g.items.reduce((a, { row }) => {
-    if (row.payment_status !== 'no_cost') a.balance += Number(row.remaining_payment || 0)
-    a.received += Number(row.received_payment || 0)
-    return a
-  }, { received: 0, balance: 0 })
-  const all = groups.flatMap((g) => g.items)
-  const totalMoney = money({ items: all })
-  const line = (g) => {
-    const m = money(g)
-    return `<tr>
-      <td><b>${g.id} · ${esc(g.title)}</b></td>
-      <td class="c"><b>${g.items.length}</b></td>
-      <td class="c bad">${count(g, over) || ''}</td>
-      <td class="c warn">${count(g, soon) || ''}</td>
-      <td class="c">${count(g, ok) || ''}</td>
-      ${noDateCol ? `<td class="c muted">${count(g, noDate) || ''}</td><td class="c bad">${count(g, held) || ''}</td>` : ''}
-      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}
-    </tr>`
-  }
-  return `<section class="summary">
-    <div class="kicker">${esc(mode.title)} · ${esc(printedText)}</div>
-    <h1>${esc(mode.heading)}</h1>
-    <p class="meta">${esc(mode.meta)}
-      Target: done within ${PORTAL_TARGET_DAYS} days of the portal date. Most urgent first in every group.</p>
-    <table class="sum">
-      <thead><tr><th>Group</th><th class="c">Customers</th><th class="c">Past 45 days</th>
-        <th class="c">39–45 days</th><th class="c">Under 39 days</th>
-        ${noDateCol ? '<th class="c">No portal date</th><th class="c">On hold</th>' : ''}
-        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
-      <tbody>${groups.map(line).join('')}</tbody>
-      <tfoot><tr><td>Total</td><td class="c">${all.length}</td>
-        <td class="c">${all.filter(over).length}</td><td class="c">${all.filter(soon).length}</td>
-        <td class="c">${all.filter(ok).length}</td>
-        ${noDateCol ? `<td class="c">${all.filter(noDate).length}</td><td class="c">${all.filter(held).length}</td>` : ''}
-        ${showMoney ? `<td class="amt">${esc(fmtINR(totalMoney.received))}</td><td class="amt">${esc(fmtINR(totalMoney.balance))}</td>` : ''}
-      </tr></tfoot>
-    </table>
-    ${(() => {
-    const need = stillToInstall(all.map((i) => i.row))
-    return `${needTable('Panels still to install', 'Panels', need.panels)}
-      ${needTable('Inverters still to install', 'Inverters', need.inverters)}
-      <p class="note">"Structure up" = can be installed now; "all listed" also counts customers whose structure isn't up yet.</p>`
-  })()}
-    <p class="legend"><b>Steps:</b> ${STEP_BOXES.map((s) => `${esc(s.short)} = ${esc(s.label)}`).join(' · ')}
-      &nbsp;·&nbsp; green box = done, white box = still to do.
-      <b>Days</b> = since the portal date: <span class="ok">green</span> up to ${PORTAL_WARN_DAYS},
-      <span class="warn">amber</span> ${PORTAL_WARN_DAYS + 1}–${PORTAL_TARGET_DAYS},
-      <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>
-  </section>`
-}
 
 export const PLAN_CSS = `
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -496,243 +422,6 @@ export const PLAN_CSS = `
   }
 `
 
-/** The whole report as an HTML document. */
-export function fortyFiveDayPlanHtml(rows, { showMoney = true, now = new Date(), portal = 'found' } = {}) {
-  const mode = PLAN_MODES[portal] || PLAN_MODES.found
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const printedText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-  const groups = groupFortyFiveDayPlan(rows, today, { portal })
-  let n = 1
-  const sections = groups.map((g) => {
-    const html = groupSection(g, n, { showMoney })
-    n += g.items.length
-    return html
-  }).join('')
-  return `<!doctype html>
-<html><head><meta charset="utf-8" />
-<title>${esc(mode.title)}</title>
-<style>${PLAN_CSS}</style></head>
-<body>
-  <div class="toolbar">
-    <span>Landscape A4 · each group starts on a new page</span>
-    <button type="button" onclick="window.print()">Print</button>
-  </div>
-  ${summary(groups, printedText, showMoney, mode)}
-  ${sections}
-</body></html>`
-}
-
-// ── 45-day plan, one list ──────────────────────────────────────────────────
-// The same customers, rows, badges and summary figures as the 45-day plan, but
-// in one table (no groups), the most days since the portal date first.
-
-function flatSummary(items, printedText, showMoney) {
-  const m = itemsMoney(items)
-  return `<section class="summary">
-    <div class="kicker">45-day plan — one list · ${esc(printedText)}</div>
-    <h1>Installations — 45-day plan (one list)</h1>
-    <p class="meta">${esc(PLAN_MODES.found.meta)}
-      Target: done within ${PORTAL_TARGET_DAYS} days of the portal date. One table, not grouped:
-      the most days since the portal date first.</p>
-    <table class="sum">
-      <thead><tr><th class="c">Customers</th><th class="c">Past 45 days</th>
-        <th class="c">39–45 days</th><th class="c">Under 39 days</th>
-        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
-      <tbody><tr><td class="c"><b>${items.length}</b></td>
-        <td class="c bad">${items.filter(isOver).length || ''}</td>
-        <td class="c warn">${items.filter(isSoon).length || ''}</td>
-        <td class="c">${items.filter(isOk).length || ''}</td>
-        ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}
-      </tr></tbody>
-    </table>
-    ${(() => {
-    const need = stillToInstall(items.map((i) => i.row))
-    return `${needTable('Panels still to install', 'Panels', need.panels)}
-      ${needTable('Inverters still to install', 'Inverters', need.inverters)}
-      <p class="note">"Structure up" = can be installed now; "all listed" also counts customers whose structure isn't up yet.</p>`
-  })()}
-    <p class="legend"><b>Steps:</b> ${STEP_BOXES.map((s) => `${esc(s.short)} = ${esc(s.label)}`).join(' · ')}
-      &nbsp;·&nbsp; green box = done, white box = still to do.
-      <b>Days</b> = since the portal date: <span class="ok">green</span> up to ${PORTAL_WARN_DAYS},
-      <span class="warn">amber</span> ${PORTAL_WARN_DAYS + 1}–${PORTAL_TARGET_DAYS},
-      <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>
-  </section>`
-}
-
-/** The one-list 45-day plan as an HTML document. */
-export function flatPlanHtml(rows, { showMoney = true, now = new Date() } = {}) {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const printedText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-  const items = flatFortyFiveDayPlan(rows, today)
-  const late = items.filter(isOver).length
-  const list = items.length
-    ? `<section class="group">
-    <h3>All customers, most days first <span class="count">${items.length}</span>
-      ${late ? `<span class="late-count">${late} past 45 days</span>` : ''}</h3>
-    <table><thead>${tableHead(showMoney)}</thead>
-      <tbody>${items.map((it, i) => rowHtml(it, i + 1, { showMoney })).join('')}</tbody></table>
-  </section>`
-    : '<h3>No customers to list <span class="none">— none</span></h3>'
-  return `<!doctype html>
-<html><head><meta charset="utf-8" />
-<title>45-day plan — one list</title>
-<style>${PLAN_CSS}</style></head>
-<body>
-  <div class="toolbar">
-    <span>Landscape A4 · one table, most days first</span>
-    <button type="button" onclick="window.print()">Print</button>
-  </div>
-  ${flatSummary(items, printedText, showMoney)}
-  ${list}
-</body></html>`
-}
-
-// ── Dealer-wise 45-day plan ────────────────────────────────────────────────
-
-// Day bands over plan items ({days}), as in the summary.
-const isOver = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS
-const isSoon = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS - 7 && i.days <= PORTAL_TARGET_DAYS
-const isOk = (i) => i.days != null && i.days <= PORTAL_TARGET_DAYS - 7
-
-function itemsMoney(items) {
-  return items.reduce((a, { row }) => {
-    if (row.payment_status !== 'no_cost') a.balance += Number(row.remaining_payment || 0)
-    a.received += Number(row.received_payment || 0)
-    return a
-  }, { received: 0, balance: 0 })
-}
-
-/**
- * The 45-day plan split by dealer. Pure; `today` is a local-midnight Date.
- * Returns [{dealer, groups: PLAN_GROUPS with items, items, missing}],
- * dealers A–Z with "Dealer not set" last; dealers with nobody listed left out.
- * `groups` / `items` = customers on the portal (the 45-day plan's order inside
- * each group); `missing` = the dealer's Portal missing customers (the Portal
- * missing plan's rules: new and on hold), group 1 first, then that plan's order
- * — printed as one extra table at the end of the dealer's pages.
- */
-export function groupPlanByDealer(rows, today) {
-  const byDealer = new Map()
-  const dealerOf = (item) => {
-    const dealer = clean(item.row.DEALER_NAME) || NO_DEALER
-    if (!byDealer.has(dealer)) {
-      byDealer.set(dealer, {
-        dealer, groups: PLAN_GROUPS.map((pg) => ({ ...pg, items: [] })), items: [], missing: [],
-      })
-    }
-    return byDealer.get(dealer)
-  }
-  groupFortyFiveDayPlan(rows, today, { portal: 'found' }).forEach((g, gi) => {
-    for (const item of g.items) {
-      const d = dealerOf(item)
-      d.groups[gi].items.push(item)
-      d.items.push(item)
-    }
-  })
-  groupFortyFiveDayPlan(rows, today, { portal: 'missing' }).forEach((g) => {
-    for (const item of g.items) dealerOf(item).missing.push({ ...item, group: g })
-  })
-  return [...byDealer.values()].sort((a, b) => (a.dealer === NO_DEALER) - (b.dealer === NO_DEALER)
-    || a.dealer.localeCompare(b.dealer))
-}
-
-function dealerSummary(dealers, printedText, showMoney, dealerFilter) {
-  const all = dealers.flatMap((d) => d.items)
-  const cells = (items, groups, missing) => {
-    const m = itemsMoney(items)
-    return `${groups.map((g) => `<td class="c">${g.items.length || ''}</td>`).join('')}
-      <td class="c"><b>${items.length}</b></td>
-      <td class="c bad">${items.filter(isOver).length || ''}</td>
-      <td class="c warn">${items.filter(isSoon).length || ''}</td>
-      <td class="c">${items.filter(isOk).length || ''}</td>
-      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}
-      <td class="c muted">${missing.length || ''}</td>`
-  }
-  const allMissing = dealers.flatMap((d) => d.missing)
-  const totalGroups = PLAN_GROUPS.map((pg, gi) => ({ items: dealers.flatMap((d) => d.groups[gi].items) }))
-  const need = stillToInstall(all.map((i) => i.row))
-  return `<section class="summary">
-    <div class="kicker">45-day plan by dealer · ${esc(printedText)}</div>
-    <h1>Installations — 45-day plan by dealer</h1>
-    <p class="meta">New customers on the portal (not on hold) whose work up to the net meter isn't finished, one dealer per page.
-      Each dealer's customers not on the portal's list (new and on hold) follow in a last table, "Portal missing".
-      ${dealerFilter ? `Dealer: <b>${esc(dealerFilter)}</b>.` : ''}
-      Target: done within ${PORTAL_TARGET_DAYS} days of the portal date. Most urgent first in every group.</p>
-    <table class="sum">
-      <thead><tr><th>Dealer</th>${PLAN_GROUPS.map((g) => `<th class="c" title="${esc(g.title)}">Group ${g.id}</th>`).join('')}
-        <th class="c">Customers</th><th class="c">Past 45 days</th><th class="c">39–45 days</th><th class="c">Under 39 days</th>
-        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}
-        <th class="c" title="Not on the portal's list: last table of each dealer">Portal missing</th></tr></thead>
-      <tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>${cells(d.items, d.groups, d.missing)}</tr>`).join('')
-  || '<tr><td colspan="13" class="muted c">Nobody listed</td></tr>'}</tbody>
-      ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealers)</td>${cells(all, totalGroups, allMissing)}</tr></tfoot>` : ''}
-    </table>
-    <p class="legend"><b>Groups:</b> ${PLAN_GROUPS.map((g) => `${g.id} = ${esc(g.title)}`).join(' · ')}</p>
-    ${needTable('Panels still to install', 'Panels', need.panels)}
-    ${needTable('Inverters still to install', 'Inverters', need.inverters)}
-    <p class="note">"Structure up" = can be installed now; "all listed" also counts customers whose structure isn't up yet.
-      Portal missing customers are not counted here.</p>
-    <p class="legend"><b>Steps:</b> ${STEP_BOXES.map((s) => `${esc(s.short)} = ${esc(s.label)}`).join(' · ')}
-      &nbsp;·&nbsp; green box = done, white box = still to do.
-      <b>Days</b> = since the portal date: <span class="ok">green</span> up to ${PORTAL_WARN_DAYS},
-      <span class="warn">amber</span> ${PORTAL_WARN_DAYS + 1}–${PORTAL_TARGET_DAYS},
-      <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>
-  </section>`
-}
-
-// The dealer's Portal missing customers: one table, numbered on from the
-// portal ones, each row with its group (the same five groups).
-function missingSection(missing, startAt, { showMoney }) {
-  if (!missing.length) return ''
-  const held = missing.filter((i) => i.row.on_hold).length
-  const noDate = missing.filter((i) => i.days == null).length
-  const rows = missing.map((it, i) => {
-    const prev = missing[i - 1]
-    const head = !prev || prev.group.id !== it.group.id
-      ? `<tr class="gsub"><td colspan="${showMoney ? 9 : 6}">${it.group.id} · ${esc(it.group.title)}</td></tr>`
-      : ''
-    return head + rowHtml(it, startAt + i, { showMoney, showDealer: false })
-  }).join('')
-  return `<section class="dgroup missing">
-    <h3>Portal missing <span class="count">${missing.length}</span>
-      ${held ? `<span class="late-count">${held} on hold</span>` : ''}</h3>
-    <p class="note">In the app but not on the portal's application list, work up to the net meter not finished.
-      ${noDate ? `${noDate} without a portal date (no day count; oldest registered first in their group).` : ''}</p>
-    <table><thead>${tableHead(showMoney, false)}</thead><tbody>${rows}</tbody></table>
-  </section>`
-}
-
-function dealerSection(d, { phone, showMoney, printedText }) {
-  const m = itemsMoney(d.items)
-  const tile = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`
-  let n = 1
-  // Only the groups this dealer has customers in (saves paper).
-  const groups = d.groups.filter((g) => g.items.length).map((g) => {
-    const html = groupSection(g, n, { showMoney, showDealer: false, newPage: false })
-    n += g.items.length
-    return html
-  }).join('')
-  return `<section class="dealer" data-dealer="${esc(d.dealer)}">
-    <div class="dhead">
-      <div>
-        <div class="kicker">45-day plan · ${esc(printedText)}</div>
-        <h2>${esc(d.dealer)}</h2>
-        ${phone ? `<div class="sub">Mobile: <b>${esc(phone)}</b></div>` : ''}
-      </div>
-      <div class="tiles">
-        ${tile('Customers', d.items.length)}
-        ${tile('Past 45 days', d.items.filter(isOver).length, 'bad')}
-        ${tile('39–45 days', d.items.filter(isSoon).length, 'warn')}
-        ${tile('Under 39 days', d.items.filter(isOk).length, 'ok')}
-        ${showMoney ? `${tile('Received', esc(fmtINR(m.received)), 'got')}${tile('Balance', esc(fmtINR(m.balance)), 'due-amt')}` : ''}
-        ${d.missing.length ? tile('Portal missing', d.missing.length) : ''}
-      </div>
-    </div>
-    ${groups}
-    ${missingSection(d.missing, n, { showMoney })}
-  </section>`
-}
-
 const DEALER_CSS = `
   section.dealer { break-before: page; page-break-before: always; margin-top: 28px; }
   @media print { section.dealer { margin-top: 0; } }
@@ -749,55 +438,443 @@ const DEALER_CSS = `
   tr.gsub td { background: #f1f5f2; font-weight: 600; color: #1a3a2a; font-size: 10px; padding: 3px 6px; }
 `
 
-/** The dealer-wise report as an HTML document. */
-export function dealerPlanHtml(rows, { showMoney = true, now = new Date(), dealerPhones = {}, dealerFilter = '' } = {}) {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const printedText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-  const dealers = groupPlanByDealer(rows, today)
-  const options = dealers.map((d) => `<option value="${esc(d.dealer)}">${esc(d.dealer)} (${d.items.length}${
-    d.missing.length ? ` + ${d.missing.length} portal missing` : ''})</option>`).join('')
-  return `<!doctype html>
-<html><head><meta charset="utf-8" />
-<title>45-day plan by dealer</title>
-<style>${PLAN_CSS}${DEALER_CSS}</style></head>
-<body>
-  <div class="toolbar">
-    <span>Landscape A4 · each dealer on their own pages</span>
-    <label><span>Show</span>
-      <select onchange="(function(v){
-        document.querySelectorAll('section.dealer').forEach(function(s){
-          s.classList.toggle('hidden', v !== '' && s.getAttribute('data-dealer') !== v) });
-        document.querySelector('section.summary').classList.toggle('hidden', v !== '');
-      })(this.value)">
-        <option value="">All dealers + summary</option>${options}
-      </select></label>
-    <button type="button" onclick="window.print()">Print</button>
-  </div>
-  ${dealerSummary(dealers, printedText, showMoney, dealerFilter)}
-  ${dealers.map((d) => dealerSection(d, { phone: dealerPhones[d.dealer], showMoney, printedText })).join('')}
-</body></html>`
+const FILTER_CSS = `
+  .toolbar { flex-wrap: wrap; justify-content: flex-start; gap: 8px 14px; }
+  .toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #1a2520; }
+  .toolbar label span { font-size: 11px; color: #5a6b62; }
+  .toolbar select { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid #cfdcd4;
+    background: #fff; max-width: 240px; }
+  .toolbar select.on { border-color: #d97706; background: #fffbeb; }
+  .toolbar label.tick { font-size: 13px; font-weight: 600; cursor: pointer; }
+  .toolbar label.tick input { width: 16px; height: 16px; accent-color: #1a3a2a; }
+  .toolbar button { margin-left: auto; }
+  tr.extra td { border-top: 2px solid #d5e0d9; }
+  p.empty { margin: 14px 0; font-size: 13px; color: #b45309; font-weight: 600; }
+  @media (max-width: 700px) {
+    body { margin: 12px; }
+    .toolbar { position: static; margin: -12px -12px 12px; padding: 8px 12px; } /* not pinned: it is tall here */
+    .toolbar button { margin-left: 0; }
+    #report > section { overflow-x: auto; } /* wide tables scroll inside, the page stays screen-wide */
+  }
+  @media print { #report > section { overflow: visible; } }
+`
+
+// ── Filters ────────────────────────────────────────────────────────────────
+
+export const PORTAL_CHOICES = [['found', 'On portal'], ['missing', 'Portal missing'], ['both', 'Both']]
+export const VIEW_CHOICES = [['groups', 'Groups'], ['list', 'List']]
+export const LOAN_ANY = '*any'
+export const LOAN_NONE = '*none'
+export const TYPE_CHOICES = ['Residential', 'Commercial']
+export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', type: '', view: 'groups', byDealer: false }
+const PREFS_KEY = 'plan45.filters'
+
+// Day bands over plan items ({days}), as in the summary.
+const isOver = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS
+const isSoon = (i) => i.days != null && i.days > PORTAL_TARGET_DAYS - 7 && i.days <= PORTAL_TARGET_DAYS
+const isOk = (i) => i.days != null && i.days <= PORTAL_TARGET_DAYS - 7
+
+function itemsMoney(items) {
+  return items.reduce((a, { row }) => {
+    if (row.payment_status !== 'no_cost') a.balance += Number(row.remaining_payment || 0)
+    a.received += Number(row.received_payment || 0)
+    return a
+  }, { received: 0, balance: 0 })
+}
+
+export const dealerOf = (row) => clean(row.DEALER_NAME) || NO_DEALER
+
+/**
+ * Every customer the report can show, on the portal or not, each with its
+ * group (`group`), whether it is portal missing (`missing`), `days` and
+ * `left`. Pure; `today` is a local-midnight Date.
+ */
+export function planItems(rows, today) {
+  const tag = (missing) => (g) => g.items.map((it) => ({ ...it, group: g, missing }))
+  return [
+    ...groupFortyFiveDayPlan(rows, today, { portal: 'found' }).flatMap(tag(false)),
+    ...groupFortyFiveDayPlan(rows, today, { portal: 'missing' }).flatMap(tag(true)),
+  ]
+}
+
+function loanMatch(row, loan) {
+  if (!loan) return true
+  const bank = clean(row.BANK_LOAN)
+  if (loan === LOAN_ANY) return !!bank
+  if (loan === LOAN_NONE) return !bank
+  return bank.toLowerCase() === loan.toLowerCase()
+}
+
+/** The items the filters keep; `skip` leaves one filter out (to count a picker's options). Pure. */
+export function filterPlan(items, f, skip = '') {
+  return items.filter((it) => (skip === 'portal' || f.portal === 'both' || it.missing === (f.portal === 'missing'))
+    && (skip === 'dealer' || !f.dealer || dealerOf(it.row) === f.dealer)
+    && (skip === 'loan' || loanMatch(it.row, f.loan))
+    && (skip === 'type' || !f.type || typeOf(it.row) === f.type))
+}
+
+/** The Dealer and Bank loan pickers' options, each counted under the other filters. Pure. */
+export function planChoices(items, f) {
+  const tally = (list, key) => {
+    const m = new Map()
+    for (const it of list) {
+      const k = key(it)
+      if (k) m.set(k, (m.get(k) || 0) + 1)
+    }
+    return m
+  }
+  const sorted = (m) => [...m.entries()].sort(([a], [b]) => (a === NO_DEALER) - (b === NO_DEALER) || a.localeCompare(b))
+  const dealerBase = filterPlan(items, f, 'dealer')
+  const loanBase = filterPlan(items, f, 'loan')
+  const typeBase = filterPlan(items, f, 'type')
+  const dealers = tally(dealerBase, (it) => dealerOf(it.row))
+  if (f.dealer && !dealers.has(f.dealer)) dealers.set(f.dealer, 0)
+  const banks = tally(loanBase, (it) => clean(it.row.BANK_LOAN))
+  const special = f.loan === LOAN_ANY || f.loan === LOAN_NONE
+  if (f.loan && !special && ![...banks.keys()].some((b) => b.toLowerCase() === f.loan.toLowerCase())) banks.set(f.loan, 0)
+  return {
+    dealers: sorted(dealers),
+    dealerTotal: dealerBase.length,
+    banks: sorted(banks),
+    loanTotal: loanBase.length,
+    loanAny: loanBase.filter((it) => clean(it.row.BANK_LOAN)).length,
+    loanNone: loanBase.filter((it) => !clean(it.row.BANK_LOAN)).length,
+    typeTotal: typeBase.length,
+    types: TYPE_CHOICES.map((t) => [t, typeBase.filter((it) => typeOf(it.row) === t).length]),
+  }
+}
+
+const loanLabel = (loan) => (loan === LOAN_ANY ? 'Bank loan (any bank)'
+  : loan === LOAN_NONE ? 'No bank loan' : loan ? `Bank loan: ${loan}` : '')
+const portalLabel = (p) => (PORTAL_CHOICES.find(([k]) => k === p) || PORTAL_CHOICES[0])[1]
+
+/** "45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial" */
+export function planTitle(f) {
+  return ['45-day plan', f.portal !== 'found' ? portalLabel(f.portal) : '', f.dealer, loanLabel(f.loan), f.type]
+    .filter(Boolean).join(' · ')
+}
+
+// ── Report ─────────────────────────────────────────────────────────────────
+
+const byGroup = (items) => PLAN_GROUPS.map((pg) => ({
+  ...pg, items: items.filter((i) => i.group.id === pg.id).sort(planOrder),
+}))
+// Portal missing items in one table: group 1 first, then the plan's order.
+const groupOrder = (a, b) => a.group.id - b.group.id || planOrder(a, b)
+
+function colCount(showMoney, showDealer) {
+  return 6 + (showDealer ? 1 : 0) + (showMoney ? 3 : 0)
+}
+
+// One table: a list (most days first), or the Portal missing customers with
+// a sub-heading per group (`subHeads`).
+function tableSection(title, items, startAt, { showMoney, showDealer, newPage, note = '', subHeads = false, missing = false }) {
+  if (!items.length) return ''
+  const late = items.filter(isOver).length
+  const held = items.filter((i) => i.row.on_hold).length
+  const noDate = items.filter((i) => i.days == null).length
+  const rows = items.map((it, i) => {
+    const prev = items[i - 1]
+    const head = subHeads && (!prev || prev.group.id !== it.group.id)
+      ? `<tr class="gsub"><td colspan="${colCount(showMoney, showDealer)}">${it.group.id} · ${esc(it.group.title)}</td></tr>`
+      : ''
+    return head + rowHtml(it, startAt + i, { showMoney, showDealer })
+  }).join('')
+  return `<section class="${newPage ? 'group' : 'dgroup'}${missing ? ' missing' : ''}">
+    <h3>${esc(title)} <span class="count">${items.length}</span>
+      ${late ? `<span class="late-count">${late} past 45 days</span>` : ''}
+      ${held ? `<span class="late-count">${held} on hold</span>` : ''}</h3>
+    ${note || noDate ? `<p class="note">${esc(note)}
+      ${noDate ? `${noDate} without a portal date (no day count; oldest registered first).` : ''}</p>` : ''}
+    <table><thead>${tableHead(showMoney, showDealer)}</thead><tbody>${rows}</tbody></table>
+  </section>`
+}
+
+const MISSING_NOTE = "In the app but not on the portal's application list, work up to the net meter not finished."
+
+// The customers' pages: the main part (the Portal filter's customers; with
+// Both, the ones on the portal) in groups or one list, then with Both the
+// portal-missing ones in a last table. Returns {html, next number}.
+function bodyHtml(main, extra, f, { showMoney, showDealer, newPage, startAt = 1 }) {
+  let n = startAt
+  let html = ''
+  if (f.view === 'list') {
+    html += tableSection(f.portal === 'missing' ? 'Portal missing — most days first' : 'All customers, most days first',
+      [...main].sort(planOrder), n, { showMoney, showDealer, newPage, missing: f.portal === 'missing' })
+    n += main.length
+  } else {
+    for (const g of byGroup(main)) {
+      if (!g.items.length && !newPage) continue // dealer pages: only the groups they have
+      html += groupSection(g, n, { showMoney, showDealer, newPage })
+      n += g.items.length
+    }
+  }
+  if (extra.length) {
+    html += tableSection('Portal missing', [...extra].sort(f.view === 'list' ? planOrder : groupOrder), n,
+      { showMoney, showDealer, newPage, note: MISSING_NOTE, subHeads: f.view !== 'list', missing: true })
+    n += extra.length
+  }
+  return { html, next: n }
+}
+
+// Split shown items: with Portal = Both the portal-missing ones go last.
+function parts(items, f) {
+  return f.portal === 'both'
+    ? { main: items.filter((i) => !i.missing), extra: items.filter((i) => i.missing) }
+    : { main: items, extra: [] }
+}
+
+function filterLine(f) {
+  return [
+    `<b>${esc(portalLabel(f.portal))}</b>`,
+    f.dealer ? `Dealer: <b>${esc(f.dealer)}</b>` : 'All dealers',
+    f.loan ? `<b>${esc(loanLabel(f.loan))}</b>` : '',
+    f.type ? `<b>${esc(f.type)}</b>` : '',
+    f.view === 'list' ? 'One list' : 'Groups',
+    f.byDealer ? 'each dealer on own pages' : '',
+  ].filter(Boolean).join(' · ')
+}
+
+function whoMeta(f) {
+  const found = "New customers on the portal (not on hold) whose work up to the net meter isn't finished."
+  const missing = "New and on-hold customers who are not on the portal's application list and whose work up to the net meter isn't finished; on-hold ones are marked “On hold”."
+  return f.portal === 'found' ? found
+    : f.portal === 'missing' ? missing
+      : `${found} Then, in a last “Portal missing” table: ${missing.charAt(0).toLowerCase()}${missing.slice(1)}`
+}
+
+function legend() {
+  return `<p class="legend"><b>Groups:</b> ${PLAN_GROUPS.map((g) => `${g.id} = ${esc(g.title)}`).join(' · ')}</p>
+    <p class="legend"><b>Steps:</b> ${STEP_BOXES.map((s) => `${esc(s.short)} = ${esc(s.label)}`).join(' · ')}
+      &nbsp;·&nbsp; green box = done, white box = still to do.
+      <b>Days</b> = since the portal date: <span class="ok">green</span> up to ${PORTAL_WARN_DAYS},
+      <span class="warn">amber</span> ${PORTAL_WARN_DAYS + 1}–${PORTAL_TARGET_DAYS},
+      <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>`
+}
+
+function needTables(items) {
+  const need = stillToInstall(items.map((i) => i.row))
+  return `${needTable('Panels still to install', 'Panels', need.panels)}
+    ${needTable('Inverters still to install', 'Inverters', need.inverters)}
+    <p class="note">"Structure up" = can be installed now; "all listed" also counts customers whose structure isn't up yet.</p>`
+}
+
+// Page 1 when not split by dealer: one line per group.
+function summary(main, extra, f, { printedText, showMoney }) {
+  const groups = byGroup(main)
+  const noDateCol = f.portal !== 'found'
+  const count = (list, fn) => list.filter(fn).length || ''
+  const noDate = (i) => i.days == null
+  const held = (i) => i.row.on_hold
+  const cells = (items) => {
+    const m = itemsMoney(items)
+    return `<td class="c"><b>${items.length}</b></td>
+      <td class="c bad">${count(items, isOver)}</td><td class="c warn">${count(items, isSoon)}</td>
+      <td class="c">${count(items, isOk)}</td>
+      ${noDateCol ? `<td class="c muted">${count(items, noDate)}</td><td class="c bad">${count(items, held)}</td>` : ''}
+      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
+  }
+  return `<section class="summary">
+    <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
+    <h1>Installations — ${esc(planTitle(f))}</h1>
+    <p class="meta">${filterLine(f)}</p>
+    <p class="meta">${esc(whoMeta(f))}
+      Target: done within ${PORTAL_TARGET_DAYS} days of the portal date. Most urgent first.</p>
+    <table class="sum">
+      <thead><tr><th>Group</th><th class="c">Customers</th><th class="c">Past 45 days</th>
+        <th class="c">39–45 days</th><th class="c">Under 39 days</th>
+        ${noDateCol ? '<th class="c">No portal date</th><th class="c">On hold</th>' : ''}
+        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
+      <tbody>${groups.map((g) => `<tr><td><b>${g.id} · ${esc(g.title)}</b></td>${cells(g.items)}</tr>`).join('')}
+        ${extra.length ? `<tr class="extra"><td><b>Portal missing</b> <span class="muted">(last table)</span></td>${cells(extra)}</tr>` : ''}</tbody>
+      <tfoot><tr><td>Total</td>${cells([...main, ...extra])}</tr></tfoot>
+    </table>
+    ${main.length || extra.length ? '' : '<p class="empty">Nobody matches these filters.</p>'}
+    ${needTables([...main, ...extra])}
+    ${legend()}
+  </section>`
+}
+
+/** Items → dealers A–Z ("Dealer not set" last), each {dealer, main, extra}. Pure. */
+export function planByDealer(items, f) {
+  const m = new Map()
+  for (const it of items) {
+    const d = dealerOf(it.row)
+    if (!m.has(d)) m.set(d, [])
+    m.get(d).push(it)
+  }
+  return [...m.entries()]
+    .sort(([a], [b]) => (a === NO_DEALER) - (b === NO_DEALER) || a.localeCompare(b))
+    .map(([dealer, list]) => ({ dealer, ...parts(list, f) }))
+}
+
+// Page 1 when split by dealer: one line per dealer.
+function dealerSummary(dealers, f, { printedText, showMoney }) {
+  const both = f.portal === 'both'
+  const cells = (main, extra) => {
+    const m = itemsMoney([...main, ...extra])
+    return `${byGroup(main).map((g) => `<td class="c">${g.items.length || ''}</td>`).join('')}
+      <td class="c"><b>${main.length}</b></td>
+      <td class="c bad">${main.filter(isOver).length || ''}</td>
+      <td class="c warn">${main.filter(isSoon).length || ''}</td>
+      <td class="c">${main.filter(isOk).length || ''}</td>
+      ${both ? `<td class="c muted">${extra.length || ''}</td>` : ''}
+      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
+  }
+  const allMain = dealers.flatMap((d) => d.main)
+  const allExtra = dealers.flatMap((d) => d.extra)
+  return `<section class="summary">
+    <div class="kicker">${esc(planTitle(f))} · by dealer · ${esc(printedText)}</div>
+    <h1>Installations — ${esc(planTitle(f))}, by dealer</h1>
+    <p class="meta">${filterLine(f)}</p>
+    <p class="meta">${esc(whoMeta(f))} Each dealer follows on pages of their own.
+      Target: done within ${PORTAL_TARGET_DAYS} days of the portal date.</p>
+    <table class="sum">
+      <thead><tr><th>Dealer</th>${PLAN_GROUPS.map((g) => `<th class="c" title="${esc(g.title)}">Group ${g.id}</th>`).join('')}
+        <th class="c">${both ? 'On portal' : 'Customers'}</th><th class="c">Past 45 days</th><th class="c">39–45 days</th><th class="c">Under 39 days</th>
+        ${both ? '<th class="c" title="Not on the portal\'s list: last table of each dealer">Portal missing</th>' : ''}
+        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
+      <tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>${cells(d.main, d.extra)}</tr>`).join('')
+  || `<tr><td colspan="14" class="muted c">Nobody matches these filters</td></tr>`}</tbody>
+      ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealer${dealers.length === 1 ? '' : 's'})</td>${cells(allMain, allExtra)}</tr></tfoot>` : ''}
+    </table>
+    ${needTables([...allMain, ...allExtra])}
+    ${legend()}
+  </section>`
+}
+
+function dealerSection(d, f, { phone, showMoney, printedText }) {
+  const items = [...d.main, ...d.extra]
+  const m = itemsMoney(items)
+  const tile = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`
+  const { html } = bodyHtml(d.main, d.extra, f, { showMoney, showDealer: false, newPage: false })
+  return `<section class="dealer" data-dealer="${esc(d.dealer)}">
+    <div class="dhead">
+      <div>
+        <div class="kicker">${esc(planTitle({ ...f, dealer: '' }))} · ${esc(printedText)}</div>
+        <h2>${esc(d.dealer)}</h2>
+        ${phone ? `<div class="sub">Mobile: <b>${esc(phone)}</b></div>` : ''}
+      </div>
+      <div class="tiles">
+        ${tile('Customers', items.length)}
+        ${tile('Past 45 days', items.filter(isOver).length, 'bad')}
+        ${tile('39–45 days', items.filter(isSoon).length, 'warn')}
+        ${tile('Under 39 days', items.filter(isOk).length, 'ok')}
+        ${showMoney ? `${tile('Received', esc(fmtINR(m.received)), 'got')}${tile('Balance', esc(fmtINR(m.balance)), 'due-amt')}` : ''}
+        ${d.extra.length ? tile('Portal missing', d.extra.length) : ''}
+      </div>
+    </div>
+    ${html}
+  </section>`
 }
 
 /**
- * Fill `win` with the report.
- * @param {Array} rows   overview rows (all=true, category=new, portal=found|missing)
- * @param {Object} opts  { win, showMoney, portal: 'found' (default) | 'missing',
- *                         byDealer (rows of both kinds: portal found per group,
- *                         portal missing in a last table), dealerPhones: {name: mobile}, dealerFilter,
- *                         flat (the 45-day plan's customers in one table, most days first) }
+ * The report under the filters `f`, as the HTML that goes under the filter
+ * bar. Pure (given `now`).
+ */
+export function planReportHtml(items, f, { showMoney = true, now = new Date(), dealerPhones = {} } = {}) {
+  const printedText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  const shown = filterPlan(items, f)
+  if (f.byDealer) {
+    const dealers = planByDealer(shown, f)
+    return dealerSummary(dealers, f, { printedText, showMoney })
+      + dealers.map((d) => dealerSection(d, f, { phone: dealerPhones[d.dealer], showMoney, printedText })).join('')
+  }
+  const { main, extra } = parts(shown, f)
+  return summary(main, extra, f, { printedText, showMoney })
+    + bodyHtml(main, extra, f, { showMoney, showDealer: true, newPage: true }).html
+}
+
+// ── The window ─────────────────────────────────────────────────────────────
+
+const opt = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`
+
+function readPrefs(storage) {
+  try {
+    const p = JSON.parse(storage?.getItem(PREFS_KEY) || '{}')
+    return {
+      portal: PORTAL_CHOICES.some(([k]) => k === p.portal) ? p.portal : PLAN_FILTER_DEFAULTS.portal,
+      view: VIEW_CHOICES.some(([k]) => k === p.view) ? p.view : PLAN_FILTER_DEFAULTS.view,
+      loan: typeof p.loan === 'string' ? p.loan : '',
+      type: TYPE_CHOICES.includes(p.type) ? p.type : '',
+      byDealer: p.byDealer === true,
+    }
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Open the 45-day plan in `win` with its filter bar.
+ * @param {Array} rows  overview rows (all=true, category=new; + on_hold&portal=missing for admins)
+ * @param {Object} opts { win, showMoney, dealerPhones: {name: mobile}, dealer (start on this dealer) }
  * @returns {boolean} false if the window was closed
  */
 export function printFortyFiveDayPlan(rows, opts = {}) {
-  const showMoney = opts.showMoney !== false
-  const html = opts.flat
-    ? flatPlanHtml(rows, { showMoney })
-    : opts.byDealer
-    ? dealerPlanHtml(rows, { showMoney, dealerPhones: opts.dealerPhones, dealerFilter: opts.dealerFilter })
-    : fortyFiveDayPlanHtml(rows, { showMoney, portal: opts.portal })
   const win = opts.win || window.open('', '_blank')
   if (!win || win.closed) return false
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const items = planItems(rows, today)
+  const showMoney = opts.showMoney !== false
+  const storage = (() => { try { return window.localStorage } catch { return null } })()
+  const f = { ...PLAN_FILTER_DEFAULTS, ...readPrefs(storage), dealer: opts.dealer || '' }
+
   win.document.open()
-  win.document.write(html)
+  win.document.write(`<!doctype html>
+<html><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${esc(planTitle(f))}</title>
+<style>${PLAN_CSS}${DEALER_CSS}${FILTER_CSS}</style></head>
+<body>
+  <div class="toolbar">
+    <label><span>Portal</span><select id="f-portal">${PORTAL_CHOICES.map(([k, l]) => opt(k, l, k === f.portal)).join('')}</select></label>
+    <label><span>Dealer</span><select id="f-dealer"></select></label>
+    <label><span>Bank loan</span><select id="f-loan"></select></label>
+    <label><span>Type</span><select id="f-type"></select></label>
+    <label><span>View</span><select id="f-view">${VIEW_CHOICES.map(([k, l]) => opt(k, l, k === f.view)).join('')}</select></label>
+    <label class="tick"><input type="checkbox" id="f-split"${f.byDealer ? ' checked' : ''} /> Each dealer on own pages</label>
+    <button type="button" onclick="window.print()">Print</button>
+  </div>
+  <div id="report"></div>
+</body></html>`)
   win.document.close()
+
+  const doc = win.document
+  const $ = (id) => doc.getElementById(id)
+  function pickers() {
+    const c = planChoices(items, f)
+    $('f-dealer').innerHTML = opt('', `All dealers (${c.dealerTotal})`, !f.dealer)
+      + c.dealers.map(([d, n]) => opt(d, `${d} (${n})`, d === f.dealer)).join('')
+    $('f-loan').innerHTML = opt('', `All (${c.loanTotal})`, !f.loan)
+      + opt(LOAN_ANY, `Bank loan — any bank (${c.loanAny})`, f.loan === LOAN_ANY)
+      + opt(LOAN_NONE, `No bank loan (${c.loanNone})`, f.loan === LOAN_NONE)
+      + (c.banks.length ? `<optgroup label="One bank">${c.banks.map(([b, n]) => opt(b, `${b} (${n})`,
+        b.toLowerCase() === f.loan.toLowerCase())).join('')}</optgroup>` : '')
+    $('f-type').innerHTML = opt('', `All (${c.typeTotal})`, !f.type)
+      + c.types.map(([t, n]) => opt(t, `${t} (${n})`, t === f.type)).join('')
+  }
+  function render() {
+    pickers()
+    for (const [id, active] of [['f-dealer', !!f.dealer], ['f-loan', !!f.loan], ['f-type', !!f.type], ['f-portal', f.portal !== 'found']]) {
+      $(id).classList.toggle('on', active)
+    }
+    doc.title = planTitle(f)
+    $('report').innerHTML = planReportHtml(items, f, { showMoney, now, dealerPhones: opts.dealerPhones || {} })
+    try {
+      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, byDealer: f.byDealer }))
+    } catch { /* private mode: not remembered */ }
+  }
+  const on = (id, key, read = (el) => el.value) => $(id).addEventListener('change', (e) => {
+    f[key] = read(e.target)
+    render()
+  })
+  on('f-portal', 'portal')
+  on('f-dealer', 'dealer')
+  on('f-loan', 'loan')
+  on('f-type', 'type')
+  on('f-view', 'view')
+  on('f-split', 'byDealer', (el) => el.checked)
+  render()
   return true
 }
