@@ -215,6 +215,12 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   carry no Idempotency-Key). A request pending over 5s shows a "Waiting for the server…" banner
   (`api/slowRequests.js`, `components/ServerStatus.jsx`); the signing page shows a similar notice.
   Render's health check calls `/health`.
+- **No blank screens** (`utils/chunkReload.js`, `components/ErrorBoundary.jsx`, `components/PageLoading.jsx`): after a deploy an
+  open tab's lazily loaded page (Quotations, Site work, the site link) asks for code files that no longer exist; the import
+  fails and used to leave a blank (black in night mode) page. `lazyPage()` and the `vite:preloadError` listener reload the
+  page once (at most once per 30 s, `sessionStorage`); any other crash shows "Something went wrong · Reload" inside the
+  layout (the side menu stays), cleared on the next page. Loading spinners use `PageLoading` (visible in night mode).
+  Lazy pages use `lazyPage`, never bare `React.lazy`.
 - Only a 401 from `/auth/me` signs someone out (`AuthContext`); any other failure shows a "Can't
   reach the server — Try again" screen. Never add a code path that treats "no response" as
   "signed out" or "wrong password".
@@ -825,7 +831,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   https://<frontend>`), the send is JSON and the server checks each photo is in R2 and ≤ 400 KB. Scanning:
   `BarcodeDetector` (Android) or zxing-wasm (iPhone, loaded on demand, `utils/barcodeScan.js`); an inverter QR code is
   refused unless it fits the make's learned shape (UTL's QR codes are the WiFi codes). No per-make rules yet:
-  `serial_shape` learns length + leading letters from earlier customers of the make (warnings only). Review: `/site-work` (one row per customer with a line per job: worker, link sent / opened / photos sent, step done by whom; filters Needs a look / Waiting for photos / All; the review panel lists each worker's link with Copy / Cancel)
+  `serial_shape` learns length + leading letters from earlier customers of the make (warnings only). Review: `/site-work` (`pages/SiteWorkPage.jsx`, paged on the server — `GET /api/site-work?view=back|waiting&search&worker&job&look&sort&page&limit`, only one page goes to the browser; three tabs: **Came back** = one row per customer something was sent from: name + Needs a look badge, consumer no, NP no (`SUBSIDY_APP_NO`), dealer, kW / inverter / panels, a box per job (`CHIP_PARTS` in `utils/siteWork.js`: photos back / ticked in Manage / link out / assigned, link not sent / not given; hover = who, when, step done by), the last job back; the "Needs a look" pill filters; **Waiting** = one row per job out on an open link with nothing back (wiring + inverter on one link = one "Wiring & inverter" row; assigned with no link sent is on neither tab), with Copy / Cancel link and days waiting; **Team summary** = `GET /api/site-work/team?date_from&date_to`: per worker, jobs that came back in the period by part, counted on the part's `work_day` (else the send day), panels in units (serials sent), inverters, plus waiting now and needs a look; This week / This month / Last month / This FY / Custom. Search, worker, job, sort, rows 10/20/50 (`siteWork.limit`); the list reads only the `site` fields it needs (`_LIST_READ`, never the panel label photos). The side menu's Site work link shows the needs-a-look count (`GET /api/site-work/summary`, at most every 2 min, `utils/siteWorkBadge.js`; a dot when the menu is collapsed). A row opens the review panel `components/site/SiteReviewPanel.jsx`: customer basics, Needs a look, a line per job, each worker's open link with Copy / Cancel)
   (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look" (`needs_attention`); a photo opens big on the page
   (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →; **a rotation is saved per photo** — `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` 0/90/180/270, stored as `site.<part>.photos.<slot>.rotate`, sent back as the part's `rotations`, ~0.6 s after the last click; thumbnails show it too; the file in R2 is untouched; a resend keeps it only for a photo of the same size, a retaken one starts upright; activity `site_photo_rotated`) with the serial box under every panel photo ("Check panel
   photos": label photos to type, scanned ones to check / correct; Enter = next, Save serials). The confirm popup
@@ -1088,8 +1094,10 @@ submitted_at, ip_address
 - `GET  /api/site/{token}` · `POST /api/site/{token}/upload-urls` · `POST /api/site/{token}/send/{part}` — the worker's
   link (public, token-authorised; `X-Site-Device` / `device_key` = the phone)
 - `POST /api/site-links` `{worker, customer_ids}` (Today's Send: that worker's link per customer, null where nothing is
-  assigned to them; + `worker_phone`) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` (one row per
-  customer, `jobs` = a line per part: worker, status sent / opened / link_sent / assigned / none, step done) · `GET /api/site-work/{id}` ·
+  assigned to them; + `worker_phone`) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` (paged: `view`
+  back | waiting, `search`, `worker`, `job`, `look`, `sort`, `page`, `limit`; back rows carry `jobs` = a line per part: worker,
+  status sent / opened / link_sent / assigned / none, step done; answers `counts` {back, look, waiting}) ·
+  `GET /api/site-work/summary` · `GET /api/site-work/team?date_from=&date_to=` · `GET /api/site-work/{id}` ·
   `PUT /api/site-work/{id}/panels` `{serials, base}` · `PUT /api/site-work/{id}/inverter` `{value, base}` ·
   `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` ·
   `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` ·
