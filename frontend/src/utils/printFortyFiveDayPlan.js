@@ -7,6 +7,7 @@
 //   Portal     On portal (default) / Portal missing / Both
 //   Dealer     All dealers / one dealer
 //   Bank loan  All / Bank loan (any bank) / No bank loan / one bank
+//   Type       All / Residential / Commercial (blank = Residential)
 //   View       Groups (default) / List (one table, most days first)
 //   ☐ Each dealer on own pages   page 1 = one line per dealer, then each
 //                                dealer on pages of their own
@@ -196,10 +197,13 @@ function equipmentHtml(row) {
     <div class="eq">${pnl} ${state(isDone(row, 'panels'))}</div>`
 }
 
-function typeTag(t) {
-  if (t === 'Commercial') return '<span class="tag com" title="Commercial">C</span>'
-  if (t === 'Residential') return '<span class="tag res" title="Residential">R</span>'
-  return ''
+// Residential / Commercial (INSTALLATION_TYPE); blank counts as Residential.
+export const typeOf = (row) => (clean(row.INSTALLATION_TYPE).toLowerCase() === 'commercial' ? 'Commercial' : 'Residential')
+
+function typeTag(row) {
+  return typeOf(row) === 'Commercial'
+    ? '<span class="tag com" title="Commercial">C</span>'
+    : '<span class="tag res" title="Residential">R</span>'
 }
 
 // Inspection done / pending (INSPECTION_DONE on the overview rows).
@@ -257,7 +261,7 @@ function rowHtml({ row, days, left }, n, { showMoney, showDealer = true }) {
     </td>
     <td class="equip">${equipmentHtml(row)}</td>
     ${showDealer ? `<td class="dealer">${esc(row.DEALER_NAME || '') || '<span class="muted">Not set</span>'}</td>` : ''}
-    <td class="c">${row.SOLAR_CAPACITY ? esc(row.SOLAR_CAPACITY) : '—'} ${typeTag(row.INSTALLATION_TYPE)}</td>
+    <td class="c">${row.SOLAR_CAPACITY ? esc(row.SOLAR_CAPACITY) : '—'} ${typeTag(row)}</td>
     <td class="c">${esc(fmtDate(row.SUBSIDY_APP_DATE)) || '—'}
       ${row.SUBSIDY_APP_DATE ? `<div class="due">Due ${esc(dueDate(row.SUBSIDY_APP_DATE))}</div>`
     : row.REGISTERED_DATE ? `<div class="due">Registered ${esc(fmtDate(row.REGISTERED_DATE))}</div>` : ''}</td>
@@ -461,7 +465,8 @@ export const PORTAL_CHOICES = [['found', 'On portal'], ['missing', 'Portal missi
 export const VIEW_CHOICES = [['groups', 'Groups'], ['list', 'List']]
 export const LOAN_ANY = '*any'
 export const LOAN_NONE = '*none'
-export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', view: 'groups', byDealer: false }
+export const TYPE_CHOICES = ['Residential', 'Commercial']
+export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', type: '', view: 'groups', byDealer: false }
 const PREFS_KEY = 'plan45.filters'
 
 // Day bands over plan items ({days}), as in the summary.
@@ -504,7 +509,8 @@ function loanMatch(row, loan) {
 export function filterPlan(items, f, skip = '') {
   return items.filter((it) => (skip === 'portal' || f.portal === 'both' || it.missing === (f.portal === 'missing'))
     && (skip === 'dealer' || !f.dealer || dealerOf(it.row) === f.dealer)
-    && (skip === 'loan' || loanMatch(it.row, f.loan)))
+    && (skip === 'loan' || loanMatch(it.row, f.loan))
+    && (skip === 'type' || !f.type || typeOf(it.row) === f.type))
 }
 
 /** The Dealer and Bank loan pickers' options, each counted under the other filters. Pure. */
@@ -520,6 +526,7 @@ export function planChoices(items, f) {
   const sorted = (m) => [...m.entries()].sort(([a], [b]) => (a === NO_DEALER) - (b === NO_DEALER) || a.localeCompare(b))
   const dealerBase = filterPlan(items, f, 'dealer')
   const loanBase = filterPlan(items, f, 'loan')
+  const typeBase = filterPlan(items, f, 'type')
   const dealers = tally(dealerBase, (it) => dealerOf(it.row))
   if (f.dealer && !dealers.has(f.dealer)) dealers.set(f.dealer, 0)
   const banks = tally(loanBase, (it) => clean(it.row.BANK_LOAN))
@@ -532,6 +539,8 @@ export function planChoices(items, f) {
     loanTotal: loanBase.length,
     loanAny: loanBase.filter((it) => clean(it.row.BANK_LOAN)).length,
     loanNone: loanBase.filter((it) => !clean(it.row.BANK_LOAN)).length,
+    typeTotal: typeBase.length,
+    types: TYPE_CHOICES.map((t) => [t, typeBase.filter((it) => typeOf(it.row) === t).length]),
   }
 }
 
@@ -539,9 +548,9 @@ const loanLabel = (loan) => (loan === LOAN_ANY ? 'Bank loan (any bank)'
   : loan === LOAN_NONE ? 'No bank loan' : loan ? `Bank loan: ${loan}` : '')
 const portalLabel = (p) => (PORTAL_CHOICES.find(([k]) => k === p) || PORTAL_CHOICES[0])[1]
 
-/** "45-day plan · Portal missing · Om Traders · Bank loan: SBI" */
+/** "45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial" */
 export function planTitle(f) {
-  return ['45-day plan', f.portal !== 'found' ? portalLabel(f.portal) : '', f.dealer, loanLabel(f.loan)]
+  return ['45-day plan', f.portal !== 'found' ? portalLabel(f.portal) : '', f.dealer, loanLabel(f.loan), f.type]
     .filter(Boolean).join(' · ')
 }
 
@@ -620,6 +629,7 @@ function filterLine(f) {
     `<b>${esc(portalLabel(f.portal))}</b>`,
     f.dealer ? `Dealer: <b>${esc(f.dealer)}</b>` : 'All dealers',
     f.loan ? `<b>${esc(loanLabel(f.loan))}</b>` : '',
+    f.type ? `<b>${esc(f.type)}</b>` : '',
     f.view === 'list' ? 'One list' : 'Groups',
     f.byDealer ? 'each dealer on own pages' : '',
   ].filter(Boolean).join(' · ')
@@ -786,6 +796,7 @@ function readPrefs(storage) {
       portal: PORTAL_CHOICES.some(([k]) => k === p.portal) ? p.portal : PLAN_FILTER_DEFAULTS.portal,
       view: VIEW_CHOICES.some(([k]) => k === p.view) ? p.view : PLAN_FILTER_DEFAULTS.view,
       loan: typeof p.loan === 'string' ? p.loan : '',
+      type: TYPE_CHOICES.includes(p.type) ? p.type : '',
       byDealer: p.byDealer === true,
     }
   } catch {
@@ -820,6 +831,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     <label><span>Portal</span><select id="f-portal">${PORTAL_CHOICES.map(([k, l]) => opt(k, l, k === f.portal)).join('')}</select></label>
     <label><span>Dealer</span><select id="f-dealer"></select></label>
     <label><span>Bank loan</span><select id="f-loan"></select></label>
+    <label><span>Type</span><select id="f-type"></select></label>
     <label><span>View</span><select id="f-view">${VIEW_CHOICES.map(([k, l]) => opt(k, l, k === f.view)).join('')}</select></label>
     <label class="tick"><input type="checkbox" id="f-split"${f.byDealer ? ' checked' : ''} /> Each dealer on own pages</label>
     <button type="button" onclick="window.print()">Print</button>
@@ -839,16 +851,18 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
       + opt(LOAN_NONE, `No bank loan (${c.loanNone})`, f.loan === LOAN_NONE)
       + (c.banks.length ? `<optgroup label="One bank">${c.banks.map(([b, n]) => opt(b, `${b} (${n})`,
         b.toLowerCase() === f.loan.toLowerCase())).join('')}</optgroup>` : '')
+    $('f-type').innerHTML = opt('', `All (${c.typeTotal})`, !f.type)
+      + c.types.map(([t, n]) => opt(t, `${t} (${n})`, t === f.type)).join('')
   }
   function render() {
     pickers()
-    for (const [id, active] of [['f-dealer', !!f.dealer], ['f-loan', !!f.loan], ['f-portal', f.portal !== 'found']]) {
+    for (const [id, active] of [['f-dealer', !!f.dealer], ['f-loan', !!f.loan], ['f-type', !!f.type], ['f-portal', f.portal !== 'found']]) {
       $(id).classList.toggle('on', active)
     }
     doc.title = planTitle(f)
     $('report').innerHTML = planReportHtml(items, f, { showMoney, now, dealerPhones: opts.dealerPhones || {} })
     try {
-      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, byDealer: f.byDealer }))
+      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, byDealer: f.byDealer }))
     } catch { /* private mode: not remembered */ }
   }
   const on = (id, key, read = (el) => el.value) => $(id).addEventListener('change', (e) => {
@@ -858,6 +872,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
   on('f-portal', 'portal')
   on('f-dealer', 'dealer')
   on('f-loan', 'loan')
+  on('f-type', 'type')
   on('f-view', 'view')
   on('f-split', 'byDealer', (el) => el.checked)
   render()
