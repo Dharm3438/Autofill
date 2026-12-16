@@ -8,6 +8,8 @@
 //   Dealer     All dealers / one dealer
 //   Bank loan  All / Bank loan (any bank) / No bank loan / one bank
 //   Type       All / Residential / Commercial (blank = Residential)
+//   Portal stage  All / Our move on the portal (any) / one stage (portal_stage,
+//              utils/portalStage.js; set by the Portal page's MIS upload)
 //   View       Groups (default) / List (one table, most days first) /
 //              Priority (only customers more than 30 days past the portal
 //              date, no groups: one list per dealer, the dealer with the most
@@ -62,7 +64,7 @@
 // category=on_hold for admins). Opened like the other prints:
 // the page opens the window inside the click (openPrintWindow) and fills it here.
 
-import { stageOf } from './portalStage.js'
+import { STAGES, stageOf } from './portalStage.js'
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays.js'
 
 // Priority view: customers more than this many days past the portal date.
@@ -537,7 +539,17 @@ export const MONEY_VIEWS = ['collect', 'work']
 export const LOAN_ANY = '*any'
 export const LOAN_NONE = '*none'
 export const TYPE_CHOICES = ['Residential', 'Commercial']
-export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', type: '', view: 'groups', byDealer: false }
+export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', type: '', stage: '', view: 'groups', byDealer: false }
+// The Portal stage picker: '' = all, 'ours' = every stage whose next move is ours, else one stage key.
+export const STAGE_OURS = 'ours'
+const stageChoice = (v) => v === STAGE_OURS || STAGES.some((s) => s.key === v)
+function stageMatch(row, stage) {
+  if (!stage) return true
+  const s = stageOf(row)
+  return stage === STAGE_OURS ? s.owner === 'ours' : s.key === stage
+}
+const stageLabel = (stage) => (stage === STAGE_OURS ? 'Portal: our move'
+  : stage ? `Portal: ${(STAGES.find((s) => s.key === stage) || {}).label || stage}` : '')
 const PREFS_KEY = 'plan45.filters'
 
 // Day bands over plan items ({days}), as in the summary.
@@ -649,7 +661,8 @@ export function filterPlan(items, f, skip = '') {
     && (f.view !== 'work' || (it.kind !== 'hold' && WORK_JOBS.some((j) => jobOpen(it.row, j.id)))) // Work plan: a site job open, never on hold
     && (skip === 'dealer' || !f.dealer || dealerOf(it.row) === f.dealer)
     && (skip === 'loan' || loanMatch(it.row, f.loan))
-    && (skip === 'type' || !f.type || typeOf(it.row) === f.type))
+    && (skip === 'type' || !f.type || typeOf(it.row) === f.type)
+    && (skip === 'stage' || stageMatch(it.row, f.stage)))
 }
 
 /** The Dealer and Bank loan pickers' options, each counted under the other filters. Pure. */
@@ -666,6 +679,7 @@ export function planChoices(items, f) {
   const dealerBase = filterPlan(items, f, 'dealer')
   const loanBase = filterPlan(items, f, 'loan')
   const typeBase = filterPlan(items, f, 'type')
+  const stageBase = filterPlan(items, f, 'stage')
   const dealers = tally(dealerBase, (it) => dealerOf(it.row))
   if (f.dealer && !dealers.has(f.dealer)) dealers.set(f.dealer, 0)
   const banks = tally(loanBase, (it) => clean(it.row.BANK_LOAN))
@@ -680,6 +694,11 @@ export function planChoices(items, f) {
     loanNone: loanBase.filter((it) => !clean(it.row.BANK_LOAN)).length,
     typeTotal: typeBase.length,
     types: TYPE_CHOICES.map((t) => [t, typeBase.filter((it) => typeOf(it.row) === t).length]),
+    stageTotal: stageBase.length,
+    stageOurs: stageBase.filter((it) => stageMatch(it.row, STAGE_OURS)).length,
+    // Every stage someone is at, plus the chosen one (even at 0).
+    stages: STAGES.map((s) => [s.key, s.label, stageBase.filter((it) => stageOf(it.row).key === s.key).length])
+      .filter(([k, , n]) => n || k === f.stage),
   }
 }
 
@@ -692,7 +711,7 @@ export function planTitle(f) {
   return ['45-day plan', f.view === 'priority' ? `Priority (${PRIORITY_DAYS}+ days)`
     : f.view === 'collect' ? `Collect payment (${COLLECT_DAYS}+ days)`
       : f.view === 'work' ? 'Work plan (by payment)' : '',
-    f.portal !== 'found' ? portalLabel(f.portal) : '', f.dealer, loanLabel(f.loan), f.type]
+    f.portal !== 'found' ? portalLabel(f.portal) : '', f.dealer, loanLabel(f.loan), f.type, stageLabel(f.stage)]
     .filter(Boolean).join(' · ')
 }
 
@@ -782,6 +801,7 @@ function filterLine(f) {
     f.dealer ? `Dealer: <b>${esc(f.dealer)}</b>` : 'All dealers',
     f.loan ? `<b>${esc(loanLabel(f.loan))}</b>` : '',
     f.type ? `<b>${esc(f.type)}</b>` : '',
+    f.stage ? `<b>${esc(stageLabel(f.stage))}</b>` : '',
     f.view === 'list' ? 'One list' : f.view === 'priority' ? `Priority: ${PRIORITY_DAYS}+ days, by dealer`
       : f.view === 'collect' ? `Collect payment: ${COLLECT_DAYS}+ days, under ${fmtINR(COLLECT_TARGET)} received, by dealer`
         : f.view === 'work' ? 'Work plan: by job and payment received' : 'Groups',
@@ -1213,6 +1233,7 @@ function readPrefs(storage) {
       view: VIEW_CHOICES.some(([k]) => k === p.view) ? p.view : PLAN_FILTER_DEFAULTS.view,
       loan: typeof p.loan === 'string' ? p.loan : '',
       type: TYPE_CHOICES.includes(p.type) ? p.type : '',
+      stage: stageChoice(p.stage) ? p.stage : '',
       byDealer: p.byDealer === true,
     }
   } catch {
@@ -1250,6 +1271,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     <label><span>Dealer</span><select id="f-dealer"></select></label>
     <label><span>Bank loan</span><select id="f-loan"></select></label>
     <label><span>Type</span><select id="f-type"></select></label>
+    <label><span>Portal stage</span><select id="f-stage"></select></label>
     <label><span>View</span><select id="f-view">${views.map(([k, l]) => opt(k, l, k === f.view)).join('')}</select></label>
     <label class="tick"><input type="checkbox" id="f-split"${f.byDealer ? ' checked' : ''} /> Each dealer on own pages</label>
     <button type="button" onclick="window.print()">Print</button>
@@ -1271,16 +1293,19 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
         b.toLowerCase() === f.loan.toLowerCase())).join('')}</optgroup>` : '')
     $('f-type').innerHTML = opt('', `All (${c.typeTotal})`, !f.type)
       + c.types.map(([t, n]) => opt(t, `${t} (${n})`, t === f.type)).join('')
+    $('f-stage').innerHTML = opt('', `All (${c.stageTotal})`, !f.stage)
+      + opt(STAGE_OURS, `Our move on the portal (${c.stageOurs})`, f.stage === STAGE_OURS)
+      + `<optgroup label="One stage">${c.stages.map(([k, l, n]) => opt(k, `${l} (${n})`, k === f.stage)).join('')}</optgroup>`
   }
   function render() {
     pickers()
-    for (const [id, active] of [['f-dealer', !!f.dealer], ['f-loan', !!f.loan], ['f-type', !!f.type], ['f-portal', f.portal !== 'found']]) {
+    for (const [id, active] of [['f-dealer', !!f.dealer], ['f-loan', !!f.loan], ['f-type', !!f.type], ['f-stage', !!f.stage], ['f-portal', f.portal !== 'found']]) {
       $(id).classList.toggle('on', active)
     }
     doc.title = planTitle(f)
     $('report').innerHTML = planReportHtml(items, f, { showMoney, now, dealerPhones: opts.dealerPhones || {} })
     try {
-      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, byDealer: f.byDealer }))
+      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, stage: f.stage, byDealer: f.byDealer }))
     } catch { /* private mode: not remembered */ }
   }
   const on = (id, key, read = (el) => el.value) => $(id).addEventListener('change', (e) => {
@@ -1291,6 +1316,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
   on('f-dealer', 'dealer')
   on('f-loan', 'loan')
   on('f-type', 'type')
+  on('f-stage', 'stage')
   on('f-view', 'view')
   on('f-split', 'byDealer', (el) => el.checked)
   render()

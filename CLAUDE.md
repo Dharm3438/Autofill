@@ -463,7 +463,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   are never counted in the 45-day numbers, tiles or totals — a separate "not counted" line); **Dealer** All / one
   (starts on the page's Dealer filter; "Dealer not set" = `NO_DEALER`); **Bank loan** All / any bank / no bank loan /
   one bank (`BANK_LOAN`, case ignored); **Type** All / Residential / Commercial (`INSTALLATION_TYPE`, `typeOf`: blank
-  counts as Residential, also in the row's R/C tag); **View** Groups (default) / List (one table, most days first) /
+  counts as Residential, also in the row's R/C tag); **Portal stage** All / Our move on the portal (any) / one stage
+  (`portal_stage`, `stageMatch`; only the stages someone is at are offered, each counted); **View** Groups (default) / List (one table, most days first) /
   **Priority (30+ days)** (the priority sheet: only customers more than `PRIORITY_DAYS` = 30 days past the portal date,
   never on hold or without a portal date; no groups — page 1 one line per dealer (mobile, 30+, past 45, 31–45, most days,
   money), then each dealer's customers in one table, most days first, with an empty "Action / remarks" column and a
@@ -486,7 +487,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   days, Portal missing / On hold with All, money for `payments:manage`), then each dealer on pages of their own
   (`<section class="dealer" data-dealer>`, mobile from the dealer list, tiles, only the groups they have, no Dealer
   column). Title follows the filters ("45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial"). Portal,
-  Bank loan, Type, View and the tick are remembered per device (`localStorage` `plan45.filters`). Who is listed: new customers only (old never,
+  Bank loan, Type, Portal stage, View and the tick are remembered per device (`localStorage` `plan45.filters`). Who is listed: new customers only (old never,
   on hold too), work up to the net meter not finished and Subsidy Received not ticked (subsidy in = off), in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
   done = paperwork & net meter pending first, none = Not started last), each most days since the portal date first
   (target 45, green/amber/red like `portalDays.js`); no portal date = no day count, last, oldest `REGISTERED_DATE`
