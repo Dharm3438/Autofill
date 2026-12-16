@@ -76,6 +76,7 @@ flags. `INSTALLATION_DATE` is derived from the steps in the same write.
 | Site reset (admin) | `untick(keys, source="site")` |
 | Customer signed → Documents Ready | `auto_tick("document_upload", source="signing")` |
 | DCR uploaded → DCR Ready | `auto_tick("dcr_ready", source="dcr")` |
+| Subsidy check (portal MIS) → Subsidy Received | `tick(["subsidy_received"], source="portal", completed_date=<portal date>, fixed_by="Portal MIS")` |
 | **Anything new** | `tick` / `auto_tick` with a new `source` added to `SOURCES` |
 
 The rules it enforces, so no caller has to:

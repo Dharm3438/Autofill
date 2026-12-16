@@ -48,6 +48,8 @@ ACTION_CATEGORY = {
     "site_look_done": "step",
     "site_photo_rotated": "step",
     "site_reset": "step",
+    "subsidy_check_uploaded": "step",
+    "subsidy_check_marked": "step",
     "payment_saved": "pay",
     "payments_imported": "pay",
     "payments_import_undone": "pay",
@@ -86,6 +88,8 @@ VERBS = {
     "site_look_done": "looked at the site photo and serials of",
     "site_photo_rotated": "turned a site photo for",
     "site_reset": "reset the site work of",
+    "subsidy_check_uploaded": "checked the portal MIS file for subsidies",
+    "subsidy_check_marked": "ticked Subsidy Received from the portal MIS file",
     "payment_saved": "saved payments for",
     "payments_imported": "imported Tally payments for",
     "payments_import_undone": "undid the Tally payment import for",
@@ -303,6 +307,16 @@ def describe(a: dict, created: dict | None = None) -> dict:
         for ch in d.get("changes") or []:
             label = what if d.get("part") == "inverter" else f"Panel {ch.get('slot')}"
             changes.append({"label": label, "from": ch.get("from") or DASH, "to": ch.get("to") or DASH})
+    elif action == "subsidy_check_uploaded":
+        n = d.get("counts") or {}
+        note = (f"{d.get('file') or 'MIS file'}: {n.get('new', 0)} not ticked here, "
+                f"{n.get('already', 0)} already ticked, {n.get('coming', 0)} coming")
+    elif action == "subsidy_check_marked":
+        for t in d.get("ticked") or []:
+            changes.append({"label": t.get("name") or "Customer", "from": "Pending",
+                            "to": f"Received {fmt_date(t.get('date')) or DASH}"
+                                  + (f" · ₹{fmt_inr(t['amount'])}" if t.get("amount") else "")})
+        note = d.get("file") or ""
     elif action in ("payments_imported", "payments_import_undone"):
         for p in d.get("added") or []:
             changes.append({"label": "Payment added (Tally)", "from": DASH, "to": _payment_text(p)})
