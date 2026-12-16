@@ -1,0 +1,215 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ArrowRight, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { fmtDate } from '../../utils/format'
+import { STAGES, OWNER_LABEL, OWNER_STYLE } from '../../utils/portalStage'
+import { card, muted, th, td, plural } from './styles'
+import { Fold, NameCell } from './ui'
+
+// Portal page → Status tab: where every customer stands on the portal after
+// the uploaded MIS file (server: services/portal_status.py, saved on the check
+// as `status`): counts per stage, what moved since the last upload, what we
+// still have to do on the portal, and what needs a look.
+
+const DO_ON_PORTAL = [
+  { key: 'agreement', title: 'Upload agreement', hint: 'Agreement not uploaded on the portal yet' },
+  { key: 'installation', title: 'Submit installation', hint: 'Agreement is up; installation details not submitted' },
+  { key: 'subsidy_request', title: 'Request subsidy', hint: 'Inspected; raise the subsidy request' },
+]
+
+const LOOK_TEXT = {
+  installed_here: 'Panels are in here, but the portal is still before installation: submit the installation',
+  net_meter_here: 'Net meter is in here, but the portal still shows inspection pending',
+  inspection_returned: 'The portal sent the inspection back',
+  subsidy_returned: 'The portal sent the subsidy back',
+  not_in_app: 'On the portal, but no customer here has this consumer no or application no',
+}
+
+// Whole days from an ISO date to today (India's day in the browser).
+function daysSince(iso) {
+  if (!iso) return null
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
+  const now = new Date()
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.max(0, Math.round((today - Date.UTC(y, m - 1, d)) / 86400000))
+}
+
+function StageTiles({ counts }) {
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5 mb-5">
+      {STAGES.filter((s) => s.key !== 'other' || counts.other).map((s) => (
+        <Link key={s.key} to={`/installations?portal_stage=${s.key}`}
+          title={`${s.hint}. Opens these customers on Installations.`}
+          className={`rounded-xl border p-3 hover:shadow-sm transition-shadow ${card}`}>
+          <span className={`inline-block text-[10.5px] font-semibold px-1.5 py-px rounded border ${OWNER_STYLE[s.owner]}`}>
+            {OWNER_LABEL[s.owner] || 'Off the list'}
+          </span>
+          <b className="block text-[26px] leading-tight font-bold mt-1.5 text-gray-900 dark:text-gray-100 tabular-nums">
+            {counts[s.key] ?? 0}
+          </b>
+          <span className="block text-[12.5px] font-medium text-gray-700 dark:text-gray-200">{s.label}</span>
+        </Link>
+      ))}
+    </div>
+  )
+}
+
+function MoveGroup({ move, onOpen, defaultOpen }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="border-b border-gray-100 dark:border-white/5 last:border-0">
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open}
+        className="w-full flex flex-wrap items-center gap-2 px-4 py-2.5 text-left hover:bg-gray-50 dark:hover:bg-white/5">
+        <span className={`text-[13px] font-medium ${muted}`}>{move.from_label}</span>
+        <ArrowRight className={`w-4 h-4 ${move.back ? 'text-red-600' : 'text-emerald-600'}`} />
+        <span className={`text-[13.5px] font-bold ${move.back ? 'text-red-700 dark:text-red-300' : 'text-gray-900 dark:text-gray-100'}`}>
+          {move.to_label}
+        </span>
+        <span className="rounded-full bg-gray-100 dark:bg-white/10 text-[12px] font-bold px-2 py-0.5 tabular-nums">{move.people.length}</span>
+        {move.back && <span className="text-[12px] text-red-700 dark:text-red-300">went back</span>}
+        <span className={`ml-auto text-[12px] ${muted}`}>{open ? 'Hide' : 'Show'}</span>
+      </button>
+      {open && (
+        <div className="px-4 pb-3 overflow-x-auto">
+          <table className="w-full min-w-[620px] border-separate border-spacing-0">
+            <thead><tr>
+              <th scope="col" className={th}>Customer</th><th scope="col" className={th}>Consumer no</th>
+              <th scope="col" className={th}>Portal app no</th><th scope="col" className={th}>Reached on</th>
+            </tr></thead>
+            <tbody>
+              {move.people.map((r) => (
+                <tr key={r.customer_id}>
+                  <td className={td}><NameCell row={r} onOpen={onOpen} /></td>
+                  <td className={td}>{r.consumer_no || '—'}</td>
+                  <td className={td}>{r.subsidy_app_no || '—'}</td>
+                  <td className={td}>{fmtDate(r.date) || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TodoTable({ rows, onOpen }) {
+  return (
+    <table className="w-full min-w-[760px] border-separate border-spacing-0">
+      <thead><tr>
+        <th scope="col" className={th}>Customer</th><th scope="col" className={th}>Consumer no / app no</th>
+        <th scope="col" className={th}>Dealer</th><th scope="col" className={`${th} text-right`}>Waiting</th>
+        <th scope="col" className={th}>Done here</th>
+      </tr></thead>
+      <tbody>
+        {rows.map((r) => {
+          const days = daysSince(r.since)
+          return (
+            <tr key={r.customer_id}>
+              <td className={td}><NameCell row={r} onOpen={onOpen} sub={<div className={`text-[12px] ${muted}`}>{r.city || ''}</div>} /></td>
+              <td className={td}>{r.consumer_no || '—'}<div className={`text-[12px] ${muted}`}>{r.subsidy_app_no || ''}</div></td>
+              <td className={td}>{r.dealer || <span className={muted}>—</span>}</td>
+              <td className={`${td} text-right tabular-nums whitespace-nowrap`}>
+                {days == null ? '—' : <><b className={days > 30 ? 'text-red-700 dark:text-red-300' : ''}>{days}</b> days</>}
+                {r.since && <div className={`text-[11.5px] ${muted}`}>since {fmtDate(r.since)}</div>}
+              </td>
+              <td className={td}>
+                <div className="flex flex-wrap gap-1">
+                  {(r.here || []).map((h) => (
+                    <span key={h} className="rounded bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300 text-[11.5px] font-semibold px-1.5 py-0.5">{h}</span>
+                  ))}
+                </div>
+              </td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
+export default function PortalStatusTab({ check, onOpen }) {
+  const status = check?.status
+  const [open, setOpen] = useState({})
+  const toggle = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }))
+
+  if (!status) {
+    return (
+      <div className={`${card} p-5 text-[14px] text-gray-700 dark:text-gray-200`}>
+        This upload was made before the portal status was read. Upload the latest MIS file to see every customer's portal stage.
+      </div>
+    )
+  }
+  const { counts = {}, moves = [], todo = {}, look = [], summary = {} } = status
+  const moved = summary.moved ?? moves.reduce((n, m) => n + m.people.length, 0)
+  const fewMoves = moved <= 25
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100 mb-1">Portal stage of every customer</h2>
+        <p className={`text-[12.5px] ${muted} mb-3`}>
+          From this file. {plural(summary.updated ?? 0, 'customer')} updated in the app. Tap a stage to open those customers on Installations.
+        </p>
+        <StageTiles counts={counts} />
+      </div>
+
+      <section className={`${card} overflow-hidden`}>
+        <div className="px-4 py-3 border-b border-gray-200 dark:border-white/10">
+          <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100">Moved since the last upload · {moved}</h2>
+          <p className={`text-[12.5px] ${muted}`}>Each customer whose portal stage changed with this file.</p>
+        </div>
+        {moves.length === 0 ? (
+          <div className="flex items-center gap-2 px-4 py-5 text-[14px] text-gray-600 dark:text-gray-300">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600" /> Nobody moved: every customer is where the last upload left them.
+          </div>
+        ) : moves.map((m) => (
+          <MoveGroup key={`${m.from}-${m.to}`} move={m} onOpen={onOpen} defaultOpen={fewMoves} />
+        ))}
+      </section>
+
+      <div>
+        <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100 mb-1">Do on the portal</h2>
+        <p className={`text-[12.5px] ${muted} mb-3`}>The next move is ours. Waiting longest first; “Done here” shows work already finished in the app.</p>
+        <div className="space-y-3">
+          {DO_ON_PORTAL.map((d) => (
+            <Fold key={d.key} title={d.title} count={(todo[d.key] || []).length} hint={d.hint}
+              open={!!open[d.key]} onToggle={() => toggle(d.key)}>
+              {(todo[d.key] || []).length ? <TodoTable rows={todo[d.key]} onOpen={onOpen} />
+                : <div className={`text-[13px] ${muted}`}>Nobody here.</div>}
+            </Fold>
+          ))}
+        </div>
+      </div>
+
+      <Fold title="Needs a look" count={look.length} tone={look.length ? 'red' : undefined}
+        hint="Work done here that the portal is behind on, returns, portal lines not in the app"
+        open={!!open.look} onToggle={() => toggle('look')}>
+        {look.length === 0 ? <div className={`text-[13px] ${muted}`}>Nothing.</div> : (
+          <table className="w-full min-w-[760px] border-separate border-spacing-0">
+            <thead><tr>
+              <th scope="col" className={th}>Customer</th><th scope="col" className={th}>Consumer no / app no</th>
+              <th scope="col" className={th}>What</th><th scope="col" className={th}>Date</th>
+            </tr></thead>
+            <tbody>
+              {look.map((r, i) => (
+                <tr key={`${r.kind}-${r.customer_id || r.portal_app_no || i}`}>
+                  <td className={td}><NameCell row={r} onOpen={onOpen} /></td>
+                  <td className={td}>{r.consumer_no || r.portal_consumer_no || '—'}<div className={`text-[12px] ${muted}`}>{r.subsidy_app_no || r.portal_app_no || ''}</div></td>
+                  <td className={td}>
+                    <div className="flex items-start gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-px" />
+                      <span>{LOOK_TEXT[r.kind] || r.kind}{r.comment ? `: “${r.comment}”` : ''}</span>
+                    </div>
+                    {r.status && <div className={`text-[12px] ${muted}`}>Portal status: {r.status}</div>}
+                  </td>
+                  <td className={td}>{fmtDate(r.date || r.our_date) || '—'}{r.our_date && !r.date && <div className={`text-[11.5px] ${muted}`}>done here</div>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Fold>
+    </div>
+  )
+}

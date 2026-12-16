@@ -36,6 +36,7 @@ INDEXES = [
     ("customers", "created_by", {}),                       # data_entry scope
     ("customers", "SUBSIDY_APP_DATE", {}),                 # portal date filter + sort
     ("customers", "ZONE", {}),                             # zone suggestions (distinct)
+    ("customers", "portal_stage", {}),                     # Portal stage filter (Installations)
     ("customers", [("REGISTERED_DATE", -1), ("created_at", -1)], {}),  # default list sort
     # No two customers share these (only when filled in, except CONSUMER_NO),
     # even when saved at the same moment.
@@ -124,7 +125,7 @@ async def _drop_retired(database):
 # STARTUP_JOBS_VERSION for any other change to a job. Scripts that write outside
 # the API (db_backup.py restore, customer_data.py import) call
 # forget_startup_jobs so the next boot repairs their data and indexes.
-STARTUP_JOBS_VERSION = 3   # 3: separate inverter assignments folded into Wiring & inverter
+STARTUP_JOBS_VERSION = 4   # 3: inverter assignments folded into Wiring & inverter; 4: portal_stage filled
 STARTUP_JOBS_ID = "startup_jobs"
 
 
@@ -167,6 +168,27 @@ async def merge_inverter_assignments(database) -> int:
     return changed
 
 
+async def fill_portal_stage(database) -> int:
+    """Give every customer without a `portal_stage` one from what is stored
+    (models/portal_stage.py): the stored portal status when the customer is on
+    the portal list (`portal_found`), else not on portal. The Portal page's MIS
+    upload keeps it up to date from then on. Returns how many changed."""
+    from ..models.portal_stage import NOT_ON_PORTAL, stage_of
+    changed = 0
+    try:
+        async for c in database.customers.find({"portal_stage": {"$exists": False}},
+                                               {"portal": 1, "portal_found": 1}):
+            stage = stage_of(c.get("portal")) if c.get("portal_found") is True else NOT_ON_PORTAL
+            res = await database.customers.update_one({"_id": c["_id"], "portal_stage": {"$exists": False}},
+                                                      {"$set": {"portal_stage": stage}})
+            changed += res.modified_count
+        if changed:
+            print(f"Portal stage set on {changed} customer(s)")
+    except Exception as e:
+        print(f"Portal stage fill warning: {e}")
+    return changed
+
+
 async def run_startup_jobs(database, force: bool = False) -> bool:
     """Run the data jobs and create the indexes if their fingerprint isn't the
     one stored in `app_meta`. Returns True when they ran. The marker is saved
@@ -187,6 +209,7 @@ async def run_startup_jobs(database, force: bool = False) -> bool:
     await sync_registered_dates(database)
     await sync_new_from_date(database)
     await merge_inverter_assignments(database)
+    await fill_portal_stage(database)
     failed = await ensure_indexes(database)
     if failed:
         print(f"Startup jobs done, but {len(failed)} index(es) missing; will retry on the next start")

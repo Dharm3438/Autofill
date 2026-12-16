@@ -73,6 +73,7 @@ def read_mis(data: bytes) -> list[dict]:
         if not any(str(v).strip() for v in r):
             continue
         cell = lambda k: r[ix[k]] if ix[k] < len(r) else ""  # noqa: E731
+        values = dict(zip(header, r))
         out.append({
             "consumer_no": consumer_digits(cell("consumer_no")) or None,
             "app_no": portal_mis.text(cell("app_no")),
@@ -81,6 +82,8 @@ def read_mis(data: bytes) -> list[dict]:
             "amount": portal_mis.whole(cell("subsidy_amount")) or None,
             "verified_on": portal_mis.mis_date(cell("subsidy_verified_on")),
             "disbursed_on": portal_mis.mis_date(cell("subsidy_disbursed_on")),
+            # Every MIS column under our keys, for the status sync (services/portal_status.py).
+            "mis": {k: values.get(col) for k, col in portal_mis.MIS_HEADERS.items()},
         })
     return out
 
@@ -105,27 +108,34 @@ def _person(c: dict) -> dict:
     }
 
 
-def compare(lines: list[dict], customers: list[dict]) -> dict:
-    """Sort the MIS lines against the customers (see the module docstring).
-    Returns {counts, new, coming, look}; `new` and `coming` newest date first."""
+def match(lines: list[dict], customers: list[dict]) -> list[tuple]:
+    """Each MIS line with its customer (None when none matches), in file order.
+    Two lines for one customer: the first wins, the second is left out."""
     by_no, by_app = {}, {}
     for c in customers:
         if d := consumer_digits(c.get("CONSUMER_NO")):
             by_no.setdefault(d, c)
         if k := app_no_key(c.get("SUBSIDY_APP_NO")):
             by_app.setdefault(k, c)
-
-    new, coming, look = [], [], []
-    already = disbursed = 0
-    seen = set()
+    out, seen = [], set()
     for ln in lines:
         c = by_no.get(ln["consumer_no"] or "") or by_app.get(app_no_key(ln["app_no"]))
-        portal = {"portal_name": ln["name"], "portal_consumer_no": ln["consumer_no"],
-                  "portal_app_no": ln["app_no"], "amount": ln["amount"]}
         if c is not None:
-            if c["_id"] in seen:  # two portal lines for one customer: the first wins
+            if c["_id"] in seen:
                 continue
             seen.add(c["_id"])
+        out.append((ln, c))
+    return out
+
+
+def compare(lines: list[dict], customers: list[dict]) -> dict:
+    """Sort the MIS lines against the customers (see the module docstring).
+    Returns {counts, new, coming, look}; `new` and `coming` newest date first."""
+    new, coming, look = [], [], []
+    already = disbursed = 0
+    for ln, c in match(lines, customers):
+        portal = {"portal_name": ln["name"], "portal_consumer_no": ln["consumer_no"],
+                  "portal_app_no": ln["app_no"], "amount": ln["amount"]}
         step = _subsidy_step(c) if c else {}
         ticked = step.get("status") == "done"
         if ln["disbursed_on"]:

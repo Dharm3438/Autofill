@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Wrench, Search, RefreshCw, Settings2, Printer, X, SlidersHorizontal, CalendarDays,
-  ChevronLeft, ChevronRight, Landmark, UserPen, Loader2, ClipboardCheck, ClipboardX, Cpu, Sun,
+  ChevronLeft, ChevronRight, Landmark, UserPen, Loader2, Cpu, Sun,
 } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { getCustomer } from '../api/customers'
@@ -11,6 +11,8 @@ import { PERM, canWorkAnywhere } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
 import PortalBadge from '../components/PortalBadge'
+import PortalStageBadge from '../components/PortalStageBadge'
+import { STAGE_FILTER_LABEL } from '../utils/portalStage'
 import SimilarBadge from '../components/SimilarBadge'
 import PortalDays from '../components/PortalDays'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
@@ -179,8 +181,6 @@ function TypeTag({ customer: c }) {
 const FLAG_LABEL = {
   bank_loan: 'Bank loan',
   name_change: 'Name change',
-  inspection_pending: 'Inspection pending',
-  inspection_done: 'Inspection done',
 }
 
 // Badges beside the name: the customer has a bank
@@ -207,27 +207,9 @@ function FlagBadges({ customer: c }) {
           Name change
         </span>
       )}
-      <InspectionBadge customer={c} />
+      {/* Where it stands on the portal (the Portal page's MIS upload); "Portal missing" says the rest. */}
+      <PortalStageBadge customer={c} hideNotOnPortal />
     </>
-  )
-}
-
-// Inspection done / pending (INSPECTION_DONE, a tick box on the customer form;
-// the server sends a yes / no for everyone).
-function InspectionBadge({ customer: c }) {
-  if (c.INSPECTION_DONE == null) return null
-  const done = c.INSPECTION_DONE === true
-  const Icon = done ? ClipboardCheck : ClipboardX
-  return (
-    <span
-      title={done ? 'Inspection done' : 'Inspection not done yet (tick it in the customer form)'}
-      className={`${FLAG_BADGE} ${done
-        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30'
-        : 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/10 dark:text-orange-300 dark:border-orange-500/30'}`}
-    >
-      <Icon className="w-3 h-3" />
-      {done ? 'Inspection done' : 'Inspection pending'}
-    </span>
   )
 }
 
@@ -348,7 +330,12 @@ export default function InstallationsPage() {
   // '' = all, 'new' (work still to do: the default), 'old' (work done, or
   // installed before the app), 'on_hold' (admin only; left out of New and Old).
   // A search ignores it and looks at everyone.
-  const [categoryFilter, setCategoryFilter] = useState('new')
+  // ?portal_stage=… (the Portal page's stage tiles) opens on that stage, every customer type.
+  const [linkedStage] = useState(() => {
+    const v = new URLSearchParams(window.location.search).get('portal_stage') || ''
+    return v in STAGE_FILTER_LABEL ? v : ''
+  })
+  const [categoryFilter, setCategoryFilter] = useState(linkedStage ? '' : 'new')
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -358,6 +345,8 @@ export default function InstallationsPage() {
   const [flagFilter, setFlagFilter] = useState('')
   // '' = everyone, 'found' / 'missing' = on / not on the portal list (PortalBadge).
   const [portalFilter, setPortalFilter] = useState('')
+  // '' = everyone, else a portal stage key or 'ours' (STAGE_FILTER_LABEL).
+  const [stageFilter, setStageFilter] = useState(linkedStage)
   // [{key, label}] — the fields every customer should have (from the server).
   const [expectedFields, setExpectedFields] = useState([])
   // The customer whose details are open for filling in (full record).
@@ -422,9 +411,10 @@ export default function InstallationsPage() {
     missing: missingFilter,
     flag: flagFilter,
     portal: portalFilter,
+    portal_stage: stageFilter,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, missingFilter, flagFilter, portalFilter, sortBy, canPayments, canHold])
+    searching, dateFrom, dateTo, missingFilter, flagFilter, portalFilter, stageFilter, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -517,13 +507,14 @@ export default function InstallationsPage() {
         clear: () => setMissingFilter(''), menu: true },
       { label: 'Only', value: FLAG_LABEL[flagFilter] || '', clear: () => setFlagFilter(''), menu: true },
       { label: 'Portal', value: PORTAL_FILTER_LABEL[portalFilter] || '', clear: () => setPortalFilter(''), menu: true },
+      { label: 'Portal stage', value: STAGE_FILTER_LABEL[stageFilter] || '', clear: () => setStageFilter(''), menu: true },
       { label: 'Portal date', value: dateFrom || dateTo
         ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '',
         clear: () => { setDateFrom(''); setDateTo('') }, menu: true },
     ]
     return list.filter((f) => f.value)
   }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
-    paymentFilter, canPayments, missingFilter, flagFilter, portalFilter, dateFrom, dateTo, stepLabel, fieldLabel])
+    paymentFilter, canPayments, missingFilter, flagFilter, portalFilter, stageFilter, dateFrom, dateTo, stepLabel, fieldLabel])
 
   // The chips row shows only what the tabs / search box don't already show.
   const menuFilters = activeFilters.filter((f) => f.menu)
@@ -791,6 +782,15 @@ export default function InstallationsPage() {
                       <select value={portalFilter} onChange={changeFilter(setPortalFilter)} className={filterControl(!!portalFilter)}>
                         <option value="">Don't filter</option>
                         {Object.entries(PORTAL_FILTER_LABEL).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block" title="Where the application stands on the government portal (from the last MIS upload on the Portal page)">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Portal stage</span>
+                      <select value={stageFilter} onChange={changeFilter(setStageFilter)} className={filterControl(!!stageFilter)}>
+                        <option value="">Don't filter</option>
+                        {Object.entries(STAGE_FILTER_LABEL).map(([value, label]) => (
                           <option key={value} value={value}>{label}</option>
                         ))}
                       </select>

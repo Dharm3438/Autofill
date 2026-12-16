@@ -38,7 +38,7 @@ ACTIONS = {
     "payment_saved": "Entered payments",
     "payments_imported": "Imported payments from Tally",
     "payments_import_undone": "Undid a Tally payment import",
-    "subsidy_check_uploaded": "Checked the portal MIS for subsidies",
+    "subsidy_check_uploaded": "Uploaded the portal MIS (portal status + subsidies)",
     "subsidy_check_marked": "Ticked subsidies received from the portal MIS",
     "documents_generated": "Generated documents",
     "file_uploaded": "Uploaded a file",

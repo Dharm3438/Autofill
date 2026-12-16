@@ -60,6 +60,7 @@ def steps(subsidy_done=False, date=None):
 class ReadTest(unittest.TestCase):
     def test_reads_the_mis_columns(self):
         rows = read_mis(mis_csv(line("119762079493", disbursed="2026-12-08 00:00:00", verified="01-DEC-2026")))
+        self.assertEqual(rows[0].pop("mis")["subsidy_disbursed_on"], "2026-12-08 00:00:00")
         self.assertEqual(rows, [{"consumer_no": "119762079493", "app_no": "NP/1/2025", "name": "Portal Name",
                                  "status": "Subsidy Disbursal", "amount": 78000,
                                  "verified_on": "2026-12-01", "disbursed_on": "2026-12-08"}])
@@ -115,6 +116,11 @@ class _Checks(_Coll):
     async def insert_one(self, doc):
         return self.c.insert_one(doc)
 
+    async def bulk_write(self, ops, ordered=True):
+        # mongomock's bulk_write doesn't take today's pymongo UpdateOne: apply one by one.
+        for op in ops:
+            self.c.update_one(op._filter, op._doc)
+
     def find(self, q, projection=None):
         cur = self.c.find(q, projection)
 
@@ -160,11 +166,14 @@ class MarkTest(unittest.TestCase):
         c = self.raw.customers.find_one({"_id": oid})
         return next(s for s in c["installation_steps"] if s["key"] == "subsidy_received")
 
-    def test_upload_changes_nothing_then_mark_ticks_with_the_portal_date(self):
+    def test_upload_syncs_the_portal_only_then_mark_ticks_with_the_portal_date(self):
         check = self.upload(mis_csv(line("111", disbursed="2026-12-08 00:00:00", amount="61800.00"),
                                     line("222", disbursed="2026-12-01 00:00:00")))
         self.assertEqual(check["counts"]["new"], 2)
-        self.assertNotIn("installation_steps", self.raw.customers.find_one({"_id": self.a}))
+        a = self.raw.customers.find_one({"_id": self.a})
+        self.assertNotIn("installation_steps", a)        # the upload ticks nothing
+        self.assertEqual((a["portal_stage"], a["portal_found"]), ("subsidy_received", True))
+        self.assertEqual(check["status"]["counts"]["subsidy_received"], 2)
 
         out = run(router.mark_received(check["id"], router.MarkIn(customer_ids=[str(self.a)]), user=self.admin))
         self.assertEqual(out["data"]["ticked"], [str(self.a)])
@@ -172,7 +181,8 @@ class MarkTest(unittest.TestCase):
         self.assertEqual((s["status"], s["completed_date"], s["performed_by"], s["source"]),
                          ("done", "2026-12-08", PORTAL_MIS_BY, "portal"))
         portal = self.raw.customers.find_one({"_id": self.a})["portal"]
-        self.assertEqual(portal, {"subsidy_disbursed_on": "2026-12-08", "subsidy_amount": 61800})
+        self.assertEqual((portal["status"], portal["subsidy_disbursed_on"], portal["subsidy_amount"]),
+                         ("Subsidy Disbursal", "2026-12-08", 61800))
         self.assertNotIn("installation_steps", self.raw.customers.find_one({"_id": self.b}))
 
         again = run(router.get_check(check["id"], user=self.admin))["data"]
@@ -180,8 +190,9 @@ class MarkTest(unittest.TestCase):
         self.assertEqual(run(router.list_checks(user=self.admin))["data"][0]["ticked_count"], 1)
 
         run(router.mark_received(check["id"], router.MarkIn(customer_ids=[str(self.b)]), user=self.admin))
-        self.assertEqual(self.raw.customers.find_one({"_id": self.b})["portal"],
-                         {"status": "x", "subsidy_disbursed_on": "2026-12-01", "subsidy_amount": 78000})
+        portal = self.raw.customers.find_one({"_id": self.b})["portal"]
+        self.assertEqual((portal["status"], portal["subsidy_disbursed_on"], portal["subsidy_amount"]),
+                         ("Subsidy Disbursal", "2026-12-01", 78000))
 
     def test_a_step_ticked_meanwhile_is_left_alone(self):
         check = self.upload(mis_csv(line("111", disbursed="2026-12-08 00:00:00")))

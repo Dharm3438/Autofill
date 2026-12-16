@@ -68,9 +68,11 @@ sys.path.insert(0, str(BACKEND_DIR / "scripts"))
 from app.models.catalog import normalize_value, value_key  # noqa: E402
 from app.models.customer import NEW_FROM, CustomerCreate, derived_fields, registered_date  # noqa: E402
 from app.models.installation import INSTALLATION_STEPS, compute_installation_date  # noqa: E402
+from app.models.portal_stage import stage_of  # noqa: E402
 from app.services.catalog_rules import Catalog  # noqa: E402
 
 import portal_mis  # noqa: E402
+from portal_mis import KEEP_WHEN_BLANK, merge_portal  # noqa: E402,F401
 
 # Compared without the list's "(Pending)" suffix (the MIS file has none).
 NEW_STATUSES = {"Upload Agreement", "Installation"}
@@ -326,19 +328,8 @@ def portal_details(row, batch: str, now: str) -> dict:
     }
 
 
-# Portal values a newer file may leave blank without wiping the one stored:
-# a subsidy amount the portal once gave stays until a file gives another.
-KEEP_WHEN_BLANK = ("subsidy_amount",)
-
-
-def merge_portal(stored, new: dict) -> dict:
-    """The `portal` sub-document after an import: `new` over `stored`, except
-    that a KEEP_WHEN_BLANK key `new` leaves blank keeps its stored value."""
-    merged = {**(stored or {}), **new}
-    for key in KEEP_WHEN_BLANK:
-        if new.get(key) in (None, "", 0) and (stored or {}).get(key) not in (None, "", 0):
-            merged[key] = stored[key]
-    return merged
+# merge_portal / KEEP_WHEN_BLANK live in app/services/portal_mis.py (the Portal
+# page's upload uses them too).
 
 
 # ── planning (pure: nothing is written) ───────────────────────────────────────
@@ -455,6 +446,7 @@ def new_customer_doc(entry, catalog: Catalog, user: dict, batch: str, now: str) 
     derived = derived_fields({**fields, "created_at": now}, catalog.warranty_years)
     if (derived.get("REGISTERED_DATE") or "") >= NEW_FROM:
         category = "new"   # registered from 1 April 2026: a New customer whatever its steps
+    portal = portal_details(row, batch, now)
     return {
         **fields,
         **derived,
@@ -467,10 +459,11 @@ def new_customer_doc(entry, catalog: Catalog, user: dict, batch: str, now: str) 
         "signing_token": None,
         "r2_prefix": None,
         "customer_category": category,
-        # Old customers count as inspected; new ones wait for the tick (inspection_done).
-        "INSPECTION_DONE": category == "old",
         "import_batch": batch,
-        "portal": portal_details(row, batch, now),
+        "portal": portal,
+        # Where it stands on the portal (models/portal_stage.py); MIS uploads keep it current.
+        "portal_found": True,
+        "portal_stage": stage_of(portal),
         **({"loan": entry["loan"]} if entry.get("loan") else {}),
         "created_by": str(user["_id"]),
         "created_by_name": user.get("name"),
@@ -534,7 +527,8 @@ def apply(db, the_plan, catalog: Catalog, user: dict, batch: str) -> dict:
         # Merged, never replaced: each file keeps what the other one stored
         # (the list's flags, the MIS dates / serials / subsidy amount).
         portal = merge_portal(c.get("portal"), portal_details(e["row"], batch, now))
-        set_ = {**e["fill"], "portal": portal, "updated_at": now}
+        set_ = {**e["fill"], "portal": portal, "portal_found": True, "portal_stage": stage_of(portal),
+                "updated_at": now}
         if DERIVED_INPUTS & e["fill"].keys():
             derived = derived_fields({**c, **e["fill"]}, catalog.warranty_years)
             set_.update({k: v for k, v in derived.items() if c.get(k) != v})

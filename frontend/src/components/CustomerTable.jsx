@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import PortalBadge from './PortalBadge'
+import { stageOf } from '../utils/portalStage'
 import PortalDays from './PortalDays'
 import { Pencil, Settings2, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
@@ -466,7 +467,7 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
       ['Installation District', c.INSTALLATION_DISTRICT],
       ['DISCOM Registered Office', c.DISCOM_REGISTERED_OFFICE],
       ['Installation Date', fmtDate(c.INSTALLATION_DATE)],
-      ['Inspection', c.INSPECTION_DONE == null ? null : c.INSPECTION_DONE ? 'Done' : 'Pending'],
+      ['Portal stage', c.portal_stage ? stageOf(c).label : null],
       ['System Cost', fmtINR(c.SYSTEM_COST)],
       // Only returned by the API to document users.
       ['Agreement System Cost', fmtINR(c.AGREEMENT_SYSTEM_COST)],

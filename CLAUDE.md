@@ -313,12 +313,17 @@ DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — active cata
   adds options). BANK_LOAN = the bank the solar loan is from; null = no bank loan
   (no amount is tracked)
 NAME_CHANGE (bool, false by default)           — tick box: the consumer's name has changed
-INSPECTION_DONE (bool)                         — tick box "Inspection Done" (form's Installation section). New
-  customers start false; a record without it reads by category: old = done, new = pending (`inspection_done()` /
-  `INSPECTION_QUERIES` in `models/customer.py`; customer answers and overview rows always carry a yes / no; the portal
-  import stores it from the category). Installations rows show an "Inspection done / pending" badge and the Filters
-  menu's "Only" box filters on it (`flag=inspection_pending|inspection_done`); every Installations print (Print list +
-  its Excel "Inspection" column, and the 45-day plan) tags each customer.
+portal_stage                                   — where the application stands on the government portal; **no tick box,
+  nobody sets it by hand** (the old INSPECTION_DONE tick box is gone; old records may still carry it, nothing reads
+  it). Stages (`models/portal_stage.py`, JS copy `utils/portalStage.js`: change both), from the MIS "Current Status"
+  + its dates: agreement (Upload Agreement — ours), installation (ours: submit the installation), inspection (DISCOM),
+  subsidy_request (ours: raise it; no redeem date), subsidy_requested, subsidy_verified (portal), subsidy_received,
+  other, not_on_portal (missing = not on portal). Set by every MIS upload on the Portal page (see Portal page); startup
+  `fill_portal_stage` fills customers without one from the stored `portal`; `import_portal.py` sets it too. Customer
+  answers and overview rows carry it; Installations rows show `PortalStageBadge` (amber ours, blue DISCOM, violet
+  portal, green done; hidden when not on portal — "Portal missing" says it), the Filters menu's **Portal stage** box
+  (`portal_stage=<key>|ours`, `portal_stage_filter`; indexed) and `/installations?portal_stage=` opens on one stage
+  (every customer type); Print list (+ its Excel "Portal stage" column) and the 45-day plan tag each customer.
 INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
   wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),
   any other text is a 422. **Required** (REQUIRED_CUSTOMER_FIELDS; older customers may have null until edited);
@@ -496,10 +501,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   every combination's customers. Overview rows carry `SOLAR_CAPACITY` and `REGISTERED_DATE` for it. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.
-- **In portal / Portal missing** (`portal_found`, bool): is the customer's consumer number on the government
-  portal's application list? Set for every customer by `python scripts/mark_portal_found.py --file <list.xlsx|MIS.csv>
-  [--dry-run]` (consumer-number digits only, like `consumer_digits`; takes a `db_backup` first, asks for MARK). Not
-  updated by any page: run it again with a newer file. Missing field = missing (`PORTAL_QUERIES` in
+- **In portal / Portal missing** (`portal_found`, bool): is the customer on the government portal's application list?
+  Set for every customer by each MIS upload on the Portal page (matched by consumer no, then portal app no), or by
+  `python scripts/mark_portal_found.py --file <list.xlsx|MIS.csv> [--dry-run]` (consumer-number digits only; takes a
+  `db_backup` first, asks for MARK). Missing field = missing (`PORTAL_QUERIES` in
   `models/customer.py`). Customers and Installations take `?portal=found|missing` and show a badge on every row
   (`components/PortalBadge.jsx`, labels in `utils/portal.js`). The Today page gets `portal_found` per customer
   (`person` in `routers/today.py`), shows the badge on every row and filters in the browser (a "Portal" box beside
@@ -568,19 +573,29 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   share − received) shown as a Payment column, with an "Own share due" filter; it never changes who is listed. `DEMAND_QUERY` does that filtering in MongoDB (not on hold,
   structure done, panels or inverter not done), so only the waiting customers are read (~35, not ~780);
   `build_orders` still makes the final call. Tests: `backend/tests/test_inventory_orders.py`.
-- **Subsidy check** (`/subsidy-check`, admin only — `subsidy:check`; Money group; `pages/SubsidyCheckPage.jsx`,
-  `routers/subsidy_check.py`, pure logic `services/subsidy_check.py`): the portal says "N subsidies disbursed" but not
-  whose. The admin uploads the MIS export (.csv); `compare` matches each line like the portal import (consumer-number
-  digits, then SUBSIDY_APP_NO) and sorts it: **new** (Subsidy Disbursed Date set, Subsidy Received not ticked here;
-  grouped by that date, newest first), **already** (counted), **coming** ("Subsidy Disbursal" / verified, no date yet),
-  **look** (`not_in_app`, `not_disbursed` = ticked here but no portal disbursal, `date_differs`). The upload changes
-  nothing but its record in `subsidy_checks` (counts + the three lists + `ticked` ids; activity `subsidy_check_uploaded`).
-  **Mark** (`POST /api/subsidy-check/{id}/mark` `{customer_ids}`, only ids on that check's `new` list) ticks Subsidy
-  Received through `work_steps.tick` — date = the portal's disbursed date, `source: "portal"` (Manage badge "From portal
-  MIS"), "Done by" = `PORTAL_MIS_BY` "Portal MIS" (`fixed_by`, not checked against Workers) — never over a done step, and
-  sets `portal.subsidy_amount` / `portal.subsidy_disbursed_on` (Request payments reads the amount). Activity
-  `subsidy_check_marked`. On-hold customers start unticked. The page opens on the latest check (finish a half-ticked
-  list), has Past checks (`GET /api/subsidy-check`, 30) to reopen one. Tests: `backend/tests/test_subsidy_check.py`.
+- **Portal page** (`/portal`, admin only — `subsidy:check`; Money group; `pages/PortalPage.jsx`; `/subsidy-check` redirects to
+  its Subsidy tab; server `routers/subsidy_check.py`, still `/api/subsidy-check`). The admin uploads the portal's MIS export
+  (.csv); one upload feeds both tabs (remembered per device, `localStorage` `portal.tab`; `?tab=`) and is one record in
+  `subsidy_checks` (Past uploads, `GET /api/subsidy-check`, 30). Lines are matched like the portal import (`match` in
+  `services/subsidy_check.py`: consumer-number digits, then SUBSIDY_APP_NO; a second line for a customer is left out).
+  **Status tab** (`components/portal/PortalStatusTab.jsx`; `services/portal_status.py`, pure `sync`): the upload writes on
+  every customer, **only where something changed** (one `bulk_write`), `portal` (the line merged over the stored one,
+  `portal_mis.merge_portal`), `loan` (`portal_mis.loan_doc`), `portal_found` and `portal_stage`; customers the file doesn't
+  list become not found / not on portal. Nothing else (no customer detail, no step). Saved on the check as `status`:
+  `counts` per stage (tiles link to Installations), `moves` (stage changes against what was stored, grouped from → to,
+  forward first, `back` = earlier stage or off the list, each with the stage's portal date), `todo` ("Do on the portal":
+  agreement / installation / subsidy_request, waiting longest first, with what is done here — "Panels in …"), `look`
+  (`installed_here`: panels in but the portal before installation; `net_meter_here`: net meter in, portal still at
+  inspection; inspection / subsidy returned; portal lines not in the app), `summary`. **Subsidy tab**: `compare` sorts each
+  line: **new** (Subsidy Disbursed Date set, Subsidy Received not ticked here; grouped by that date, newest first),
+  **already** (counted), **coming** ("Subsidy Disbursal" / verified, no date yet), **look** (`not_in_app`, `not_disbursed` =
+  ticked here but no portal disbursal, `date_differs`). **Mark** (`POST /api/subsidy-check/{id}/mark` `{customer_ids}`, only
+  ids on that check's `new` list) ticks Subsidy Received through `work_steps.tick` — date = the portal's disbursed date,
+  `source: "portal"` (Manage badge "From portal MIS"), "Done by" = `PORTAL_MIS_BY` "Portal MIS" (`fixed_by`, not checked
+  against Workers) — never over a done step, and sets `portal.subsidy_amount` / `portal.subsidy_disbursed_on` (Request
+  payments reads the amount). On-hold customers start unticked. The page opens on the latest upload. Activity
+  `subsidy_check_uploaded` (with the status summary), `subsidy_check_marked`. Tests: `backend/tests/test_subsidy_check.py`,
+  `backend/tests/test_portal_status.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
   customer in one stage: **before_panels** (Solar Structure done, or Solar Wiring if structure was never ticked; panels not) and **installed** (panels done) owe
@@ -1130,8 +1145,8 @@ submitted_at, ip_address
   `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` ·
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
 
-### Subsidy check (admin only, `subsidy:check`)
-- `POST /api/subsidy-check` (multipart `file`, the MIS .csv) — compare, save the check, answer it (changes no customer)
+### Portal page (admin only, `subsidy:check`)
+- `POST /api/subsidy-check` (multipart `file`, the MIS .csv) — sync every customer's portal status, compare subsidies, save the check, answer it
 - `GET  /api/subsidy-check` — past checks · `GET /api/subsidy-check/{id}` — one with its lists
 - `POST /api/subsidy-check/{id}/mark` — `{customer_ids}`: tick Subsidy Received with the portal date, "Portal MIS"
 

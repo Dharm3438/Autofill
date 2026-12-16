@@ -62,6 +62,7 @@
 // category=on_hold for admins). Opened like the other prints:
 // the page opens the window inside the click (openPrintWindow) and fills it here.
 
+import { stageOf } from './portalStage.js'
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays.js'
 
 // Priority view: customers more than this many days past the portal date.
@@ -250,12 +251,12 @@ function typeTag(row) {
     : '<span class="tag res" title="Residential">R</span>'
 }
 
-// Inspection done / pending (INSPECTION_DONE on the overview rows).
+// Where the application stands on the portal (portal_stage on the overview
+// rows); "not on portal" is left out: the Portal missing grouping says it.
 function inspectionTag(row) {
-  if (row.INSPECTION_DONE == null) return ''
-  return row.INSPECTION_DONE
-    ? '<span class="tag insp-done">Inspection done</span>'
-    : '<span class="tag insp-pending">Inspection pending</span>'
+  const s = stageOf(row)
+  if (!row.portal_stage || s.key === 'not_on_portal') return ''
+  return `<span class="tag insp-${s.owner}">${esc(s.label)}</span>`
 }
 
 function holdTag(row) {
@@ -435,7 +436,10 @@ export const PLAN_CSS = `
   .tag.nocost { color: #475569; border-color: #cbd5e1; background: #f1f5f9; margin-left: 4px; }
   .tag.hold { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; margin-left: 4px; }
   .tag.insp-done { color: #1f7a4d; border-color: #86efac; margin-left: 4px; }
-  .tag.insp-pending { color: #c2410c; border-color: #fdba74; background: #fff7ed; margin-left: 4px; }
+  .tag.insp-ours { color: #c2410c; border-color: #fdba74; background: #fff7ed; margin-left: 4px; }
+  .tag.insp-discom { color: #0369a1; border-color: #7dd3fc; margin-left: 4px; }
+  .tag.insp-portal { color: #6d28d9; border-color: #c4b5fd; margin-left: 4px; }
+  .tag.insp-none { color: #6b7280; border-color: #d1d5db; margin-left: 4px; }
   .hold-line { font-size: 9.5px; color: #b91c1c; }
   th.remarks, td.remarks { width: 150px; min-width: 150px; }
   td.days { text-align: center; white-space: nowrap; width: 46px; }

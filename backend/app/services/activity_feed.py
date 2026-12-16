@@ -88,7 +88,7 @@ VERBS = {
     "site_look_done": "looked at the site photo and serials of",
     "site_photo_rotated": "turned a site photo for",
     "site_reset": "reset the site work of",
-    "subsidy_check_uploaded": "checked the portal MIS file for subsidies",
+    "subsidy_check_uploaded": "uploaded the portal MIS file",
     "subsidy_check_marked": "ticked Subsidy Received from the portal MIS file",
     "payment_saved": "saved payments for",
     "payments_imported": "imported Tally payments for",
@@ -309,7 +309,9 @@ def describe(a: dict, created: dict | None = None) -> dict:
             changes.append({"label": label, "from": ch.get("from") or DASH, "to": ch.get("to") or DASH})
     elif action == "subsidy_check_uploaded":
         n = d.get("counts") or {}
-        note = (f"{d.get('file') or 'MIS file'}: {n.get('new', 0)} not ticked here, "
+        st = d.get("status") or {}
+        moved = f"{st.get('moved', 0)} moved on the portal, " if st else ""
+        note = (f"{d.get('file') or 'MIS file'}: {moved}{n.get('new', 0)} subsidies not ticked here, "
                 f"{n.get('already', 0)} already ticked, {n.get('coming', 0)} coming")
     elif action == "subsidy_check_marked":
         for t in d.get("ticked") or []:
