@@ -1,5 +1,5 @@
 // node scripts/check-plan-filters.mjs — the 45-day plan window's filters
-// (Portal, Dealer, Bank loan, Type, View incl. Priority, Collect payment and Work plan, each dealer on own pages) in
+// (Portal, Dealer, Bank loan, Type, Portal stage, View incl. Priority, Collect payment and Work plan, each dealer on own pages) in
 // src/utils/printFortyFiveDayPlan.js.
 import assert from 'node:assert/strict'
 import {
@@ -152,4 +152,20 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
     }
   }
 }
+// Portal stage: one stage, or "our move" (agreement / installation / subsidy request); none = not on portal.
+{
+  const staged = planItems(rows.map((r) => ({ ...r, portal_stage: { A: 'agreement', B: 'inspection',
+    C: 'subsidy_request', K: 'installation' }[r.CONSUMER_NAME] })), today)
+  assert.equal(names(filterPlan(staged, F({ stage: 'inspection' }))), 'B')
+  assert.equal(names(filterPlan(staged, F({ stage: 'ours' }))), 'ACK')
+  assert.equal(names(filterPlan(staged, F({ stage: 'not_on_portal' }))), 'L')
+  const c = planChoices(staged, F({ stage: 'inspection' }))
+  assert.equal(c.stageTotal, 5)          // counted under the other filters, not the stage itself
+  assert.equal(c.stageOurs, 3)
+  assert.deepEqual(c.stages.map(([k, , n]) => `${k}:${n}`),
+    ['agreement:1', 'installation:1', 'inspection:1', 'subsidy_request:1', 'not_on_portal:1'])
+  assert.equal(planTitle(F({ stage: 'ours' })), '45-day plan · Portal: our move')
+  assert.match(planReportHtml(staged, F({ stage: 'inspection' }), { showMoney: true, now: today }), /Inspection pending/)
+}
+
 console.log('45-day plan filters: ok')
