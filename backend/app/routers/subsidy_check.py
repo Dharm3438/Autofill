@@ -1,16 +1,19 @@
 """
-Subsidy check page (admin only, `subsidy:check`): upload the portal's MIS
-export, see whose subsidy came in that isn't ticked here, tick them.
+Portal page (admin only, `subsidy:check`): upload the portal's MIS export.
+One upload feeds both tabs: Status (every customer's portal stage, what moved,
+what to do on the portal) and Subsidy (whose subsidy came in that isn't ticked
+here, tick them).
 
-POST /api/subsidy-check              upload the CSV → compare, save the check, answer it
+POST /api/subsidy-check              upload the CSV → sync portal status, compare, save the check
 GET  /api/subsidy-check              past checks (newest first), counts only
 GET  /api/subsidy-check/{id}         one check with its lists
 POST /api/subsidy-check/{id}/mark    {customer_ids}: tick Subsidy Received for those
                                      in the check's `new` list, with the portal's
                                      disbursed date, "Done by" Portal MIS
 
-The comparison is services/subsidy_check.py. An upload changes nothing but
-its own record in `subsidy_checks`; only Mark ticks steps (through
+The status sync is services/portal_status.py: an upload writes each customer's
+`portal`, `loan`, `portal_found` and `portal_stage` (only where they changed),
+nothing else. The subsidy comparison is services/subsidy_check.py; only Mark ticks steps (through
 services/work_steps.tick, source "portal") and saves the portal's subsidy
 amount + disbursed date on the customer's `portal` (Request payments reads
 portal.subsidy_amount).
@@ -20,11 +23,12 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from pymongo import UpdateOne
 
 from ..core.database import get_db
 from ..core.permissions import P, parse_object_id, require
 from ..models.installation import SUBSIDY_STEP
-from ..services import activity, work_steps
+from ..services import activity, portal_status, work_steps
 from ..services.subsidy_check import CUSTOMER_FIELDS, PORTAL_MIS_BY, NotMisFile, compare, read_mis
 
 router = APIRouter(prefix="/subsidy-check", tags=["subsidy-check"])
@@ -46,6 +50,9 @@ def _summary(doc: dict) -> dict:
         "counts": doc.get("counts") or {},
         "ticked_count": len(doc.get("ticked") or []),
         "last_marked_at": doc.get("last_marked_at"),
+        # Checks made before the status sync have no `status`.
+        "status_counts": (doc.get("status") or {}).get("counts"),
+        "status_summary": (doc.get("status") or {}).get("summary"),
     }
 
 
@@ -56,6 +63,7 @@ def _full(doc: dict) -> dict:
         "new": [{**r, "ticked": r["customer_id"] in ticked} for r in doc.get("new") or []],
         "coming": doc.get("coming") or [],
         "look": doc.get("look") or [],
+        "status": doc.get("status"),
     }
 
 
@@ -79,27 +87,37 @@ async def upload_check(file: UploadFile = File(...), user=Depends(require(P.SUBS
         raise HTTPException(status_code=422, detail=str(e))
 
     db = get_db()
-    customers = [c async for c in db.customers.find({}, CUSTOMER_FIELDS)]
+    customers = [c async for c in db.customers.find({}, {**CUSTOMER_FIELDS, **portal_status.SYNC_FIELDS})]
+    now = datetime.now(timezone.utc).isoformat()
+    status = portal_status.sync(lines, customers, now)
+    updates = status.pop("updates")
+    if updates:
+        await db.customers.bulk_write([UpdateOne({"_id": oid}, {"$set": fields}) for oid, fields in updates],
+                                      ordered=False)
     result = compare(lines, customers)
+    for ln in lines:      # the full MIS values aren't kept on the check
+        ln.pop("mis", None)
     doc = {
-        "at": datetime.now(timezone.utc).isoformat(),
+        "at": now,
         "by": str(user["_id"]) if user.get("_id") is not None else None,
         "by_name": _who(user),
         "file_name": (file.filename or "")[:200] or None,
         **result,
+        "status": status,
         "ticked": [],
     }
     res = await db.subsidy_checks.insert_one(doc)
     doc["_id"] = res.inserted_id
     await activity.record("subsidy_check_uploaded", user, detail={
-        "file": doc["file_name"], "counts": result["counts"]})
+        "file": doc["file_name"], "counts": result["counts"], "status": status["summary"]})
     return {"success": True, "data": _full(doc)}
 
 
 @router.get("")
 async def list_checks(user=Depends(require(P.SUBSIDY_CHECK))):
     db = get_db()
-    docs = [d async for d in db.subsidy_checks.find({}, {"new": 0, "coming": 0, "look": 0})
+    docs = [d async for d in db.subsidy_checks.find({}, {"new": 0, "coming": 0, "look": 0, "status.moves": 0,
+                                                                     "status.todo": 0, "status.look": 0})
             .sort("at", -1).limit(HISTORY_LIMIT)]
     return {"success": True, "data": [_summary(d) for d in docs]}
 

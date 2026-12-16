@@ -303,6 +303,21 @@ def portal_doc(mis: dict) -> dict:
     }
 
 
+# Portal values a newer file may leave blank without wiping the one stored:
+# a subsidy amount the portal once gave stays until a file gives another.
+KEEP_WHEN_BLANK = ("subsidy_amount",)
+
+
+def merge_portal(stored, new: dict) -> dict:
+    """The `portal` sub-document after an import: `new` over `stored`, except
+    that a KEEP_WHEN_BLANK key `new` leaves blank keeps its stored value."""
+    merged = {**(stored or {}), **new}
+    for key in KEEP_WHEN_BLANK:
+        if new.get(key) in (None, "", 0) and (stored or {}).get(key) not in (None, "", 0):
+            merged[key] = stored[key]
+    return merged
+
+
 # Checklist step → the portal date that completes it (only fills a missing date).
 STEP_DATE_SOURCES = {
     "inverter": "installed_on",

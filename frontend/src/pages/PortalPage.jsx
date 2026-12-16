@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Upload, FileSpreadsheet, CheckCircle2, ChevronDown, ChevronRight, AlertCircle, Loader2, History } from 'lucide-react'
+import { Upload, FileSpreadsheet, CheckCircle2, AlertCircle, Loader2, History } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getSubsidyChecks, getSubsidyCheck, uploadSubsidyCheck, markSubsidyReceived } from '../api/subsidyCheck'
 import { useAuth } from '../context/AuthContext'
@@ -8,15 +8,26 @@ import { fmtINR, fmtDate, fmtKw, fmtLocalDay } from '../utils/format'
 import { apiError } from '../utils/authForm'
 import { useConfirm } from '../utils/useConfirm'
 import InstallationModal from '../components/InstallationModal'
+import PortalStatusTab from '../components/portal/PortalStatusTab'
+import { muted, card, th, td, plural } from '../components/portal/styles'
+import { Tile, Fold } from '../components/portal/ui'
 
-// Subsidy check (admin, subsidy:check): upload the portal's MIS export and see
-// whose subsidy came in that isn't ticked here yet, by the date it was
+// Portal page (admin, subsidy:check): upload the portal's MIS export. One
+// upload feeds both tabs. Status: every customer's portal stage (saved on the
+// customers), what moved, what to do on the portal (components/portal/PortalStatusTab.jsx).
+// Subsidy: whose subsidy came in that isn't ticked here yet, by the date it was
 // disbursed; tick them in one go. Server: routers/subsidy_check.py.
 
-const muted = 'text-gray-500 dark:text-gray-400'
-const card = 'bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-xl'
-const th = 'px-3 py-2 text-left text-[12px] font-semibold text-gray-600 dark:text-gray-300 bg-gray-50 dark:bg-white/5 border-b border-gray-200 dark:border-white/10'
-const td = 'px-3 py-2.5 text-[13px] text-gray-800 dark:text-gray-100 border-b border-gray-100 dark:border-white/5 align-middle'
+const TABS = [
+  { key: 'status', label: 'Status' },
+  { key: 'subsidy', label: 'Subsidy' },
+]
+const TAB_KEY = 'portal.tab'
+const firstTab = () => {
+  const asked = new URLSearchParams(window.location.search).get('tab')
+  const saved = asked || localStorage.getItem(TAB_KEY)
+  return TABS.some((t) => t.key === saved) ? saved : 'status'
+}
 
 const LOOK_TEXT = {
   not_in_app: 'Disbursed on the portal, but no customer here has this consumer no or application no',
@@ -29,40 +40,7 @@ const atText = (iso) => {
   const d = new Date(iso)
   return `${fmtLocalDay(iso)} ${d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`
 }
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
-
-function Tile({ label, value, sub, tone }) {
-  const tones = {
-    main: 'bg-[#1a3a2a] text-white border-transparent dark:bg-emerald-700',
-    amber: `${card} [&_b]:text-amber-700 dark:[&_b]:text-amber-300`,
-    red: `${card} [&_b]:text-red-700 dark:[&_b]:text-red-300`,
-    plain: `${card} [&_b]:text-[#1a3a2a] dark:[&_b]:text-emerald-300`,
-  }
-  const main = tone === 'main'
-  return (
-    <div className={`rounded-xl border p-4 ${tones[tone]}`}>
-      <div className={`text-[13px] ${main ? 'text-white/85' : muted}`}>{label}</div>
-      <b className="block text-[30px] leading-tight font-bold mt-1">{value}</b>
-      {sub && <div className={`text-[12px] mt-0.5 ${main ? 'text-white/85' : muted}`}>{sub}</div>}
-    </div>
-  )
-}
-
-function Fold({ title, count, hint, open, onToggle, children }) {
-  return (
-    <section className={card}>
-      <button onClick={onToggle} aria-expanded={open}
-        className="w-full flex items-center gap-2 px-4 py-3 text-left">
-        {open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-        <span className="text-[15px] font-bold text-gray-900 dark:text-gray-100">{title} · {count}</span>
-        <span className={`text-[12.5px] ${muted} hidden sm:inline`}>{hint}</span>
-      </button>
-      {open && <div className="px-4 pb-4 overflow-x-auto">{children}</div>}
-    </section>
-  )
-}
-
-export default function SubsidyCheckPage() {
+export default function PortalPage() {
   const { can } = useAuth()
   const [confirm, dialog] = useConfirm()
   const [history, setHistory] = useState([])
@@ -75,6 +53,8 @@ export default function SubsidyCheckPage() {
   const [dragging, setDragging] = useState(false)
   const [open, setOpen] = useState({ coming: false, look: false })
   const [manage, setManage] = useState(null)
+  const [tab, setTabState] = useState(firstTab)
+  const setTab = (t) => { setTabState(t); localStorage.setItem(TAB_KEY, t) }
   const fileRef = useRef(null)
 
   // Fresh selection for a check: every row still to tick, except customers on hold.
@@ -96,7 +76,7 @@ export default function SubsidyCheckPage() {
         const list = await loadHistory()
         if (list[0]) show((await getSubsidyCheck(list[0].id)).data.data)
       } catch (e) {
-        setError(apiError(e, "Couldn't load the subsidy checks"))
+        setError(apiError(e, "Couldn't load the uploads"))
       } finally {
         setLoading(false)
       }
@@ -116,7 +96,9 @@ export default function SubsidyCheckPage() {
       show(res.data.data)
       loadHistory().catch(() => {})
       const n = res.data.data.counts.new
-      toast.success(n ? `${plural(n, 'subsidy')} not ticked yet` : 'Every disbursed subsidy is already ticked')
+      const moved = res.data.data.status?.summary?.moved ?? 0
+      toast.success(`Portal status read: ${plural(moved, 'customer')} moved. ${n
+        ? `${plural(n, 'subsidy', 'subsidies')} not ticked yet.` : 'Every disbursed subsidy is ticked.'}`, { duration: 6000 })
     } catch (e) {
       toast.error(apiError(e, "Couldn't read the file"))
     } finally {
@@ -130,7 +112,7 @@ export default function SubsidyCheckPage() {
       show((await getSubsidyCheck(id)).data.data)
       if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (e) {
-      toast.error(apiError(e, "Couldn't open that check"))
+      toast.error(apiError(e, "Couldn't open that upload"))
     }
   }
 
@@ -210,15 +192,15 @@ export default function SubsidyCheckPage() {
     <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-5 max-w-[1240px]">
       <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
         <div>
-          <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Subsidy check</h1>
+          <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Portal</h1>
           <p className={`text-[13px] ${muted} max-w-2xl`}>
-            Upload the portal's MIS export (Vendor_My_Applications_List_….csv) to see whose subsidy came in that isn't
-            ticked here yet, by the date it was disbursed.
+            Upload the portal's MIS export (Vendor_My_Applications_List_….csv): every customer's portal stage is brought
+            up to date, and you see whose subsidy came in that isn't ticked here yet.
           </p>
         </div>
         {history[0] && (
           <p className={`text-[13px] ${muted}`}>
-            Last check: <b className="text-gray-800 dark:text-gray-100">{atText(history[0].at)}</b>
+            Last upload: <b className="text-gray-800 dark:text-gray-100">{atText(history[0].at)}</b>
             {history[0].by_name && ` by ${history[0].by_name}`}
           </p>
         )}
@@ -239,7 +221,7 @@ export default function SubsidyCheckPage() {
           <div className="text-[15px] font-semibold text-gray-900 dark:text-gray-100">
             {uploading ? 'Checking the file…' : 'Drop the MIS .csv here, or tap to choose it'}
           </div>
-          <div className={`text-[13px] ${muted}`}>Uploading changes nothing: you choose whom to tick afterwards.</div>
+          <div className={`text-[13px] ${muted}`}>Uploading updates each customer's portal stage, nothing else. Subsidies are ticked only when you choose.</div>
         </div>
         <span className="inline-flex items-center h-11 px-4 rounded-lg bg-[#1a3a2a] text-white text-[14px] font-semibold">Choose file</span>
         <input ref={fileRef} type="file" accept=".csv,text/csv" className="sr-only" disabled={uploading}
@@ -254,8 +236,34 @@ export default function SubsidyCheckPage() {
           <div className="flex items-center gap-2 mb-3 text-[13px]">
             <FileSpreadsheet className={`w-4 h-4 ${muted}`} />
             <span className="font-semibold text-gray-800 dark:text-gray-100 truncate">{check.file_name || 'MIS file'}</span>
-            <span className={muted}>· {counts.lines} applications · checked {atText(check.at)}{check.by_name ? ` by ${check.by_name}` : ''}</span>
+            <span className={muted}>· {counts.lines} applications · uploaded {atText(check.at)}{check.by_name ? ` by ${check.by_name}` : ''}</span>
           </div>
+
+          <div role="tablist" aria-label="Portal" className="flex gap-1 border-b border-gray-200 dark:border-white/10 mb-5">
+            {TABS.map((t) => {
+              const badge = t.key === 'subsidy' ? pending.length : (check.status?.summary?.moved ?? 0)
+              return (
+                <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
+                  className={`-mb-px inline-flex items-center gap-2 h-11 px-4 text-[14px] font-semibold border-b-2 transition-colors
+                    ${tab === t.key ? 'border-[#1a3a2a] text-[#1a3a2a] dark:border-emerald-400 dark:text-emerald-300'
+                      : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-100'}`}>
+                  {t.label}
+                  {badge > 0 && (
+                    <span className="rounded-full bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 text-[11.5px] font-bold px-1.5 py-px tabular-nums">
+                      {badge}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          {tab === 'status' && <div className="mb-5"><PortalStatusTab check={check} onOpen={setManage} /></div>}
+        </>
+      )}
+
+      {check && tab === 'subsidy' && (
+        <>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
             <Tile tone="main" label="New subsidies to tick" value={pending.length}
@@ -390,18 +398,20 @@ export default function SubsidyCheckPage() {
         </>
       )}
 
-      {/* Past checks */}
+      {/* Past uploads */}
       {history.length > 0 && (
         <section className={`${card} overflow-hidden`}>
           <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-200 dark:border-white/10">
             <History className={`w-4 h-4 ${muted}`} />
-            <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100">Past checks</h2>
+            <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100">Past uploads</h2>
           </div>
           <div className="px-4 pb-3 overflow-x-auto">
             <table className="w-full min-w-[640px] border-separate border-spacing-0">
               <thead><tr>
-                <th scope="col" className={th}>Checked</th><th scope="col" className={th}>By</th>
-                <th scope="col" className={th}>File</th><th scope="col" className={`${th} text-right`}>New found</th>
+                <th scope="col" className={th}>Uploaded</th><th scope="col" className={th}>By</th>
+                <th scope="col" className={th}>File</th>
+                <th scope="col" className={`${th} text-right`} title="Customers whose portal stage changed">Moved</th>
+                <th scope="col" className={`${th} text-right`} title="Subsidies found that weren't ticked here">New subsidies</th>
                 <th scope="col" className={`${th} text-right`}>Ticked</th><th scope="col" className={th}><span className="sr-only">Open</span></th>
               </tr></thead>
               <tbody>
@@ -410,6 +420,7 @@ export default function SubsidyCheckPage() {
                     <td className={td}>{atText(h.at)}</td>
                     <td className={td}>{h.by_name || '—'}</td>
                     <td className={`${td} max-w-[280px] truncate`} title={h.file_name}>{h.file_name || '—'}</td>
+                    <td className={`${td} text-right tabular-nums`}>{h.status_summary ? h.status_summary.moved : '—'}</td>
                     <td className={`${td} text-right tabular-nums`}>{h.counts?.new ?? 0}</td>
                     <td className={`${td} text-right tabular-nums font-semibold`}>{h.ticked_count}</td>
                     <td className={td}>
@@ -426,7 +437,7 @@ export default function SubsidyCheckPage() {
       )}
 
       {/* Mark bar */}
-      {check && pending.length > 0 && (
+      {check && tab === 'subsidy' && pending.length > 0 && (
         <div className="sticky bottom-0 z-30 mt-5 -mx-4 sm:-mx-6 lg:-mx-8 border-t border-gray-200 dark:border-white/10 bg-white/95 dark:bg-[#111a15]/95 backdrop-blur">
           <div className="px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="text-[14px] text-gray-800 dark:text-gray-100">

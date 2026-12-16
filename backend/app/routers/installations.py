@@ -39,9 +39,9 @@ from ..core.localtime import local_today
 from ..services import activity
 from ..services.fuzzy_search import search_plan
 from ..models.customer import (
-    EXPECTED_CUSTOMER_FIELDS, INSPECTION_QUERIES, category_query, field_label, inspection_done,
-    portal_date_query, portal_query,
+    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, portal_query,
 )
+from ..models.portal_stage import OUR_STAGES, STAGE_KEYS, customer_stage, stage_query
 
 router = APIRouter(prefix="/installations", tags=["installations"])
 
@@ -59,20 +59,27 @@ _OVERVIEW_FIELDS = (
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
     "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found", "INSTALLATION_TYPE",
-    "SUBSIDY_APP_NO", "INSPECTION_DONE",
+    "SUBSIDY_APP_NO", "portal_stage",
     # The portal's own subsidy amount (MIS import): the 45-day plan's Work plan
     # view works out each customer's own share with it (customer_subsidy_info).
     "portal.subsidy_amount",
 )
 
-# The "Only" filter (Bank loan / Name change / Inspection pending / done):
-# customers carrying that flag.
+# The "Only" filter (Bank loan / Name change): customers carrying that flag.
 FLAG_QUERIES = {
     "bank_loan": {"BANK_LOAN": {"$nin": [None, ""]}},
     "name_change": {"NAME_CHANGE": True},
-    "inspection_pending": INSPECTION_QUERIES["pending"],
-    "inspection_done": INSPECTION_QUERIES["done"],
 }
+
+
+def portal_stage_filter(value: str) -> dict:
+    """`?portal_stage=` one stage key (models/portal_stage.py) or "ours" (every
+    stage whose next move is ours on the portal). ValueError otherwise."""
+    if value == "ours":
+        return {"portal_stage": {"$in": list(OUR_STAGES)}}
+    if value not in STAGE_KEYS:
+        raise ValueError(f"Unknown portal stage: {value}")
+    return stage_query(value)
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
 _TOTAL_STEPS = len(_STEP_KEY_LIST)
@@ -308,9 +315,10 @@ def _overview_row(c: dict, user: dict) -> dict:
         "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
         # Found only by a similar spelling of the search (listed after the exact matches).
         **({"similar": True} if c.get("_similar") else {}),
-        # Inspection done / pending: a badge on the row and on every printout.
-        "INSPECTION_DONE": inspection_done(c),
-        # On the portal's application list (scripts/mark_portal_found.py)?
+        # Where the application stands on the portal (the Portal page's MIS
+        # upload): a badge on the row and on every printout.
+        "portal_stage": customer_stage(c),
+        # On the portal's application list (the MIS upload / scripts/mark_portal_found.py)?
         "portal_found": bool(c.get("portal_found")),
         # Residential / Commercial (the 45-day plan printout shows R / C).
         "INSTALLATION_TYPE": c.get("INSTALLATION_TYPE"),
@@ -334,7 +342,8 @@ async def installations_overview(
     date_from: str = Query(default=""),       # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
     missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
-    flag: str = Query(default=""),            # bank_loan | name_change | inspection_pending | inspection_done (FLAG_QUERIES)
+    flag: str = Query(default=""),            # bank_loan | name_change (FLAG_QUERIES)
+    portal_stage: str = "",                   # a portal stage key or "ours" (portal_stage_filter); a query param
     portal: str = "",                         # found | missing (PORTAL_QUERIES); a query param
     sort: str = Query(default="portal_date_desc"),    # see SORTS
     page: int = Query(default=1, ge=1),
@@ -394,8 +403,14 @@ async def installations_overview(
     if flag:
         if flag not in FLAG_QUERIES:
             raise HTTPException(status_code=400, detail=f"Unknown filter: {flag}")
-        # ANDed on (an inspection flag is an $or, which must not replace the search's).
         query = {"$and": [query, FLAG_QUERIES[flag]]} if query else dict(FLAG_QUERIES[flag])
+    if portal_stage:
+        try:
+            stage_cond = portal_stage_filter(portal_stage)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        # ANDed on: not_on_portal is a $nin that must not replace another portal_stage condition.
+        query = {"$and": [query, stage_cond]} if query else stage_cond
 
     base = _overview_base_pipeline(query)
 

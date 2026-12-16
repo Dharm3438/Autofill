@@ -394,24 +394,27 @@ class OverviewTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.overview(flag="nope")
 
-    def test_inspection_badge_and_filter(self):
-        # Ticked / unticked as saved; no value = by category (old done, new pending).
-        self.add("ticked", INSPECTION_DONE=True, customer_category="new")
-        self.add("unticked", INSPECTION_DONE=False, customer_category="old")
-        self.add("old_blank", customer_category="old")
-        self.add("new_blank", customer_category="new")
-        self.add("no_category")
-        self.add("null_value", INSPECTION_DONE=None, customer_category="old")
-        rows = {r["CONSUMER_NAME"]: r["INSPECTION_DONE"] for r in self.overview()["data"]}
-        self.assertEqual(rows, {"ticked": True, "unticked": False, "old_blank": True,
-                                "new_blank": False, "no_category": False, "null_value": True})
-        done = self.overview(flag="inspection_done")
-        self.assertEqual(sorted(self.names(done)), ["null_value", "old_blank", "ticked"])
-        self.assertEqual(done["summary"]["total_customers"], 3)
-        self.assertEqual(sorted(self.names(self.overview(flag="inspection_pending"))),
-                         ["new_blank", "no_category", "unticked"])
-        # Combines with a search (both use $or).
-        self.assertEqual(self.names(self.overview(flag="inspection_pending", search="unticked")), ["unticked"])
+    def test_portal_stage_badge_and_filter(self):
+        # The stored stage; none (never synced) or an unknown one reads as not on portal.
+        self.add("inspect", portal_stage="inspection")
+        self.add("agree", portal_stage="agreement")
+        self.add("request", portal_stage="subsidy_request")
+        self.add("never")
+        self.add("odd", portal_stage="nonsense", INSPECTION_DONE=True)
+        rows = {r["CONSUMER_NAME"]: r["portal_stage"] for r in self.overview()["data"]}
+        self.assertEqual(rows, {"inspect": "inspection", "agree": "agreement", "request": "subsidy_request",
+                                "never": "not_on_portal", "odd": "not_on_portal"})
+        self.assertNotIn("INSPECTION_DONE", self.overview()["data"][0])
+        got = self.overview(portal_stage="inspection")
+        self.assertEqual(self.names(got), ["inspect"])
+        self.assertEqual(got["summary"]["total_customers"], 1)
+        self.assertEqual(sorted(self.names(self.overview(portal_stage="not_on_portal"))), ["never", "odd"])
+        self.assertEqual(sorted(self.names(self.overview(portal_stage="ours"))), ["agree", "request"])
+        # Combines with a search.
+        self.assertEqual(self.names(self.overview(portal_stage="ours", search="agree")), ["agree"])
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            self.overview(portal_stage="nope")
 
     def test_retired_missing_sort_falls_back_to_registered(self):
         # A tab still open on the old page may send the removed sort.

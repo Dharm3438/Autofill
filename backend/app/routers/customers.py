@@ -9,7 +9,7 @@ from ..services import activity, storage
 from ..services.pdf_work import run_pdf
 from ..services.fuzzy_search import search_plan
 from ..models.customer import (
-    NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, inspection_done, is_imported,
+    NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported,
     missing_required_fields,
     EDIT_MAY_STAY_BLANK, DERIVED_INPUTS, field_label, same_value,
     portal_date_query, portal_query,
@@ -20,6 +20,7 @@ from ..services.signed_docs import effective_signing_status, signing_problem
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
 from ..services.catalog_rules import Catalog, check_choices
 from ..models.installation import default_installation_steps, hold_query
+from ..models.portal_stage import customer_stage
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/customers", tags=["customers"])
@@ -86,8 +87,10 @@ def customer_to_out(c: dict, user: dict) -> dict:
     hold = out.pop("on_hold", None)
     out["on_hold"] = bool(hold)
     out["portal_found"] = bool(out.get("portal_found"))
-    # Always a yes / no: a record from before the field reads by its category.
-    out["INSPECTION_DONE"] = inspection_done(c)
+    # Where the application stands on the portal (models/portal_stage.py); the
+    # retired Inspection tick box is left out.
+    out["portal_stage"] = customer_stage(c)
+    out.pop("INSPECTION_DONE", None)
     if hold and P.CUSTOMERS_HOLD in perms:
         out["hold"] = {k: hold.get(k) for k in ("since", "by_name", "reason")}
     return out
@@ -402,8 +405,7 @@ def _edit_conflicts(current: dict, sent: dict, base: dict) -> list[dict]:
     for field, mine in sent.items():
         if field not in base:
             continue
-        # INSPECTION_DONE missing = its category's default (what the form showed).
-        theirs = inspection_done(current) if field == "INSPECTION_DONE" else current.get(field)
+        theirs = current.get(field)
         if not same_value(theirs, base[field]) and not same_value(theirs, mine):
             out.append({"field": field, "label": field_label(field),
                         "was": base[field], "theirs": theirs, "yours": mine})

@@ -1,5 +1,5 @@
 import { Suspense } from 'react'
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
@@ -31,7 +31,7 @@ const QuotationsPage = lazyPage(() => import('./pages/QuotationsPage'))
 // first visit, so the scanner stays out of the main bundle.
 const SitePage = lazyPage(() => import('./pages/SitePage'))
 const SiteWorkPage = lazyPage(() => import('./pages/SiteWorkPage'))
-const SubsidyCheckPage = lazyPage(() => import('./pages/SubsidyCheckPage'))
+const PortalPage = lazyPage(() => import('./pages/PortalPage'))
 
 function Page({ perm, children }) {
   return (
@@ -77,7 +77,9 @@ export default function App() {
               <Route path="/quotations" element={<Page perm={PERM.QUOTATIONS_MANAGE}><QuotationsPage /></Page>} />
               <Route path="/site-work" element={<Page perm={PERM.SITE_REVIEW}><SiteWorkPage /></Page>} />
               <Route path="/activity" element={<Page perm={PERM.ACTIVITY_VIEW}><ActivityPage /></Page>} />
-              <Route path="/subsidy-check" element={<Page perm={PERM.SUBSIDY_CHECK}><SubsidyCheckPage /></Page>} />
+              <Route path="/portal" element={<Page perm={PERM.SUBSIDY_CHECK}><PortalPage /></Page>} />
+              {/* The page's first address (Subsidy check), now the Portal page's Subsidy tab. */}
+              <Route path="/subsidy-check" element={<Navigate to="/portal?tab=subsidy" replace />} />
               <Route path="/users" element={<Page perm={PERM.USERS_MANAGE}><UsersPage /></Page>} />
               <Route path="*" element={<HomeRedirect />} />
             </Routes>
