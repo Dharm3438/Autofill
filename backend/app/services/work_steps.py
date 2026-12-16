@@ -16,7 +16,7 @@ The rules, in one place:
    proof, so it overrides a tick made by hand in Manage with the day the
    photos were taken and the worker who sent them.
 2. Every change stamps the changed steps: `tick_id` (new random id per save),
-   `source` (manage / site / signing / dcr / system; "today" on ticks made
+   `source` (manage / site / signing / dcr / portal (Subsidy check) / system; "today" on ticks made
    before the Today page lost its Mark done), `ticked_at`, `ticked_by`.
 3. An edit from Manage (`set_step`, `set_group`: untick, new date, new
    "Done by") sends `base` = the step as the window showed it. If the step was
@@ -61,7 +61,7 @@ from .site_capture import PART_LABELS, PART_STEPS, STEP_PART
 from .workers import worker_roster
 
 # "today" is still found on ticks made by the Today page's old Mark done.
-SOURCES = ("manage", "site", "signing", "dcr", "system")
+SOURCES = ("manage", "site", "signing", "dcr", "portal", "system")
 
 # What is stored per step. Labels, groups and worker lists live in code.
 STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
@@ -246,14 +246,17 @@ async def answer(db, customer_id: str, steps: list, locks: Optional[dict] = None
 # ── Tick (site links, signing, DCR, anything automatic) ───────────────────────
 
 async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: Optional[dict] = None,
-               performed_by=UNSET, by_if_allowed: bool = False, completed_date: Optional[str] = None) -> dict:
+               performed_by=UNSET, by_if_allowed: bool = False, completed_date: Optional[str] = None,
+               fixed_by: Optional[str] = None) -> dict:
     """Mark `keys` done — only those still pending. Already-done steps are
     untouched and listed in `already`. A newly ticked member of a group whose
     other members are done takes the group's date and "Done by".
 
     `performed_by`: the worker; checked against the Workers list (422), or with
     `by_if_allowed` simply left blank on steps it isn't allowed for (site
-    links, automatic ticks). Returns {ticked, already, tick_id, steps}."""
+    links, automatic ticks). `fixed_by`: a label saved as "Done by" as it is,
+    unchecked (the Subsidy check's "Portal MIS", for a step nobody is set to do).
+    Returns {ticked, already, tick_id, steps}."""
     keys = [k for k in dict.fromkeys(keys)]
     bad = [k for k in keys if k not in STEP_KEYS]
     if bad:
@@ -268,8 +271,8 @@ async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: 
         day = completed_date or local_today().isoformat()
         for k in pending:
             s = by_key[k]
-            by = None
-            if performed_by is not UNSET and performed_by:
+            by = fixed_by
+            if fixed_by is None and performed_by is not UNSET and performed_by:
                 allowed = workers_for(k, roster) or []
                 if performed_by in allowed:
                     by = performed_by

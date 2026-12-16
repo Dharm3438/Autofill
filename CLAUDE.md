@@ -536,7 +536,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   date boxes, checked before Save). Tests: `backend/tests/test_work_dates.py`.
 - Portal import (`backend/scripts/import_portal.py run --file ... --as <admin> [--dry-run]`, `undo --batch`):
   reads either portal file, told apart by its columns: the application list (`My_Applications_List.xlsx`,
-  real mobiles) or the MIS export (`Vendor_My_Applications_List_*.csv`, `scripts/portal_mis.py`; mobile/email
+  real mobiles) or the MIS export (`Vendor_My_Applications_List_*.csv`, `app/services/portal_mis.py`, re-exported as `scripts/portal_mis.py`; mobile/email
   masked, never read). Matches by consumer-number digits (stored numbers may carry a suffix like "-U2"),
   portal application no (SUBSIDY_APP_NO) or mobile; only fills empty fields on matches (the MIS adds
   address, SANCTIONED_CAPACITY = proposed kW, panel make/watt/count, inverter make/kW, BANK_LOAN for active
@@ -568,6 +568,19 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   share − received) shown as a Payment column, with an "Own share due" filter; it never changes who is listed. `DEMAND_QUERY` does that filtering in MongoDB (not on hold,
   structure done, panels or inverter not done), so only the waiting customers are read (~35, not ~780);
   `build_orders` still makes the final call. Tests: `backend/tests/test_inventory_orders.py`.
+- **Subsidy check** (`/subsidy-check`, admin only — `subsidy:check`; Money group; `pages/SubsidyCheckPage.jsx`,
+  `routers/subsidy_check.py`, pure logic `services/subsidy_check.py`): the portal says "N subsidies disbursed" but not
+  whose. The admin uploads the MIS export (.csv); `compare` matches each line like the portal import (consumer-number
+  digits, then SUBSIDY_APP_NO) and sorts it: **new** (Subsidy Disbursed Date set, Subsidy Received not ticked here;
+  grouped by that date, newest first), **already** (counted), **coming** ("Subsidy Disbursal" / verified, no date yet),
+  **look** (`not_in_app`, `not_disbursed` = ticked here but no portal disbursal, `date_differs`). The upload changes
+  nothing but its record in `subsidy_checks` (counts + the three lists + `ticked` ids; activity `subsidy_check_uploaded`).
+  **Mark** (`POST /api/subsidy-check/{id}/mark` `{customer_ids}`, only ids on that check's `new` list) ticks Subsidy
+  Received through `work_steps.tick` — date = the portal's disbursed date, `source: "portal"` (Manage badge "From portal
+  MIS"), "Done by" = `PORTAL_MIS_BY` "Portal MIS" (`fixed_by`, not checked against Workers) — never over a done step, and
+  sets `portal.subsidy_amount` / `portal.subsidy_disbursed_on` (Request payments reads the amount). Activity
+  `subsidy_check_marked`. On-hold customers start unticked. The page opens on the latest check (finish a half-ticked
+  list), has Past checks (`GET /api/subsidy-check`, 30) to reopen one. Tests: `backend/tests/test_subsidy_check.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
   customer in one stage: **before_panels** (Solar Structure done, or Solar Wiring if structure was never ticked; panels not) and **installed** (panels done) owe
@@ -1116,6 +1129,11 @@ submitted_at, ip_address
   `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` ·
   `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` ·
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
+
+### Subsidy check (admin only, `subsidy:check`)
+- `POST /api/subsidy-check` (multipart `file`, the MIS .csv) — compare, save the check, answer it (changes no customer)
+- `GET  /api/subsidy-check` — past checks · `GET /api/subsidy-check/{id}` — one with its lists
+- `POST /api/subsidy-check/{id}/mark` — `{customer_ids}`: tick Subsidy Received with the portal date, "Portal MIS"
 
 ### Bank letter
 - `GET /api/bank-letter/{customer_id}`          — the letter's values + panel serials (+ source, warnings)

@@ -31,6 +31,7 @@ const QuotationsPage = lazyPage(() => import('./pages/QuotationsPage'))
 // first visit, so the scanner stays out of the main bundle.
 const SitePage = lazyPage(() => import('./pages/SitePage'))
 const SiteWorkPage = lazyPage(() => import('./pages/SiteWorkPage'))
+const SubsidyCheckPage = lazyPage(() => import('./pages/SubsidyCheckPage'))
 
 function Page({ perm, children }) {
   return (
@@ -76,6 +77,7 @@ export default function App() {
               <Route path="/quotations" element={<Page perm={PERM.QUOTATIONS_MANAGE}><QuotationsPage /></Page>} />
               <Route path="/site-work" element={<Page perm={PERM.SITE_REVIEW}><SiteWorkPage /></Page>} />
               <Route path="/activity" element={<Page perm={PERM.ACTIVITY_VIEW}><ActivityPage /></Page>} />
+              <Route path="/subsidy-check" element={<Page perm={PERM.SUBSIDY_CHECK}><SubsidyCheckPage /></Page>} />
               <Route path="/users" element={<Page perm={PERM.USERS_MANAGE}><UsersPage /></Page>} />
               <Route path="*" element={<HomeRedirect />} />
             </Routes>

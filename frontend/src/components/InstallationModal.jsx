@@ -186,6 +186,7 @@ const AUTO_SOURCES = {
   site: { label: 'From site link', why: 'photos sent from the worker\'s site link' },
   signing: { label: 'From signing', why: 'the customer signing the documents' },
   dcr: { label: 'From DCR upload', why: 'the DCR being uploaded' },
+  portal: { label: 'From portal MIS', why: 'the portal\'s MIS file showing the subsidy disbursed (Subsidy check)' },
 }
 const autoSource = (st) => (st?.status === 'done' ? AUTO_SOURCES[st.source] : null)
 
