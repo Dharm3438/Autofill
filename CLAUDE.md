@@ -839,7 +839,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   the link's `jobs`): they may send a section nobody has sent yet, even when Wiring & inverter is assigned to someone else.
   A section sent by someone else is `locked` ("Sent by …", look only) on every other link. **A job the link was sent
   for stays on it after it is ticked in Manage** (done, given to nobody else): with no photos yet it can still be sent,
-  and the send takes over the Manage tick; once sent it is locked ("You sent this") while its step is still done. Nothing
+  and the send takes over the Manage tick. **A worker can always correct what they sent**: their own sent part stays open on
+  their link (a resend replaces it, `send_count` + 1) while the link is live; only parts sent by someone else are locked. Nothing
   else: a part given to someone else, or un-ticked (Site work → Reset) after they sent it, leaves the link (assign it
   again and it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was already sent by Y" / "X was given to Y.
   Ask the office."). Reassigning on Today moves the job to the new worker's link; an empty scope
@@ -1016,6 +1017,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   **Documents Ready**; a DCR upload ticks **DCR Ready**. Date = India's today, "Done by" = the one worker the Workers
   list sets to do that task (blank when none or several — a name is never in the code). A done step is left alone,
   nothing is ever unticked (removing the DCR keeps the tick). Best effort: never fails the signing / upload.
+- **Camera light / flash** (night work): every live camera — `FullScreenCamera.jsx` (site photos, installation photo,
+  office uploads), `BarcodeScanner.jsx` and the signing page's signature / Aadhaar / installation cameras
+  (`camTorchSetup` in `public/signing.html`) — shows a **Light** button that keeps the phone's light on where the
+  browser can switch it (track `torch`: Android Chrome). Where it can't (iPhone), the rear camera shows **Flash**
+  instead, which opens the phone's own camera app (its flash works there) through the existing capture input.
 - **Printing** (`utils/print.js`, `printCanvases`): canvases → PNGs in a print-only block, `@media print` hides the
   rest, `window.print()`. Works on phones too (printing an iframe or a PDF blob doesn't). `@page` margin 0 keeps the
   browser's URL/date off the paper; sheets stay 296 mm tall so nothing spills onto a second page.

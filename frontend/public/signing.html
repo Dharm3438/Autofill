@@ -475,6 +475,14 @@
     transition: background 0.2s;
   }
   .btn-cam-switch:hover { background: var(--surface-2); }
+  /* Light / flash button on the live cameras (shown by camTorchSetup) */
+  .btn-cam-light { display: none; flex-direction: column; gap: 1px; font-size: 9px; line-height: 1; color: var(--ink-muted); }
+  .btn-cam-light.on { background: #facc15; border-color: #facc15; color: #000; }
+  .btn-cam-light.on svg { stroke: #000; }
+  .fullcam-round.btn-cam-light { display: none; align-items: center; justify-content: center; font-size: 9px; }
+  .fullcam-round.btn-cam-light.on { color: #000; }
+  .fullcam-round.btn-cam-light svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .fullcam-round.btn-cam-light.on svg { stroke: #000; }
   .btn-cam-switch svg { width: 18px; height: 18px; stroke: var(--ink-muted); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   /* photo preview */
   .photo-result {
@@ -1349,6 +1357,7 @@
             <button class="btn-capture" id="btn-sig-capture" onclick="sigCapturePhoto()" title="Capture signature">
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/></svg>
             </button>
+            <button class="btn-cam-switch btn-cam-light" id="sig-camera-light" type="button" title="Light"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg><span>Light</span></button>
             <button class="btn-cam-switch" title="Start / stop camera" onclick="sigToggleCamera()">
               <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
             </button>
@@ -1503,6 +1512,7 @@
           <button class="btn-capture" onclick="aadharCapturePhoto()" title="Take photo">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/></svg>
           </button>
+          <button class="btn-cam-switch btn-cam-light" id="aadhar-camera-light" type="button" title="Light"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg><span>Light</span></button>
         </div>
         <p class="cropper-hint">📷 Fill the frame with the card in good light, then tap the button — the photo is cut to the frame automatically. (Re-fit later if needed.)</p>
       </div>
@@ -1725,7 +1735,8 @@
       <div class="fullcam-bar live-only">
         <button type="button" class="fullcam-round" title="Switch camera" onclick="fullcamSwitch()">⟲</button>
         <button type="button" class="fullcam-shutter" title="Take photo" onclick="fullcamCapture()"></button>
-        <span style="width:48px"></span>
+        <button type="button" class="fullcam-round btn-cam-light" id="fullcam-light" title="Light"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg><span>Light</span></button>
+        <span id="fullcam-light-gap" style="width:48px"></span>
       </div>
       <div class="fullcam-bar shot-only">
         <button type="button" class="fullcam-btn light" onclick="fullcamRetake()">↺ Retake</button>
@@ -2600,6 +2611,40 @@
   // ══════════════════════════════════════
   // SIGNATURE CAMERA (parallel to the photo-step camera; isolated state)
   // ══════════════════════════════════════
+  // Light for taking photos at night. Where the phone lets the browser switch
+  // its light on (Android Chrome: the track's `torch`), the button keeps it on
+  // while aiming. Where it can't (iPhone and some phones), the button says
+  // "Flash" and opens the phone's own camera app (`fallback`), which has its
+  // flash; without a fallback it stays hidden. `stream` null = camera stopped.
+  function camTorchSetup(btnId, stream, fallback, gapId) {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    const gap = gapId ? document.getElementById(gapId) : null;
+    const track = stream ? stream.getVideoTracks()[0] : null;
+    let caps = {};
+    try { caps = (track && track.getCapabilities && track.getCapabilities()) || {}; } catch (e) { caps = {}; }
+    const label = btn.querySelector('span');
+    btn.classList.remove('on');
+    let show = false;
+    if (track && caps.torch) {
+      show = true;
+      if (label) label.textContent = 'Light';
+      btn.title = 'Light on / off';
+      btn.onclick = () => {
+        const next = !btn.classList.contains('on');
+        track.applyConstraints({ advanced: [{ torch: next }] })
+          .then(() => btn.classList.toggle('on', next)).catch(() => {});
+      };
+    } else if (track && fallback) {
+      show = true;
+      if (label) label.textContent = 'Flash';
+      btn.title = "Flash: use the phone's camera";
+      btn.onclick = fallback;
+    }
+    btn.style.display = show ? 'flex' : 'none';
+    if (gap) gap.style.display = show ? 'none' : '';
+  }
+
   let sigCameraStream = null;
   let sigFacingMode = 'environment';   // rear cam by default — better for paper
 
@@ -2612,6 +2657,7 @@
       const video = document.getElementById('sig-camera-video');
       video.srcObject = sigCameraStream;
       video.play();
+      camTorchSetup('sig-camera-light', sigCameraStream);
       document.getElementById('sig-camera-overlay').style.display = 'none';
     } catch (err) {
       const overlay = document.getElementById('sig-camera-overlay');
@@ -2625,6 +2671,7 @@
       sigCameraStream.getTracks().forEach(t => t.stop());
       sigCameraStream = null;
     }
+    camTorchSetup('sig-camera-light', null);
     const video = document.getElementById('sig-camera-video');
     if (video) video.srcObject = null;
   }
@@ -2748,6 +2795,10 @@
       const video = document.getElementById('aadhar-camera-video');
       video.srcObject = aadharCamStream;
       await video.play().catch(() => {});
+      camTorchSetup('aadhar-camera-light', aadharCamStream, aadharCamFacing === 'environment' ? () => {
+        aadharCloseCamera();
+        document.getElementById('aadhar-capture-input').click();
+      } : null);
       overlay.style.display = 'none';
     } catch (err) {
       // Camera refused or missing: fall back to the phone's camera app / picker.
@@ -2761,6 +2812,7 @@
       aadharCamStream.getTracks().forEach(t => t.stop());
       aadharCamStream = null;
     }
+    camTorchSetup('aadhar-camera-light', null);
     const video = document.getElementById('aadhar-camera-video');
     if (video) video.srcObject = null;
   }
@@ -3023,6 +3075,10 @@
       const video = document.getElementById('fullcam-video');
       video.srcObject = fullcamStream;
       await video.play().catch(() => {});
+      camTorchSetup('fullcam-light', fullcamStream, fullcamFacing === 'environment' ? () => {
+        fullcamClose();
+        document.getElementById('install-capture-input').click();
+      } : null, 'fullcam-light-gap');
       msg.style.display = 'none';
     } catch (e) {
       fullcamClose();
@@ -3032,6 +3088,7 @@
 
   function fullcamStop() {
     if (fullcamStream) { fullcamStream.getTracks().forEach(t => t.stop()); fullcamStream = null; }
+    camTorchSetup('fullcam-light', null, null, 'fullcam-light-gap');
     const video = document.getElementById('fullcam-video');
     if (video) video.srcObject = null;
   }
