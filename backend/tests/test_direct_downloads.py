@@ -267,7 +267,8 @@ class SigningLinksTests(unittest.TestCase):
 
     def test_verify_says_whether_the_code_was_already_entered(self):
         """A reopened page resumes after the OTP step only if the server agrees."""
-        with FakeStorage(FULL_FOLDER), mock.patch.object(signing, "get_db", lambda: self.db):
+        with FakeStorage(FULL_FOLDER), mock.patch.object(signing, "get_db", lambda: self.db), \
+                mock.patch.object(signing.settings, "SIGNING_OTP_REQUIRED", True):
             self.assertFalse(run(signing.verify_token("tok"))["data"]["otp_verified"])
             run(self.db.signing_submissions.update_one({"token": "tok"}, {"$set": {"otp_verified": True}}))
             self.assertTrue(run(signing.verify_token("tok"))["data"]["otp_verified"])

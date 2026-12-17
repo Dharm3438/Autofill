@@ -43,6 +43,14 @@ class _Coll:
         return self.c.find_one_and_update(q, u, upsert=upsert, return_document=return_document,
                                           projection=projection)
 
+    def aggregate(self, pipeline):
+        docs = list(self.c.aggregate(pipeline))
+
+        class Agg:
+            async def to_list(self, length=None):
+                return docs if length is None else docs[:length]
+        return Agg()
+
 
 class FyTest(unittest.TestCase):
     def test_financial_year(self):

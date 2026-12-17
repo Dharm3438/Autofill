@@ -1,11 +1,13 @@
 import io
 import asyncio
+import fitz  # PyMuPDF
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from ..core.database import get_db
 from ..core.permissions import P, require, parse_object_id
-from ..services import activity, storage
+from ..services import activity, datasheets, storage
 from bson import ObjectId
+from ..models.quotation import CUSTOMER_QUOTATION_FIELDS, customer_quotation
 from ..services.doc_status import claim_generation, effective_doc_status, generation_running
 
 from ..services.doc_generation import (
@@ -15,6 +17,10 @@ from ..services.doc_generation import (
     zip_bundle,
     list_customer_documents,
     validate_customer_for_generation,
+    documents_on_hold,
+    held_summary,
+    held_message,
+    optional_fields_report,
     NP_FIRST_PAGE_SUFFIX as _NP_FIRST_PAGE_SUFFIX,
     NP_AGREEMENT_SUFFIX as _NP_AGREEMENT_SUFFIX,
     UPLOAD_PREFIX as _UPLOAD_PREFIX,
@@ -42,13 +48,18 @@ async def generate_documents(
     # Safety gate: never generate documents while required template fields are
     # blank, or the output would contain leftover ${...}$ markers / empty values.
     # 422 carries a structured report so the UI can list exactly what's missing.
-    missing = validate_customer_for_generation(customer)
+    # Details only known after installation (inverter serial, installation
+    # date) don't stop the run: the documents needing them are left out until
+    # they're filled in, and the signing link waits for them (routers/signing.py).
+    missing = validate_customer_for_generation(customer, allow_later=True)
     if missing:
         raise HTTPException(
             status_code=422,
             detail={
                 "message": "Some required fields are missing. Fill them in before generating documents.",
                 **missing,
+                # Inverter serial / installation date: shown as optional, never required.
+                "optional_fields": optional_fields_report(customer),
             },
         )
 
@@ -60,7 +71,9 @@ async def generate_documents(
     background_tasks.add_task(_generate_task, customer_id, customer)
     await activity.record("documents_generated", user, customer=customer)
 
-    return {"success": True, "message": "Document generation started"}
+    held = documents_on_hold(customer)
+    return {"success": True, "message": "Document generation started",
+            "data": {"held": held_summary(held), "held_message": held_message(held) if held else None}}
 
 
 async def _generate_task(customer_id: str, customer: dict):
@@ -76,7 +89,8 @@ async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     db = get_db()
     customer = await db.customers.find_one(
         {"_id": parse_object_id(customer_id)},
-        {"doc_status": 1, "doc_started_at": 1, "r2_prefix": 1, "signing_status": 1, "signing_problem": 1}
+        {"doc_status": 1, "doc_started_at": 1, "r2_prefix": 1, "signing_status": 1, "signing_problem": 1,
+         "docs_held": 1}
     )
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
@@ -86,6 +100,7 @@ async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
         "r2_prefix": customer.get("r2_prefix"),
         "signing_status": effective_signing_status(customer),
         "signing_problem": signing_problem(customer),
+        "docs_held": customer.get("docs_held") or [],
     }}
 
 
@@ -195,14 +210,56 @@ async def download_links(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     files `/zip` builds here, without the bytes passing through this server.
     """
     db = get_db()
-    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"r2_prefix": 1, "CONSUMER_NAME": 1})
+    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _LINKS_FIELDS)
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
 
     files = await bundle_links(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not files:
         raise HTTPException(status_code=404, detail="No documents found")
-    return {"success": True, "data": {"files": files}}
+    # The quotation (bank loans) is drawn in the browser from these values and
+    # added to the zip; {missing} when the customer lacks what it needs.
+    return {"success": True, "data": {"files": files, "datasheet": datasheet_links(customer),
+                                      "quotation": customer_quotation(customer)}}
+
+
+_LINKS_FIELDS = {"r2_prefix": 1, **{f: 1 for f in CUSTOMER_QUOTATION_FIELDS}}
+
+
+def datasheet_links(customer: dict) -> dict:
+    """The inverter + panel datasheet for the browser to join (inverter first):
+    {name, urls} from R2, or {missing} saying why there is none
+    (services/datasheets.py: both sheets or nothing)."""
+    picked = datasheets.pick(customer)
+    if "missing" in picked:
+        return {"missing": picked["missing"]}
+    return {"name": picked["name"],
+            "urls": [storage.presigned_url(k, DOWNLOAD_LINK_SECONDS) for k in picked["keys"]]}
+
+
+def _join_pdfs(parts: list[bytes]) -> bytes:
+    out = fitz.open()
+    try:
+        for data in parts:
+            with fitz.open(stream=data, filetype="pdf") as src:
+                out.insert_pdf(src)
+        return out.tobytes(garbage=4, deflate=True)
+    finally:
+        out.close()
+
+
+async def datasheet_file(customer: dict) -> tuple[str, bytes] | None:
+    """The joined datasheet for the server-built zip; None when there is none
+    or R2 can't give it (the rest of the bundle still goes out)."""
+    picked = datasheets.pick(customer)
+    if "missing" in picked:
+        return None
+    try:
+        parts = await asyncio.gather(*(asyncio.to_thread(storage.download_bytes, k) for k in picked["keys"]))
+        return picked["name"], await run_pdf(_join_pdfs, list(parts))
+    except Exception as e:
+        print(f"datasheet left out of the zip: {e}")
+        return None
 
 
 # Server-built zip. The app now downloads through /links; this stays as the
@@ -217,6 +274,9 @@ async def download_zip(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)))
     bundle = await build_customer_bundle(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not bundle:
         raise HTTPException(status_code=404, detail="No documents found")
+    sheet = await datasheet_file(customer)
+    if sheet:
+        bundle.append(sheet)
 
     # PDFs are already compressed, so zip with ZIP_STORED (no wasted DEFLATE CPU)
     # and build it off the event loop so the sync zip work never blocks others.

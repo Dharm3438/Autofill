@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { X, ListPlus, Plus, Eye, EyeOff, RefreshCw, Pencil, Trash2, Check, Search } from 'lucide-react'
+import SimilarBadge from './SimilarBadge'
 import toast from 'react-hot-toast'
 import { addCatalogItem, updateCatalogItem, getCatalogUsage, deleteCatalogItem } from '../api/catalog'
 import { useCatalog } from '../context/CatalogContext'
-import { filterBySearch } from '../utils/search'
+import { filterBySearch, onlySimilar } from '../utils/search'
 import { useConfirm } from '../utils/useConfirm'
 import { Change } from './ConfirmDialog'
 
@@ -429,6 +430,7 @@ export default function CatalogModal({ onClose }) {
             {item.value}{unit}
           </span>
         )}
+        {editing?.id !== item.id && onlySimilar(value, [item.value]) && <SimilarBadge similar shape="tag" />}
         {type.parent && (
           <select
             value={item.parent || ''}

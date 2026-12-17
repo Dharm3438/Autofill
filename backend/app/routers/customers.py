@@ -7,11 +7,12 @@ from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, is_dealer_scoped, user_permissions, parse_object_id
 from ..services import activity, storage
 from ..services.pdf_work import run_pdf
-from ..services.fuzzy_search import search_filter
+from ..services.fuzzy_search import search_plan
 from ..models.customer import (
-    NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported, missing_required_fields,
+    NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported,
+    missing_required_fields,
     EDIT_MAY_STAY_BLANK, DERIVED_INPUTS, field_label, same_value,
-    portal_date_query,
+    portal_date_query, portal_query,
 )
 from ..core.errors import Conflict, who_when
 from ..services.doc_status import effective_doc_status
@@ -19,6 +20,7 @@ from ..services.signed_docs import effective_signing_status, signing_problem
 from ..services.customer_sheet import build_customer_details_pdf, details_sheet_filename
 from ..services.catalog_rules import Catalog, check_choices
 from ..models.installation import default_installation_steps, hold_query
+from ..models.portal_stage import customer_stage
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/customers", tags=["customers"])
@@ -43,7 +45,7 @@ _PAYMENT_FIELDS = ("received_payments", "payments_saved", "invoice")
 # Only for users who work on documents.
 _DOCUMENT_FIELDS = ("doc_status", "signing_status", "signing_problem", "signed_docs_at",
                     "signing_link_sent_at", "signing_link_sent_via",
-                    "uploads", "AGREEMENT_SYSTEM_COST", "dcr")
+                    "uploads", "AGREEMENT_SYSTEM_COST", "dcr", "docs_held")
 # Customer data fields that only document users may write. Silently dropped for
 # everyone else so a form sending "" for them can't blank or set the value.
 _DOCUMENT_WRITE_FIELDS = ("AGREEMENT_SYSTEM_COST",)
@@ -84,6 +86,11 @@ def customer_to_out(c: dict, user: dict) -> dict:
     # (same as the installations answers).
     hold = out.pop("on_hold", None)
     out["on_hold"] = bool(hold)
+    out["portal_found"] = bool(out.get("portal_found"))
+    # Where the application stands on the portal (models/portal_stage.py); the
+    # retired Inspection tick box is left out.
+    out["portal_stage"] = customer_stage(c)
+    out.pop("INSPECTION_DONE", None)
     if hold and P.CUSTOMERS_HOLD in perms:
         out["hold"] = {k: hold.get(k) for k in ("since", "by_name", "reason")}
     return out
@@ -115,9 +122,43 @@ LIST_SORTS = {
     "cost_asc":      [("SYSTEM_COST", 1), ("_id", 1)],
     "capacity_desc": [("SOLAR_CAPACITY", -1), ("_id", -1)],
     # The portal application date (SUBSIDY_APP_DATE, from the government portal list).
-    "portal_date_desc": [("SUBSIDY_APP_DATE", -1), ("_id", -1)],
+    # The pages' default. Customers without a portal date go last either way
+    # (the ascending one reads them as a second part, `_sort_parts`).
+    "portal_date_desc": [("SUBSIDY_APP_DATE", -1), ("REGISTERED_DATE", -1), ("_id", -1)],
     "portal_date_asc":  [("SUBSIDY_APP_DATE", 1), ("_id", 1)],
 }
+_HAS_PORTAL_DATE = {"SUBSIDY_APP_DATE": {"$nin": [None, ""]}}
+_NO_PORTAL_DATE = {"SUBSIDY_APP_DATE": {"$in": [None, ""]}}
+
+
+def _sort_parts(query: dict, sort: str) -> list:
+    """[(filter, sort spec)] read one after the other. Oldest portal date first
+    puts customers without one after the rest (a plain ascending sort would
+    put them first)."""
+    if sort == "portal_date_asc":
+        return [({"$and": [query, _HAS_PORTAL_DATE]}, [("SUBSIDY_APP_DATE", 1), ("_id", 1)]),
+                ({"$and": [query, _NO_PORTAL_DATE]}, [("REGISTERED_DATE", 1), ("_id", 1)])]
+    return [(query, LIST_SORTS[sort])]
+
+
+async def _page_parts(coll, parts: list, skip: int, limit: int, collation=None) -> list:
+    """One page over several (filter, sort) parts read in turn, so each part
+    keeps its own order. Each document comes back with its part's index as
+    `_part`."""
+    out = []
+    for i, (q, spec) in enumerate(parts):
+        if len(out) >= limit:
+            break
+        n = await coll.count_documents(q) if len(parts) > 1 and i < len(parts) - 1 else None
+        if n is not None and skip >= n:
+            skip -= n
+            continue
+        cur = coll.find(q, _LIST_EXCLUDED).sort(spec).skip(skip).limit(limit - len(out))
+        if collation:
+            cur = cur.collation(collation)
+        out += [{**c, "_part": i} async for c in cur]
+        skip = 0
+    return out
 
 # Names sort case-insensitively (English, case-insensitive collation).
 _NAME_COLLATION = {"locale": "en", "strength": 2}
@@ -139,10 +180,11 @@ async def list_customers(
     search: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
-    sort: str = Query(default="registered_desc"),
+    sort: str = Query(default="portal_date_desc"),
     category: str = Query(default=""),   # new | old | on_hold (see hold_query)
     date_from: str = Query(default=""),  # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
+    portal: str = "",                    # found | missing (PORTAL_QUERIES); a query param
     user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, P.CUSTOMERS_READ_DEALER, any_of=True)),
 ):
     sort_spec = LIST_SORTS.get(sort)
@@ -159,17 +201,32 @@ async def list_customers(
             **(category_query(category) if category != "on_hold" else {}),
             **hold_query(category),
             **portal_date_query(date_from, date_to),
-            **(await search_filter(db.customers, search, scope=customer_scope(user))),
+            **portal_query(portal),
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    plan = await search_plan(db.customers, search, scope=customer_scope(user))
+    if plan.filter:
+        query = {"$and": [query, plan.filter]} if query else plan.filter
     query = scoped(user, query)
 
     total = await db.customers.count_documents(query)
-    cursor = db.customers.find(query, _LIST_EXCLUDED).sort(sort_spec).skip((page - 1) * limit).limit(limit)
-    if sort == "name":
-        cursor = cursor.collation(_NAME_COLLATION)
-    customers = [customer_to_out(c, user) async for c in cursor]
+    # A search lists the exact matches first, then those found only by a
+    # similar spelling (marked `similar`), each part in the chosen order.
+    parts = _sort_parts(query, sort)
+    if plan.exact:
+        parts = ([({"$and": [q, plan.exact]}, spec) for q, spec in parts]
+                 + [({"$and": [q, {"$nor": [plan.exact]}]}, spec) for q, spec in parts])
+    docs = await _page_parts(db.customers, parts, (page - 1) * limit, limit,
+                             _NAME_COLLATION if sort == "name" else None)
+    exact_parts = len(parts) // 2 if plan.exact else len(parts)
+    customers = []
+    for c in docs:
+        similar = c.pop("_part") >= exact_parts
+        out = customer_to_out(c, user)
+        if similar:
+            out["similar"] = True
+        customers.append(out)
 
     return {"success": True, "data": customers, "total": total, "page": page, "limit": limit}
 

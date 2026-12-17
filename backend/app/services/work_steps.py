@@ -10,16 +10,21 @@ The rules, in one place:
 
 1. Tick = "mark done IF STILL PENDING" (`tick`). A step that is already done
    is left exactly as it is — date, "Done by", everything — and the answer
-   says who did it (`already`). The first tick wins, so a site link sent
-   after a Manage tick, a double tap, or two automatic ticks can never
-   overwrite a tick made elsewhere.
+   says who did it (`already`). The first tick wins, so a double tap or two
+   automatic ticks can never overwrite a tick made elsewhere.
+   The one exception is a site-link send (`site_tick`): its photos are the
+   proof, so it overrides a tick made by hand in Manage with the day the
+   photos were taken and the worker who sent them.
 2. Every change stamps the changed steps: `tick_id` (new random id per save),
-   `source` (manage / site / signing / dcr / system; "today" on ticks made
+   `source` (manage / site / signing / dcr / portal (Subsidy check) / system; "today" on ticks made
    before the Today page lost its Mark done), `ticked_at`, `ticked_by`.
 3. An edit from Manage (`set_step`, `set_group`: untick, new date, new
    "Done by") sends `base` = the step as the window showed it. If the step was
    changed since by someone else, the edit is refused (409) with the step as
    it is now, instead of silently overwriting it.
+   A step whose site-link photos came in can't be un-ticked there
+   (`site_locks`): Site work → Reset takes the photos and the tick away
+   together. Its date and "Done by" can still be corrected.
 4. Each save is ONE conditional write on the customer: it lands only if the
    checklist is still the one it was worked out from; otherwise it is worked
    out again on the fresh checklist (STEP_SAVE_TRIES). MongoDB updates one
@@ -52,10 +57,11 @@ from ..models.installation import (
 )
 from ..models.work_rules import JOB_STEPS, Work
 from . import activity
+from .site_capture import PART_LABELS, PART_STEPS, STEP_PART
 from .workers import worker_roster
 
 # "today" is still found on ticks made by the Today page's old Mark done.
-SOURCES = ("manage", "site", "signing", "dcr", "system")
+SOURCES = ("manage", "site", "signing", "dcr", "portal", "system")
 
 # What is stored per step. Labels, groups and worker lists live in code.
 STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
@@ -66,7 +72,8 @@ STORED_FIELDS = STEP_FIELDS + STAMP_FIELDS
 # customer's checklist between our read and our write.
 STEP_SAVE_TRIES = 5
 
-_READ = {"CONSUMER_NAME": 1, "installation_steps": 1, "today_assign": 1}
+_READ = {"CONSUMER_NAME": 1, "installation_steps": 1, "today_assign": 1,
+         **{f"site.{p}.{f}": 1 for p in PART_STEPS for f in ("sent_at", "worker")}}
 
 # performed_by left out (keep what is saved) — distinct from None (clear it).
 UNSET = object()
@@ -122,6 +129,32 @@ def _changed_by(s: dict) -> str:
     return f" by {who}" if who else ""
 
 
+def site_locks(customer: dict) -> dict:
+    """{step key: worker} for steps whose part came in from a site link with
+    photos: Manage may not un-tick them (date / "Done by" stay editable)."""
+    site = customer.get("site") or {}
+    out = {}
+    for part, keys in PART_STEPS.items():
+        doc = site.get(part) or {}
+        if isinstance(doc, dict) and doc.get("sent_at"):
+            for k in keys:
+                out[k] = doc.get("worker") or "a worker"
+    return out
+
+
+def _refuse_untick(customer: dict, before: list, steps: list) -> None:
+    """409 when a save would un-tick a step whose site photos came in."""
+    locks = site_locks(customer)
+    was = {s["key"]: s["status"] for s in before}
+    going = [s["key"] for s in steps if s["status"] != "done" and was.get(s["key"]) == "done" and s["key"] in locks]
+    if going:
+        k = going[0]
+        raise HTTPException(status_code=409, detail=(
+            f"{STEP_LABELS[k]} came in with photos from {locks[k]}'s site link, so it can't be unticked here. "
+            f"If that work isn't done, use Site work → Reset ({PART_LABELS[STEP_PART[k]]}), "
+            "which removes the photos and the tick together."))
+
+
 def _check_day(value, current) -> None:
     try:
         check_work_day(value, current, "The completed date")
@@ -131,13 +164,17 @@ def _check_day(value, current) -> None:
 
 # ── The one write ─────────────────────────────────────────────────────────────
 
-async def _write(db, customer_id: str, change: Callable, *, source: str, user: Optional[dict]) -> dict:
+async def _write(db, customer_id: str, change: Callable, *, source: str, user: Optional[dict],
+                 restamp: Iterable[str] = (), guard_untick: bool = False) -> dict:
     """Read → `change(customer, steps)` → conditional write, retried on a race.
 
     `change` mutates the merged steps and may raise (refusals). It is run
     again on the fresh checklist after a race, so it must only depend on what
-    it is given. Steps it changed are stamped here. Returns
-    {customer, before, steps, changed, tick_id}."""
+    it is given. Steps it changed are stamped here; so are `restamp` steps
+    that are done but carry another source (a site send taking over a Manage
+    tick with the same values). `guard_untick` refuses un-ticking a step whose
+    site photos came in. Returns {customer, before, steps, changed, tick_id}."""
+    restamp = set(restamp)
     if source not in SOURCES:
         raise ValueError(f"unknown source {source!r}")
     oid = parse_object_id(customer_id)
@@ -149,7 +186,10 @@ async def _write(db, customer_id: str, change: Callable, *, source: str, user: O
         steps = merge_steps(c.get("installation_steps"))
         result = await change(c, steps)
         old = {s["key"]: s for s in before}
-        changed = [s["key"] for s in steps if _view(s)[:3] != _view(old[s["key"]])[:3]]
+        if guard_untick:
+            _refuse_untick(c, before, steps)
+        changed = [s["key"] for s in steps if _view(s)[:3] != _view(old[s["key"]])[:3]
+                   or (s["key"] in restamp and s["status"] == "done" and old[s["key"]].get("source") != source)]
         if not changed:
             return {"customer": c, "before": before, "steps": steps, "changed": [], "tick_id": None,
                     "result": result}
@@ -184,9 +224,17 @@ async def _write(db, customer_id: str, change: Callable, *, source: str, user: O
     raise HTTPException(status_code=409, detail="Others are saving this customer's steps right now. Please try again.")
 
 
-async def answer(db, customer_id: str, steps: list, **extra) -> dict:
+def mark_locks(steps: list, locks: Optional[dict]) -> list:
+    """Each done step whose site photos came in carries `site_lock` = the
+    worker, so Manage greys out its tick box."""
+    for s in steps:
+        s["site_lock"] = (locks or {}).get(s["key"]) if s.get("status") == "done" else None
+    return steps
+
+
+async def answer(db, customer_id: str, steps: list, locks: Optional[dict] = None, **extra) -> dict:
     """The API answer after a save: the checklist again, with "Done by" names."""
-    shown = merge_steps(steps, await worker_roster(db))
+    shown = mark_locks(merge_steps(steps, await worker_roster(db)), locks)
     return {
         "customer_id": customer_id,
         "INSTALLATION_DATE": compute_installation_date(steps),
@@ -198,14 +246,17 @@ async def answer(db, customer_id: str, steps: list, **extra) -> dict:
 # ── Tick (site links, signing, DCR, anything automatic) ───────────────────────
 
 async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: Optional[dict] = None,
-               performed_by=UNSET, by_if_allowed: bool = False, completed_date: Optional[str] = None) -> dict:
+               performed_by=UNSET, by_if_allowed: bool = False, completed_date: Optional[str] = None,
+               fixed_by: Optional[str] = None) -> dict:
     """Mark `keys` done — only those still pending. Already-done steps are
     untouched and listed in `already`. A newly ticked member of a group whose
     other members are done takes the group's date and "Done by".
 
     `performed_by`: the worker; checked against the Workers list (422), or with
     `by_if_allowed` simply left blank on steps it isn't allowed for (site
-    links, automatic ticks). Returns {ticked, already, tick_id, steps}."""
+    links, automatic ticks). `fixed_by`: a label saved as "Done by" as it is,
+    unchecked (the Subsidy check's "Portal MIS", for a step nobody is set to do).
+    Returns {ticked, already, tick_id, steps}."""
     keys = [k for k in dict.fromkeys(keys)]
     bad = [k for k in keys if k not in STEP_KEYS]
     if bad:
@@ -220,8 +271,8 @@ async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: 
         day = completed_date or local_today().isoformat()
         for k in pending:
             s = by_key[k]
-            by = None
-            if performed_by is not UNSET and performed_by:
+            by = fixed_by
+            if fixed_by is None and performed_by is not UNSET and performed_by:
                 allowed = workers_for(k, roster) or []
                 if performed_by in allowed:
                     by = performed_by
@@ -243,6 +294,32 @@ async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: 
     out = await _write(db, customer_id, change, source=source, user=user)
     return {"ticked": out["changed"], "already": out["result"], "tick_id": out["tick_id"],
             "steps": out["steps"], "before": out["before"]}
+
+
+async def site_tick(db, customer_id: str, keys: Iterable[str], *, worker: Optional[str], day: str,
+                    user: Optional[dict] = None) -> dict:
+    """A site-link send: its photos prove the work, so `keys` become done on
+    `day` (the day the photos were taken) by `worker` — over a tick made by
+    hand in Manage too. "Done by" is the worker when the Workers list allows
+    them for the step, else what was saved stays. Returns {ticked (every step
+    it set or took over), steps, before}."""
+    keys = [k for k in dict.fromkeys(keys)]
+    if any(k not in STEP_KEYS for k in keys):
+        raise HTTPException(status_code=400, detail="Unknown installation step")
+    _check_day(day, None)
+    roster = await worker_roster(db) if worker else None
+
+    async def change(_c, steps):
+        by_key = {s["key"]: s for s in steps}
+        for k in keys:
+            s = by_key[k]
+            by = worker if worker and worker in (workers_for(k, roster) or []) else None
+            if by is None and s["status"] == "done":
+                by = s.get("performed_by")
+            s.update(status="done", completed_date=day, performed_by=by)
+
+    out = await _write(db, customer_id, change, source="site", user=user, restamp=keys)
+    return {"ticked": out["changed"], "steps": out["steps"], "before": out["before"]}
 
 
 async def untick(db, customer_id: str, keys: Iterable[str], *, source: str, user: Optional[dict] = None,
@@ -319,8 +396,8 @@ async def set_step(db, customer_id: str, step_key: str, *, status: Optional[str]
         else:
             target["status"] = "pending"
 
-    out = await _write(db, customer_id, change, source=source, user=user)
-    return {"steps": out["steps"], "tick_id": out["tick_id"]}
+    out = await _write(db, customer_id, change, source=source, user=user, guard_untick=True)
+    return {"steps": out["steps"], "tick_id": out["tick_id"], "locks": site_locks(out["customer"])}
 
 
 async def set_group(db, customer_id: str, group_key: str, *, done_keys: List[str], completed_date: Optional[str],
@@ -359,5 +436,5 @@ async def set_group(db, customer_id: str, group_key: str, *, done_keys: List[str
             else:
                 s["status"] = "pending"
 
-    out = await _write(db, customer_id, change, source=source, user=user)
-    return {"steps": out["steps"], "tick_id": out["tick_id"]}
+    out = await _write(db, customer_id, change, source=source, user=user, guard_untick=True)
+    return {"steps": out["steps"], "tick_id": out["tick_id"], "locks": site_locks(out["customer"])}

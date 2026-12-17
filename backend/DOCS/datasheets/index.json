@@ -1,0 +1,211 @@
+[
+  {
+    "kind": "panel",
+    "make": "Adani",
+    "key": "adani",
+    "min": 520,
+    "max": 555,
+    "r2_key": "datasheets/panel_adani_520-555.pdf",
+    "bytes": 148817,
+    "pages": 1,
+    "source": "Adani 520 to 555.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "Adani",
+    "key": "adani",
+    "min": 605,
+    "max": 640,
+    "r2_key": "datasheets/panel_adani_605-640.pdf",
+    "bytes": 144351,
+    "pages": 1,
+    "source": "Adani 605 to 640.pdf"
+  },
+  {
+    "kind": "inverter",
+    "make": "GOODWE",
+    "key": "goodwe",
+    "min": 3.0,
+    "max": 6.0,
+    "r2_key": "datasheets/inverter_goodwe_3-6.pdf",
+    "bytes": 109131,
+    "pages": 1,
+    "source": "goodwe 3kw to 6kw.pdf"
+  },
+  {
+    "kind": "inverter",
+    "make": "KSOLARE",
+    "key": "ksolare",
+    "min": 3.0,
+    "max": 6.0,
+    "r2_key": "datasheets/inverter_ksolare_3-6.pdf",
+    "bytes": 95134,
+    "pages": 1,
+    "source": "ksolare 3 to 6kw.pdf"
+  },
+  {
+    "kind": "inverter",
+    "make": "Polycab",
+    "key": "polycab",
+    "min": 2.0,
+    "max": 6.0,
+    "r2_key": "datasheets/inverter_polycab_2-6.pdf",
+    "bytes": 120185,
+    "pages": 2,
+    "source": "Polyvab 2 to 6 .pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "Premier",
+    "key": "premier",
+    "min": 525,
+    "max": 555,
+    "r2_key": "datasheets/panel_premier_525-555.pdf",
+    "bytes": 161585,
+    "pages": 1,
+    "source": "Premier 525 - 555.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "premier",
+    "key": "premier",
+    "min": 585,
+    "max": 610,
+    "r2_key": "datasheets/panel_premier_585-610.pdf",
+    "bytes": 148226,
+    "pages": 1,
+    "source": "premier 585 - 610.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "premier",
+    "key": "premier",
+    "min": 600,
+    "max": 630,
+    "r2_key": "datasheets/panel_premier_600-630.pdf",
+    "bytes": 121491,
+    "pages": 1,
+    "source": "premier 600 to 630.pdf"
+  },
+  {
+    "kind": "inverter",
+    "make": "SMA",
+    "key": "sma",
+    "min": 3.0,
+    "max": 6.0,
+    "r2_key": "datasheets/inverter_sma_3-6.pdf",
+    "bytes": 42710,
+    "pages": 1,
+    "source": "SMA 3-6 KW.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "Tata",
+    "key": "tata",
+    "min": 570,
+    "max": 600,
+    "r2_key": "datasheets/panel_tata_570-600.pdf",
+    "bytes": 151107,
+    "pages": 1,
+    "source": "Tata 570 to 600.pdf"
+  },
+  {
+    "kind": "inverter",
+    "make": "UTL",
+    "key": "utl",
+    "min": 1.5,
+    "max": 3.6,
+    "r2_key": "datasheets/inverter_utl_1.5-3.6.pdf",
+    "bytes": 136626,
+    "pages": 1,
+    "source": "UTL 1.5 to 3.6.pdf"
+  },
+  {
+    "kind": "inverter",
+    "make": "UTL",
+    "key": "utl",
+    "min": 4.0,
+    "max": 6.0,
+    "r2_key": "datasheets/inverter_utl_4-6.pdf",
+    "bytes": 139216,
+    "pages": 1,
+    "source": "UTL 4 to 6.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "UTL",
+    "key": "utl",
+    "min": 500,
+    "max": 600,
+    "r2_key": "datasheets/panel_utl_500-600.pdf",
+    "bytes": 111276,
+    "pages": 1,
+    "source": "UTL 500 to 600KW.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "UTL",
+    "key": "utl",
+    "min": 600,
+    "max": 630,
+    "r2_key": "datasheets/panel_utl_600-630.pdf",
+    "bytes": 136892,
+    "pages": 1,
+    "source": "UTL 600 to 630KW.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "vikram",
+    "key": "vikram",
+    "min": 540,
+    "max": 565,
+    "r2_key": "datasheets/panel_vikram_540-565.pdf",
+    "bytes": 101785,
+    "pages": 1,
+    "source": "vikram 540 to 565.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "vikram",
+    "key": "vikram",
+    "min": 610,
+    "max": 640,
+    "r2_key": "datasheets/panel_vikram_610-640.pdf",
+    "bytes": 107399,
+    "pages": 1,
+    "source": "vikram 610 to 640.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "WAAREE",
+    "key": "waaree",
+    "min": 515,
+    "max": 545,
+    "r2_key": "datasheets/panel_waaree_515-545.pdf",
+    "bytes": 65066,
+    "pages": 1,
+    "source": "WAAREE 515 to 545.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "Waaree",
+    "key": "waaree",
+    "min": 565,
+    "max": 600,
+    "r2_key": "datasheets/panel_waaree_565-600.pdf",
+    "bytes": 143011,
+    "pages": 1,
+    "source": "Waaree 565 to 600.pdf"
+  },
+  {
+    "kind": "panel",
+    "make": "waaree",
+    "key": "waaree",
+    "min": 600,
+    "max": 635,
+    "r2_key": "datasheets/panel_waaree_600-635.pdf",
+    "bytes": 124165,
+    "pages": 1,
+    "source": "waaree 600 635.pdf"
+  }
+]

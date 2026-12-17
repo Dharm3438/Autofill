@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Wrench, Search, RefreshCw, Settings2, Printer, X, SlidersHorizontal, CalendarDays,
-  ChevronLeft, ChevronRight, Landmark, UserPen, Loader2,
+  ChevronLeft, ChevronRight, Landmark, UserPen, Loader2, Cpu, Sun,
 } from 'lucide-react'
 import { getInstallationOverview } from '../api/installations'
 import { getCustomer } from '../api/customers'
@@ -10,9 +10,15 @@ import { useAuth } from '../context/AuthContext'
 import { PERM, canWorkAnywhere } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
+import PortalBadge from '../components/PortalBadge'
+import PortalStageBadge from '../components/PortalStageBadge'
+import { STAGE_FILTER_LABEL } from '../utils/portalStage'
+import SimilarBadge from '../components/SimilarBadge'
+import PortalDays from '../components/PortalDays'
+import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
 import { printInstallations, openPrintWindow } from '../utils/printInstallations'
-import { printPendingByDealer } from '../utils/printPendingByDealer'
+import { printFortyFiveDayPlan } from '../utils/printFortyFiveDayPlan'
 import toast from 'react-hot-toast'
 
 // Rows per page — same choices as the Customers page (20 by default).
@@ -22,16 +28,21 @@ const LIMIT_STORAGE_KEY = 'installations.limit'
 const STATUS_LABEL = {
   completed: 'Completed',
   in_progress: 'In Progress',
+  rts_subsidy: 'RTS & Subsidy',
   not_started: 'Not Started',
 }
 
 // The status strip above the list: the counts split the filtered list by
 // status (the summary follows every filter except status); clicking one sets
-// the status filter. '' = every status.
+// the status filter. '' = every status. Once RTS upload or the net meter is
+// ticked a customer leaves In progress for RTS & subsidy (the server's
+// compute_overall_status).
 const STATUS_TABS = [
   { key: '', label: 'All', count: 'total_customers', dot: 'bg-gray-400' },
   { key: 'not_started', label: 'Not started', count: 'not_started', dot: 'bg-gray-300 dark:bg-gray-500' },
   { key: 'in_progress', label: 'In progress', count: 'in_progress', dot: 'bg-amber-400' },
+  { key: 'rts_subsidy', label: 'RTS & subsidy', count: 'rts_subsidy', dot: 'bg-sky-500',
+    title: 'RTS upload or net meter done: waiting for the net meter / subsidy' },
   { key: 'completed', label: 'Completed', count: 'completed', dot: 'bg-emerald-500' },
 ]
 
@@ -56,31 +67,37 @@ const PAYMENT_LABEL = {
 
 // Sort options — values match the server's `sort` param.
 const SORT_LABEL = {
+  portal_date_desc: 'Portal date (latest)',
+  portal_date_asc: 'Portal date (oldest)',
   progress: 'Progress',
-  money_ahead: 'Money ahead of work',
+  money_received: 'Money received (most first)',
   registered_desc: 'Registered date (latest)',
   registered_asc: 'Registered date (earliest)',
 }
 // Registered date = portal date, else application date, else the day added
 // (the same order Customers, Today and Sales use).
 const SORT_HINT = {
+  portal_date_desc: 'Latest subsidy portal application date first; customers without one last',
+  portal_date_asc: 'Oldest subsidy portal application date first (most days since it); customers without one last',
   progress: 'Most steps done first; equal progress shows the latest registered date first',
-  money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first; ties show the latest registered date first',
+  money_received: 'Most ₹ received first; ties show the latest registered date first',
   registered_desc: 'Latest registered first (portal date, else application date, else the day added)',
   registered_asc: 'Earliest registered first (portal date, else application date, else the day added)',
 }
 
 // The chosen sort and rows per page are remembered per browser (storage can
 // be unavailable, e.g. in a private window — fall back to the default).
-const SORT_STORAGE_KEY = 'installations.sort.v2'  // v2: default became money_ahead
+// v3: everyone starts on the portal date (latest first) once.
+const DEFAULT_SORT = 'portal_date_desc'
+const SORT_STORAGE_KEY = 'installations.sort.v3'
 function loadSort() {
   try {
-    const saved = localStorage.getItem(SORT_STORAGE_KEY)
-    // The portal-date sorts were replaced by the registered date.
-    const v = { portal_date_desc: 'registered_desc', portal_date_asc: 'registered_asc' }[saved] || saved
-    return v && SORT_LABEL[v] ? v : 'money_ahead'
+    // The retired "money ahead of work" sort became "money received".
+    const stored = localStorage.getItem(SORT_STORAGE_KEY)
+    const v = stored === 'money_ahead' ? 'money_received' : stored
+    return v && SORT_LABEL[v] ? v : DEFAULT_SORT
   } catch {
-    return 'money_ahead'
+    return DEFAULT_SORT
   }
 }
 function loadLimit() {
@@ -118,10 +135,35 @@ function panelText(c) {
   const size = c.NO_OF_PANEL && watt ? `${c.NO_OF_PANEL} × ${watt}` : (watt || (c.NO_OF_PANEL ? `${c.NO_OF_PANEL} panels` : ''))
   return [c.PANEL_COMPANY, size].filter(Boolean).join(' ')
 }
-// "Growatt 5 kW · Waaree 10 × 540 W" — the equipment, as a tooltip / line.
+function inverterText(c) {
+  return [c.INVERTER_MAKE, fmtKw(c.INVERTER_CAPACITY)].filter(Boolean).join(' ')
+}
+// "Growatt 5 kW · Waaree 10 × 540 W" — the equipment, as a tooltip.
 function equipmentText(c) {
-  const inverter = [c.INVERTER_MAKE, fmtKw(c.INVERTER_CAPACITY)].filter(Boolean).join(' ')
-  return [inverter, panelText(c)].filter(Boolean).join(' · ')
+  return [inverterText(c), panelText(c)].filter(Boolean).join(' · ')
+}
+
+// The equipment on its own line under the phone: "Inverter UTL 3 kW · Panels
+// Waaree 6 × 550 W". A side not filled in yet says so in grey.
+function EquipmentLine({ customer: c }) {
+  const inverter = inverterText(c)
+  const panels = panelText(c)
+  const part = (Icon, label, text) => (
+    <span className="inline-flex items-center gap-1 min-w-0">
+      <Icon className="w-3 h-3 flex-shrink-0 text-gray-400 dark:text-gray-500" />
+      <span className="text-gray-500 dark:text-gray-400">{label}</span>
+      {text
+        ? <span className="font-medium text-gray-700 dark:text-gray-200">{text}</span>
+        : <span className="italic text-gray-400 dark:text-gray-500">not set</span>}
+    </span>
+  )
+  return (
+    <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px]">
+      {part(Cpu, 'Inverter', inverter)}
+      <span aria-hidden="true" className="text-gray-300 dark:text-gray-600">|</span>
+      {part(Sun, 'Panels', panels)}
+    </p>
+  )
 }
 
 // The customer's type, as the category filter splits them: On hold wins over
@@ -142,8 +184,11 @@ function TypeTag({ customer: c }) {
   )
 }
 
-// The "Bank loan / Name change" filter (server: FLAG_QUERIES in routers/installations.py).
-const FLAG_LABEL = { bank_loan: 'Bank loan', name_change: 'Name change' }
+// The "Only" filter (server: FLAG_QUERIES in routers/installations.py).
+const FLAG_LABEL = {
+  bank_loan: 'Bank loan',
+  name_change: 'Name change',
+}
 
 // Badges beside the name: the customer has a bank
 // loan (the bank in the tooltip), and the consumer's name has changed.
@@ -169,6 +214,8 @@ function FlagBadges({ customer: c }) {
           Name change
         </span>
       )}
+      {/* Where it stands on the portal (the Portal page's MIS upload); "Portal missing" says the rest. */}
+      <PortalStageBadge customer={c} hideNotOnPortal />
     </>
   )
 }
@@ -189,16 +236,21 @@ function StepChips({ customer: c, stepDefs }) {
     <div className="mt-1.5 flex flex-wrap items-center gap-[3px]">
       {steps.map((s) => {
         const done = s.status === 'done'
+        // Pending but given to a worker (Today / Manage "Assign to…"): amber.
+        const assigned = !done && s.assigned_to
         const label = s.label || s.key
         const who = [s.completed_date && fmtDate(s.completed_date), s.performed_by].filter(Boolean).join(' · ')
         return (
           <span
             key={s.key}
-            title={done ? `${label} — Done${who ? ` (${who})` : ''}` : `${label} — Pending`}
+            title={done ? `${label} — Done${who ? ` (${who})` : ''}`
+              : assigned ? `${label} — Assigned to ${s.assigned_to}` : `${label} — Pending`}
             className={`inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[9.5px] font-bold leading-none cursor-default select-none ${
               done
                 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                : 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25'
+                : assigned
+                  ? 'bg-amber-100 text-amber-800 ring-1 ring-inset ring-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30'
+                  : 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25'
             }`}
           >
             {s.short || label.slice(0, 2)}
@@ -210,14 +262,9 @@ function StepChips({ customer: c, stepDefs }) {
 }
 
 // Received of total with a thin bar; "₹80,000 due" / "Fully paid" under it.
-// With `showGap` (the "money ahead of work" sort) it also shows the numbers
-// that sort is based on, e.g. "50% paid · 0% done · +50".
-function PaymentCell({ customer: c, showGap }) {
+function PaymentCell({ customer: c }) {
   const received = c.received_payment || 0
   const total = c.total_payment || 0
-  const paidPct = Math.round(c.paid_percent || 0)
-  const workPct = c.total ? Math.round((c.done_count / c.total) * 100) : 0
-  const gap = paidPct - workPct
   return (
     <div className="min-w-0 text-[12px] leading-tight">
       <p className="tabular-nums truncate">
@@ -239,16 +286,6 @@ function PaymentCell({ customer: c, showGap }) {
             : <span className="font-medium text-emerald-700 dark:text-emerald-400">Fully paid</span>
         ) : (
           <span className="italic text-gray-400 dark:text-gray-500">Total not set</span>
-        )}
-        {showGap && (
-          <span
-            title={`Paid % minus work-done %: ${paidPct}% paid · ${workPct}% done`}
-            className={`px-1 rounded text-[10.5px] font-semibold ${gap > 0
-              ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
-              : 'bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400'}`}
-          >
-            {gap > 0 ? '+' : ''}{gap}
-          </span>
         )}
       </p>
     </div>
@@ -272,7 +309,9 @@ export default function InstallationsPage() {
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(loadLimit)
   const [printing, setPrinting] = useState(false)
-  const [printingPending, setPrintingPending] = useState(false)
+  // Which plan print is loading: '' | 'found' (45-day plan) | 'dealer' (45-day plan by
+  // dealer) | 'missing' (Portal missing plan) | 'flat' (45-day list: one table, most days first).
+  const [printingPlan, setPrintingPlan] = useState(false)
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
   const [search, setSearch] = useState('')
@@ -288,14 +327,23 @@ export default function InstallationsPage() {
   // '' = all, 'new' (work still to do: the default), 'old' (work done, or
   // installed before the app), 'on_hold' (admin only; left out of New and Old).
   // A search ignores it and looks at everyone.
-  const [categoryFilter, setCategoryFilter] = useState('new')
+  // ?portal_stage=… (the Portal page's stage tiles) opens on that stage, every customer type.
+  const [linkedStage] = useState(() => {
+    const v = new URLSearchParams(window.location.search).get('portal_stage') || ''
+    return v in STAGE_FILTER_LABEL ? v : ''
+  })
+  const [categoryFilter, setCategoryFilter] = useState(linkedStage ? '' : 'new')
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   // '' = no filter, 'any' = some customer detail blank, else one field's key.
   const [missingFilter, setMissingFilter] = useState('')
-  // '' = everyone, 'bank_loan' / 'name_change' = only customers with that flag.
+  // '' = everyone, else only customers with that flag (FLAG_LABEL).
   const [flagFilter, setFlagFilter] = useState('')
+  // '' = everyone, 'found' / 'missing' = on / not on the portal list (PortalBadge).
+  const [portalFilter, setPortalFilter] = useState('')
+  // '' = everyone, else a portal stage key or 'ours' (STAGE_FILTER_LABEL).
+  const [stageFilter, setStageFilter] = useState(linkedStage)
   // [{key, label}] — the fields every customer should have (from the server).
   const [expectedFields, setExpectedFields] = useState([])
   // The customer whose details are open for filling in (full record).
@@ -314,7 +362,7 @@ export default function InstallationsPage() {
   // The Payment card in Manage: installation staff too (add / edit, no removing).
   const canRecordPayments = can(PERM.PAYMENTS_RECORD)
   // A remembered money sort from an admin session falls back for everyone else.
-  const sortBy = !canPayments && savedSort === 'money_ahead' ? 'progress' : savedSort
+  const sortBy = !canPayments && savedSort === 'money_received' ? DEFAULT_SORT : savedSort
   // Printing the report is admin-only too.
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // On hold: only admins move customers there (in Manage) and see that list.
@@ -359,9 +407,11 @@ export default function InstallationsPage() {
     date_to: dateTo,
     missing: missingFilter,
     flag: flagFilter,
+    portal: portalFilter,
+    portal_stage: stageFilter,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, missingFilter, flagFilter, sortBy, canPayments, canHold])
+    searching, dateFrom, dateTo, missingFilter, flagFilter, portalFilter, stageFilter, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -453,13 +503,15 @@ export default function InstallationsPage() {
       { label: 'Missing', value: missingFilter === 'any' ? 'Any detail' : missingFilter ? fieldLabel(missingFilter) : '',
         clear: () => setMissingFilter(''), menu: true },
       { label: 'Only', value: FLAG_LABEL[flagFilter] || '', clear: () => setFlagFilter(''), menu: true },
+      { label: 'Portal', value: PORTAL_FILTER_LABEL[portalFilter] || '', clear: () => setPortalFilter(''), menu: true },
+      { label: 'Portal stage', value: STAGE_FILTER_LABEL[stageFilter] || '', clear: () => setStageFilter(''), menu: true },
       { label: 'Portal date', value: dateFrom || dateTo
         ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '',
         clear: () => { setDateFrom(''); setDateTo('') }, menu: true },
     ]
     return list.filter((f) => f.value)
   }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
-    paymentFilter, canPayments, missingFilter, flagFilter, dateFrom, dateTo, stepLabel, fieldLabel])
+    paymentFilter, canPayments, missingFilter, flagFilter, portalFilter, stageFilter, dateFrom, dateTo, stepLabel, fieldLabel])
 
   // The chips row shows only what the tabs / search box don't already show.
   const menuFilters = activeFilters.filter((f) => f.menu)
@@ -501,7 +553,7 @@ export default function InstallationsPage() {
         win,
         filters: [
           ...activeFilters.map(({ label, value }) => ({ label, value })),
-          { label: 'Sorted by', value: sortBy === 'progress' ? '' : SORT_LABEL[sortBy] },
+          { label: 'Sorted by', value: sortBy === DEFAULT_SORT ? '' : SORT_LABEL[sortBy] },
         ],
       })
       if (!ok) toast.error('The print window was closed')
@@ -513,32 +565,36 @@ export default function InstallationsPage() {
     }
   }
 
-  // Pending work by dealer: every new customer (not on hold) with a step
-  // before Subsidy Received still to do, one page per dealer. Follows only
-  // the Dealer filter (to print one dealer's pages); the other filters don't apply.
-  async function handlePrintPending() {
+  // 45-day plan: one window with its own filters (Portal, Dealer, Bank loan,
+  // View incl. Priority, each dealer on own pages) that redraw it in the
+  // browser. Loads every new customer once (+ every on-hold one for the On
+  // hold list, admins only); ignores the page's filters except the Dealer,
+  // which it starts on.
+  async function handlePrintPlan() {
     const win = openPrintWindow()
     if (!win) {
       toast.error('Allow pop-ups to print the report')
       return
     }
-    setPrintingPending(true)
+    setPrintingPlan(true)
     try {
-      const res = await getInstallationOverview({
-        category: 'new', dealer: dealerFilter, sort: 'registered_asc', all: true, summary: false, meta: false,
-      })
+      const ask = (category, portal) => getInstallationOverview({
+        category, ...(portal ? { portal } : {}),
+        sort: 'portal_date_asc', all: true, summary: false, meta: false,
+      }).then((r) => r.data.data)
+      const lists = await Promise.all([ask('new'), canHold ? ask('on_hold') : []])
       const dealerPhones = Object.fromEntries(
         (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
       )
-      const ok = printPendingByDealer(res.data.data, {
-        win, dealerPhones, showMoney: canPayments, dealerFilter,
+      const ok = printFortyFiveDayPlan(lists.flat(), {
+        win, showMoney: canPayments, dealerPhones, dealer: dealerFilter,
       })
       if (!ok) toast.error('The print window was closed')
     } catch {
       win.close()
       toast.error('Failed to load customers for printing')
     } finally {
-      setPrintingPending(false)
+      setPrintingPlan(false)
     }
   }
 
@@ -590,13 +646,13 @@ export default function InstallationsPage() {
         )}
         {canPrint && (
           <button
-            onClick={handlePrintPending}
-            disabled={printingPending}
-            title="Print the work still to do (before subsidy) for new customers, one page per dealer"
+            onClick={handlePrintPlan}
+            disabled={printingPlan}
+            title="45-day plan: customers still in progress, most days since the portal date first. Filter it in the window: on portal / portal missing / on hold, dealer, bank loan, groups, one list or the Priority sheet (30+ days by dealer), each dealer on own pages"
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {printingPending ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-            Pending by dealer
+            {printingPlan ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            45-day plan
           </button>
         )}
       </div>
@@ -718,6 +774,24 @@ export default function InstallationsPage() {
                         ))}
                       </select>
                     </label>
+                    <label className="block" title="Is the customer's consumer number on the government portal's application list?">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">In portal / missing</span>
+                      <select value={portalFilter} onChange={changeFilter(setPortalFilter)} className={filterControl(!!portalFilter)}>
+                        <option value="">Don't filter</option>
+                        {Object.entries(PORTAL_FILTER_LABEL).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block" title="Where the application stands on the government portal (from the last MIS upload on the Portal page)">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Portal stage</span>
+                      <select value={stageFilter} onChange={changeFilter(setStageFilter)} className={filterControl(!!stageFilter)}>
+                        <option value="">Don't filter</option>
+                        {Object.entries(STAGE_FILTER_LABEL).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
                     <div className="sm:col-span-2" title="Date the application was made on the government portal">
                       <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">
                         <CalendarDays className="w-3.5 h-3.5" /> Portal date
@@ -772,7 +846,7 @@ export default function InstallationsPage() {
                 title={SORT_HINT[sortBy]}
                 className={`${control} pl-2.5 pr-7`}
               >
-                {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_ahead').map(([value, label]) => (
+                {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_received').map(([value, label]) => (
                   <option key={value} value={value} title={SORT_HINT[value]}>Sort: {label}</option>
                 ))}
               </select>
@@ -790,7 +864,7 @@ export default function InstallationsPage() {
                 type="button"
                 onClick={() => { setStatusFilter(t.key); setPage(1) }}
                 aria-pressed={active}
-                title={t.key ? `Show only ${t.label.toLowerCase()}` : 'Show every status'}
+                title={t.title || (t.key ? `Show only ${t.label.toLowerCase()}` : 'Show every status')}
                 className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors ${active
                   ? 'bg-white text-gray-900 shadow-sm ring-1 ring-gray-200 dark:bg-white/10 dark:text-gray-100 dark:ring-white/10'
                   : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'}`}
@@ -863,7 +937,7 @@ export default function InstallationsPage() {
              visible, dimmed, so the scroll position survives it. */
           <ul className={`divide-y divide-gray-100 dark:divide-white/10 transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
             {rows.map((c) => {
-              const site = [c.INSTALLATION_CITY, c.SUBSIDY_APP_DATE && `Portal ${fmtDate(c.SUBSIDY_APP_DATE)}`].filter(Boolean).join(' · ')
+              const site = c.INSTALLATION_CITY || ''
               const equipment = equipmentText(c)
               const next = c.done_count < c.total ? nextStep(c) : ''
               return (
@@ -884,6 +958,8 @@ export default function InstallationsPage() {
                       </button>
                       <TypeTag customer={c} />
                       <FlagBadges customer={c} />
+                      <PortalBadge customer={c} shape="tag" />
+                      <SimilarBadge customer={c} shape="tag" />
                     </div>
                     <p className="mt-0.5 text-[12px] text-gray-500 dark:text-gray-400 truncate">
                       {/* Below xl the dealer and city ride on this line. */}
@@ -892,6 +968,11 @@ export default function InstallationsPage() {
                         {(c.DEALER_NAME || c.INSTALLATION_CITY) && (c.CONSUMER_PHONE || c.CONSUMER_NO) ? ' · ' : ''}
                       </span>
                       {[c.CONSUMER_PHONE, c.CONSUMER_NO].filter(Boolean).join(' · ') || (c.DEALER_NAME || c.INSTALLATION_CITY ? '' : '—')}
+                    </p>
+                    <EquipmentLine customer={c} />
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-gray-500 dark:text-gray-400">
+                      <span>Portal date: <span className="font-medium text-gray-700 dark:text-gray-200 tabular-nums">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</span></span>
+                      <PortalDays date={c.SUBSIDY_APP_DATE} />
                     </p>
                     <StepChips customer={c} stepDefs={stepDefs} />
                   </div>
@@ -921,7 +1002,7 @@ export default function InstallationsPage() {
 
                   {/* Payment */}
                   {canPayments && (
-                    <PaymentCell customer={c} showGap={sortBy === 'money_ahead'} />
+                    <PaymentCell customer={c} />
                   )}
 
                   {/* Manage — top-right of the card on phones */}

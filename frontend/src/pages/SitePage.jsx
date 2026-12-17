@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useParams } from 'react-router-dom'
 import {
   AlertTriangle, Camera, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, Image as ImageIcon, Loader2, Lock,
-  Construction, Layers, MapPin, Paintbrush, Phone, RotateCcw, ScanLine, Send, SolarPanel, Trash2, UploadCloud, Zap,
+  Construction, Copy, Layers, MapPin, Paintbrush, Phone, RotateCcw, ScanLine, Send, Share2, SolarPanel, Trash2, UploadCloud, Zap,
 } from 'lucide-react'
 import { openSite, sendSitePart, siteUploadUrls } from '../api/site'
 import BarcodeScanner from '../components/site/BarcodeScanner'
@@ -11,6 +11,10 @@ import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
 import { readExifGps } from '../utils/exifGps'
 import { makeGeoPhoto, placeOf, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
+import { openWhatsApp } from '../utils/share'
+import {
+  canShareFiles, copyText, isIOS, loadSharePhotos, MAX_FILES_PER_SHARE, sentParts, shareMessage,
+} from '../utils/siteShare'
 import {
   clearDraft, deviceKey, loadDraft, saveDraft,
 } from '../utils/siteStore'
@@ -150,11 +154,11 @@ function PhotoButtons({ onPhoto, camera = true, title, again = false }) {
           <ImageIcon className="w-4 h-4" /> Gallery
         </button>
         <input ref={fileRef} type="file" accept="image/*" className="hidden"
-          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f) }} />
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f, 'gallery') }} />
       </div>
       {open && (
         <FullScreenCamera title={title} onClose={() => setOpen(false)}
-          onCapture={(file) => { setOpen(false); onPhoto(file) }} />
+          onCapture={(file) => { setOpen(false); onPhoto(file, 'camera') }} />
       )}
     </>
   )
@@ -252,12 +256,25 @@ function draftFromServer(part, sent) {
   return { serial: s && (s.how === 'photo' ? { how: 'photo' } : { how: 'scan', value: s.value, format: s.format }), photos }
 }
 
-async function prepPhoto(file, slot) {
+// When a photo was taken: the server ticks the part's steps on that day
+// (the day the work was done, not the day it was sent).
+//   camera  taken here (or a code scanned here): now
+//   exif    from the gallery: the date inside the photo
+//   file    from the gallery without one: the file's date (a guess)
+async function takenOf(file, how) {
+  if (how !== 'gallery') return { taken_at: new Date().toISOString(), taken_how: 'camera' }
+  const exif = await readExifGps(file)   // before shrinking: that drops EXIF
+  if (exif.taken_at) return { taken_at: exif.taken_at, taken_how: 'exif' }
+  return { taken_at: new Date(file.lastModified || Date.now()).toISOString(), taken_how: 'file' }
+}
+
+async function prepPhoto(file, slot, how = 'camera') {
+  const taken = await takenOf(file, how)
   // The installation photo keeps more detail (it becomes a document).
   const big = slot === 'installation'
   let out = await shrinkPhoto(file, big ? 1600 : 1280, big ? 0.8 : 0.72)
   if (out.size > (big ? 280 : 200) * 1024) out = await shrinkPhoto(out, big ? 1280 : 1024, 0.6)
-  return { blob: out, uploaded: false, at: Date.now() }
+  return { blob: out, uploaded: false, at: Date.now(), ...taken }
 }
 
 // What Send needs before it can go.
@@ -282,7 +299,26 @@ function missing(part, draft, slots) {
   return []
 }
 
+// {slot: {at, how}} for the photos this send carries that were taken on this
+// phone (+ "serial": when the inverter code was scanned). Photos sent before
+// keep the time the server stored for them.
+function takenPayload(part, draft, slots) {
+  const out = {}
+  for (const slot of Object.keys(partPayload(part, draft, slots).photos || {})) {
+    const p = draft.photos[slot]
+    if (p?.taken_at) out[slot] = { at: p.taken_at, how: p.taken_how || 'file' }
+  }
+  if (part === 'inverter' && draft.serial?.how === 'scan' && draft.serial.at) {
+    out.serial = { at: draft.serial.at, how: 'camera' }
+  }
+  return out
+}
+
 function payload(part, draft, slots) {
+  return { ...partPayload(part, draft, slots), taken: takenPayload(part, draft, slots) }
+}
+
+function partPayload(part, draft, slots) {
   const photos = Object.fromEntries(Object.keys(draft.photos).map((s) => [s, true]))
   if (part === 'panels') {
     // Every panel's label picture goes: the photo of a label that wouldn't
@@ -306,7 +342,8 @@ function payload(part, draft, slots) {
     const labels = Object.fromEntries(Object.entries(draft.labels || {}).filter(([k, v]) => photos[k] && v))
     return { photos, labels }
   }
-  const p = { ...(draft.serial?.how === 'photo' && draft.photos.label ? { label: true } : {}),
+  // The label picture goes for a scanned serial too (the frame the code was read from), so the office can cross-check it.
+  const p = { ...(draft.photos.label ? { label: true } : {}),
     ...(draft.photos.inverter ? { inverter: true } : {}) }
   return { serial: draft.serial?.how === 'photo' ? { how: 'photo' } : draft.serial, photos: p }
 }
@@ -323,7 +360,7 @@ function geoPayload(photo) {
 // The photos a send uses (unused ones, e.g. a label photo for a slot scanned
 // later, are not uploaded).
 function photosToSend(part, draft, slots) {
-  return Object.keys(payload(part, draft, slots).photos || {})
+  return Object.keys(partPayload(part, draft, slots).photos || {})
 }
 
 // The Wiring & inverter screen has one Send for both sections: it sends each
@@ -335,7 +372,7 @@ const WI_PARTS = ['inverter', 'wiring']
 function hasContent(part, draft) {
   if (!draft) return false
   if (part === 'inverter') return !!draft.serial || Object.keys(draft.photos || {}).length > 0
-  return Object.keys(payload(part, draft, 0).photos).length > 0
+  return Object.keys(partPayload(part, draft, 0).photos).length > 0
 }
 
 function wiPlan(info, drafts) {
@@ -742,11 +779,105 @@ export default function SitePage() {
         </div>
       )}
 
+      {sentParts(info).length > 0 && (
+        // Keyed on what was sent, so a new send starts it afresh (photos fetched again).
+        <ShareCard key={sentParts(info).map((p) => `${p}:${info.parts[p].sent_at}`).join('|')} info={info} />
+      )}
+
       <div className="text-xs text-[#9399aa] text-center mt-8 flex items-center justify-center gap-1.5">
         <Lock className="w-3.5 h-3.5" />
         Your own link · open until {new Date(info.expires_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
       </div>
     </Shell>
+  )
+}
+
+// "Share on WhatsApp": every photo sent from this link + the customer's
+// details and serials (utils/siteShare.js). The worker picks the group or
+// chat in the phone's share menu. Photos are fetched on the tap (no data used
+// until then); if that took too long for the browser to still allow the share
+// menu, the button turns into "Share now" for a second tap. More than 10
+// photos go in batches of 10 (Chrome's limit), the message with the first.
+// On iPhone the photos go alone and "Send the message" follows.
+function ShareCard({ info }) {
+  const [state, setState] = useState({ step: 'idle' })   // idle | loading | ready | more | message | done | error
+  const files = useRef(null)
+  const next = useRef(0)   // index of the next photo to share
+  const ios = isIOS()
+
+  const text = shareMessage(info)
+  const shareBatch = async () => {
+    const all = files.current
+    const from = next.current
+    const batch = all.slice(from, from + MAX_FILES_PER_SHARE)
+    const withText = from === 0 && !ios
+    copyText(text)   // in case WhatsApp drops the caption: long-press → Paste
+    try {
+      await navigator.share(withText ? { files: batch, text } : { files: batch })
+      next.current = from + batch.length
+      if (next.current < all.length) setState({ step: 'more', from: next.current, total: all.length })
+      else setState({ step: ios ? 'message' : 'done' })
+    } catch (e) {
+      const again = { step: from ? 'more' : 'ready', from, total: all.length }
+      if (e?.name === 'AbortError') setState(again)
+      else if (e?.name === 'NotAllowedError') setState({ ...again, note: 'Photos are ready. Tap the button again.' })
+      else setState({ step: 'error', note: `Could not open the share menu (${e?.message || e?.name || 'error'}). Try again.` })
+    }
+  }
+  const onShare = async () => {
+    if (files.current) return shareBatch()
+    setState({ step: 'loading' })
+    const { files: got, failed, reason } = await loadSharePhotos(info)
+    if (!got.length) {
+      setState({ step: 'error', note: `Could not get the photos (${reason || 'no signal?'}). Reload the page and try again, or use Copy message only.` })
+      return
+    }
+    if (!canShareFiles(got.slice(0, MAX_FILES_PER_SHARE))) {
+      setState({ step: 'error', note: "This browser can't share photos. Open this link in Chrome on the phone, or use Copy message only." })
+      return
+    }
+    files.current = got
+    next.current = 0
+    if (failed) setState({ step: 'loading', note: `${failed} photo${failed > 1 ? 's' : ''} could not be loaded and will be left out (${reason}).` })
+    await shareBatch()
+  }
+
+  const busy = state.step === 'loading'
+  const label = busy ? 'Getting photos…'
+    : state.step === 'ready' ? 'Share now'
+      : state.step === 'more' ? `Share next photos (${state.from + 1}–${Math.min(state.from + MAX_FILES_PER_SHARE, state.total)} of ${state.total})`
+        : 'Share photos + details'
+  return (
+    <div className={`${CARD} p-4 mt-6`}>
+      <div className="flex items-start gap-3 mb-3">
+        <IconTile icon={Share2} tone="light" />
+        <div className="min-w-0">
+          <div className="font-semibold text-[#0f1117]">Share on WhatsApp</div>
+          <div className="text-sm text-[#5a5f72] leading-snug">
+            All photos sent from here, with the customer's details and serial numbers. Pick the group or chat in the next screen.
+          </div>
+        </div>
+      </div>
+      {state.step === 'message' ? (
+        <button type="button" onClick={() => { openWhatsApp('', text); setState({ step: 'done' }) }} className={`${BTN_PRIMARY} w-full py-3`}>
+          <Send className="w-4 h-4" /> Now send the message (pick the same chat)
+        </button>
+      ) : (
+        <button type="button" disabled={busy} onClick={onShare} className={`${BTN_PRIMARY} w-full py-3 disabled:opacity-60`}>
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />} {label}
+        </button>
+      )}
+      <button type="button" className={`${BTN_SECONDARY} w-full py-2.5 mt-2 text-sm`}
+        onClick={async () => {
+          const ok = await copyText(text)
+          setState((s) => ({ ...s, note: ok ? 'Message copied. Paste it in any chat.' : 'Could not copy on this phone.' }))
+        }}>
+        <Copy className="w-4 h-4" /> Copy message only
+      </button>
+      {state.note && <div className={`text-xs mt-2 ${state.step === 'error' ? 'text-[#c0392b]' : 'text-[#5a5f72]'}`}>{state.note}</div>}
+      {state.step === 'more' && <div className="text-xs mt-2 text-[#5a5f72]">WhatsApp takes 10 photos at a time. Tap again for the rest and pick the same chat.</div>}
+      {state.step === 'done' && <div className="text-xs mt-2 text-[#2d6647]">Shared. If the message didn't come with the photos, long-press in the chat and Paste: it is copied.</div>}
+    </div>
   )
 }
 
@@ -1039,8 +1170,8 @@ function PartEditor({ part, info, draft, slots, update, status, onSend, bar = tr
 }
 
 function setPhoto(update, slot) {
-  return async (file) => {
-    const photo = await prepPhoto(file, slot)
+  return async (file, how) => {
+    const photo = await prepPhoto(file, slot, how)
     update((d) => ({ ...d, photos: { ...d.photos, [slot]: photo } }))
   }
 }
@@ -1094,7 +1225,8 @@ function GeoPhotoSlot({ photo, update, note }) {
         fresh: !meta?.fallback || Date.now() - (file.lastModified || 0) < 10 * 60 * 1000,
       }
       const { blob, geo } = await makeGeoPhoto(raw, base, note)
-      update((d) => ({ ...d, photos: { ...d.photos, installation: { blob, raw, geo, uploaded: false, at: Date.now() } } }))
+      update((d) => ({ ...d, photos: { ...d.photos, installation: {
+        blob, raw, geo, uploaded: false, at: Date.now(), taken_at: base.taken_at, taken_how: 'camera' } } }))
     } finally {
       setBusy(false)
     }
@@ -1113,7 +1245,8 @@ function GeoPhotoSlot({ photo, update, note }) {
         source: 'gallery',
         fresh: Date.now() - takenMs < 24 * 3600 * 1000,
       }
-      update((d) => ({ ...d, photos: { ...d.photos, installation: { ...prepared, geo } } }))
+      update((d) => ({ ...d, photos: { ...d.photos, installation: {
+        ...prepared, geo, taken_at: geo.taken_at, taken_how: exif.taken_at ? 'exif' : 'file' } } }))
     } finally {
       setBusy(false)
     }
@@ -1228,7 +1361,8 @@ function PanelsEditor({ info, draft, slots, update }) {
     snap?.().then((blob) => {
       if (!blob) return
       update((d) => (d.serials[target]?.value === value
-        ? { ...d, photos: { ...d.photos, [slot]: { blob, uploaded: false, at: Date.now() } } }
+        ? { ...d, photos: { ...d.photos, [slot]: { blob, uploaded: false, at: Date.now(),
+          taken_at: new Date().toISOString(), taken_how: 'camera' } } }
         : d))
     }).catch(() => {})
     const left = next.slice(0, slots).filter((s) => !s).length
@@ -1394,7 +1528,7 @@ function InverterEditor({ info, draft, update }) {
   const shape = info.shapes?.inverter
   const s = draft.serial
 
-  const onCode = useCallback((text, format) => {
+  const onCode = useCallback((text, format, snap) => {
     const value = cleanSerial(text)
     const problem = serialProblem(value)
     if (problem) return { ok: false, message: `${problem}. That may be the WiFi code: scan the barcode under MODEL.` }
@@ -1405,7 +1539,19 @@ function InverterEditor({ info, draft, update }) {
     if (/qr/i.test(format || '') && (!shape || warn)) {
       return { ok: false, message: 'That is a QR code (usually the WiFi code). Scan the barcode under MODEL, or tap “Can\'t scan”.' }
     }
-    update((d) => ({ ...d, serial: { how: 'scan', value, format } }))
+    update((d) => {
+      const photos = { ...d.photos }
+      delete photos.label   // a label photo from before belongs to the old entry
+      return { ...d, serial: { how: 'scan', value, format, at: new Date().toISOString() }, photos }
+    })
+    // The picture the code was read from goes with it (office cross-check), like the panels.
+    snap?.().then((blob) => {
+      if (!blob) return
+      update((d) => (d.serial?.value === value
+        ? { ...d, photos: { ...d.photos, label: { blob, uploaded: false, at: Date.now(),
+          taken_at: new Date().toISOString(), taken_how: 'camera' } } }
+        : d))
+    }).catch(() => {})
     return { ok: true, message: warn ? `Saved — check: ${warn}` : 'Saved', done: true }
   }, [shape, update])
 
@@ -1418,8 +1564,9 @@ function InverterEditor({ info, draft, update }) {
         </div>
         {s?.how === 'scan' && (
           <div className="flex items-center gap-2 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] pl-3.5 pr-1.5 py-2">
+            {draft.photos.label && <Thumb photo={draft.photos.label} className="w-12 h-12 shrink-0" />}
             <div className="flex-1 font-mono text-lg font-bold break-all">{s.value}</div>
-            <button type="button" onClick={() => update((d) => ({ ...d, serial: null }))} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
+            <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
         )}
         {s?.how === 'scan' && shapeWarning(s.value, shape) && <div className="text-xs text-amber-700 mb-3">Check: {shapeWarning(s.value, shape)}</div>}

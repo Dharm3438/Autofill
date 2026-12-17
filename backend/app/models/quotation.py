@@ -222,3 +222,71 @@ def quotation_out(doc: dict, user_id: Optional[str] = None) -> dict:
     if user_id is not None:
         out["mine"] = doc.get("created_by") == user_id
     return out
+
+
+# ── A customer's quotation (bank loans) ──────────────────────────────────────
+# Made for every customer from their record, never typed and never saved in
+# `quotations` (the Quotations page lists only prospects). The browser draws it
+# with the same layout as the Quotations page (utils/quotationPdf.js) and puts
+# it in the document Download as <Name>_Quotation.pdf. No date is printed.
+UNITS_PER_KW = 120                      # "Up to X units per month" = kW × 120
+CUSTOMER_QUOTATION_FIELDS = (
+    "CONSUMER_NAME", "CONSUMER_ADDRESS", "PIN_CODE", "CONSUMER_PHONE", "SOLAR_CAPACITY",
+    "INSTALLATION_TYPE", "PHASE", "INVERTER_MAKE", "INVERTER_CAPACITY", "INVERTER_GUARANTEE",
+    "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL", "PANEL_GUARANTEE", "SYSTEM_COST",
+    "portal.subsidy_amount",
+)
+# What the quotation can't do without, with the label the toast names.
+_QUOTATION_NEEDS = (
+    ("CONSUMER_NAME", "Name"), ("SOLAR_CAPACITY", "Solar Capacity"),
+    ("INVERTER_MAKE", "Inverter Make"), ("INVERTER_CAPACITY", "Inverter Capacity"),
+    ("PANEL_COMPANY", "Panel Company"), ("PANEL_WATT", "Panel Watt"), ("NO_OF_PANEL", "No of Panels"),
+    ("SYSTEM_COST", "System Cost"),
+)
+
+
+def _years(n) -> Optional[str]:
+    return None if n is None else f"{int(n)} YEAR"
+
+
+def customer_quotation(customer: dict) -> dict:
+    """The quotation's fields from a customer record (the browser's
+    layoutQuotation reads them), or {"missing": why} when it can't be made.
+    Price = SYSTEM_COST; subsidy = customer_subsidy (portal / by kW /
+    Commercial 0); no date."""
+    from .installation import customer_subsidy   # here: installation imports a lot
+
+    blank = [label for key, label in _QUOTATION_NEEDS if customer.get(key) in (None, "")]
+    if blank:
+        return {"missing": f"Quotation not added: {', '.join(blank)} not set."}
+    kw = float(customer["SOLAR_CAPACITY"])
+    total = int(customer["SYSTEM_COST"])
+    subsidy = min(customer_subsidy(customer), total)
+    address = customer.get("CONSUMER_ADDRESS") or None
+    pin = customer.get("PIN_CODE")
+    if address and pin and str(pin) not in address:
+        address = f"{address} - {pin}"
+    mobile = re.sub(r"\D", "", str(customer.get("CONSUMER_PHONE") or ""))
+    return {
+        **DEFAULT_HEADER,
+        "customer_name": customer["CONSUMER_NAME"],
+        "address": address,
+        "mobile": mobile if PHONE_RE.match(mobile) else None,
+        "date": None,
+        "system_kw": kw,
+        "installation_type": customer.get("INSTALLATION_TYPE") or "Residential",
+        "phase": customer.get("PHASE") or "Single Phase",
+        "cable_size": default_cable(kw),
+        "inverter_make": customer["INVERTER_MAKE"],
+        "inverter_kw": float(customer["INVERTER_CAPACITY"]),
+        "inverter_warranty": _years(customer.get("INVERTER_GUARANTEE")),
+        "panel_company": customer["PANEL_COMPANY"],
+        "panel_watt": int(customer["PANEL_WATT"]),
+        "no_of_panels": int(customer["NO_OF_PANEL"]),
+        "panel_type": DEFAULT_PANEL_TYPE,
+        "panel_warranty": _years(customer.get("PANEL_GUARANTEE")),
+        "monthly_units": max(1, round(kw * UNITS_PER_KW)),
+        "total_pay": total,
+        "subsidy": subsidy,
+        "price_after_subsidy": total - subsidy,
+    }

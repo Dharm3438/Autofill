@@ -192,14 +192,24 @@ def summarize_steps(steps: List[dict]) -> dict:
     }
 
 
+# Once either of these is ticked the customer leaves "In progress" for
+# "RTS & subsidy": the site and office work is in, only the net meter and the
+# subsidy are left (the Installations page's status strip).
+RTS_STATUS_STEPS = ("rts_upload", "net_meter")
+
+
 def compute_overall_status(steps: List[dict]) -> str:
-    """not_started (0 done) / in_progress (some done) / completed (all done)."""
+    """not_started (0 done) / in_progress (some done) / rts_subsidy (RTS upload
+    or net meter done, not everything) / completed (all done). The overview
+    pipeline (`_overview_base_pipeline`) computes the same in MongoDB."""
     total = len(steps)
-    done = sum(1 for s in steps if s.get("status") == "done")
-    if total == 0 or done == 0:
+    done = {s.get("key") for s in steps if s.get("status") == "done"}
+    if total == 0 or not done:
         return "not_started"
-    if done == total:
+    if len(done) >= total:
         return "completed"
+    if done & set(RTS_STATUS_STEPS):
+        return "rts_subsidy"
     return "in_progress"
 
 
@@ -345,13 +355,30 @@ def subsidy_for_kw(kw) -> int:
     return int(round(amount))
 
 
-def customer_subsidy(customer: dict) -> int:
-    """The subsidy a customer gets: the portal's own amount (portal.subsidy_amount,
-    filled by the portal MIS import) when there is one, else subsidy_for_kw(SOLAR_CAPACITY)."""
+# Where a customer's subsidy figure comes from (customer_subsidy_info):
+#   portal     — the portal's own amount (portal.subsidy_amount, MIS import)
+#   kw         — worked out from SOLAR_CAPACITY (subsidy_for_kw)
+#   commercial — a Commercial installation: no PM Surya Ghar subsidy, ₹0
+SUBSIDY_SOURCES = ("portal", "kw", "commercial")
+
+
+def customer_subsidy_info(customer: dict) -> tuple:
+    """(amount, source) of the subsidy a customer gets: the portal's own amount
+    when there is one (it wins even for a Commercial customer: it is what the
+    portal will pay); else ₹0 for a Commercial installation; else
+    subsidy_for_kw(SOLAR_CAPACITY). Callers must read INSTALLATION_TYPE and
+    portal.subsidy_amount along with SOLAR_CAPACITY."""
     amount = (customer.get("portal") or {}).get("subsidy_amount")
     if isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0:
-        return int(amount)
-    return subsidy_for_kw(customer.get("SOLAR_CAPACITY"))
+        return int(amount), "portal"
+    if customer.get("INSTALLATION_TYPE") == "Commercial":
+        return 0, "commercial"
+    return subsidy_for_kw(customer.get("SOLAR_CAPACITY")), "kw"
+
+
+def customer_subsidy(customer: dict) -> int:
+    """The subsidy a customer gets (see customer_subsidy_info)."""
+    return customer_subsidy_info(customer)[0]
 
 
 # Request payments stages, in the order the money is asked for.

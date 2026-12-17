@@ -31,8 +31,13 @@ router = APIRouter(prefix="/signing", tags=["signing"])
 # (like quotations and receipts): create-link makes the link, the browser opens
 # wa.me/<CONSUMER_PHONE> with the message typed, the admin taps Send there.
 # Nothing tells us whether they did, so the tap on our WhatsApp button (or
-# Copy link) is what marks it sent (`PUT /sent/{customer_id}`). The OTP still
-# goes to the customer's email, so an email is required as well as a mobile.
+# Copy link) is what marks it sent (`PUT /sent/{customer_id}`). With the OTP on
+# (SIGNING_OTP_REQUIRED) the code goes to the customer's email, so an email is
+# required as well as a mobile; with it off, only the mobile.
+
+def otp_required() -> bool:
+    """SIGNING_OTP_REQUIRED, read on each call (tests can patch settings)."""
+    return bool(settings.SIGNING_OTP_REQUIRED)
 
 def mask_email(email) -> str | None:
     """'ramesh.patel@gmail.com' -> 'ra•••••••••l@gmail.com' (domain kept, so the
@@ -76,7 +81,7 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
     phone = _ten_digit_phone(customer.get("CONSUMER_PHONE"))
     if not phone:
         raise HTTPException(status_code=400, detail="Customer has no 10-digit mobile number to send the link to on WhatsApp")
-    if not customer.get("CONSUMER_EMAIL"):
+    if otp_required() and not customer.get("CONSUMER_EMAIL"):
         raise HTTPException(status_code=400, detail="Customer has no email address (the OTP is sent to it)")
 
     # Only the stamped NP first page is mandatory before the customer is sent the
@@ -103,7 +108,20 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
     })
     if generation_running(customer):
         raise refreshing
-    if (customer.get("r2_prefix") and customer.get("docs_version") != DOCS_VERSION
+    # Some documents were left out of the last generation (they wait for the
+    # inverter serial / installation date): the customer signs the whole set or
+    # nothing. Once those details are filled in, the documents are remade here.
+    held_before = bool(customer.get("docs_held"))
+    if held_before:
+        from ..services.doc_generation import documents_on_hold, held_message
+        held = documents_on_hold(customer)
+        if held:
+            raise HTTPException(status_code=400, detail=(
+                f"{held_message(held)} The signing link can be sent once every document is made."))
+        if validate_customer_for_generation(customer):
+            raise HTTPException(status_code=400, detail=(
+                "Some documents aren't made yet. Generate the documents, then send the link."))
+    if (customer.get("r2_prefix") and (held_before or customer.get("docs_version") != DOCS_VERSION)
             and not validate_customer_for_generation(customer)):
         # Claimed in one step: the window retries every 3 s, so only one remake starts.
         if not await claim_generation(db, oid):
@@ -111,7 +129,8 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
         from .documents import _generate_task
         _start_background(_generate_task(customer_id, customer))
         raise HTTPException(status_code=409, detail={
-            "message": "Updating the documents to the latest layout. The link will be ready in a moment…",
+            "message": ("Making the remaining documents. The link will be ready in a moment…" if held_before
+                        else "Updating the documents to the latest layout. The link will be ready in a moment…"),
             "refreshing": True,
         })
 
@@ -137,6 +156,7 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
         "customer_name": customer.get("CONSUMER_NAME"),
         "phone": phone,
         "email": customer.get("CONSUMER_EMAIL"),
+        "otp_required": otp_required(),
     }}
 
 
@@ -173,7 +193,10 @@ async def mark_signing_link_sent(customer_id: str, body: LinkSentBody,
         update["signing_status"] = "sent"
     await db.customers.update_one({"_id": oid}, {"$set": update})
     await db.signing_submissions.update_one({"token": body.token}, {"$set": {"sent_at": now, "sent_via": body.via}})
-    await activity.record("signing_link_sent", user, customer=customer, detail={"via": body.via})
+    detail = {"via": body.via}
+    if not otp_required():
+        detail["otp_skipped"] = True
+    await activity.record("signing_link_sent", user, customer=customer, detail=detail)
     return {"success": True, "message": "Signing link marked as sent", "data": {
         "signing_status": update.get("signing_status", customer.get("signing_status")),
         "signing_link_sent_at": now,
@@ -251,7 +274,9 @@ async def verify_token(token: str):
         # The code was already entered on this link: a page reopened on the same
         # device (which also kept the step locally) resumes after the OTP step
         # instead of asking for a new code (asking would reset this flag).
-        "otp_verified": bool(submission.get("otp_verified")),
+        # otp_required false (SIGNING_OTP_REQUIRED off): the page skips the code.
+        "otp_required": otp_required(),
+        "otp_verified": bool(submission.get("otp_verified")) or not otp_required(),
         "documents": documents,
     }}
 
@@ -319,6 +344,9 @@ async def send_otp(token: str, force: bool = False):
     submission = await db.signing_submissions.find_one({"token": token})
     if not submission:
         raise HTTPException(status_code=404, detail="Invalid link")
+    # OTP off: nothing to send (a page opened before the switch still works).
+    if not otp_required():
+        return {"success": True, "message": "No code needed"}
 
     customer = await db.customers.find_one({"_id": ObjectId(submission["customer_id"])},
                                            {"CONSUMER_NAME": 1, "CONSUMER_EMAIL": 1})
@@ -366,6 +394,10 @@ class OTPBody(BaseModel):
 @router.post("/verify-otp/{token}")
 async def verify_otp(token: str, body: OTPBody):
     db = get_db()
+    if not otp_required():
+        if not await db.signing_submissions.find_one({"token": token}, {"_id": 1}):
+            raise HTTPException(status_code=404, detail="Invalid link")
+        return {"success": True, "message": "No code needed"}
     # Every guess is counted first, in one step, so parallel requests can't
     # get more than MAX_OTP_ATTEMPTS tries.
     submission = await db.signing_submissions.find_one_and_update(
@@ -410,7 +442,7 @@ async def submit_signing(token: str, body: SubmitBody, background_tasks: Backgro
     submission = await db.signing_submissions.find_one({"token": token})
     if not submission:
         raise HTTPException(status_code=404, detail="Invalid link")
-    if not submission.get("otp_verified"):
+    if otp_required() and not submission.get("otp_verified"):
         raise HTTPException(status_code=403, detail="OTP not verified")
     if submission.get("submitted"):
         raise HTTPException(status_code=409, detail="Already submitted")
@@ -487,6 +519,8 @@ async def _submit(db, token: str, submission: dict, body: "SubmitBody", backgrou
         {"$set": {
             "submitted": True,
             "submitted_at": now.isoformat(),
+            # Signed without the email code (SIGNING_OTP_REQUIRED off).
+            "otp_skipped": not submission.get("otp_verified"),
             "download_expires_at": download_expires_at,
         }}
     )
@@ -502,8 +536,12 @@ async def _submit(db, token: str, submission: dict, body: "SubmitBody", backgrou
     background_tasks.add_task(_regen_after_signing, customer_id, {
         IMAGE_FOR_KEY[key]: data for data, key, _mime in images
     })
-    await activity.record("customer_signed", None, customer=customer,
-                          detail={"installation_photo": True} if photo_saved else None)
+    detail = {}
+    if photo_saved:
+        detail["installation_photo"] = True
+    if not submission.get("otp_verified"):
+        detail["otp_skipped"] = True
+    await activity.record("customer_signed", None, customer=customer, detail=detail or None)
 
     return {"success": True, "message": "Documents signed successfully"}
 

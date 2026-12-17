@@ -46,6 +46,7 @@ class P:
     QUOTATIONS_ALL = "quotations:all"          # Quotations page: see everyone's quotations, view only (admin only)
     INVOICES_MANAGE = "invoices:manage"        # tax invoices: make / edit / print / send (admin only)
     ACTIVITY_VIEW = "activity:view"            # Activity page: what everyone did on a day, old → new values (admin only)
+    SUBSIDY_CHECK = "subsidy:check"            # Subsidy check: upload the portal MIS, tick Subsidy Received (admin only)
     SITE_REVIEW = "site:review"                # Site work: send workers the site link, review / correct what they sent (admin only)
 
 

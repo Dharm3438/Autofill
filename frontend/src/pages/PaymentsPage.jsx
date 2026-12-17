@@ -3,7 +3,7 @@ import AmountInput from '../components/AmountInput'
 import {
   HandCoins, RefreshCw, ChevronRight, Phone, ExternalLink, MessageCircle,
   Copy, X, Construction, SunMedium, Landmark, AlertCircle, IndianRupee, Save, Check, Search,
-  Clock3, CheckCircle2,
+  Clock3, CheckCircle2, Printer,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getPaymentsDue } from '../api/payments'
@@ -13,8 +13,11 @@ import ComboBox from '../components/ComboBox'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
-import { searchWords, searchPlan, matchesWords } from '../utils/search'
+import { searchWords, searchPlan, matchesWords, onlySimilar, exactFirst } from '../utils/search'
+import SimilarBadge from '../components/SimilarBadge'
 import InstallationModal from '../components/InstallationModal'
+import { openPrintWindow } from '../utils/printInstallations'
+import { printRequestPayments } from '../utils/printRequestPayments'
 
 // Admin Request payments page. The server (GET /api/payments/due) decides who
 // owes what in which stage; this page groups by dealer, filters, and builds the
@@ -70,6 +73,9 @@ const CARD_HELP = {
 }
 const SINCE_FOR_WORK = { structure: 'structure', panels: 'installed', subsidy: 'subsidy' }
 const isMoneyStage = (key) => STAGES.some((s) => s.key === key)
+// Where a customer's subsidy figure comes from (server's subsidy_source).
+const SUBSIDY_FROM = { portal: ' (portal)', kw: ' (by kW)' }
+const subsidyFrom = (c) => SUBSIDY_FROM[c.subsidy_source] || ''
 const cardMark = (s) => s.mark || s.n
 
 // Totals of a set of rows, for tracking a month: sale value, received, balance
@@ -243,7 +249,15 @@ export default function PaymentsPage() {
     (c) => (searching ? matchesWords(words, searchable(c)) : inPeriod(c, period.period, period.from, period.to)),
     [searching, words, period],
   )
-  const customers = useMemo(() => allCustomers.filter(keep), [allCustomers, keep])
+  // A search lists exact matches first, then similar spellings (tagged).
+  const customers = useMemo(() => {
+    const kept = allCustomers.filter(keep)
+    if (!searching) return kept
+    return exactFirst(
+      kept.map((c) => (onlySimilar(query, searchable(c)) ? { ...c, similar: true } : c)),
+      (c) => c.similar,
+    )
+  }, [allCustomers, keep, searching, query])
   // "System cost not set" cuts across the cards: started or not.
   const noCost = useMemo(() => customers.filter((c) => !c.cost_set), [customers])
   const shownNoCost = noCost.filter((c) => !dealer || dealerKey(c.dealer) === dealer)
@@ -289,6 +303,50 @@ export default function PaymentsPage() {
   const clearAll = () => { setStage(''); setDealer(''); clearSearch(); setPeriodPart({ period: '', from: '', to: '' }) }
   const stageName = stage === NO_COST ? 'Cost not set' : STAGE[stage]?.short
 
+  // Print: exactly the customers shown (period or search, card, dealer), with
+  // their system and every payment — fetched only now (?details=true).
+  const [printing, setPrinting] = useState(false)
+  async function handlePrint() {
+    const shown = stage === NO_COST ? shownNoCost : shownRows
+    if (!shown.length) {
+      toast.error('Nothing to print — no customers match the current filters')
+      return
+    }
+    const win = openPrintWindow()
+    if (!win) {
+      toast.error('Allow pop-ups to print the report')
+      return
+    }
+    setPrinting(true)
+    try {
+      const res = await getPaymentsDue({ details: true })
+      const full = new Map(res.data.data.customers.map((r) => [r.id, r]))
+      const rows = shown.map((c) => full.get(c.id)).filter(Boolean)
+      const phones = Object.fromEntries((res.data.data.dealers || [])
+        .filter((d) => d.dealer).map((d) => [d.dealer, d.phone]))
+      const when = searching ? `Search "${query.trim()}" (every month)`
+        : period.period === 'custom'
+          ? `Registered ${period.from ? fmtDate(period.from) : 'start'} to ${period.to ? fmtDate(period.to) : 'today'}`
+          : period.period ? `Registered in ${monthLabel(period.period)}` : 'All months'
+      const filterText = [
+        when,
+        stage ? `Stage: ${stageName}` : '',
+        dealer ? `Dealer: ${dealer === NO_DEALER ? 'No dealer' : dealer}` : '',
+        'new customers, not on hold',
+      ].filter(Boolean).join(' · ')
+      const ok = printRequestPayments(rows, {
+        win, dealerPhones: phones, filterText,
+        dealerOrder: shownDealers.map((d) => d.dealer),
+      })
+      if (!ok) toast.error('The print window was closed')
+    } catch {
+      win.close()
+      toast.error('Failed to load payments for printing')
+    } finally {
+      setPrinting(false)
+    }
+  }
+
   return (
     <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
       {/* Header */}
@@ -297,6 +355,10 @@ export default function PaymentsPage() {
           <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Request payments</h1>
           <p className={`hidden sm:block text-[13px] ${muted} truncate`}>Who owes what now, dealer by dealer · new customers, not on hold</p>
         </div>
+        <button onClick={handlePrint} disabled={!data || printing} className={btnGhost}
+          title="Print what is shown: a summary, then each dealer on their own pages with every payment by date">
+          <Printer className={`w-4 h-4 ${printing ? 'animate-pulse' : ''}`} /> {printing ? 'Preparing…' : 'Print'}
+        </button>
         <button onClick={load} className={btnGhost} title="Fetch the latest numbers">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </button>
@@ -559,7 +621,7 @@ export default function PaymentsPage() {
                     <ul className="border-t border-gray-100 dark:border-white/5 divide-y divide-gray-100 dark:divide-white/5">
                       {rows
                         .slice()
-                        .sort((a, b) => STAGE[a.stage].n - STAGE[b.stage].n || b.due - a.due || a.name.localeCompare(b.name))
+                        .sort((a, b) => !!a.similar - !!b.similar || STAGE[a.stage].n - STAGE[b.stage].n || b.due - a.due || a.name.localeCompare(b.name))
                         .map((c) => (
                           <CustomerRow key={c.id} c={c} onOpen={() => setManageCustomer({ id: c.id, CONSUMER_NAME: c.name })} />
                         ))}
@@ -711,6 +773,7 @@ function NoCostRow({ c, onSaved, onOpen }) {
         <button onClick={onOpen} className="text-left text-[14px] font-semibold text-gray-900 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-300 hover:underline underline-offset-2 break-words">
           {c.work === 'subsidy' && <SubsidyTick />}{c.name}
         </button>
+        {c.similar && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
         <p className={`text-[12px] ${muted} tabular-nums`}>
           {[c.dealer || 'No dealer', c.kw ? `${c.kw} kW` : null, WORK_LABEL[c.work],
             c.registered ? `registered ${fmtDate(c.registered)}` : null,
@@ -758,7 +821,7 @@ function CustomerRow({ c, onOpen }) {
   const s = STAGE[c.stage]
   const paidPct = c.target ? Math.min(c.received / c.target, 1) * 100 : 0
   const sinceLabel = c.subsidy_pending ? 'installed' : (s.since || SINCE_FOR_WORK[c.work])
-  const paidLine = `Paid ${fmtINR(c.received)} of ${fmtINR(c.target)}${isMoneyStage(c.stage) && c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)} later` : ''}${c.stage === 'paid_up' && c.balance > 0 ? ` · ${fmtINR(c.balance)} later` : ''}`
+  const paidLine = `Paid ${fmtINR(c.received)} of ${fmtINR(c.target)}${isMoneyStage(c.stage) && c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)}${subsidyFrom(c)} later` : ''}${c.stage === 'paid_up' && c.balance > 0 ? ` · ${fmtINR(c.balance)} later` : ''}`
   // Right-hand column: what is due now, else where they stand.
   const status = c.due > 0 ? null
     : !c.cost_set ? ['Cost not set', 'text-rose-600 dark:text-rose-400']
@@ -774,6 +837,7 @@ function CustomerRow({ c, onOpen }) {
         <button onClick={onOpen} className="max-w-full text-left text-[13px] font-semibold text-gray-900 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-300 hover:underline underline-offset-2 break-words sm:truncate">
           {c.stage === 'balance' && !c.subsidy_pending && <SubsidyTick />}{c.name}
         </button>
+        {c.similar && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
         <p className={`text-[11.5px] ${muted} truncate tabular-nums`}>
           {[
             c.kw ? `${c.kw} kW` : '',
@@ -790,7 +854,7 @@ function CustomerRow({ c, onOpen }) {
         {c.cost_set ? (
           <p className={`text-[10.5px] mt-1 ${muted} truncate tabular-nums`} title={paidLine}>
             Paid {fmtINR(c.received)} of {fmtINR(c.target)}
-            {isMoneyStage(c.stage) && c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)} later` : ''}
+            {isMoneyStage(c.stage) && c.stage !== 'balance' && c.subsidy ? ` · subsidy ${fmtINR(c.subsidy)}${subsidyFrom(c)} later` : ''}
             {c.stage === 'paid_up' && c.balance > 0 ? ` · ${fmtINR(c.balance)} later` : ''}
           </p>
         ) : (

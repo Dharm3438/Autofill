@@ -1,4 +1,5 @@
-"""Signing-page OTP: stored only as a hash, 5 wrong guesses, 60 s between sends.
+"""Signing-page OTP: stored only as a hash, 5 wrong guesses, 60 s between sends;
+switched off with SIGNING_OTP_REQUIRED=false.
 
 Run: python -m unittest discover -s tests -p "test_signing_otp.py" (needs mongomock).
 """
@@ -73,6 +74,8 @@ class OtpTest(unittest.TestCase):
         patches = [
             mock.patch.object(signing, "get_db", lambda: self.db),
             mock.patch.object(signing_service, "send_otp_email", lambda c, otp: self.sent.append(otp)),
+            # OTP on for these tests (the default is off for now).
+            mock.patch.object(signing.settings, "SIGNING_OTP_REQUIRED", True),
         ]
         for p in patches:
             p.start()
@@ -152,6 +155,70 @@ class OtpTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             self.send(force=True)
         self.assertEqual(ctx.exception.status_code, 429)
+
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class OtpSwitchedOffTest(OtpTest):
+    """SIGNING_OTP_REQUIRED=false: the link opens straight away, no code is emailed."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(signing.settings, "SIGNING_OTP_REQUIRED", False)
+        p.start()
+        self.addCleanup(p.stop)
+        self.raw.customers.update_one({}, {"$set": {"signing_manifest": []}})
+
+    def submit(self):
+        reached = mock.AsyncMock(return_value={"success": True})
+        with mock.patch.object(signing, "_submit", reached):
+            run(signing.submit_signing(self.token, signing.SubmitBody(), None))
+        return reached
+
+    def test_page_is_told_no_code_is_needed(self):
+        data = run(signing.verify_token(self.token))["data"]
+        self.assertFalse(data["otp_required"])
+        self.assertTrue(data["otp_verified"])
+
+    def test_no_code_is_emailed(self):
+        self.send()
+        self.send(force=True)
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(self.sub().get("otp_hash"))
+
+    def test_verify_answers_ok_without_a_code(self):
+        self.assertTrue(run(signing.verify_otp(self.token, signing.OTPBody(otp="")))["success"])
+        with self.assertRaises(HTTPException) as ctx:
+            run(signing.verify_otp("nope", signing.OTPBody(otp="")))
+        self.assertEqual(ctx.exception.status_code, 404)
+
+    def test_submit_goes_through_without_a_code(self):
+        self.submit().assert_awaited_once()
+
+    # The OtpTest cases below test the code itself, which is off here.
+    test_only_a_hash_is_stored = test_right_code_verifies = None
+    test_five_wrong_guesses_throw_the_code_away = test_reload_does_not_email_again = None
+    test_resend_waits_a_minute_then_sends_a_new_code = test_new_code_resets_the_guesses = None
+    test_sends_per_link_are_capped = None
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class OtpSwitchedOnTest(OtpTest):
+    def test_page_is_told_a_code_is_needed(self):
+        self.raw.customers.update_one({}, {"$set": {"signing_manifest": []}})
+        data = run(signing.verify_token(self.token))["data"]
+        self.assertTrue(data["otp_required"])
+        self.assertFalse(data["otp_verified"])
+
+    def test_submit_needs_the_code(self):
+        with self.assertRaises(HTTPException) as ctx:
+            run(signing.submit_signing(self.token, signing.SubmitBody(), None))
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    test_only_a_hash_is_stored = test_right_code_verifies = None
+    test_five_wrong_guesses_throw_the_code_away = test_reload_does_not_email_again = None
+    test_resend_waits_a_minute_then_sends_a_new_code = test_new_code_resets_the_guesses = None
+    test_sends_per_link_are_capped = None
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ backend/**/__pycache__/
 backend/**/*.pyc
 backend/.env
 backend/generated_docs/
+backend/datasheets_build/
 backend/test_output/
 # Customer data backups (scripts/customer_data.py export)
 backend/backups/

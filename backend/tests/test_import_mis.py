@@ -285,5 +285,22 @@ class MisImportTest(unittest.TestCase):
             self.assertNotIn(k, out)
 
 
+
+
+class MergePortalTest(unittest.TestCase):
+    """A newer file that leaves the subsidy amount blank keeps the stored one."""
+
+    def test_blank_subsidy_keeps_stored_amount(self):
+        stored = {"subsidy_amount": 78_000, "status": "Installed", "last_comment": "old"}
+        merged = ip.merge_portal(stored, {"subsidy_amount": None, "status": "Inspected", "last_comment": None})
+        self.assertEqual(merged, {"subsidy_amount": 78_000, "status": "Inspected", "last_comment": None})
+
+    def test_new_amount_replaces_stored(self):
+        self.assertEqual(ip.merge_portal({"subsidy_amount": 78_000}, {"subsidy_amount": 60_000})["subsidy_amount"], 60_000)
+
+    def test_nothing_stored(self):
+        self.assertEqual(ip.merge_portal(None, {"subsidy_amount": None}), {"subsidy_amount": None})
+
+
 if __name__ == "__main__":
     unittest.main()

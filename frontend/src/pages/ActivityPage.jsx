@@ -5,7 +5,8 @@ import { getActivity } from '../api/activity'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR } from '../utils/format'
-import { searchWords, searchPlan, matchesWords } from '../utils/search'
+import { searchWords, searchPlan, matchesWords, onlySimilar } from '../utils/search'
+import SimilarBadge from '../components/SimilarBadge'
 import InstallationModal from '../components/InstallationModal'
 
 // Admin Activity page: what everyone did on one day (GET /api/activity).
@@ -128,6 +129,7 @@ function Entry({ e, label, onOpen }) {
               <button onClick={onOpen}
                 className="font-semibold text-[#1a3a2a] dark:text-emerald-300 hover:underline text-left">{e.subject}</button>
             ) : <b className="font-semibold text-gray-900 dark:text-gray-100">{e.subject}</b>)}
+            {e.similar && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
           </p>
           <span className={`inline-flex items-center gap-1.5 px-2 h-5 rounded-md text-[11px] font-semibold ring-1 ring-inset whitespace-nowrap ${TAG[e.category] || TAG.acc}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${DOT[e.category] || DOT.acc}`} />{label}
@@ -193,8 +195,11 @@ export default function ActivityPage() {
   const catLabel = useMemo(() => Object.fromEntries((data?.categories || []).map((c) => [c.id, c.label])), [data])
   // Words found nowhere in the day are matched loosely (misspelt names).
   const words = useMemo(() => searchPlan(searchWords(query), entries.map(searchable)), [query, entries])
+  // A timeline stays in time order; entries found only by a similar spelling are tagged.
   const base = useMemo(() => entries.filter((e) => (showLogins || e.category !== 'login')
-    && (!person || e.user_id === person) && matchesWords(words, searchable(e))), [entries, showLogins, person, words])
+    && (!person || e.user_id === person) && matchesWords(words, searchable(e)))
+    .map((e) => (words.length && onlySimilar(query, searchable(e)) ? { ...e, similar: true } : e)),
+  [entries, showLogins, person, words, query])
   const visible = cat === 'all' ? base : base.filter((e) => e.category === cat)
   const catCount = (id) => (id === 'all' ? base.length : base.filter((e) => e.category === id).length)
   const cats = (data?.categories || []).filter((c) => c.id !== 'login' || showLogins)

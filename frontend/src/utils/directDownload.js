@@ -28,21 +28,66 @@ export async function stampInFront(stamp, base) {
   return out.save()
 }
 
-// files: [{ name, url, stamp_url? }] from a /links endpoint → a zip Blob.
-export async function zipFromLinks(files) {
+// The inverter + panel datasheet ({ name, urls } from /links, inverter first)
+// joined into one PDF. Its own step: if R2 can't give it, the rest of the
+// bundle still downloads (null = left out).
+async function datasheetEntry(sheet) {
+  if (!sheet?.urls?.length) return null
+  try {
+    const [first, ...rest] = await Promise.all(sheet.urls.map(fetchBytes))
+    let bytes = first
+    for (const next of rest) bytes = await stampInFront(bytes, next)
+    return [sheet.name, bytes]
+  } catch (err) {
+    console.warn('Datasheet left out of the download.', err)
+    return null
+  }
+}
+
+// The customer's quotation (bank loans): drawn here from the values /links
+// sends (`quotation`, models/quotation.py customer_quotation), with the same
+// layout as the Quotations page. Like the datasheet, a failure only leaves it out.
+async function quotationEntry(quotation, name) {
+  if (!quotation || quotation.missing) return null
+  try {
+    const { buildQuotationPdf } = await import('./quotationPdf')
+    return [name, await buildQuotationPdf(quotation)]
+  } catch (err) {
+    console.warn('Quotation left out of the download.', err)
+    return null
+  }
+}
+
+// "<Name>_Quotation.pdf", named like the generated documents (sanitize() in
+// services/doc_generation.py).
+export function quotationZipName(customerName) {
+  const name = String(customerName || '').replace(/[\\/*?:"<>|]/g, '_').trim()
+  return name ? `${name}_Quotation.pdf` : 'Quotation.pdf'
+}
+
+// files: [{ name, url, stamp_url? }] from a /links endpoint (+ its datasheet and
+// quotation) → { blob: the zip, datasheet / quotation: true when it went in }.
+export async function zipFromLinks(files, datasheet = null, quotation = null, customerName = '') {
   const { zipSync } = await import('fflate')
   const stamps = new Map()
   const stamp = (url) => {
     if (!stamps.has(url)) stamps.set(url, fetchBytes(url))
     return stamps.get(url)
   }
-  const entries = await Promise.all(files.map(async (f) => {
-    let data = await fetchBytes(f.url)
-    if (f.stamp_url) data = await stampInFront(await stamp(f.stamp_url), data)
-    return [f.name, data]
-  }))
+  const [entries, sheet, quote] = await Promise.all([
+    Promise.all(files.map(async (f) => {
+      let data = await fetchBytes(f.url)
+      if (f.stamp_url) data = await stampInFront(await stamp(f.stamp_url), data)
+      return [f.name, data]
+    })),
+    datasheetEntry(datasheet),
+    quotationEntry(quotation, quotationZipName(customerName)),
+  ])
+  if (sheet) entries.push(sheet)
+  if (quote) entries.push(quote)
   // PDFs are already compressed: store them as they are, like the server zip.
-  return new Blob([zipSync(Object.fromEntries(entries), { level: 0 })], { type: 'application/zip' })
+  const blob = new Blob([zipSync(Object.fromEntries(entries), { level: 0 })], { type: 'application/zip' })
+  return { blob, datasheet: Boolean(sheet), quotation: Boolean(quote) }
 }
 
 // { url, first_page_url? } from /np-agreement/links → the whole agreement as a PDF Blob.

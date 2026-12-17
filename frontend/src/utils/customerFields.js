@@ -89,6 +89,7 @@ export const SECTIONS = [
       { key: 'INSTALLATION_CITY',        label: 'City', type: 'combo', required: true, catalog: 'city' },
       { key: 'DISCOM_REGISTERED_OFFICE', label: 'DISCOM Registered Office', required: true, span: 2 },
       { key: 'SYSTEM_COST',              label: 'System Cost (₹)', kind: 'money', required: true },
+      // No Inspection tick box: the portal stage comes from the Portal page's MIS upload.
     ],
   },
   {

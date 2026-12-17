@@ -12,8 +12,10 @@ from ..models.installation import (
     hold_query,
     HoldUpdate,
     payment_info,
+    customer_subsidy_info,
     PAYMENT_EXPRESSIONS,
     PAYMENT_STATUSES,
+    RTS_STATUS_STEPS,
     compute_serials_update,
     InstallationStepUpdate,
     InstallationGroupUpdate,
@@ -36,10 +38,11 @@ from bson import ObjectId
 from datetime import datetime, timezone
 from ..core.localtime import local_today
 from ..services import activity
-from ..services.fuzzy_search import search_filter
+from ..services.fuzzy_search import search_plan
 from ..models.customer import (
-    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query,
+    EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, portal_query,
 )
+from ..models.portal_stage import OUR_STAGES, STAGE_KEYS, customer_stage, stage_query
 
 router = APIRouter(prefix="/installations", tags=["installations"])
 
@@ -56,27 +59,49 @@ _OVERVIEW_FIELDS = (
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
-    "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE",
+    "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found", "INSTALLATION_TYPE",
+    "SUBSIDY_APP_NO", "portal_stage",
+    # Who each Today job is assigned to: a pending step whose job has a worker
+    # shows amber ("assigned") instead of red on the row and the 45-day plan.
+    "today_assign",
+    # The portal's own subsidy amount (MIS import): the 45-day plan's Work plan
+    # view works out each customer's own share with it (customer_subsidy_info).
+    "portal.subsidy_amount",
 )
 
-# The "Bank loan / Name change" filter: customers carrying that flag.
+# The "Only" filter (Bank loan / Name change): customers carrying that flag.
 FLAG_QUERIES = {
     "bank_loan": {"BANK_LOAN": {"$nin": [None, ""]}},
     "name_change": {"NAME_CHANGE": True},
 }
+
+
+def portal_stage_filter(value: str) -> dict:
+    """`?portal_stage=` one stage key (models/portal_stage.py) or "ours" (every
+    stage whose next move is ours on the portal). ValueError otherwise."""
+    if value == "ours":
+        return {"portal_stage": {"$in": list(OUR_STAGES)}}
+    if value not in STAGE_KEYS:
+        raise ValueError(f"Unknown portal stage: {value}")
+    return stage_query(value)
 
 _STEP_KEY_LIST = [s["key"] for s in INSTALLATION_STEPS]
 _TOTAL_STEPS = len(_STEP_KEY_LIST)
 
 OVERVIEW_PAGE_SIZE_MAX = 100
 
+# The status strip, in page order (compute_overall_status / `_status`).
+OVERVIEW_STATUSES = ("not_started", "in_progress", "rts_subsidy", "completed")
+
 # Overview sort orders. Each ends in name then _id so paging is stable.
-# Progress and money ahead break ties latest-first on _date_sort, the
+# Progress and money received break ties latest-first on _date_sort, the
 # registered date (models/customer.registered_date: portal date, else
 # application date, else the day added).
 SORTS = {
     "progress": {"_done_count": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
-    "money_ahead": {"_money_ahead": -1, "paid_percent": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
+    # Rupees received, most first. Only a saved payment moves a customer;
+    # ticking steps never does (the retired "money ahead of work" did).
+    "money_received": {"_received": -1, "_date_sort": -1, "_name_sort": 1, "_id": 1},
     # Registered date — the same order as the Customers page's default.
     "registered_desc": {"_date_sort": -1, "_name_sort": 1, "_id": 1},
     "registered_asc": {"_no_date": 1, "_date_sort": 1, "_name_sort": 1, "_id": 1},
@@ -89,7 +114,7 @@ SORTS = {
 
 # Sorts the page no longer offers, answered with a current one so a tab still
 # open on the old page (or a remembered choice) keeps working.
-RETIRED_SORTS = {"missing_desc": "registered_desc"}
+RETIRED_SORTS = {"missing_desc": "registered_desc", "money_ahead": "money_received"}
 
 # The fields the "Missing field" filter offers, for the page's dropdown.
 EXPECTED_FIELD_OPTIONS = [{"key": k, "label": field_label(k)} for k in EXPECTED_CUSTOMER_FIELDS]
@@ -109,7 +134,8 @@ def _overview_base_pipeline(query: dict) -> list:
       _done_keys   — distinct current step keys marked done (unknown keys and
                      missing/non-list `installation_steps` are ignored, like merge_steps)
       _done_count  — len(_done_keys)
-      _status      — not_started / in_progress / completed
+      _status      — not_started / in_progress / rts_subsidy / completed
+                     (compute_overall_status)
       _name_sort   — lower-cased name, for a case-insensitive A→Z tiebreak
       _missing     — EXPECTED_CUSTOMER_FIELDS that are blank; _missing_count its size
                      (the "Missing details" filter)
@@ -119,10 +145,9 @@ def _overview_base_pipeline(query: dict) -> list:
       _no_date     — 1 when _date_sort is blank (last in the earliest-first sort)
       _no_portal_date — 1 when SUBSIDY_APP_DATE is blank, so the earliest-first
                      sort puts those customers last
-      paid_percent, payment_status — from SYSTEM_COST and received_payments
-                     (see PAYMENT_EXPRESSIONS; nothing payment-related is stored)
-      _money_ahead — paid % minus work-done %, for the "money ahead of work"
-                     sort (e.g. 50% paid, nothing started → +50)
+      _received, paid_percent, payment_status — from SYSTEM_COST and
+                     received_payments (see PAYMENT_EXPRESSIONS; nothing
+                     payment-related is stored); _received drives the money sort
     """
     stored_done_keys = {
         "$map": {
@@ -164,17 +189,14 @@ def _overview_base_pipeline(query: dict) -> list:
         {"$addFields": {"_no_date": {"$cond": [{"$gt": [{"$ifNull": ["$_date_sort", ""]}, ""]}, 0, 1]}}},
         *({"$addFields": stage} for stage in PAYMENT_EXPRESSIONS),
         {"$addFields": {
-            "_money_ahead": {"$subtract": [
-                "$paid_percent",
-                {"$divide": [{"$multiply": ["$_done_count", 100]}, _TOTAL_STEPS]},
-            ]},
-        }},
-        {"$addFields": {
             "_status": {
                 "$switch": {
                     "branches": [
                         {"case": {"$eq": ["$_done_count", 0]}, "then": "not_started"},
                         {"case": {"$gte": ["$_done_count", _TOTAL_STEPS]}, "then": "completed"},
+                        # RTS upload or net meter done: off "In progress".
+                        {"case": {"$or": [{"$in": [k, "$_done_keys"]} for k in RTS_STATUS_STEPS]},
+                         "then": "rts_subsidy"},
                     ],
                     "default": "in_progress",
                 }
@@ -190,7 +212,7 @@ def _overview_summary_stage() -> dict:
         "total_customers": {"$sum": 1},
         **{
             st: {"$sum": {"$cond": [{"$eq": ["$_status", st]}, 1, 0]}}
-            for st in ("completed", "in_progress", "not_started")
+            for st in OVERVIEW_STATUSES
         },
     }
     for i, key in enumerate(_STEP_KEY_LIST):
@@ -204,9 +226,7 @@ def _summary_from_group(doc: dict | None) -> dict:
     total = doc.get("total_customers", 0)
     return {
         "total_customers": total,
-        "completed": doc.get("completed", 0),
-        "in_progress": doc.get("in_progress", 0),
-        "not_started": doc.get("not_started", 0),
+        **{st: doc.get(st, 0) for st in OVERVIEW_STATUSES},
         "per_step_pending": {
             key: total - doc.get(f"done_{i}", 0) for i, key in enumerate(_STEP_KEY_LIST)
         },
@@ -219,6 +239,16 @@ def _payment_fields(c: dict, user: dict, perm: str = P.PAYMENTS_MANAGE) -> dict:
     List rows (₹ circle, payment line) need `payments:manage`; the Manage
     window's Payment card needs only `payments:record`."""
     return payment_info(c) if has_perm(user, perm) else {}
+
+
+def _subsidy_fields(c: dict, user: dict) -> dict:
+    """The subsidy the customer gets (portal amount, else ₹0 for Commercial, else
+    by kW) and where it came from, for payments users: the 45-day plan's Work
+    plan view takes it off the total to get the customer's own share."""
+    if not has_perm(user, P.PAYMENTS_MANAGE):
+        return {}
+    amount, source = customer_subsidy_info(c)
+    return {"subsidy": amount, "subsidy_source": source}
 
 
 # What a payment receipt prints about the customer (payments users only).
@@ -234,6 +264,8 @@ _PAYMENT_READ = {"CONSUMER_NAME": 1, "SYSTEM_COST": 1, "received_payments": 1}
 _DETAIL_READ = {
     **{f: 1 for f in _RECEIPT_FIELDS}, **_STEPS_READ, **_PAYMENT_READ,
     "INVERTER_SR_NO": 1, "INSTALLATION_DATE": 1, "on_hold": 1, "DEALER_NAME": 1, "BANK_LOAN": 1,
+    **{f"site.{p}.{f}": 1 for p in ("structure", "grouting", "painting", "panels", "wiring", "inverter")
+       for f in ("sent_at", "worker")},   # which steps Manage may not un-tick (work_steps.site_locks)
     **{f"invoice.{k}": 1 for k in ("invoice_no", "date", "total", "sent_at", "printed_at")},
 }
 
@@ -265,6 +297,23 @@ def _hold_fields(c: dict, user: dict) -> dict:
 _ROW_STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
 
 
+def _row_steps(c: dict, steps: list) -> list:
+    """The row's steps; a pending step whose Today job (`STEP_JOB`) has a worker
+    assigned (`today_assign.<job>`, the same the Today page and Manage set)
+    also carries `assigned_to` = that worker: the step box shows amber."""
+    from .today import STEP_JOB   # lazy: today imports site / inventory
+    assigned = {job: a.get("name") for job, a in (c.get("today_assign") or {}).items()
+                if isinstance(a, dict) and a.get("name")}
+    out = []
+    for st in steps:
+        row = {k: st[k] for k in _ROW_STEP_FIELDS}
+        who = assigned.get(STEP_JOB.get(st["key"])) if st["status"] != "done" else None
+        if who:
+            row["assigned_to"] = who
+        out.append(row)
+    return out
+
+
 def _overview_row(c: dict, user: dict) -> dict:
     steps = merge_steps(c.get("installation_steps"))
     return {
@@ -280,6 +329,8 @@ def _overview_row(c: dict, user: dict) -> dict:
         "PANEL_WATT": c.get("PANEL_WATT"),
         "NO_OF_PANEL": c.get("NO_OF_PANEL"),
         "SUBSIDY_APP_DATE": c.get("SUBSIDY_APP_DATE"),
+        # The subsidy portal application no ("NP-MHSED26-…"): the 45-day plan prints it.
+        "SUBSIDY_APP_NO": c.get("SUBSIDY_APP_NO"),
         "SOLAR_CAPACITY": c.get("SOLAR_CAPACITY"),
         # The registered date (portal date, else app date, else day added):
         # the dealer-wise pending printout shows it and counts days from it.
@@ -289,9 +340,19 @@ def _overview_row(c: dict, user: dict) -> dict:
         # Badges on the row: the loan's bank, and whether the name has changed.
         "BANK_LOAN": c.get("BANK_LOAN") or None,
         "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
+        # Found only by a similar spelling of the search (listed after the exact matches).
+        **({"similar": True} if c.get("_similar") else {}),
+        # Where the application stands on the portal (the Portal page's MIS
+        # upload): a badge on the row and on every printout.
+        "portal_stage": customer_stage(c),
+        # On the portal's application list (the MIS upload / scripts/mark_portal_found.py)?
+        "portal_found": bool(c.get("portal_found")),
+        # Residential / Commercial (the 45-day plan printout shows R / C).
+        "INSTALLATION_TYPE": c.get("INSTALLATION_TYPE"),
         **_summarize(steps),
-        "steps": [{k: st[k] for k in _ROW_STEP_FIELDS} for st in steps],
+        "steps": _row_steps(c, steps),
         **_payment_fields(c, user),
+        **_subsidy_fields(c, user),
         **_hold_fields(c, user),
     }
 
@@ -299,7 +360,7 @@ def _overview_row(c: dict, user: dict) -> dict:
 @router.get("/overview")
 async def installations_overview(
     search: str = Query(default=""),
-    status: str = Query(default=""),          # not_started | in_progress | completed
+    status: str = Query(default=""),          # OVERVIEW_STATUSES
     pending_step: str = Query(default=""),    # a step key still pending
     done_step: str = Query(default=""),       # a step key already done
     payment: str = Query(default=""),         # paid | due | no_cost
@@ -309,7 +370,9 @@ async def installations_overview(
     date_to: str = Query(default=""),
     missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
     flag: str = Query(default=""),            # bank_loan | name_change (FLAG_QUERIES)
-    sort: str = Query(default="progress"),    # progress | money_ahead
+    portal_stage: str = "",                   # a portal stage key or "ours" (portal_stage_filter); a query param
+    portal: str = "",                         # found | missing (PORTAL_QUERIES); a query param
+    sort: str = Query(default="portal_date_desc"),    # see SORTS
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=OVERVIEW_PAGE_SIZE_MAX),
     # Print needs every filtered row; it asks for them explicitly, on demand.
@@ -332,19 +395,20 @@ async def installations_overview(
       progress    — most steps done first, then name (the default)
       registered_desc / registered_asc — by the registered date
       portal_date_desc / portal_date_asc — by the portal application date
-      money_ahead — paid % minus work-done % (highest first), so customers who
-                    have paid but whose work hasn't caught up come first; ties
-                    go to the higher paid %, then name
+      money_received — rupees received, most first (payments users only);
+                    ties go to the latest registered date, then name. The
+                    retired money_ahead is answered with it.
 
     `summary` counts the customers matching every filter EXCEPT `status`, so the
     page's cards follow the filters (dealer, steps, payment, missing, dates...)
-    while still splitting that list into Completed / In Progress / Not Started.
+    while still splitting that list into Not started / In progress /
+    RTS & subsidy / Completed.
     `total` is the number of rows after every filter (status too), for the pager.
     """
     if fetch_all and not has_perm(user, P.INSTALLATIONS_PRINT):
         raise HTTPException(status_code=403, detail="You don't have access to this")
     # Payment filters / the money sort reveal payment data: admins only.
-    if (payment or sort == "money_ahead") and not has_perm(user, P.PAYMENTS_MANAGE):
+    if (payment or RETIRED_SORTS.get(sort, sort) == "money_received") and not has_perm(user, P.PAYMENTS_MANAGE):
         raise HTTPException(status_code=403, detail="You don't have access to this")
     # The On Hold list is admin-only (everyone else just doesn't see them in New / Old).
     if category == "on_hold" and not has_perm(user, P.CUSTOMERS_HOLD):
@@ -355,23 +419,31 @@ async def installations_overview(
             **(category_query(category) if category != "on_hold" else {}),
             **hold_query(category),
             **portal_date_query(date_from, date_to),
-            **(await search_filter(db.customers, search, scope=customer_scope(user))),
+            **portal_query(portal),
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    # Dealers see only their own customers (staff: no limit).
+    # Dealers see only their own customers (staff: no limit); the search's
+    # spelling matches are looked up within the same scope.
     scope = customer_scope(user)
+    plan = await search_plan(db.customers, search, scope=scope or None)
+    if plan.filter:
+        query = {"$and": [query, plan.filter]} if query else plan.filter
     if scope:
         query = {"$and": [query, scope]} if query else scope
-    extra = {}
     if dealer:
-        extra["DEALER_NAME"] = dealer
+        query["DEALER_NAME"] = dealer
     if flag:
         if flag not in FLAG_QUERIES:
             raise HTTPException(status_code=400, detail=f"Unknown filter: {flag}")
-        extra.update(FLAG_QUERIES[flag])
-    if extra:
-        query = {"$and": [query, extra]} if "$and" in query else {**query, **extra}
+        query = {"$and": [query, FLAG_QUERIES[flag]]} if query else dict(FLAG_QUERIES[flag])
+    if portal_stage:
+        try:
+            stage_cond = portal_stage_filter(portal_stage)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        # ANDed on: not_on_portal is a $nin that must not replace another portal_stage condition.
+        query = {"$and": [query, stage_cond]} if query else stage_cond
 
     base = _overview_base_pipeline(query)
 
@@ -415,7 +487,15 @@ async def installations_overview(
     if sort_spec is None:
         # (`status` here is the query param, not the fastapi module.)
         raise HTTPException(status_code=400, detail=f"Unknown sort: {sort}")
-    page_rows = row_match + [{"$sort": sort_spec}]
+    if plan.exact:
+        # A search lists the exact matches first, then those found only by a
+        # similar spelling (rows marked `similar`).
+        similar_ids = [d["_id"] async for d in db.customers.find(
+            {"$and": [query, {"$nor": [plan.exact]}]}, {"_id": 1})]
+        page_rows = row_match + [{"$addFields": {"_similar": {"$in": ["$_id", similar_ids]}}},
+                                 {"$sort": {"_similar": 1, **sort_spec}}]
+    else:
+        page_rows = row_match + [{"$sort": sort_spec}]
     if not fetch_all:
         page_rows += [{"$skip": (page - 1) * limit}, {"$limit": limit}]
 
@@ -460,6 +540,7 @@ async def get_installation(customer_id: str, user=Depends(require(P.INSTALLATION
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     steps = merge_steps(c.get("installation_steps"), await worker_roster(db))
+    work_steps.mark_locks(steps, work_steps.site_locks(c))
     return {
         "success": True,
         "data": {
@@ -781,7 +862,7 @@ async def update_installation_step(
         performed_by=body.performed_by if "performed_by" in body.model_fields_set else work_steps.UNSET,
         base=body.base.model_dump() if body.base else None, user=user,
     )
-    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"])}
+    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"], out["locks"])}
 
 
 @router.put("/{customer_id}/groups/{group_key}")
@@ -801,4 +882,4 @@ async def update_installation_group(
         base={k: v.model_dump() for k, v in body.base.items()} if body.base is not None else None,
         user=user,
     )
-    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"])}
+    return {"success": True, "data": await work_steps.answer(db, customer_id, out["steps"], out["locks"])}

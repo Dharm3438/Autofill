@@ -1,0 +1,13 @@
+import api from './client'
+
+// Subsidy check (admin, subsidy:check): routers/subsidy_check.py.
+// One upload: the MIS export and/or the application list (either order).
+export const uploadSubsidyCheck = (files) => {
+  const form = new FormData()
+  for (const f of files) form.append('files', f)
+  return api.post('/subsidy-check', form)
+}
+export const getSubsidyChecks = () => api.get('/subsidy-check')
+export const getSubsidyCheck = (id) => api.get(`/subsidy-check/${id}`)
+export const markSubsidyReceived = (id, customerIds) =>
+  api.post(`/subsidy-check/${id}/mark`, { customer_ids: customerIds })

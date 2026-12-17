@@ -8,7 +8,8 @@ const STORAGE_KEY = 'theme'
 // does, so React state matches the class already applied to <html>.
 function getInitialTheme() {
   if (typeof window === 'undefined') return 'light'
-  const stored = localStorage.getItem(STORAGE_KEY)
+  let stored = null
+  try { stored = localStorage.getItem(STORAGE_KEY) } catch { /* storage blocked */ }
   if (stored === 'light' || stored === 'dark') return stored
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
@@ -25,7 +26,7 @@ export function ThemeProvider({ children }) {
 
   useEffect(() => {
     applyTheme(theme)
-    localStorage.setItem(STORAGE_KEY, theme)
+    try { localStorage.setItem(STORAGE_KEY, theme) } catch { /* storage blocked: still works for this visit */ }
   }, [theme])
 
   const toggleTheme = useCallback(() => {

@@ -169,7 +169,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 
 ### Roles & access (RBAC)
 - Defined in `backend/app/core/permissions.py`: roles map to permissions; a user's permissions are the union of their roles. No roles = pending (welcome page only).
-- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Dashboard Payment Receipt window, ₹ circle, payment line/filter and "money ahead" sort on Installations, payment fields in customer answers, and **removing** a saved payment; the server refuses the payment filter / money sort for everyone else, and a payment save that drops a saved entry with a 403) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`) + the Activity page (`activity:view`) + tax invoices (`invoices:manage`, see Tax invoices). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: their own customers, view only (`customers:read_dealer` + `customers:create` + `installations:read` + `payments:view` + quotations). The admin links the account to one `dealer` catalog item on the Users page (`PUT /api/users/{id}` `{dealer_id}`, "" unlinks; stored as `dealer_id` + `dealer_name` on the user, sent by `/auth/me`; a dealer rename updates `dealer_name` in `catalog_usage.rename_customers`). They see customers whose DEALER_NAME is that dealer (case ignored) plus any they added (`dealer_scope`; no dealer linked = only their own adds) on Customers, Installations (list + Manage, which opens read-only: `readOnly` on `InstallationModal` / `PaymentCard`, a `<fieldset disabled>`; Customers rows get **View**) and the Payment card (`payments:view`: payments shown, nothing added / sent / removed). They can add a customer — filed under their dealer by the server (`create_customer`) and pre-filled in the form — but never edit, delete, tick steps or record payments. `/api/catalog` gives them the form's lists minus workers, minus other dealers, with no phone numbers (`is_dealer_scoped`). A staff role on the same account widens this (installation/documents/admin see everyone; data_entry adds editing); the Users page warns. Tests: `backend/tests/test_dealer_access.py`. **data_entry**: create customers, list/view/edit only ones they created (`created_by`), and print their Customer Details sheet (the one Customers-page print button they get; `GET /api/customers/{id}/details-sheet` needs only customer read access and follows `customer_scope`; Generate / NP Agreement print / uploads / signing stay with **documents**); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`: `installations:write` = everyone). **installation**: installations page, steps + serials, and the Payment card in Installations → Manage (`payments:record`: see / add / edit payments, send / print receipts; never remove a saved payment — the bin shows only on unsaved rows; no ₹ on the list, no Request payments, no inventory, no Print). `payments:record` gates `GET /api/installations/{id}`'s payment fields + `receipt_customer` and the payment / receipt endpoints; admin has it too. **documents**: all customers, edit, generate/print/upload/send/download.
+- **admin**: everything + Users page + "Dropdown Lists" screen (`catalog:manage`) + the Today page's Inventory & Orders tab (`inventory:manage`) + the Installations Print report (`installations:print`; the server refuses `all=true` without it) + the Sales page (`sales:view`) + payments (`payments:manage`: the Request payments page, the Dashboard Payment Receipt window, ₹ circle, payment line/filter and "money received" sort on Installations, payment fields in customer answers, and **removing** a saved payment; the server refuses the payment filter / money sort for everyone else, and a payment save that drops a saved entry with a 403) + On hold (`customers:hold`, see below) + the Today page (`today:view`) + everyone's quotations, view only (`quotations:all`) + the Activity page (`activity:view`) + tax invoices (`invoices:manage`, see Tax invoices). **Every role** has the Quotations page for its own quotations (`quotations:manage`). **dealer**: their own customers, view only (`customers:read_dealer` + `customers:create` + `installations:read` + `payments:view` + quotations). The admin links the account to one `dealer` catalog item on the Users page (`PUT /api/users/{id}` `{dealer_id}`, "" unlinks; stored as `dealer_id` + `dealer_name` on the user, sent by `/auth/me`; a dealer rename updates `dealer_name` in `catalog_usage.rename_customers`). They see customers whose DEALER_NAME is that dealer (case ignored) plus any they added (`dealer_scope`; no dealer linked = only their own adds) on Customers, Installations (list + Manage, which opens read-only: `readOnly` on `InstallationModal` / `PaymentCard`, a `<fieldset disabled>`; Customers rows get **View**) and the Payment card (`payments:view`: payments shown, nothing added / sent / removed). They can add a customer — filed under their dealer by the server (`create_customer`) and pre-filled in the form — but never edit, delete, tick steps or record payments. `/api/catalog` gives them the form's lists minus workers, minus other dealers, with no phone numbers (`is_dealer_scoped`). A staff role on the same account widens this (installation/documents/admin see everyone; data_entry adds editing); the Users page warns. Tests: `backend/tests/test_dealer_access.py`. **data_entry**: create customers, list/view/edit only ones they created (`created_by`), and print their Customer Details sheet (the one Customers-page print button they get; `GET /api/customers/{id}/details-sheet` needs only customer read access and follows `customer_scope`; Generate / NP Agreement print / uploads / signing stay with **documents**); with the **installation** role too they list/view/edit every customer (they already see everyone on Installations; `customer_scope`: `installations:write` = everyone). **installation**: installations page, steps + serials, and the Payment card in Installations → Manage (`payments:record`: see / add / edit payments, send / print receipts; never remove a saved payment — the bin shows only on unsaved rows; no ₹ on the list, no Request payments, no inventory, no Print). `payments:record` gates `GET /api/installations/{id}`'s payment fields + `receipt_customer` and the payment / receipt endpoints; admin has it too. **documents**: all customers, edit, generate/print/upload/send/download.
 - Every endpoint uses `Depends(require(P.SOMETHING))`. `backend/tests/test_permissions.py` fails if any `/api` route lacks one (except the public allowlist). Run: `python -m unittest discover -s tests` from `backend/`.
 - Customer visibility is enforced in the Mongo query via `customer_scope()` — on Customers **and** Installations (overview + `GET /api/installations/{id}`); out-of-scope ids return 404. Responses are trimmed per role (`customer_to_out`).
 - **App layout** (`components/Layout.jsx` + `components/Sidebar.jsx`): a side menu instead of a top bar, its
@@ -188,7 +188,8 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
 - **Customers page**: New / Old / On hold / All are tabs with counts (one `limit=1` list request per tab, again
   after an add or delete); search, portal dates and sort sit beside them; rows per page 10/20/50, 20 by default
   (`localStorage` `customers.limit`). The table never scrolls sideways: `table-fixed`, System and Dealer drop out
-  below `xl`, phones/tablets (< `lg`) get cards. Clicking a row (or its name) opens the details panel on the
+  below `xl`, phones/tablets (< `lg`) get cards. The inverter serial (`INVERTER_SR_NO`), when set, shows as "Inv SR: …"
+  under System, on the cards and in the details panel. Clicking a row (or its name) opens the details panel on the
   right (every field + the same actions); Esc closes it. **Payment Receipt** (`payments:manage`) opens
   `components/PaymentReceiptModal.jsx` on the Dashboard: search + filters (All / Balance due / Receipt not
   sent / Fully paid, with counts) over `GET /api/payments/receipts?search=&filter=` (`routers/payments.py`:
@@ -214,6 +215,12 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   carry no Idempotency-Key). A request pending over 5s shows a "Waiting for the server…" banner
   (`api/slowRequests.js`, `components/ServerStatus.jsx`); the signing page shows a similar notice.
   Render's health check calls `/health`.
+- **No blank screens** (`utils/chunkReload.js`, `components/ErrorBoundary.jsx`, `components/PageLoading.jsx`): after a deploy an
+  open tab's lazily loaded page (Quotations, Site work, the site link) asks for code files that no longer exist; the import
+  fails and used to leave a blank (black in night mode) page. `lazyPage()` and the `vite:preloadError` listener reload the
+  page once (at most once per 30 s, `sessionStorage`); any other crash shows "Something went wrong · Reload" inside the
+  layout (the side menu stays), cleared on the next page. Loading spinners use `PageLoading` (visible in night mode).
+  Lazy pages use `lazyPage`, never bare `React.lazy`.
 - Only a 401 from `/auth/me` signs someone out (`AuthContext`); any other failure shows a "Can't
   reach the server — Try again" screen. Never add a code path that treats "no response" as
   "signed out" or "wrong password".
@@ -267,9 +274,12 @@ documents / dcr_rts; none = site worker), active, added_from_customer_form?, cre
 ### Installation steps — READ `docs/INSTALLATION_STEPS.md` FIRST
 - One field: `installation_steps` on the customer (what Manage shows; each step stamped with
   `tick_id`, `source`, `ticked_at`, `ticked_by`). **Only `services/work_steps.py` writes it**
-  (`tick` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
-  pending" (never overwrites), Manage edits carry `base` and
-  get a 409 `{conflict: "steps", steps}` if someone else changed the step. **Only
+  (`tick` / `site_tick` / `untick` / `auto_tick` / `set_step` / `set_group`): tick = "done if still
+  pending" (never overwrites), except a site-link send (`site_tick`), whose photos override a Manage tick
+  (done on the day the photos were taken, "Done by" = the worker). Manage edits carry `base` and
+  get a 409 `{conflict: "steps", steps}` if someone else changed the step; Manage can't untick a step
+  whose site photos came in (409, `site_locks`; steps carry `site_lock` = the worker, the tick is greyed out;
+  date / Done by stay editable; Site work → Reset unticks it with the photos). **Only
   `models/work_rules.py` (`Work`) decides progress** (`done`, `reached` = ticked or proven by a later
   tick, `not_ticked`, `job_finished`) — Today, Request payments and Inventory use it. New
   automatic ticks (site/signing links, uploads) call `work_steps.tick`/`auto_tick` with a `source`.
@@ -303,6 +313,20 @@ DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — active cata
   adds options). BANK_LOAN = the bank the solar loan is from; null = no bank loan
   (no amount is tracked)
 NAME_CHANGE (bool, false by default)           — tick box: the consumer's name has changed
+portal_stage                                   — where the application stands on the government portal; **no tick box,
+  nobody sets it by hand** (the old INSPECTION_DONE tick box is gone; old records may still carry it, nothing reads
+  it). Stages (`models/portal_stage.py`, JS copy `utils/portalStage.js`: change both), from the application list's
+  "Status" + sub-status in brackets (`portal.status` / `portal.sub_status`, `split_status`), else the MIS "Current Status"
+  + its dates: agreement (Upload Agreement — ours), installation (ours: submit the installation), inspection (DISCOM),
+  subsidy_request (ours: raise it; Not Redeemed / no redeem date), subsidy_returned (ours: the portal sent it back —
+  "(Return)", or an MIS return date after the redeem date), subsidy_requested (Redeemed), subsidy_verified (Pending),
+  subsidy_received (Disbursed / disbursed date), other, not_on_portal (missing = not on portal). Set by every upload on the
+  Portal page (see Portal page); startup
+  `fill_portal_stage` fills customers without one from the stored `portal`; `import_portal.py` sets it too. Customer
+  answers and overview rows carry it; Installations rows show `PortalStageBadge` (amber ours, blue DISCOM, violet
+  portal, green done; hidden when not on portal — "Portal missing" says it), the Filters menu's **Portal stage** box
+  (`portal_stage=<key>|ours`, `portal_stage_filter`; indexed) and `/installations?portal_stage=` opens on one stage
+  (every customer type); Print list (+ its Excel "Portal stage" column) and the 45-day plan tag each customer.
 INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
   wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),
   any other text is a 422. **Required** (REQUIRED_CUSTOMER_FIELDS; older customers may have null until edited);
@@ -353,18 +377,39 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   fields in any order — "Ravindra Chavan" finds "Ravindra Govind Chavan"; a number typed with
   spaces/dashes is joined into one run of digits, `search_words`; **fuzzy names**, see below). Both also take `date_from`/`date_to` on the portal
   application date (SUBSIDY_APP_DATE, indexed) and sort `registered_desc|asc` (and the older
-  `portal_date_desc|asc`, no longer offered in the UI). On Installations the Progress and Money-ahead
+  `portal_date_desc|asc`, no longer offered in the UI). On Installations the Progress and Money-received
   sorts break ties latest-first on the registered date (`_date_sort`), then name.
-- **Fuzzy search** (every search box): a misspelt name still finds the customer. Server: `search_filter` in
-  `services/fuzzy_search.py` (Customers, Installations, Payment Receipt window, Quotations); browser: `searchPlan` /
-  `matchesWords` / `filterBySearch` in `utils/search.js` (Today, Request payments, Activity, Users, Dropdown Lists,
-  pick-box suggestions) — a copy: change both. A word found as typed stays exact ("Patil" never adds the Patels);
-  only a word that finds nothing (within the user's `customer_scope`) is matched against names and places
-  (city, district, DISCOM office — `FUZZY_FIELDS`; "Chalisgav" finds Chalisgaon) after `normalize`
-  (aa/a, ee/i, oo/u, sh/s, th/t, dh/d, bh/b, kh/k, gh/g, ph/f, w/v, z/j, doubled letters) with `allowed_edits` wrong
-  letters (0 for 1-3 letters, 1 for 4-6, 2 for 7+; a swap is 1), and becomes an `_id $in` list so filters, sorts,
-  paging and counts are unchanged. Words with digits are never fuzzy. Shared cases: `backend/tests/fuzzy_search_cases.json`
-  (`tests/test_fuzzy_search.py`; `node frontend/scripts/check-search.mjs` for the JS copy).
+- **Days since the portal date** (`utils/portalDays.js`, `components/PortalDays.jsx`): Customers (Portal date column),
+  Installations (Portal date line) and Today (the big number on every row, the portal date under it) show today −
+  SUBSIDY_APP_DATE in days: green ≤ 30, amber 31–45, red > 45 (target 45 days); no portal date = "Not on portal". The
+  counter never stops yet. Today no longer shows the per-stage waits ("since structure", `LATE_DAYS` red) or "Day N of
+  30" (the server still sends `wait` / `late` / `day`).
+- **Fuzzy search** (every search box): a misspelt name still finds the customer. Server: `search_plan` /
+  `search_filter` in `services/fuzzy_search.py` (Customers, Installations, Payment Receipt window, Quotations, Today
+  lookup); browser: `searchPlan` / `matchesWords` / `filterBySearch` / `fuzzyMatches` in `utils/search.js` (Today,
+  Request payments, Activity, Users, Dropdown Lists, pick-boxes) — a copy: change both. **Every** letter word is matched
+  both as typed (contains) and by spelling against names and places (`FUZZY_FIELDS`: name, city, district, DISCOM
+  office), even when someone has it exactly ("Chaudhary" lists Chaudhari / Choudhari / Chowdhary too). Spelling =
+  `normalize` (y/i, au/ou/ow/o, ai/ei/e, ksh/x, dny/gy, an "h" after a consonant, sh/s, w/v, z/j, ph/f, q/k, long
+  vowels, doubled letters, a vowel at the end), endings `SUFFIXES` (-bai, -tai, -rao, -bhau, -bhai, -ben, -saheb)
+  also compared on their own ("Vimbai" finds "Vimalbai"), `ALIASES` (Mohd/Md → Mohammad, Syed → Sayyad, Sk → Shaikh),
+  then `allowed_edits` wrong letters on the spelling (0 up to 3, 1 for 4-6, 2 for 7+; a swap is 1) with the **first
+  letter equal** (Chavan never finds Pavan; Santosh ≠ Sandesh). Words with digits are never fuzzy. The server reads the
+  distinct names / places once (one `$group` aggregation within the caller's scope, kept `VOCAB_TTL` = 30 s),
+  compares each distinct word once (rapidfuzz OSA, `word_matches` cached) and sends the hits back as `$in` lists, so
+  filters, sorts, paging and counts are unchanged. **Exact matches come first on every page**, then those found only
+  by a similar spelling, tagged "Similar spelling" (`components/SimilarBadge.jsx`; `similar` prop or `customer.similar`).
+  `SearchPlan.exact` = the exact-only filter (None when spelling added nobody). Server: Customers pages through exact
+  then similar (`_page_parts`, each part in the chosen sort), Installations sorts on `_similar` first, Quotations and
+  Today's lookup use `page_exact_first`, Payment Receipt and Site work (sorted in Python) use `similar_ids` +
+  `similar_last`; rows carry `similar: true`. Browser: `onlySimilar(text, values)` / `exactFirst(rows, isSimilar)` in
+  `utils/search.js` — Today (every table, Done tables, off-list note), Request payments (cards and dealer lists),
+  Users; `filterBySearch` itself returns exact rows first (Users, Dropdown Lists, Inventory & Orders, all tagged).
+  Activity is a timeline: kept in time order, similar entries only tagged. Pick-boxes (`ComboBox.jsx`) list the
+  options containing the text, then similar spellings under a "Similar spelling" heading ("Did you mean" when
+  nothing contains it). A new search box uses these, never its own matching.
+  Shared cases: `backend/tests/fuzzy_search_cases.json` (`tests/test_fuzzy_search.py`; `node
+  frontend/scripts/check-search.mjs` for the JS copy) — add real misspellings there.
 - **Registered date** (`REGISTERED_DATE`, `registered_date()` in `models/customer.py`) = the one date every
   page sorts and counts by: SUBSIDY_APP_DATE (portal), else CONSUMER_APP_DATE, else the India day the
   customer was added (`created_day(created_at)`). Both app dates are optional on the form, so a customer
@@ -372,8 +417,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   imported; imported customers always have the portal date (their created_at is only the import day).
   Stored (derived on every save, indexed with created_at) so MongoDB can sort on it — mongomock can't
   parse dates in a pipeline. Startup `sync_registered_dates` (`core/database.py`) fixes any that are
-  missing or stale after writes that bypass the API. Installations default sort = `money_ahead` (`installations.sort.v2`; users without `payments:manage` get `progress`). Customers page default sort = `registered_desc`
-  (`customers.sort.v2` in localStorage); Today's "registered", Sales' sale day
+  missing or stale after writes that bypass the API. Customers and Installations default sort = `portal_date_desc` (latest
+  SUBSIDY_APP_DATE first; `portal_date_asc` = oldest; customers without one last both ways — Customers' ascending one pages
+  the dated ones then the blank ones, `_portal_date_asc_page`; `customers.sort.v3` / `installations.sort.v3` in localStorage); Today's "registered", Sales' sale day
   (`SALE_DATE`) and Installations' `_date_sort` all use it. Tests: `backend/tests/test_registered_date.py`. Installations also takes `missing=any|<FIELD>` (customers with
   that customer detail blank: the "Missing details" filter and the Dashboard's count); the fields checked are
   `EXPECTED_CUSTOMER_FIELDS` in `models/customer.py` (not email, bank loan, name change, inverter serial,
@@ -385,11 +431,17 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   or turned old by finishing the work, is left out.
 - **Installations page layout** (`pages/InstallationsPage.jsx`): New / Old / On hold / All tabs, search, a
   **Filters** menu (dealer, step still pending, payment, missing details, portal dates; its button shows how many
-  are in use) and Sort on one bar; under it a status strip (All / Not started / In progress / Completed with
-  counts) and the menu's filters as removable chips. One short row per customer, in columns that line up
+  are in use) and Sort on one bar; under it a status strip (All / Not started / In progress / RTS & subsidy / Completed with
+  counts; RTS & subsidy = RTS upload or net meter ticked but not everything done (`RTS_STATUS_STEPS` /
+  `compute_overall_status`, the pipeline's `_status`), so In progress holds only work still up to RTS. Sort "Money
+  received" = ₹ received, most first — steps never move it; the retired `money_ahead` is answered with it) and the
+  menu's filters as removable chips. One short row per customer, in columns that line up
   (fixed widths for the progress and Manage): name + Old/On hold + "N missing" (opens the customer form),
-  phone · consumer no, then one small box per step under them (`StepChips`: checklist order, the step's short
-  code, green = done, red = pending, hover = name / date / who); Dealer · site (city, portal date; from xl, below
+  phone · consumer no, an equipment line ("Inverter UTL 3 kW | Panels WAAREE 6 × 550 W", `EquipmentLine`; "not set"
+  when blank), then one small box per step under them (`StepChips`: checklist order, the step's short
+  code, green = done, amber = pending but assigned to a worker — the step's Today job has a
+  `today_assign` worker, rows' pending steps carry `assigned_to` (`_row_steps`) — red = pending, hover = name / date / who
+  / assigned to; the 45-day plan's step boxes use the same three colours); Dealer · site (city, portal date; from xl, below
   that on the name's second line; the name wraps, never cut off); "done/total done" + "Next: <first pending step>"
   under it (the column is 150 px); payment (received / total, bar, due) for
   `payments:manage`. Rows per page 10/20/50, 20 by default (`installations.limit`). On phones each row is a card.
@@ -408,18 +460,64 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   sets the status filter). `summary=false` /
   `meta=false` leave out the counts / the step list + missing-field options: the page asks for the
   counts only when a filter other than status changes or a change was saved, and for the step
-  list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). **Pending by dealer** (next to Print, same
-  `installations:print`; `utils/printPendingByDealer.js`): every new customer (not on hold) with a step before Subsidy
-  Received still to do (`PENDING_COLUMNS`: structure, colour, grouting, the Solar Wiring step only, inverter, panels,
-  Docs, DCR, RTS, net meter), from the overview with `all=true&category=new` (follows only the Dealer filter). Page 1 =
-  a per-dealer summary; then each dealer on pages of their own (dealer mobile from the dealer list), in two sections —
-  Structure pending / Structure done, other work pending — each customer once, oldest first (days since registered /
-  since the structure), ✓ or an empty box per step, Total / Received / Balance (`payments:manage` only) and a blank
-  Remarks column. Landscape A4; the window's Show picker prints one dealer. Overview rows carry `SOLAR_CAPACITY` and
-  `REGISTERED_DATE` for it. Row `steps` carry only key/status/date/who —
-  labels come from the step list. Customer endpoints read only the fields they use (projections;
+  list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). **45-day plan** (the only other button beside Print, same
+  `installations:print`; `utils/printFortyFiveDayPlan.js`; Pending by dealer, the 45-day list, 45-day plan by dealer and
+  the Portal missing plan were folded into it): one call `all=true&category=new` (+ `category=on_hold`
+  for admins), then a window with a **filter bar** that redraws
+  the report in the browser, no new request (`planItems` → `filterPlan` → `planReportHtml`; `planChoices` counts each
+  picker's options under the other filters): **Portal** On portal (default, `portal_found`) / Portal missing / On hold / All
+  (each customer is one `kindOf`: found / missing / hold; with All the portal-missing customers follow in a "Portal missing"
+  table and the on-hold ones last in an "On hold" table, a sub-heading per group; on-hold customers, on the portal or not,
+  are never counted in the 45-day numbers, tiles or totals — a separate "not counted" line); **Dealer** All / one
+  (starts on the page's Dealer filter; "Dealer not set" = `NO_DEALER`); **Bank loan** All / any bank / no bank loan /
+  one bank (`BANK_LOAN`, case ignored); **Type** All / Residential / Commercial (`INSTALLATION_TYPE`, `typeOf`: blank
+  counts as Residential, also in the row's R/C tag); **Portal stage** All / Our move on the portal (any) / one stage
+  (`portal_stage`, `stageMatch`; only the stages someone is at are offered, each counted); **View** Groups (default) / List (one table, most days first) /
+  **Priority (30+ days)** (the priority sheet: only customers more than `PRIORITY_DAYS` = 30 days past the portal date,
+  never on hold or without a portal date; no groups — page 1 one line per dealer (mobile, 30+, past 45, 31–45, most days,
+  money), then each dealer's customers in one table, most days first, with an empty "Action / remarks" column and a
+  "Portal missing" tag under All; dealers ordered by most past 45 days, then most 30+ (`priorityByDealer`); continuous,
+  or each dealer on own pages with the tick; Portal = On hold shows a note; with money, a row still under ₹1 lakh paid
+  carries an "Under ₹1L paid" badge) / **Collect payment (15+ days)** (only for `payments:manage`, `MONEY_VIEWS`: the same
+  layout over customers more than `COLLECT_DAYS` = 15 days past the portal date who have received less than
+  `COLLECT_TARGET` = ₹1,00,000, or less than SYSTEM_COST when it is smaller (`collectTarget` / `toCollect`; no cost = ₹1 lakh and
+  a "Cost not set" badge), never on hold or without a portal date; a "To collect" column and a "Collected / remarks" column;
+  dealers ordered by most to collect (`collectByDealer`); a customer also past 30 days stays on both sheets, marked
+  "Also 30+ (priority)") / **Work plan (by payment)** (`payments:manage` too: what can be done today with the money in;
+  `WORK_JOBS` Structure (structure not up) from ₹25,000 received, Wiring & inverter (structure up, either not done) from
+  ₹50,000, Panels (structure up, panels not in) from ₹75,000, each bar capped at the **own share** = SYSTEM_COST − subsidy
+  (`ownShare` / `jobBar` / `needMore`; the subsidy comes after the work; overview rows carry `subsidy` + `subsidy_source`
+  from `customer_subsidy_info` for payments users, the projection reads `portal.subsidy_amount`); a customer is on every
+  list whose job is open (`workPlan`); ready rows "Own share paid" first, then most days; under each list "Waiting for
+  money" with "Needs ₹X more"; same rows as the plan + an Own share column (subsidy portal / est. by kW / commercial) and
+  an empty "Assigned to / date" column; page 1 one line per job; never on hold);
+  **Each dealer on own pages** (tick): page 1 = one line per dealer (customers per group, past 45 / 39–45 / under 39
+  days, Portal missing / On hold with All, money for `payments:manage`), then each dealer on pages of their own
+  (`<section class="dealer" data-dealer>`, mobile from the dealer list, tiles, only the groups they have, no Dealer
+  column). Title follows the filters ("45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial"). Portal,
+  Bank loan, Type, Portal stage, View and the tick are remembered per device (`localStorage` `plan45.filters`). Who is listed: new customers only (old never,
+  on hold too), work up to the net meter not finished and Subsidy Received not ticked (subsidy in = off), in 5 groups by how many of Structure / Wiring / Inverter / Panels are done (`SITE_JOBS`; all four
+  done = paperwork & net meter pending first, none = Not started last), each most days since the portal date first
+  (target 45, green/amber/red like `portalDays.js`); no portal date = no day count, last, oldest `REGISTERED_DATE`
+  first, "Registered <date>". Page 1 (not split): counts per group (+ a No portal date column unless On portal;
+  money for `payments:manage`) and panels / inverters still to install per make + size over what is shown
+  (`stillToInstall`: structure up vs all listed). Rows: name, name change, On hold (who / when / why), inspection,
+  phone · consumer no · NP application no (`SUBSIDY_APP_NO`), city, "Bank loan: <bank>", one box per step, "Left:" line;
+  inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`),
+  portal date + due date, days, Total / Received / Balance (`payments:manage`). Row `steps` carry only
+  key/status/date/who — labels come from the step list. The window has a phone viewport (filter bar wraps and isn't
+  pinned there; each section scrolls sideways). `node frontend/scripts/check-plan-filters.mjs` checks the filters and
+  every combination's customers. Overview rows carry `SOLAR_CAPACITY` and `REGISTERED_DATE` for it. Customer endpoints read only the fields they use (projections;
   the Customers list leaves out portal/loan/history, steps and payments). Tests:
   `test_installations_overview.py`, `test_projections.py`.
+- **In portal / Portal missing** (`portal_found`, bool): is the customer on the government portal's application list?
+  Set for every customer by each MIS upload on the Portal page (matched by consumer no, then portal app no), or by
+  `python scripts/mark_portal_found.py --file <list.xlsx|MIS.csv> [--dry-run]` (consumer-number digits only; takes a
+  `db_backup` first, asks for MARK). Missing field = missing (`PORTAL_QUERIES` in
+  `models/customer.py`). Customers and Installations take `?portal=found|missing` and show a badge on every row
+  (`components/PortalBadge.jsx`, labels in `utils/portal.js`). The Today page gets `portal_found` per customer
+  (`person` in `routers/today.py`), shows the badge on every row and filters in the browser (a "Portal" box beside
+  District / Dealer; off while searching, like them). Tests: `backend/tests/test_portal_found.py`.
 - **On hold** (admin only — `customers:hold`): the last section of Manage, and the Hold button on
   the Today page's worker lists. "Put on hold…" → optional reason → Confirm sets
   `on_hold: {since, by, by_name, reason}`; allowed at any stage. "Take off hold" (Manage only)
@@ -452,7 +550,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   date boxes, checked before Save). Tests: `backend/tests/test_work_dates.py`.
 - Portal import (`backend/scripts/import_portal.py run --file ... --as <admin> [--dry-run]`, `undo --batch`):
   reads either portal file, told apart by its columns: the application list (`My_Applications_List.xlsx`,
-  real mobiles) or the MIS export (`Vendor_My_Applications_List_*.csv`, `scripts/portal_mis.py`; mobile/email
+  real mobiles) or the MIS export (`Vendor_My_Applications_List_*.csv`, `app/services/portal_mis.py`, re-exported as `scripts/portal_mis.py`; mobile/email
   masked, never read). Matches by consumer-number digits (stored numbers may carry a suffix like "-U2"),
   portal application no (SUBSIDY_APP_NO) or mobile; only fills empty fields on matches (the MIS adds
   address, SANCTIONED_CAPACITY = proposed kW, panel make/watt/count, inverter make/kW, BANK_LOAN for active
@@ -484,13 +582,47 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   share − received) shown as a Payment column, with an "Own share due" filter; it never changes who is listed. `DEMAND_QUERY` does that filtering in MongoDB (not on hold,
   structure done, panels or inverter not done), so only the waiting customers are read (~35, not ~780);
   `build_orders` still makes the final call. Tests: `backend/tests/test_inventory_orders.py`.
+- **Portal page** (`/portal`, admin only — `subsidy:check`; Money group; `pages/PortalPage.jsx`; `/subsidy-check` redirects to
+  its Subsidy tab; server `routers/subsidy_check.py`, still `/api/subsidy-check`). The admin uploads **both portal files in
+  one upload** (`files`, either order, told apart by their columns, `read_portal_file`): the **application list**
+  (`My_Applications_List.xlsx`, `read_list`: its Status is up to date and says Return / Redeemed / Disbursed; the MIS lags
+  for customers who just moved and hides subsidy returns) and the **MIS export** (.csv: dates, subsidy amounts, loans).
+  `combine` joins them per application: status + sub-status from the list (`portal.mis_status` = the MIS's), everything
+  else from the MIS. Either alone works: the list alone updates stages, keeps the stored dates / loan and checks no
+  subsidy (`subsidy_checked: false`, the Subsidy tab asks for the MIS); the MIS alone clears `sub_status` and works as
+  before (the page tags "MIS only" / "List only"). One upload feeds both tabs (remembered per device, `localStorage` `portal.tab`; `?tab=`) and is one record in
+  `subsidy_checks` (Past uploads, `GET /api/subsidy-check`, 30). Lines are matched like the portal import (`match` in
+  `services/subsidy_check.py`: consumer-number digits, then SUBSIDY_APP_NO; a second line for a customer is left out).
+  **Status tab** (`components/portal/PortalStatusTab.jsx`; `services/portal_status.py`, pure `sync`): the upload writes on
+  every customer, **only where something changed** (one `bulk_write`), `portal` (the line merged over the stored one,
+  `portal_mis.merge_portal`), `loan` (`portal_mis.loan_doc`), `portal_found` and `portal_stage`; customers the file doesn't
+  list become not found / not on portal. Nothing else (no customer detail, no step). Saved on the check as `status`:
+  `counts` per stage (tiles link to Installations), `moves` (stage changes against what was stored, grouped from → to,
+  forward first, `back` = earlier stage or off the list, each with the stage's portal date), `todo` ("Do on the portal":
+  agreement / installation / subsidy_request, waiting longest first, with what is done here — "Panels in …"), `look`
+  (`installed_here`: panels in but the portal before installation; `net_meter_here`: net meter in, portal still at
+  inspection; inspection / subsidy returned; portal lines not in the app; `mis_behind`: the MIS status ≠ the list's, its
+  dates aren't in yet; the list's `reverification` / `duplicate` flags), `summary`. "Do on the portal" also has Subsidy
+  returned (with the portal's comment). **Subsidy tab**: `compare` sorts each
+  line: **new** (Subsidy Disbursed Date set, Subsidy Received not ticked here; grouped by that date, newest first),
+  **already** (counted), **coming** ("Subsidy Disbursal" / verified, no date yet), **look** (`not_in_app`, `not_disbursed` =
+  ticked here but no portal disbursal, `date_differs`). **Mark** (`POST /api/subsidy-check/{id}/mark` `{customer_ids}`, only
+  ids on that check's `new` list) ticks Subsidy Received through `work_steps.tick` — date = the portal's disbursed date,
+  `source: "portal"` (Manage badge "From portal MIS"), "Done by" = `PORTAL_MIS_BY` "Portal MIS" (`fixed_by`, not checked
+  against Workers) — never over a done step, and sets `portal.subsidy_amount` / `portal.subsidy_disbursed_on` (Request
+  payments reads the amount). On-hold customers start unticked. The page opens on the latest upload. Activity
+  `subsidy_check_uploaded` (with the status summary), `subsidy_check_marked`. Tests: `backend/tests/test_subsidy_check.py`,
+  `backend/tests/test_portal_status.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
   `GET /api/payments/due` in `routers/payments.py`). `payment_due()` in `models/installation.py` puts each
   customer in one stage: **before_panels** (Solar Structure done, or Solar Wiring if structure was never ticked; panels not) and **installed** (panels done) owe
   their own share `SYSTEM_COST − subsidy − received`; **balance** (Subsidy Received done, or panels done with
   the own share fully paid — `subsidy_pending: true`, the subsidy part is still owed even though nobody ticked
-  Subsidy Received) owes `SYSTEM_COST − received`. Subsidy = `customer_subsidy()`: the portal's `portal.subsidy_amount` (MIS import)
-  when present, else `subsidy_for_kw(SOLAR_CAPACITY)` = ₹30,000/kW up to 2 kW
+  Subsidy Received) owes `SYSTEM_COST − received`. Subsidy = `customer_subsidy()` (`customer_subsidy_info()` also says where it came from:
+  `subsidy_source` portal / kw / commercial, shown on the page and the printout): the portal's `portal.subsidy_amount`
+  (MIS import) when present, else ₹0 for a Commercial `INSTALLATION_TYPE`, else `subsidy_for_kw(SOLAR_CAPACITY)`
+  (every caller reads `INSTALLATION_TYPE` with it; a re-import whose file leaves the amount blank keeps the stored one,
+  `merge_portal` / `KEEP_WHEN_BLANK` in `scripts/import_portal.py`) = ₹30,000/kW up to 2 kW
   + ₹18,000/kW from 2 to 3 kW, max ₹78,000 (1 kW 30k, 2 kW 60k, 3 kW+ 78k). The Today page uses it too. Left out:
   customers on hold and every "old" customer (`NEW_NOT_ON_HOLD`, same rule as Sales). **Every** other customer is
   returned (`payment_row` in `routers/payments.py`), started or not, each in exactly one of five cards
@@ -512,12 +644,18 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   totals and the dealer message follow the matches, every matching dealer opens, and an empty stage offers
   "Found in: <other stages>". The page shows stage totals, a dealer-wise list (per-stage amounts,
   total, customers with call / open installation) and builds one WhatsApp message per dealer (all stages or
-  one) sent to the dealer's mobile from the dealer list. Tests: `backend/tests/test_payment_due.py`.
+  one) sent to the dealer's mobile from the dealer list. **Print** (header; `utils/printRequestPayments.js`) prints
+  exactly what is shown (period or search, card, dealer): `GET /api/payments/due?details=true` adds per row the city,
+  inverter / panels and every payment (`payment_details`: date, mode, cheque, receipt no, Tally voucher; by date).
+  Page 1 = tiles, one line per card and per dealer; then each dealer on pages of their own (most due first): customer,
+  system, stage + since + subsidy (portal / by kW / commercial), payments by date, Total / Received / Balance / Due now,
+  a blank Collected / remarks box and signature lines; the window's Show picker prints one dealer.
+  Tests: `backend/tests/test_payment_due.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without
   Subsidy Received lands on each job list it can be worked on now: Structure (nothing
-  done) → Cement grouting / Colour / Wiring / Inverter (all once the structure is up; no stock is
+  done) → Cement grouting / Colour / Wiring & inverter (one list; all once the structure is up; no stock is
   checked) → Panels (structure
   up; wiring/inverter not needed first) → Office (panels done; one button each for Documents ready, DCR ready, RTS uploaded, in any order;
   the row stays until all three are done) → Net meter (all three office steps done;
@@ -540,7 +678,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   remembered per device in `localStorage` `today.view`). The old Plan / Team's day / How it went tabs, their
   `/api/today/plan*` + `/review` endpoints and `models/work_plan.py` were removed; old `plan_items`
   documents are left in the database, unused); no town grouping. Jobs with workers (`JOB_WORKER_STEP` in `routers/today.py`:
-  structure, grouting, colour, wiring, inverter, panels, net meter (every worker), and two on Office papers:
+  structure, grouting, colour, **Wiring & inverter** (job `wiring`: one list, one assignment for the wiring group and the
+  inverter, kept until both are done; Manage's inverter step uses the same box — `STEP_JOB`; old `today_assign.inverter`
+  values are folded into it at startup, `merge_inverter_assignments`), panels, net meter (every worker), and two on Office papers:
   `office` = Documents ready and `dcr_rts` = DCR ready + RTS upload together, each offered to the workers set to do
   that task (a task nobody does is left out of `workers`: no Assign box). An Office papers
   row has an Assign box + Send for each part (`ASSIGN_JOBS` in `TodayPage.jsx`) and stays one flat list with no Hold) — the site jobs
@@ -564,7 +704,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   are a third column; below that, and always on Office papers (three buttons, each in its own place: Docs ready /
   DCR ready / RTS uploaded), they get their own line, right-aligned.
   **Sort by** (the Sort select in the filter bar, in the browser, `SORTS` / `sortRows`; remembered in `localStorage` `today.sort`):
-  Default (the orders above), Oldest → Latest / Latest → Oldest (the row's "N days", `wait`; no date last), Money
+  Portal date (latest) — the default — / Portal date (oldest) (`portal_date` per customer; no date last), Money
   received (most ₹ first, then most days; only with `payments:manage`, the only users sent `received`). A chosen
   sort applies inside every table (Assigned keeps its by-worker grouping) and the WhatsApp lists.
   Not-ready rows stay in their table. Each row: Assign (site workers for site jobs and net meter, the workers set to do Documents ready / DCR & RTS
@@ -691,12 +831,19 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   customer_ids}`): one per worker and customer (`site.links[]` {token, worker, scoped: true, jobs, issued_at, sent_at, sends,
   opened_at, expires_at, cancelled_at}); Send again reuses and renews it; a worker's older unscoped link (made from the
   retired Manage → Site link window) is cancelled then. Nothing is made for a worker with no site job assigned there.
-  **The page shows only that worker's parts, one to one with Today** (`link_view` → `scope` + `locked`): a part assigned to
-  them now (they send it); **wiring and inverter go together**: either one assigned shows both, and the other is theirs to
-  send too unless it is done or given to someone else (then `locked`, look only: "Sent by …" with the photos, "Done …",
-  "Given to …"); a part they sent earlier stays, locked ("You sent this"), only while its step is still done. Nothing else: a part
-  ticked in Manage, given to someone else, or un-ticked in Manage after they sent it leaves the link (assign it again and
-  it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was given to Y. Ask the office."). Reassigning on Today moves the part to the new worker's link; an empty scope
+  **The page shows only that worker's jobs, one to one with Today** (`link_view` → `scope` + `locked`; `LINK_JOBS` /
+  `PART_JOB` in `routers/site.py`): Structure, Cement grouting, Colour and Panels are one to one (the job assigned to them
+  now; they send it). **Wiring & inverter is one job** (both sections on the link; sending either ticks only its own
+  steps; it stays assigned, so both stay on the link, until both are done). **The panels worker's link shows Wiring &
+  inverter too** (while panels are assigned to them, and after the panels are done if their link was sent for panels —
+  the link's `jobs`): they may send a section nobody has sent yet, even when Wiring & inverter is assigned to someone else.
+  A section sent by someone else is `locked` ("Sent by …", look only) on every other link. **A job the link was sent
+  for stays on it after it is ticked in Manage** (done, given to nobody else): with no photos yet it can still be sent,
+  and the send takes over the Manage tick. **A worker can always correct what they sent**: their own sent part stays open on
+  their link (a resend replaces it, `send_count` + 1) while the link is live; only parts sent by someone else are locked. Nothing
+  else: a part given to someone else, or un-ticked (Site work → Reset) after they sent it, leaves the link (assign it
+  again and it is theirs to send again). Sending a locked or unlisted part is a 403 ("X was already sent by Y" / "X was given to Y.
+  Ask the office."). Reassigning on Today moves the job to the new worker's link; an empty scope
   shows "Nothing to send here right now". Six parts in page order: **Structure** (2 required photos: whole structure,
   base / legs), **Cement grouting** (1), **Colour** (1) — each + up to 2 optional photos (`PHOTO_PARTS`, slots
   `photo_<n>` / `extra_<n>`, no geo-tag, `clean_photo_part`), sending ticks the step (structure / cement_grouting /
@@ -706,7 +853,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   barcode — or a photo of the label when it won't scan; **every scan also keeps the camera frame it read** (`snap()` from
   `BarcodeScanner.jsx`, the label around the guide frame, ~20-100 KB) as that panel's `label_<n>` photo, stored on the serial as
   `photo` so the office checks every serial against its label — + the required **geo-tagged** customer installation photo) and
-  **Wiring & inverter**: section 1 **Inverter** (serial scanned or label photo, and the inverter photo — both optional for now, either one is enough; filled
+  **Wiring & inverter**: section 1 **Inverter** (serial scanned — **the camera frame the barcode was read from is kept as the `label` photo**, like each panel's `label_<n>`, so the office cross-checks it — or label photo, and the inverter photo — both optional for now, either one is enough; filled
   when the inverter is up) and section 2 **Wiring** (optional for now: generation meter, ACDB + DCDB in one photo, earthing,
   2 other), with **one Send** for both (`WiSendBar` / `wiPlan` in `SitePage.jsx`): it sends each section that has
   something new on the phone and is complete — the inverter once it has a serial or a photo (a label-photo serial needs its label
@@ -717,8 +864,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   customers by index; a serial on another customer's site list or DCR is refused, 409), the inverter serial into
   INVERTER_SR_NO (never over a different saved one: `conflict`), the installation photo as the installation photo document
   (not over an office upload: `photo_waiting`, "Use this one instead"), and the part's steps ticked done (Panels → panels,
-  Wiring → the wiring group, Inverter → inverter, with or without a serial; date today, Done by = the worker; a done step is
-  untouched). A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
+  Wiring → the wiring group, Inverter → inverter, with or without a serial; `work_steps.site_tick`: Done by = the worker,
+  **date = the day the photos were taken**, over a Manage tick too). **Capture date**: the page records each photo's
+  `taken_at` / `taken_how` (camera = now; gallery = the EXIF date, else the file's date, a guess) and the inverter scan's
+  time, sent as `taken` {slot: {at, how}}; `sc.work_day` takes the latest India day among them (future or pre-2020 times
+  dropped; none = the send day), stored as the part's `work_day` + `day_notes` ("Needs a look": different days, guessed,
+  impossible, unknown) and per photo `taken_at`; a resend keeps a same-size photo's stored time. If that moves
+  INSTALLATION_DATE on a customer whose documents were already made (`doc_started_at`), `install_date_changed`
+  {from, to, at} → "Needs a look: make the documents again" until they are made again. A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
   the installation photo is taken with the camera; GPS starts when the camera opens; "Pick geo-tagged photo from gallery"
   is always offered beside it (a photo already stamped by a GPS camera app: kept
   as it is, its EXIF GPS + date read by `utils/exifGps.js` before shrinking, `source: gallery`, always "Needs a look"); the address comes from
@@ -738,9 +891,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   https://<frontend>`), the send is JSON and the server checks each photo is in R2 and ≤ 400 KB. Scanning:
   `BarcodeDetector` (Android) or zxing-wasm (iPhone, loaded on demand, `utils/barcodeScan.js`); an inverter QR code is
   refused unless it fits the make's learned shape (UTL's QR codes are the WiFi codes). No per-make rules yet:
-  `serial_shape` learns length + leading letters from earlier customers of the make (warnings only). Review: `/site-work` (one row per customer with a line per job: worker, link sent / opened / photos sent, step done by whom; filters Needs a look / Waiting for photos / All; the review panel lists each worker's link with Copy / Cancel)
+  `serial_shape` learns the usual length + the **longest common start** (letters or digits, up to 8 characters, shared by 80% of the make's earlier serials, so one odd stored serial can't spoil it) (warnings only). Within one customer, `odd_serials` (4+ panels, clear majority) lists panels whose length or start differs from the rest and `needs_attention` shows them under "Needs a look". **"Needs a look" is not forever**: the "Site says N panels" note is compared with the record's NO_OF_PANEL every time (fix the record and it is gone); the installation-photo notes (gallery, GPS, PIN) and the odd-serial note go away once the office opens the installation photo or the panel labels in the review panel (`POST /api/site-work/{id}/panels/looked` → `site.panels.looked.sig` = `look_sig`, a hash of the photo's geo + the serials, so a new photo or a corrected serial is flagged again if it still needs it; activity `site_look_done`). Review: `/site-work` (`pages/SiteWorkPage.jsx`, paged on the server — `GET /api/site-work?view=back|waiting&search&worker&job&look&sort&page&limit`, only one page goes to the browser; three tabs: **Came back** = one row per customer something was sent from: name + Needs a look badge, consumer no, NP no (`SUBSIDY_APP_NO`), dealer, kW / inverter / panels, a box per job (`CHIP_PARTS` in `utils/siteWork.js`: photos back / ticked in Manage / link out / assigned, link not sent / not given; hover = who, when, step done by), DCR and RTS marks (rows `dcr` / `rts`: "✓ DCR <day>" / "✓ RTS <day>" once DCR Ready / RTS Upload is ticked — DCR upload or Manage — else "DCR pending" / "RTS pending"; hover = date, who), the last job back; the "Needs a look" pill filters; **Waiting** = one row per job out on an open link with nothing back (wiring + inverter on one link = one "Wiring & inverter" row; assigned with no link sent is on neither tab), with Copy / Cancel link and days waiting; **Team summary** = `GET /api/site-work/team?date_from&date_to`: per worker, jobs that came back in the period by part, counted on the part's `work_day` (else the send day), panels in units (serials sent), inverters, plus waiting now and needs a look; This week / This month / Last month / This FY / Custom. Search, worker, job, sort, rows 10/20/50 (`siteWork.limit`); the list reads only the `site` fields it needs (`_LIST_READ`, never the panel label photos). The side menu's Site work link shows the needs-a-look count (`GET /api/site-work/summary`, at most every 2 min, `utils/siteWorkBadge.js`; a dot when the menu is collapsed). A row opens the review panel `components/site/SiteReviewPanel.jsx`: customer basics, Needs a look, a line per job, each worker's open link with Copy / Cancel)
   (`pages/SiteWorkPage.jsx`), grouped by worker, "Needs a look" (`needs_attention`); a photo opens big on the page
-  (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →) with the serial box under every panel photo ("Check panel
+  (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →; **a rotation is saved per photo** — `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` 0/90/180/270, stored as `site.<part>.photos.<slot>.rotate`, sent back as the part's `rotations`, ~0.6 s after the last click; thumbnails show it too; the file in R2 is untouched; a resend keeps it only for a photo of the same size, a retaken one starts upright; activity `site_photo_rotated`) with the serial box under every panel photo ("Check panel
   photos": label photos to type, scanned ones to check / correct; Enter = next, Save serials). The confirm popup
   (`ConfirmDialog`) is drawn on `document.body`, so it shows above that viewer; correct, **Copy serials for portal**, DCR comparison, the
   photo's location with an Open map link. **Reset** (bottom of the review: Reset panels only / Reset wiring & inverter only /
@@ -755,6 +908,16 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `sent_at`; later steps (Documents ready … Subsidy) are never touched, only warned about. `site` is internal (never in
   customer answers). Activity: `site_link_sent` (detail.worker), `site_part_sent`, `site_serials_edited`, `site_photo_used`,
   `site_owner_cleared`, `site_reset` (what was deleted).
+  **Share on WhatsApp** (site page, once anything is sent; `ShareCard` in `SitePage.jsx`, `utils/siteShare.js`): one
+  button opens the phone's share menu with every photo sent from that link (panels' per-serial `label_<n>` snaps left
+  out) and one message — the Today message's customer lines (name, phone, address + PIN, panels, inverter, dealer;
+  `pin` / `dealer` in the link's `customer`), the work done (part · date · worker), panel serials and the inverter
+  serial; the worker picks the group or chat. Photos are fetched from R2 only on the tap; if that outlasts the
+  browser's share window the button becomes "Share now". Photos are fetched with `cache: 'no-store'` (the copy the
+  page's <img> cached has no CORS header, so fetch would fail) and marked image/jpeg; at most 10 per share (Chrome's
+  limit: "Share next photos", message with the first batch); on iPhone the photos go alone and "Now send the message"
+  follows (WhatsApp keeps only the text there otherwise). The message is also copied; a fetch or share failure shows
+  its reason in red (never falls back to a message-only share).
   Tests: `backend/tests/test_site_capture.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
@@ -854,6 +1017,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   **Documents Ready**; a DCR upload ticks **DCR Ready**. Date = India's today, "Done by" = the one worker the Workers
   list sets to do that task (blank when none or several — a name is never in the code). A done step is left alone,
   nothing is ever unticked (removing the DCR keeps the tick). Best effort: never fails the signing / upload.
+- **Camera light / flash** (night work): every live camera — `FullScreenCamera.jsx` (site photos, installation photo,
+  office uploads), `BarcodeScanner.jsx` and the signing page's signature / Aadhaar / installation cameras
+  (`camTorchSetup` in `public/signing.html`) — shows a **Light** button that keeps the phone's light on where the
+  browser can switch it (track `torch`: Android Chrome). Where it can't (iPhone), the rear camera shows **Flash**
+  instead, which opens the phone's own camera app (its flash works there) through the existing capture input.
 - **Printing** (`utils/print.js`, `printCanvases`): canvases → PNGs in a print-only block, `@media print` hides the
   rest, `window.print()`. Works on phones too (printing an iframe or a PDF blob doesn't). `@page` margin 0 keeps the
   browser's URL/date off the paper; sheets stay 296 mm tall so nothing spills onto a second page.
@@ -937,7 +1105,26 @@ submitted_at, ip_address
 - `DELETE /api/customers/{id}`    — delete
 
 ### Documents
-- `POST /api/documents/generate/{customer_id}`  — trigger doc generation
+- `POST /api/documents/generate/{customer_id}`  — trigger doc generation. Details known only after installation
+  (`AFTER_INSTALLATION_FIELDS` in `doc_generation.py`: INVERTER_SR_NO, INSTALLATION_DATE) don't stop it: a document
+  lacking only those is left out (`documents_on_hold`; no inverter serial = no WCR and no Aadhaar Declaration, which
+  are one file, `DELIVERED_WITH`; no installation date = no Annexure-1), so the NP Agreement can be made before
+  installation. When the 422 missing-fields popup opens for other fields, it also lists the blank after-installation
+  details as `optional_fields` (`optional_fields_report`): the inverter serial as an **optional** box (filled = saved
+  and the WCR + Aadhaar made; blank = the rest made), the installation date as a note. The answer's `held_message` is shown as a toast; the run stores `docs_held` [{document, fields}]
+  (cleared by a full run; shown in the Customers details panel). Any other missing field still gives the 422 popup.
+  `send-link` refuses (400) while `docs_held` and the details are still blank, and remakes the documents first
+  (409 `refreshing`) once they are filled in. A signed customer's run never leaves anything out. Tests:
+  `backend/tests/test_docs_held.py`.
+- **Customer quotation** (bank loans; every customer): `/links` also answers `quotation` =
+  `customer_quotation(customer)` (`models/quotation.py`): the Quotations page's fields from the record — name,
+  address + PIN, mobile, SOLAR_CAPACITY, type, phase, inverter / panels + guarantees, **SYSTEM_COST** as the total
+  (the one place the real price prints; documents templates still never carry it), subsidy = `customer_subsidy`,
+  panel type `DEFAULT_PANEL_TYPE`, units = kW × `UNITS_PER_KW` (120), our header, cable by kW, **no date** (the PDF
+  leaves the date line out when `date` is null) — or `{missing}` (shown as a toast). The browser draws it with
+  `buildQuotationPdf` and adds `<Name>_Quotation.pdf` to the Download zip (`quotationEntry` in
+  `utils/directDownload.js`); not saved in `quotations`, not in the signing bundle or the server `/zip` fallback.
+  Tests: `backend/tests/test_customer_quotation.py`.
 - `GET  /api/documents/status/{customer_id}`    — check status
 - `GET  /api/documents/download/{customer_id}`  — zip download all docs
 - `GET  /api/documents/download/{customer_id}/links` — the same bundle as short-lived R2 links
@@ -949,6 +1136,17 @@ submitted_at, ip_address
   `<Name>_Annexure_3.pdf`, `<Name>_NP_Agreement.pdf`, `<Name>_WCR_Aadhar.pdf`, and when uploaded
   `<Name>_Installation_Photo.pdf`, `<Name>_DCR.pdf` (`upload_out_names`; `bundle_plan` takes the name); the zip is
   `<Name>_documents.zip`. The signing page's download (after "Signed") is the same bundle (`bundle_plan`). Upload previews (`/uploads/{id}/{kind}/link`) open R2 links too.
+  **Datasheet** (`services/datasheets.py`; admin download only, never in `bundle_plan` / the signing page): `/links` also
+  answers `datasheet` = `{name: <Name>_Datasheet.pdf, urls: [inverter sheet, panel sheet]}` or `{missing: "Datasheet not
+  added: …"}` (shown as a toast). Picked fresh on each download (nothing stored on the customer) from INVERTER_MAKE +
+  INVERTER_CAPACITY and PANEL_COMPANY + PANEL_WATT: make matched with case/spaces ignored ("Vikram Solar" takes a
+  "Vikram" sheet), size inside the sheet's range, the **higher range wins** where two overlap, and **both sheets or
+  nothing**. The browser joins them (inverter first) into the zip; the server zip (fallback) joins them with PyMuPDF.
+  Sheets: source PDFs in `backend/Data sheet/` named `<Make> <min> to <max>.pdf` (≥ 100 = panel W, else inverter kW;
+  spelling fixes in `MAKE_ALIASES`); `python scripts/build_datasheets.py build` compresses each to ~150 KB into
+  `datasheets_build/` (a vector sheet that won't shrink becomes a picture of itself if that fits; fails if the biggest
+  inverter + panel pair is over 300 KB), `upload` puts them in R2 `datasheets/` and writes `DOCS/datasheets/index.json`
+  (commit it: the app picks only from it). Tests: `backend/tests/test_datasheets.py`.
 - `GET  /api/documents/download/{customer_id}/np-agreement/links` — the Customers page's Print button: the
   **whole** filled, unsigned NP Agreement (`{name, url, first_page_url}`: the generated first page, never the
   stamped upload, + pages 2+); the browser joins them (`npAgreementFromLinks`) and opens the PDF in a tab
@@ -961,11 +1159,19 @@ submitted_at, ip_address
 - `GET  /api/site/{token}` · `POST /api/site/{token}/upload-urls` · `POST /api/site/{token}/send/{part}` — the worker's
   link (public, token-authorised; `X-Site-Device` / `device_key` = the phone)
 - `POST /api/site-links` `{worker, customer_ids}` (Today's Send: that worker's link per customer, null where nothing is
-  assigned to them; + `worker_phone`) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` (one row per
-  customer, `jobs` = a line per part: worker, status sent / opened / link_sent / assigned / none, step done) · `GET /api/site-work/{id}` ·
+  assigned to them; + `worker_phone`) · `DELETE /api/site-link/{customer_id}[?worker=]` · `GET /api/site-work` (paged: `view`
+  back | waiting, `search`, `worker`, `job`, `look`, `sort`, `page`, `limit`; back rows carry `jobs` = a line per part: worker,
+  status sent / opened / link_sent / assigned / none, step done; answers `counts` {back, look, waiting}) ·
+  `GET /api/site-work/summary` · `GET /api/site-work/team?date_from=&date_to=` · `GET /api/site-work/{id}` ·
   `PUT /api/site-work/{id}/panels` `{serials, base}` · `PUT /api/site-work/{id}/inverter` `{value, base}` ·
   `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` ·
+  `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` ·
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
+
+### Portal page (admin only, `subsidy:check`)
+- `POST /api/subsidy-check` (multipart `files`: the application list .xlsx and/or the MIS .csv; `file` still taken) — sync every customer's portal status, compare subsidies (MIS only), save the check, answer it
+- `GET  /api/subsidy-check` — past checks · `GET /api/subsidy-check/{id}` — one with its lists
+- `POST /api/subsidy-check/{id}/mark` — `{customer_ids}`: tick Subsidy Received with the portal date, "Portal MIS"
 
 ### Bank letter
 - `GET /api/bank-letter/{customer_id}`          — the letter's values + panel serials (+ source, warnings)
@@ -993,6 +1199,13 @@ submitted_at, ip_address
   when both this device saved it as verified and `otp_verified` is true. Cleared on submit, or on a
   409/410 from verify; "Start over" clears it. Each step is a history entry, so Back goes to the
   previous step (and closes an open document first).
+- **OTP on/off** — env `SIGNING_OTP_REQUIRED` (`core/config.py`, default `false` for now — OTP off; in `render.yaml`; restart to
+  apply). `false` = the link opens straight away: `verify` answers `otp_required: false` + `otp_verified: true`,
+  the page's step 1 becomes "Check your details" + Continue (no code boxes, `showNoOtpStart`), `send-otp` /
+  `verify-otp` answer success and email nothing, `submit` skips the OTP check, `send-link` needs no
+  CONSUMER_EMAIL and returns `otp_required` (the WhatsApp message drops its OTP line). The link is then the only
+  check. Signings made so are marked `otp_skipped` (submission + `customer_signed` / `signing_link_sent`
+  activity, "no OTP" on the Activity page). Tests: `test_signing_otp.py` (`OtpSwitchedOffTest`), `test_signing_link.py`.
 - `POST /api/signing/send-otp/{token}`          — email the OTP (`?force=true` = Resend). Like the account codes: a
   6-digit `secrets` code, only its HMAC stored (`otp_hash`), 10 minutes, a new code on each send (the old one stops
   working), 60 s between sends (429), at most 5 sends per link per hour; a page reload doesn't email again
@@ -1008,7 +1221,15 @@ submitted_at, ip_address
   not by reading them back from R2. The page's Aadhaar step has "Take photo" (live rear camera; the
   phone's camera app via `capture` where there's no live camera) and "Upload". A camera photo (Aadhaar
   or signature) is cut to the on-screen guide frame (`cropVideoToGuide`) and used directly — no manual
-  crop; the zoom/pinch cropper is for gallery uploads and for Re-fit / Adjust (from the full frame).
+  crop; the zoom/pinch cropper is for Aadhaar gallery uploads and for the camera signature's Re-fit / Adjust (from the full frame).
+  Drawn and camera signatures are cleaned like a doc-scanner app (`applyBWAndFindBounds` in
+  `frontend/public/signing.html`): paper → white, ink → ballpoint blue `SIG_INK` with soft edges (not hard black).
+  An **uploaded** signature is used as it is (`handleUpload` → `signatureAsUploaded`): any shape, its own ink colours,
+  no crop box, no recolouring — only turned upright (EXIF), the blank paper around the ink cut off
+  (`signatureInkBounds`: ink = darker than Otsu and the paper shade − 60, outer 0.1% of ink ignored for specks, 4%
+  margin), near-white paper set to pure white (`SIG_PAPER_GAP`), and fitted into 480×240 px (`SIG_UPLOAD_MAX_W/H`,
+  ~430 dpi in the documents' 90×40 pt box; bigger pushed the NP Agreement past its 200 KB budget). A picture with
+  no ink is refused on the page. The documents fit any shape into the box keeping its proportions.
 - `GET  /api/signing/status/{customer_id}`      — check signing status
 - `GET  /api/signing/download/{token}/links`   — signed bundle as R2 links (signing page zips them;
   425 while the post-submit regeneration runs, 503 if it failed — never the unsigned files). The done
@@ -1130,7 +1351,8 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   until it fits; text, drawings and images with transparency — signature, vendor stamp — untouched; a PDF
   already small enough is left as it is). Admin uploads too: the installation photo becomes a one-page A4
   PDF under 300 KB (`image_to_pdf`; the Upload Documents window also has **Take photo**, a full-screen
-  camera, `components/FullScreenCamera.jsx`), the DCR is fitted under 300 KB and the stamped NP page under
+  camera, `components/FullScreenCamera.jsx`, and on a computer each of its three slots takes a file dragged onto it —
+  one file, of the slot's type (`fitsSlot` in `UploadsModal.jsx`), else a toast; a drop outside a slot is ignored), the DCR is fitted under 300 KB and the stamped NP page under
   `NP_STAMP_MAX_BYTES` = 100 KB (it is delivered in front of the NP Agreement, which gets
   `NP_AGREEMENT_MAX_BYTES` = 200 KB, so the joined file stays under 300 KB; budgets per file name in
   `pdf_budget`, `doc_generation.py`). Upload answers say the size. Order of work while over: clean re-save,

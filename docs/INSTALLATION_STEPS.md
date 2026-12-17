@@ -71,10 +71,12 @@ flags. `INSTALLATION_DATE` is derived from the steps in the same write.
 |---|---|
 | Installations → Manage, one step | `set_step(..., base=step as shown)` via `PUT /installations/{id}/steps/{key}` |
 | Installations → Manage, wiring group | `set_group(..., base={key: step as shown})` via `PUT /installations/{id}/groups/{key}` |
-| Site-work links (structure, grouting, wiring, inverter, panels, …) | `tick(keys, source="site", performed_by=worker, by_if_allowed=True)` |
+| Site-work links (structure, grouting, wiring, inverter, panels, …) | `site_tick(keys, worker=worker, day=<day the photos were taken>)` |
+| Site Work review: the office types the inverter serial | `tick(keys, source="site", performed_by=worker, by_if_allowed=True)` |
 | Site reset (admin) | `untick(keys, source="site")` |
 | Customer signed → Documents Ready | `auto_tick("document_upload", source="signing")` |
 | DCR uploaded → DCR Ready | `auto_tick("dcr_ready", source="dcr")` |
+| Subsidy check (portal MIS) → Subsidy Received | `tick(["subsidy_received"], source="portal", completed_date=<portal date>, fixed_by="Portal MIS")` |
 | **Anything new** | `tick` / `auto_tick` with a new `source` added to `SOURCES` |
 
 The rules it enforces, so no caller has to:
@@ -83,6 +85,17 @@ The rules it enforces, so no caller has to:
   exactly as it is: date, "Done by", everything. The answer lists it in
   `already` (who and when). The first tick wins. A stale page, a double tap
   or two automatic ticks can never overwrite a tick.
+- **The one exception: a site-link send (`site_tick`).** Its photos are the
+  proof, so it overrides a tick made by hand in Manage: the steps become done
+  with `source: "site"`, the day the photos were taken (`work_day` in
+  `services/site_capture.py`) and the worker as "Done by" (when the Workers
+  list allows them). The site is replacing manual ticks step by step; Manage
+  still ticks for now.
+- **A step whose site photos came in can't be un-ticked in Manage**
+  (`site_locks`: `site.<part>.sent_at` exists). `set_step` / `set_group` answer
+  409 and Manage greys out the tick (`site_lock` on each step). Its date and
+  "Done by" can still be corrected. Site work → Reset removes the photos and
+  the tick together (it calls `untick`).
 - **Manage edits are checked against what the window showed (`base`).** If
   someone else changed that step meanwhile, the save is refused (409
   `{conflict: "steps", steps}`). The window then shows the step as it is now
@@ -164,7 +177,8 @@ undo a tick.
 - ❌ Never test `status == "done"` in a page's own code to decide progress
   (Today / Payments / Inventory are checked by the same test).
 - ❌ Never "fix" a step by ticking it again from a page. A tick never
-  overwrites; change it in Manage, where the edit is checked against `base`.
+  overwrites (a site send is the only exception); change it in Manage, where
+  the edit is checked against `base`.
 - Bulk scripts (`scripts/import_portal.py`, `scripts/customer_data.py`) write
   whole checklists offline after a `db_backup`. They are not request paths.
   Any new script that changes a live customer's steps must call
@@ -174,7 +188,7 @@ undo a tick.
 
 - **Site / signing links will tick every site step** (structure, grouting,
   colour, wiring, inverter, panels). They already go through
-  `work_steps.tick(source="site")`. Keep it that way.
+  `work_steps.site_tick`. Keep it that way.
 - **Documents Ready** and **DCR Ready** are ticked automatically
   (`source="signing"` / `"dcr"`).
 - **Mark done on the Today page was removed** (with `POST /installations/{id}/tick`
@@ -185,7 +199,8 @@ undo a tick.
 ## Tests
 
 `backend/tests/test_work_steps.py`:
-- a late tick (a site link sent after Manage ticked the step) changes nothing;
+- a late automatic tick changes nothing (a site send overrides a Manage tick:
+  `tests/test_site_capture.py`, which also checks the untick lock);
 - a Manage edit from a stale view is refused;
 - wiring ticks only the missing parts;
 - a finished job's assignment is cleared;

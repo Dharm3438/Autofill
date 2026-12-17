@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
+import PortalBadge from './PortalBadge'
+import { stageOf } from '../utils/portalStage'
+import PortalDays from './PortalDays'
 import { Pencil, Settings2, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
@@ -136,10 +139,10 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         inFlight = true
         try {
           const res = await getDocStatus(c.id)
-          const { doc_status: status, signing_status, signing_problem } = res.data.data
+          const { doc_status: status, signing_status, signing_problem, docs_held } = res.data.data
           if (status !== 'generating') {
             stop()
-            onRowPatchRef.current(c.id, { doc_status: status, signing_status, signing_problem })
+            onRowPatchRef.current(c.id, { doc_status: status, signing_status, signing_problem, docs_held })
             if (status === 'complete') toast.success(`Docs ready for ${c.CONSUMER_NAME}`)
             if (status === 'failed')   toast.error(`Doc generation failed for ${c.CONSUMER_NAME}`)
           }
@@ -181,8 +184,12 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   async function handleGenerateDocs(customer) {
     setLoadingId(`gen-${customer.id}`)
     try {
-      await generateDocs(customer.id)
+      const res = await generateDocs(customer.id)
       toast.success('Document generation started')
+      // Documents waiting for the inverter serial / installation date are left
+      // out for now; the signing link waits until they are made.
+      const heldMessage = res.data?.data?.held_message
+      if (heldMessage) toast(heldMessage, { icon: '⚠️', duration: 9000 })
       // Show it as generating straight away; the poller above takes it from here.
       onRowPatch(customer.id, { doc_status: 'generating' })
     } catch (err) {
@@ -221,7 +228,19 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
     try {
       try {
         const res = await getBundleLinks(customer.id)
-        saveBlob(await zipFromLinks(res.data.data.files), filename)
+        const { files, datasheet, quotation } = res.data.data
+        const zip = await zipFromLinks(files, datasheet, quotation, customer.CONSUMER_NAME)
+        saveBlob(zip.blob, filename)
+        // The quotation (drawn here from the customer's details, no date).
+        if (quotation?.missing) toast(quotation.missing, { icon: '⚠️', duration: 8000 })
+        else if (quotation && !zip.quotation) {
+          toast('The quotation could not be added this time. Download again.', { icon: '⚠️' })
+        }
+        // Inverter + panel datasheet: both sheets or nothing (services/datasheets.py).
+        if (datasheet?.missing) toast(datasheet.missing, { icon: '⚠️', duration: 8000 })
+        else if (datasheet && !zip.datasheet) {
+          toast('The datasheet could not be added this time. Download again.', { icon: '⚠️' })
+        }
       } catch (err) {
         console.warn('Direct download failed; using the server zip instead.', err)
         const res = await downloadZip(customer.id)
@@ -441,12 +460,14 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
       ['Residential / Commercial', c.INSTALLATION_TYPE],
       ['Phase', c.PHASE],
       ['Inverter Make', c.INVERTER_MAKE],
+      ['Inverter Serial No', c.INVERTER_SR_NO],
       ['Panel Company', c.PANEL_COMPANY],
       ['No of Panels', c.NO_OF_PANEL],
       ['Installation City', c.INSTALLATION_CITY],
       ['Installation District', c.INSTALLATION_DISTRICT],
       ['DISCOM Registered Office', c.DISCOM_REGISTERED_OFFICE],
       ['Installation Date', fmtDate(c.INSTALLATION_DATE)],
+      ['Portal stage', c.portal_stage ? stageOf(c).label : null],
       ['System Cost', fmtINR(c.SYSTEM_COST)],
       // Only returned by the API to document users.
       ['Agreement System Cost', fmtINR(c.AGREEMENT_SYSTEM_COST)],
@@ -474,7 +495,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         <thead>
           <tr className="bg-gray-50/80 dark:bg-white/[.03] border-b border-gray-200 dark:border-white/10">
             <th className={`${th} pl-5`}>Customer</th>
-            <th className={`${th} w-[150px]`}>Consumer no</th>
+            <th className={`${th} w-[125px]`}>Consumer no</th>
+            <th className={`${th} w-[100px]`}>Portal date</th>
             <th className={`${th} w-[120px] hidden xl:table-cell`}>System</th>
             <th className={`${th} w-[160px] hidden xl:table-cell`}>Dealer</th>
             {showDocs && <th className={`${th} w-[210px]`}>Documents</th>}
@@ -491,21 +513,29 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
               <td className="pl-5 pr-3 py-[7px]">
                 <button onClick={() => setOpenId(c.id)} className="block max-w-full text-left group" title="Show details">
                   <span className="flex items-center gap-2 min-w-0">
-                    <span title={c.CONSUMER_NAME} className="font-semibold text-gray-900 dark:text-gray-100 truncate group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-300">{c.CONSUMER_NAME}</span>
+                    <span title={c.CONSUMER_NAME} className="font-semibold text-gray-900 dark:text-gray-100 break-words group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-300">{c.CONSUMER_NAME}</span>
                     <HoldBadge c={c} />
                   </span>
-                  <span className="block text-xs text-gray-500 dark:text-gray-400 truncate tabular-nums">{place(c) || '—'}</span>
+                  <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                    <PortalBadge customer={c} />
+                    <span className="truncate">{place(c) || '—'}</span>
+                  </span>
                 </button>
               </td>
               <td className="px-3 py-[7px]">
                 <span className="block text-[13px] text-gray-800 dark:text-gray-200 tabular-nums truncate">{c.CONSUMER_NO || '—'}</span>
-                <span className="block text-xs text-gray-500 dark:text-gray-400 tabular-nums">
-                  {c.SUBSIDY_APP_DATE ? `Portal ${fmtDate(c.SUBSIDY_APP_DATE)}` : 'No portal date'}
-                </span>
+              </td>
+              <td className="px-3 py-[7px]">
+                <span className="block text-[13px] text-gray-800 dark:text-gray-200 tabular-nums">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</span>
+                <PortalDays date={c.SUBSIDY_APP_DATE} />
               </td>
               <td className="px-3 py-[7px] hidden xl:table-cell">
                 <span className="block text-[13px] font-medium text-gray-800 dark:text-gray-200">{fmtKw(c.SOLAR_CAPACITY) || '—'}</span>
                 <span className="block text-xs text-gray-500 dark:text-gray-400 truncate">{panels(c)}</span>
+                {c.INVERTER_SR_NO && (
+                  <span className="block text-xs text-gray-500 dark:text-gray-400 tabular-nums truncate"
+                    title={`Inverter serial no: ${c.INVERTER_SR_NO}`}>Inv SR: {c.INVERTER_SR_NO}</span>
+                )}
               </td>
               <td className="px-3 py-[7px] hidden xl:table-cell">
                 <span className="block text-[13px] text-gray-700 dark:text-gray-300 truncate" title={c.DEALER_NAME || ''}>{c.DEALER_NAME || '—'}</span>
@@ -528,15 +558,18 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         {customers.map((c) => (
           <div key={c.id} className="p-4">
             <button onClick={() => setOpenId(c.id)} className="w-full text-left">
-              <span className="flex items-center gap-2 min-w-0">
-                <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">{c.CONSUMER_NAME}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                <span className="font-semibold text-gray-900 dark:text-gray-100 break-words">{c.CONSUMER_NAME}</span>
                 <HoldBadge c={c} />
               </span>
-              <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+              <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                <PortalBadge customer={c} />
                 {place(c) && <span>{place(c)}</span>}
                 {c.CONSUMER_NO && <span>#{c.CONSUMER_NO}</span>}
                 {c.SUBSIDY_APP_DATE && <span>Portal {fmtDate(c.SUBSIDY_APP_DATE)}</span>}
                 {c.SOLAR_CAPACITY && <span>{fmtKw(c.SOLAR_CAPACITY)}</span>}
+                {c.INVERTER_SR_NO && <span className="break-all">Inv SR: {c.INVERTER_SR_NO}</span>}
+                <PortalDays date={c.SUBSIDY_APP_DATE} />
               </span>
             </button>
             {showDocs && (
@@ -566,12 +599,13 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
                 {(open.CONSUMER_NAME || '?')[0].toUpperCase()}
               </span>
               <div className="flex-1 min-w-0">
-                <p className="flex items-center gap-2 min-w-0">
-                  <span className="text-base font-bold text-gray-900 dark:text-gray-100 truncate">{open.CONSUMER_NAME}</span>
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                  <span className="text-base font-bold text-gray-900 dark:text-gray-100 break-words">{open.CONSUMER_NAME}</span>
                   <HoldBadge c={open} />
                 </p>
-                <p className="text-[13px] text-gray-500 dark:text-gray-400 truncate">
-                  {[open.INSTALLATION_CITY, open.INSTALLATION_DISTRICT].filter(Boolean).join(', ') || 'No city set'}
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-gray-500 dark:text-gray-400">
+                  <PortalBadge customer={open} />
+                  <span>{[open.INSTALLATION_CITY, open.INSTALLATION_DISTRICT].filter(Boolean).join(', ') || 'No city set'}</span>
                 </p>
               </div>
               <button
@@ -592,6 +626,12 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
                 {signBadge(open)}
                 {open.signing_status === 'incomplete' && open.signing_problem && (
                   <p className="w-full text-xs text-red-600 dark:text-red-300">{open.signing_problem}</p>
+                )}
+                {open.doc_status === 'complete' && open.docs_held?.length > 0 && (
+                  <p className="w-full text-xs text-amber-700 dark:text-amber-300">
+                    Not made yet (signing link waits for them):{' '}
+                    {open.docs_held.map((h) => `${h.document} (needs ${h.fields.join(', ')})`).join('; ')}
+                  </p>
                 )}
               </div>
             )}

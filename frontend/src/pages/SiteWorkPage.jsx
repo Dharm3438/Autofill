@@ -1,319 +1,400 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import {
-  AlertTriangle, Camera, Check, CheckCircle2, ChevronRight, ClipboardCopy, HardHat, Link2, Loader2, MapPin, RefreshCw,
-  ScanText, Search, Trash2, Unlock, Wrench, X,
-} from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, Copy, Ban, RefreshCw, Search, X, Loader2 } from 'lucide-react'
+import SimilarBadge from '../components/SimilarBadge'
 import toast from 'react-hot-toast'
-import {
-  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, listSiteWork,
-} from '../api/site'
-import InstallationModal from '../components/InstallationModal'
-import PhotoViewer from '../components/site/PhotoViewer'
-import ResetSiteModal from '../components/site/ResetSiteModal'
+import { cancelSiteLink, listSiteWork, siteWorkTeam } from '../api/site'
+import SiteReviewPanel from '../components/site/SiteReviewPanel'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
-import { filterBySearch } from '../utils/search'
-import { RESET_SCOPES } from '../utils/siteReset'
 import { useConfirm } from '../utils/useConfirm'
+import { setSiteWorkLook } from '../utils/siteWorkBadge'
+import {
+  CHIP_LEGEND, CHIP_PARTS, CHIP_STYLE, PART_LABELS, ago, chipState, chipTitle, day, ddmm, periodRange, sentText,
+} from '../utils/siteWork'
 
-// Site work (admin, `site:review`): one row per customer with a site link
-// open or something sent from one, and under it a line per job (structure,
-// grouting, colour, panels, inverter, wiring): who has it, how far it got
-// (assigned → link sent → opened → photos sent) and the step's tick. Links are
-// made by Send on the Today page; here the office checks what was sent, reads
-// serials sent as a label photo, corrects anything, copies the panel serials
-// for the portal (DCR), and copies / cancels links. Backend: routers/site.py.
+// Site work (admin, `site:review`): what the workers sent back from their
+// site links (made by Send on the Today page). Three views:
+//   Came back    — one row per customer something came back from;
+//   Waiting      — one row per job out on a link, nothing back yet (copy /
+//                  cancel the link here);
+//   Team summary — per worker, what came back in a period (panels and
+//                  inverters in units).
+// The list is paged on the server (GET /api/site-work): only one page comes
+// to the browser. A row opens the review panel (components/site/SiteReviewPanel).
 
-const PARTS = {
-  structure: 'Structure', grouting: 'Cement grouting', painting: 'Colour', panels: 'Panels', inverter: 'Inverter', wiring: 'Wiring',
+const VIEWS = [['back', 'Came back'], ['waiting', 'Waiting'], ['team', 'Team summary']]
+const PAGE_SIZES = [10, 20, 50]
+const SORTS = { back: [['latest', 'Latest first'], ['oldest', 'Oldest first'], ['name', 'Name A–Z']],
+  waiting: [['oldest', 'Waiting longest'], ['latest', 'Sent latest'], ['name', 'Name A–Z']] }
+const PERIODS = [['week', 'This week'], ['month', 'This month'], ['last_month', 'Last month'], ['fy', 'This FY'], ['custom', 'Custom']]
+
+const control = 'h-9 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg text-[13px] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50'
+const selectCls = (active) => `${control} pl-2.5 pr-7 ${active ? '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 dark:bg-amber-500/10' : ''}`
+const th = 'px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 bg-gray-50/80 dark:bg-white/[.03] border-b border-gray-200 dark:border-white/10'
+const td = 'px-3 py-2.5 align-middle border-b border-gray-100 dark:border-white/5'
+
+function stored(key, fallback, ok) {
+  try {
+    const v = localStorage.getItem(key)
+    return v != null && ok(v) ? v : fallback
+  } catch {
+    return fallback
+  }
 }
-const PHOTO_PARTS = ['structure', 'grouting', 'painting']
-const SLOT_NAMES = {
-  photo_1: 'Photo 1', photo_2: 'Photo 2', extra_1: 'Extra 1', extra_2: 'Extra 2',
-  installation: 'Installation photo', inverter: 'Inverter', label: 'Inverter label', gen_meter: 'Generation meter',
-  acdb_dcdb: 'ACDB + DCDB', acdb: 'ACDB', dcdb: 'DCDB', earthing: 'Earthing', other_1: 'Other 1', other_2: 'Other 2', other_3: 'Other 3',
+function remember(key, v) {
+  try { localStorage.setItem(key, String(v)) } catch { /* private window */ }
 }
 
-const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '')
-
-const day = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '')
-const STATUS = {
-  sent: ['Photos sent', 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300'],
-  opened: ['Link opened', 'bg-sky-50 text-sky-800 dark:bg-sky-500/10 dark:text-sky-300'],
-  link_sent: ['Link sent, not opened', 'bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300'],
-  assigned: ['Assigned, link not sent', 'bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-300'],
+function pageList(page, totalPages) {
+  const pages = new Set([1, totalPages, page - 1, page, page + 1])
+  const list = [...pages].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b)
+  const out = []
+  list.forEach((p, i) => {
+    if (i > 0 && p - list[i - 1] > 1) out.push(`gap-${p}`)
+    out.push(p)
+  })
+  return out
 }
 
 export default function SiteWorkPage() {
   const { can } = useAuth()
-  const [rows, setRows] = useState(null)
-  const [filter, setFilter] = useState('attention')
-  const [worker, setWorker] = useState('')
+  const [view, setView] = useState(() => stored('siteWork.view', 'back', (v) => VIEWS.some(([k]) => k === v)))
   const [search, setSearch] = useState('')
+  const [debounced, setDebounced] = useState('')
+  const [worker, setWorker] = useState('')
+  const [job, setJob] = useState('')
+  const [look, setLook] = useState(false)
+  const [sort, setSort] = useState('')   // '' = the view's default
+  const [page, setPage] = useState(1)
+  const [limit, setLimit] = useState(() => Number(stored('siteWork.limit', '20', (v) => PAGE_SIZES.includes(Number(v)))))
+  const [data, setData] = useState(null)        // the list's last answer (+ the request it answers)
+  const [reloadKey, setReloadKey] = useState(0)
   const [openId, setOpenId] = useState(null)
-
-  const load = useCallback(() => listSiteWork()
-    .then(({ data }) => setRows(data.data.rows))
-    .catch((e) => {
-      toast.error(e.response?.data?.detail || 'Could not load site work')
-      setRows([])
-    }), [])
-  useEffect(() => { load() }, [load])
-
-  const workers = useMemo(() => [...new Set((rows || []).flatMap((r) => r.workers))].sort(), [rows])
-  const counts = useMemo(() => ({
-    attention: (rows || []).filter((r) => r.attention.length).length,
-    waiting: (rows || []).filter((r) => r.waiting.length).length,
-    all: rows?.length || 0,
-  }), [rows])
-  const shown = useMemo(() => {
-    let list = rows || []
-    if (filter === 'attention') list = list.filter((r) => r.attention.length)
-    if (filter === 'waiting') list = list.filter((r) => r.waiting.length)
-    if (worker) list = list.filter((r) => r.workers.includes(worker))
-    return filterBySearch(list, search, (r) => [r.name, r.phone, r.city, ...r.workers])
-  }, [rows, filter, worker, search])
-
-  return (
-    <div className="p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2"><HardHat className="w-5 h-5" /> Site work</h1>
-          <p className="text-sm text-gray-500">Every customer with a site link, and each job under it. Sends are saved at once; check and correct here.</p>
-        </div>
-        <button type="button" onClick={load} className="flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm"><RefreshCw className="w-4 h-4" /> Refresh</button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 mb-4">
-        {[['attention', 'Needs a look'], ['waiting', 'Waiting for photos'], ['all', 'All']].map(([k, label]) => (
-          <button key={k} type="button" onClick={() => setFilter(k)}
-            className={`px-3 py-1.5 rounded-lg text-sm border ${filter === k ? 'bg-[#1a3a2a] text-white border-[#1a3a2a]' : 'bg-white dark:bg-transparent'}`}>{label} ({counts[k]})</button>
-        ))}
-        <select value={worker} onChange={(e) => setWorker(e.target.value)} className="px-3 py-1.5 rounded-lg border text-sm dark:bg-transparent">
-          <option value="">Every worker</option>
-          {workers.map((w) => <option key={w} value={w}>{w}</option>)}
-        </select>
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-2.5 top-2 text-gray-400" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search customer"
-            className="pl-8 pr-3 py-1.5 rounded-lg border text-sm dark:bg-transparent" />
-        </div>
-      </div>
-
-      {rows === null ? (
-        <div className="flex items-center gap-2 text-gray-500"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
-      ) : !shown.length ? (
-        <div className="text-gray-500 text-sm py-10 text-center">
-          {filter === 'attention' ? 'Nothing needs a look.' : filter === 'waiting' ? 'No link is waiting for photos.'
-            : 'No site links yet. Assign a worker on the Today page and tap Send.'}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {shown.map((r) => <CustomerRow key={r.id} r={r} worker={worker} onOpen={() => setOpenId(r.id)} />)}
-        </div>
-      )}
-
-      {openId && <ReviewPanel customerId={openId} canManage={can(PERM.INSTALLATIONS_READ)}
-        onClose={() => setOpenId(null)} onChanged={load} />}
-    </div>
-  )
-}
-
-// One customer: a header (name, how many jobs sent, what needs a look) and a
-// line per job that has a worker or a tick; the jobs nobody has yet on one line.
-function CustomerRow({ r, worker, onOpen }) {
-  const lines = r.jobs.filter((j) => j.status !== 'none' || j.step)
-  const idle = r.jobs.filter((j) => j.status === 'none' && !j.step).map((j) => PARTS[j.part])
-  return (
-    <div className="bg-white dark:bg-[#16201b] rounded-xl border dark:border-white/10 overflow-hidden">
-      <button type="button" onClick={onOpen}
-        className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/5 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <div className="min-w-[180px] flex-1">
-          <div className="font-semibold text-gray-900 dark:text-gray-100">{r.name}</div>
-          <div className="text-xs text-gray-500">{[r.city, r.phone].filter(Boolean).join(' · ')}</div>
-        </div>
-        <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">{r.sent} of {r.jobs.length} sent</span>
-        {r.attention.length > 0 && (
-          <span className="text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-            {r.attention.length} need{r.attention.length === 1 ? 's' : ''} a look
-          </span>
-        )}
-        <span className="text-xs text-gray-500 w-20 text-right">{day(r.latest)}</span>
-        <ChevronRight className="w-4 h-4 text-gray-400" />
-      </button>
-      {r.attention.length > 0 && (
-        <div className="px-4 pb-2 -mt-1 text-xs text-amber-700 dark:text-amber-400 flex items-start gap-1">
-          <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" /> {r.attention.join(' · ')}
-        </div>
-      )}
-      <ul className="border-t dark:border-white/10 divide-y dark:divide-white/5 text-[13px]">
-        {lines.map((j) => {
-          const [label, tone] = STATUS[j.status] || [null, '']
-          const dim = worker && j.worker !== worker
-          return (
-            <li key={j.part} className={`pl-8 pr-4 py-2 grid grid-cols-[8rem_minmax(0,1fr)] sm:grid-cols-[9rem_8rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 items-center ${dim ? 'opacity-50' : ''}`}>
-              <span className="font-medium text-gray-800 dark:text-gray-200">{PARTS[j.part]}</span>
-              <span className="text-gray-600 dark:text-gray-300 truncate">{j.worker || <span className="text-gray-400">No worker</span>}</span>
-              <span className="col-span-2 sm:col-span-1 flex flex-wrap items-center gap-1.5">
-                {label && (
-                  <span className={`px-2 py-0.5 rounded text-xs ${tone}`}>
-                    {label}{j.status === 'sent' ? ` ${day(j.sent?.sent_at)}` : j.link_sent_at && j.status !== 'assigned' ? ` · ${day(j.link_sent_at)}` : ''}
-                  </span>
-                )}
-                {j.sent && <span className="text-xs text-gray-500">{sentText(j.part, j.sent)}</span>}
-              </span>
-              <span className="col-span-2 sm:col-span-1 text-xs sm:text-right">
-                {j.step ? (
-                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                    <Check className="w-3.5 h-3.5" />Done {j.step.date ? j.step.date.split('-').reverse().join('-') : ''}{j.step.by ? ` by ${j.step.by}` : ''}{!j.step.all ? ' (part)' : ''}
-                  </span>
-                ) : <span className="text-gray-400">Step not ticked</span>}
-              </span>
-            </li>
-          )
-        })}
-        {idle.length > 0 && <li className="pl-8 pr-4 py-1.5 text-xs text-gray-400">Nobody yet: {idle.join(', ')}</li>}
-      </ul>
-    </div>
-  )
-}
-
-function sentText(part, s) {
-  if (part === 'panels') return `${s.read}/${s.serials} serials · ${s.photos} photos`
-  if (part === 'inverter') return s.serial ? `serial ${s.serial}` : 'photo only'
-  return `${s.photos} photo${s.photos === 1 ? '' : 's'}`
-}
-
-const slotName = (slot, labels = {}) => labels[slot] || SLOT_NAMES[slot] || slot.replace('label_', 'Panel label ')
-
-// Photos as tiles; a click opens them big on this page (PhotoViewer).
-function PhotoGrid({ photos, labels = {}, onOpen }) {
-  const entries = Object.entries(photos || {})
-  if (!entries.length) return <div className="text-sm text-gray-400">No photos</div>
-  const items = entries.map(([slot, url]) => ({ key: slot, url, label: slotName(slot, labels) }))
-  return (
-    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-      {items.map((it, i) => (
-        <button key={it.key} type="button" onClick={() => onOpen(items, i)} className="block text-left">
-          {it.url ? <img src={it.url} alt="" className="w-full aspect-square object-cover rounded-lg bg-gray-100" /> : <div className="w-full aspect-square rounded-lg bg-gray-100" />}
-          <div className="text-[11px] text-gray-600 dark:text-gray-400 mt-0.5 truncate">{it.label}</div>
-        </button>
-      ))}
-    </div>
-  )
-}
-
-// Where the installation photo was taken (sent with it from the site page).
-function GeoLine({ geo, pin }) {
-  if (!geo) return null
-  if (geo.lat == null) {
-    return <div className="text-xs text-amber-700 mt-1 flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {geo.source === 'gallery' ? 'Picked from the gallery (GPS camera app), no GPS data in the file: check the stamp on the photo' : `No location: ${geo.reason || 'GPS was off'}`}</div>
-  }
-  const map = `https://www.openstreetmap.org/?mlat=${geo.lat}&mlon=${geo.lng}#map=17/${geo.lat}/${geo.lng}`
-  return (
-    <div className="text-xs text-gray-600 dark:text-gray-400 mt-1 space-y-0.5">
-      <div className="flex items-start gap-1"><MapPin className="w-3.5 h-3.5 mt-px shrink-0" />
-        <span>{geo.address || geo.place || 'Location'}{geo.postcode ? ` · PIN ${geo.postcode}` : ''}{pin && geo.postcode && geo.postcode !== pin ? ` (customer ${pin})` : ''}</span>
-      </div>
-      <div className="pl-[18px]">
-        {geo.lat.toFixed(6)}, {geo.lng.toFixed(6)}{geo.accuracy ? ` · ±${geo.accuracy} m` : ''}
-        {geo.taken_at ? ` · ${when(geo.taken_at)}` : ''}
-        {' · '}<a href={map} target="_blank" rel="noreferrer" className="underline">Open map</a>
-        {geo.source === 'camera_app' ? ' · phone camera app' : geo.source === 'gallery' ? ' · picked from gallery (GPS camera app)' : ''}
-      </div>
-    </div>
-  )
-}
-
-function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
-  const [d, setD] = useState(null)
-  const [panelEdits, setPanelEdits] = useState(null)   // [value per slot]
-  const [inv, setInv] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [manage, setManage] = useState(false)
-  const [viewer, setViewer] = useState(null)   // {items, index, kind: 'panels' | 'inverter' | null}
-  const [resetScope, setResetScope] = useState(null)   // RESET_SCOPES key
-  const [confirm, dialog] = useConfirm()
-
-  const show = useCallback((data) => {
-    setD(data)
-    setPanelEdits(data.panel_rows.map((r) => r.value || ''))
-    setInv(data.inverter?.value || '')
-  }, [])
-
-  const load = useCallback(() => getSiteWork(customerId)
-    .then(({ data }) => show(data.data))
-    .catch((e) => {
-      toast.error(e.response?.data?.detail || 'Could not load')
-      onClose()
-    }), [customerId, show, onClose])
-  useEffect(() => { load(true) }, [load])
+  const seq = useRef(0)
 
   useEffect(() => {
-    const esc = (e) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [onClose])
+    if (search === debounced) return undefined
+    const t = setTimeout(() => { setDebounced(search); setPage(1) }, 300)
+    return () => clearTimeout(t)
+  }, [search, debounced])
 
-  async function act(fn, okText) {
-    setBusy(true)
-    try {
-      const { data } = await fn()
-      show(data.data)
-      toast.success(data.message || okText)
-      onChanged()
-    } catch (e) {
-      toast.error(e.response?.data?.detail || 'Could not save')
-      if (e.response?.status === 409) load()
-    } finally {
-      setBusy(false)
-    }
+  // The list (Came back / Waiting). Team summary keeps the last counts.
+  const listView = view === 'team' ? null : view
+  const request = listView && JSON.stringify([listView, debounced, worker, job, look, sort, page, limit, reloadKey])
+  // Loading = what is shown doesn't answer the current request yet (the old
+  // page stays on screen, dimmed, until the new one arrives).
+  const loading = !!request && data?.request !== request
+  useEffect(() => {
+    if (!listView) return
+    const mine = ++seq.current
+    listSiteWork({ view: listView, search: debounced || undefined, worker: worker || undefined, job: job || undefined,
+      look: listView === 'back' && look ? true : undefined, sort: sort || undefined, page, limit })
+      .then(({ data: res }) => {
+        if (mine !== seq.current) return
+        setData({ ...res.data, request })
+        if (res.data.page !== page) setPage(res.data.page)
+        if (!debounced && !worker && !job) setSiteWorkLook(res.data.counts.look)
+      })
+      .catch((e) => {
+        if (mine !== seq.current) return
+        toast.error(e.response?.data?.detail || 'Could not load site work')
+        setData((d) => (d ? { ...d, request } : d))
+      })
+  }, [listView, debounced, worker, job, look, sort, page, limit, reloadKey, request])
+
+  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
+  const pickView = (k) => {
+    setView(k)
+    remember('siteWork.view', k)
+    setSort('')
+    setPage(1)
   }
+  const filter = (set) => (e) => { set(e.target.value); setPage(1) }
+  const filtersOn = !!(debounced || worker || job)
 
-  if (!d) {
-    return <Drawer onClose={onClose}><div className="flex items-center gap-2 text-gray-500 p-6"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div></Drawer>
+  const counts = data?.counts
+  const tabCount = { back: counts?.back, waiting: counts?.waiting }
+
+  return (
+    <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
+      <div className="flex flex-wrap items-center gap-3 mb-3">
+        <div className="flex items-baseline gap-3 flex-1 min-w-[200px]">
+          <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Site work</h1>
+          <p className="text-[13px] text-gray-500 dark:text-gray-400 hidden sm:block">Photos and serials the workers sent back from their site links.</p>
+        </div>
+        <button type="button" onClick={reload} disabled={loading}
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 disabled:opacity-50">
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
+        </button>
+      </div>
+
+      <div className="bg-white dark:bg-[#16201b] rounded-xl border border-gray-200 dark:border-white/10">
+        {/* Views + search and filters */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-h-[53px] px-3 sm:px-4 border-b border-gray-200 dark:border-white/10">
+          <div role="tablist" aria-label="View" className="flex items-center -mb-px overflow-x-auto [scrollbar-width:none]">
+            {VIEWS.map(([k, label]) => {
+              const active = view === k
+              return (
+                <button key={k} type="button" role="tab" aria-selected={active} onClick={() => pickView(k)}
+                  className={`flex items-center gap-2 h-11 px-3 border-b-2 text-[13px] font-semibold whitespace-nowrap transition-colors ${active
+                    ? 'border-[#1a3a2a] dark:border-emerald-400 text-[#1a3a2a] dark:text-emerald-300'
+                    : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100'}`}>
+                  {label}
+                  {tabCount[k] != null && (
+                    <span className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] leading-5 text-center tabular-nums ${active
+                      ? 'bg-[#1a3a2a] text-white dark:bg-emerald-500 dark:text-[#0f2419]'
+                      : 'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300'}`}>{tabCount[k]}</span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          {view !== 'team' && (
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:flex-1 lg:justify-end py-2">
+              <label className="relative w-full sm:w-auto sm:flex-1 min-w-[200px] lg:max-w-sm">
+                <span className="sr-only">Search</span>
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+                <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search name, phone, consumer no, NP no…"
+                  className={`${control} w-full pl-9 pr-8 placeholder-gray-400 dark:placeholder-gray-500`} />
+                {search && (
+                  <button type="button" onClick={() => setSearch('')} aria-label="Clear search"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </label>
+              <label className="flex-1 sm:flex-none min-w-[7.5rem]">
+                <span className="sr-only">Worker</span>
+                <select value={worker} onChange={filter(setWorker)} className={`${selectCls(!!worker)} w-full`}>
+                  <option value="">All workers</option>
+                  {(data?.workers || []).map((w) => <option key={w} value={w}>{w}</option>)}
+                  {worker && !(data?.workers || []).includes(worker) && <option value={worker}>{worker}</option>}
+                </select>
+              </label>
+              <label className="flex-1 sm:flex-none min-w-[7.5rem]">
+                <span className="sr-only">Job</span>
+                <select value={job} onChange={filter(setJob)} className={`${selectCls(!!job)} w-full`}>
+                  <option value="">All jobs</option>
+                  {(data?.jobs || []).map((j) => <option key={j.key} value={j.key}>{j.label}</option>)}
+                </select>
+              </label>
+              <label className="flex-1 sm:flex-none min-w-[7.5rem]">
+                <span className="sr-only">Sort</span>
+                <select value={sort || data?.sort || ''} onChange={filter(setSort)} className={`${selectCls(false)} w-full`}>
+                  {SORTS[view].map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
+
+        {view === 'back' && (
+          <BackView data={data?.view === 'back' ? data : null} loading={loading} look={look} filtersOn={filtersOn}
+            onLook={() => { setLook((v) => !v); setPage(1) }} onOpen={setOpenId} />
+        )}
+        {view === 'waiting' && (
+          <WaitingView data={data?.view === 'waiting' ? data : null} loading={loading} filtersOn={filtersOn}
+            onOpen={setOpenId} onChanged={reload} />
+        )}
+        {view === 'team' && <TeamView onWorker={(w) => { setWorker(w); setJob(''); setSearch(''); setDebounced(''); setPage(1); pickView('back') }} />}
+
+        {view !== 'team' && data && data.view === view && data.total > 0 && (
+          <Pager data={data} page={page} setPage={setPage} limit={limit}
+            setLimit={(n) => { setLimit(n); remember('siteWork.limit', n); setPage(1) }}
+            noun={view === 'back' ? 'customer' : 'job'} />
+        )}
+      </div>
+
+      {openId && (
+        <SiteReviewPanel customerId={openId} canManage={can(PERM.INSTALLATIONS_READ)}
+          onClose={() => setOpenId(null)} onChanged={reload} />
+      )}
+    </div>
+  )
+}
+
+function Empty({ children }) {
+  return <div className="px-4 py-14 text-center text-sm text-gray-500 dark:text-gray-400">{children}</div>
+}
+
+function Loading() {
+  return <div className="flex items-center justify-center gap-2 py-14 text-sm text-gray-500"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
+}
+
+function Chips({ jobs }) {
+  const byPart = Object.fromEntries(jobs.map((j) => [j.part, j]))
+  return (
+    <div className="flex gap-[3px]">
+      {CHIP_PARTS.map(([part, code]) => {
+        const j = byPart[part] || { part, status: 'none' }
+        return (
+          <span key={part} title={chipTitle(j)} aria-label={chipTitle(j)}
+            className={`w-6 h-[22px] rounded-[5px] border-[1.5px] inline-flex items-center justify-center text-[10px] font-bold ${CHIP_STYLE[chipState(j)]}`}>{code}</span>
+        )
+      })}
+    </div>
+  )
+}
+
+// An office step ticked or not (DCR Ready: DCR upload or Manage; RTS Upload:
+// Manage): a green tick with the day, or "<label> pending".
+function OfficeMark({ label, step }) {
+  if (!step) {
+    return (
+      <span title={`${label} not done yet`} className="inline-flex items-center h-5 px-2 rounded-full text-[11px] font-semibold whitespace-nowrap bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400">
+        {label} pending
+      </span>
+    )
   }
+  const how = step.source === 'dcr' ? ' (DCR upload)' : ''
+  return (
+    <span title={`${label} done ${ddmm(step.date)}${step.by ? ` by ${step.by}` : ''}${how}`}
+      className="inline-flex items-center gap-1 h-5 px-2 rounded-full text-[11px] font-semibold whitespace-nowrap bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
+      <svg viewBox="0 0 16 16" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
+      {label}{step.date ? ` · ${day(step.date)}` : ''}
+    </span>
+  )
+}
 
-  const { parts, customer: c } = d
-  const base = d.panel_rows.map((r) => r.value || null)
-  const changedSlots = d.panel_rows.filter((r, i) => (panelEdits[i] || '').trim().toUpperCase() !== (r.value || '')).map((r) => r.slot)
+function OfficeMarks({ row, className = '' }) {
+  return (
+    <div className={`flex gap-1 ${className}`}>
+      <OfficeMark label="DCR" step={row.dcr} />
+      <OfficeMark label="RTS" step={row.rts} />
+    </div>
+  )
+}
 
-  async function savePanels() {
-    const ok = await confirm({
-      title: 'Save panel serials?',
-      body: (
-        <ul className="text-sm space-y-1">
-          {changedSlots.map((slot) => (
-            <li key={slot}>Panel {slot}: <span className="font-mono">{base[slot - 1] || '—'}</span> → <span className="font-mono font-semibold">{(panelEdits[slot - 1] || '').toUpperCase() || '—'}</span></li>
+function LookBadge({ why }) {
+  return (
+    <span title={why.join('\n')}
+      className="inline-flex items-center h-5 px-2 rounded-full text-[11px] font-semibold whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
+      Needs a look
+    </span>
+  )
+}
+
+const kwText = (kw) => (kw ? `${kw} kW` : '')
+
+function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
+  const lookCount = data?.counts?.look ?? 0
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 sm:px-4 py-2.5 border-b border-gray-100 dark:border-white/5">
+        <button type="button" onClick={onLook} aria-pressed={look}
+          className={`h-7 px-3 rounded-full text-xs font-semibold border transition-colors ${look
+            ? 'bg-amber-500 border-amber-500 text-[#1f1300]'
+            : 'bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/10 dark:border-amber-500/40 dark:text-amber-200'}`}>
+          Needs a look · {lookCount}
+        </button>
+        <span className="flex-1" />
+        <div className="hidden md:flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
+          {CHIP_LEGEND.map(([k, label]) => (
+            <span key={k} className="inline-flex items-center gap-1.5">
+              <span className={`w-3.5 h-3.5 rounded border-[1.5px] ${CHIP_STYLE[k]}`} />{label}
+            </span>
           ))}
-        </ul>
-      ),
-      confirmLabel: 'Save',
-    })
-    if (ok) act(() => editSitePanels(customerId, panelEdits.map((v) => v.trim() || null), base), 'Saved')
-  }
+        </div>
+      </div>
 
-  async function saveInverter() {
-    const ok = await confirm({
-      title: 'Save inverter serial?',
-      body: <span className="text-sm">Saved as the customer's inverter serial: <span className="font-mono">{c.inverter_sr_no || '—'}</span> → <span className="font-mono font-semibold">{inv.toUpperCase()}</span></span>,
-      confirmLabel: 'Save',
-    })
-    if (ok) act(() => editSiteInverter(customerId, inv, d.inverter?.value ?? null), 'Saved')
-  }
+      {!data ? <Loading /> : !data.rows.length ? (
+        <Empty>
+          {look ? 'Nothing needs a look.' : filtersOn ? 'Nothing came back that matches.' : 'Nothing has come back from a site link yet.'}
+        </Empty>
+      ) : (
+        <div className={loading ? 'opacity-60 transition-opacity' : ''}>
+          {/* Computer: a table */}
+          <table className="hidden lg:table w-full table-fixed text-[13px]">
+            <thead>
+              <tr>
+                <th scope="col" className={`${th} w-[22%]`}>Customer</th>
+                <th scope="col" className={`${th} w-[15%]`}>Consumer no · NP no</th>
+                <th scope="col" className={`${th} w-[12%] hidden xl:table-cell`}>Dealer</th>
+                <th scope="col" className={`${th} w-[15%] hidden xl:table-cell`}>System</th>
+                <th scope="col" className={`${th} w-[170px]`}>Jobs</th>
+                <th scope="col" className={`${th} w-[110px]`}>DCR · RTS</th>
+                <th scope="col" className={th}>Last came back</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((r) => (
+                <tr key={r.id} onClick={() => onOpen(r.id)} className="cursor-pointer hover:bg-gray-50/80 dark:hover:bg-white/[.03]">
+                  <td className={td}>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id) }}
+                        className="font-semibold text-gray-900 dark:text-gray-100 text-left hover:underline underline-offset-2">{r.name}</button>
+                      {r.attention.length > 0 && <LookBadge why={r.attention} />}
+                      <SimilarBadge customer={r} shape="tag" />
+                    </div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{[r.city, r.phone].filter(Boolean).join(' · ')}</div>
+                  </td>
+                  <td className={`${td} tabular-nums`}>
+                    <div className="truncate text-gray-800 dark:text-gray-200">{r.consumer_no || '—'}</div>
+                    <div className="truncate text-xs text-gray-500 dark:text-gray-400">{r.np_no || 'No NP no'}</div>
+                  </td>
+                  <td className={`${td} hidden xl:table-cell`}><div className="truncate text-gray-700 dark:text-gray-300">{r.dealer || '—'}</div></td>
+                  <td className={`${td} hidden xl:table-cell text-xs`}>
+                    <div className="truncate text-gray-700 dark:text-gray-300"><b className="font-semibold">{kwText(r.kw)}</b>{r.kw && r.inverter ? ' · ' : ''}{r.inverter}</div>
+                    <div className="truncate text-gray-500 dark:text-gray-400">{r.panels || '—'}</div>
+                  </td>
+                  <td className={td}><Chips jobs={r.jobs} /></td>
+                  <td className={td}><OfficeMarks row={r} className="flex-col items-start" /></td>
+                  <td className={td}>
+                    <div className="truncate font-medium text-gray-800 dark:text-gray-200">
+                      {PART_LABELS[r.last.part]}{sentText(r.last.part, r.last.summary) ? ` · ${sentText(r.last.part, r.last.summary)}` : ''}
+                    </div>
+                    <div className="truncate text-xs text-gray-500 dark:text-gray-400">{r.last.worker} · {ago(r.last.sent_at)}</div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
 
-  async function copySerials() {
-    const values = d.panel_rows.map((r) => r.value).filter(Boolean)
-    if (values.length < d.panel_rows.length) toast(`${d.panel_rows.length - values.length} still to read from photo`, { icon: '⚠️' })
-    try {
-      await navigator.clipboard.writeText(values.join('\n'))
-      toast.success(`${values.length} serials copied`)
-    } catch {
-      toast.error('Could not copy')
-    }
-  }
+          {/* Phone / tablet: cards */}
+          <ul className="lg:hidden divide-y divide-gray-100 dark:divide-white/5">
+            {data.rows.map((r) => (
+              <li key={r.id}>
+                <button type="button" onClick={() => onOpen(r.id)} className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/[.03]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-gray-900 dark:text-gray-100">{r.name}</span>
+                    {r.attention.length > 0 && <LookBadge why={r.attention} />}
+                    <SimilarBadge customer={r} shape="tag" />
+                  </div>
+                  <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{[r.consumer_no, r.np_no, r.city].filter(Boolean).join(' · ')}</div>
+                  <div className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">{[r.dealer, kwText(r.kw), r.inverter, r.panels].filter(Boolean).join(' · ')}</div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2"><Chips jobs={r.jobs} /><OfficeMarks row={r} /></div>
+                  <div className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">
+                    Last back: <span className="font-medium text-gray-700 dark:text-gray-300">{PART_LABELS[r.last.part]}</span> · {r.last.worker} · {ago(r.last.sent_at)}
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  )
+}
 
-  async function copyUrl(url) {
+function OpenedPill({ at }) {
+  return at
+    ? <span className="inline-flex h-5 items-center px-2 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-800 dark:bg-sky-500/10 dark:text-sky-300">Opened {day(at)}</span>
+    : <span className="inline-flex h-5 items-center px-2 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300">Not opened</span>
+}
+
+function Days({ n }) {
+  if (n == null) return <span className="text-gray-400">—</span>
+  const tone = n > 7 ? 'text-red-700 dark:text-red-400' : n > 3 ? 'text-amber-700 dark:text-amber-400' : 'text-gray-700 dark:text-gray-300'
+  return <span className={`font-semibold tabular-nums ${tone}`}>{n === 0 ? 'Today' : `${n} day${n === 1 ? '' : 's'}`}</span>
+}
+
+function WaitingView({ data, loading, filtersOn, onOpen, onChanged }) {
+  const [confirm, dialog] = useConfirm()
+  const [busy, setBusy] = useState(null)
+
+  async function copy(url) {
     try {
       await navigator.clipboard.writeText(url)
       toast.success('Link copied')
@@ -322,288 +403,238 @@ function ReviewPanel({ customerId, canManage, onClose, onChanged }) {
     }
   }
 
-  async function cancelLink(name) {
+  async function cancel(r) {
     const ok = await confirm({
-      title: `Cancel ${name}'s link?`,
-      body: `It stops opening at once. What ${name} already sent stays. Tap Send on the Today page to give them a new link.`,
+      title: `Cancel ${r.worker}'s link?`,
+      body: `${r.worker}'s link for ${r.name} stops opening at once (every job on it). What was already sent stays. Tap Send on the Today page to give them a new link.`,
       confirmLabel: 'Cancel link', tone: 'danger',
     })
     if (!ok) return
-    setBusy(true)
+    setBusy(r.key)
     try {
-      await cancelSiteLink(customerId, name)
+      await cancelSiteLink(r.id, r.worker)
       toast.success('Link cancelled')
       onChanged()
-      await load()
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Could not cancel')
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
-  async function clearOwner(part) {
-    const ok = await confirm({
-      title: `Let anyone send ${PARTS[part]} again?`,
-      body: `${parts[part].worker} sent it. The next worker to send it from the link becomes its owner. What was sent stays until then.`,
-      confirmLabel: 'Allow', tone: 'danger',
-    })
-    if (ok) act(() => clearSiteOwner(customerId, part), 'Done')
-  }
-
-  // Every panel's label photo, big, with the serial box under each (type or
-  // correct, Enter = next): label photos to read, and the frame each scanned
-  // serial was read from, to check the scan against the label.
-  const labelItems = d.panel_rows
-    .map((r, idx) => ({ r, idx }))
-    .filter(({ r }) => r.photo && parts.panels?.photos?.[r.photo])
-    .map(({ r, idx }) => ({
-      key: r.photo, url: parts.panels.photos[r.photo], idx,
-      label: `Panel ${r.slot} · ${r.how === 'scan' ? `scanned ${r.value || ''}${r.read_by_office ? ' (edited)' : ''}` : 'label photo'}`,
-    }))
-  const unread = labelItems.filter((it) => !(panelEdits[it.idx] || '').trim())
-  const scannedWithPhoto = d.panel_rows.filter((r) => r.how === 'scan' && r.photo).length
-  const openLabels = (key) => {
-    const start = key ? labelItems.findIndex((it) => it.key === key) : labelItems.indexOf(unread[0] || labelItems[0])
-    setViewer({ items: labelItems, index: Math.max(start, 0), kind: 'panels' })
-  }
-  const inverterItems = parts.inverter
-    ? Object.entries(parts.inverter.photos || {}).sort(([a]) => (a === 'label' ? -1 : 1))
-      .map(([slot, url]) => ({ key: slot, url, label: slotName(slot) }))
-    : []
-
-  function viewerField(item, { next, last }) {
-    if (viewer?.kind === 'panels') {
-      const row = d.panel_rows[item.idx]
-      return (
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300 w-20">Panel {row.slot}</label>
-          <input autoFocus key={item.key} value={panelEdits[item.idx]} placeholder="Type the serial on this label"
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => { const v = e.target.value; setPanelEdits((pe) => pe.map((x, j) => (j === item.idx ? v : x))) }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !last) next() }}
-            className="flex-1 min-w-[200px] font-mono px-3 py-2 rounded-lg border text-base uppercase dark:bg-transparent" />
-          <span className="text-xs text-gray-500">{last ? 'Last label' : 'Enter = next label'}</span>
-        </div>
-      )
-    }
-    if (viewer?.kind === 'inverter' && item.key === 'label') {
-      return (
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Inverter serial</label>
-          <input autoFocus value={inv} onChange={(e) => setInv(e.target.value)} placeholder="Type the serial on this label"
-            className="flex-1 min-w-[200px] font-mono px-3 py-2 rounded-lg border text-base uppercase dark:bg-transparent" />
-          <button type="button" disabled={busy || !inv.trim() || inv.trim().toUpperCase() === (d.inverter.value || '')}
-            onClick={saveInverter} className="px-3 py-2 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save</button>
-        </div>
-      )
-    }
-    return null
-  }
-
-  const viewerFooter = viewer?.kind === 'panels' && (
-    <div className="flex items-center justify-between gap-2 text-sm">
-      <span className="text-gray-500">
-        {unread.length ? `${unread.length} still to type · ` : ''}check each serial against its label
-      </span>
-      <button type="button" disabled={!changedSlots.length || busy} onClick={savePanels}
-        className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white disabled:opacity-40">Save serials{changedSlots.length ? ` (${changedSlots.length})` : ''}</button>
-    </div>
-  )
-
-  const partHead = (p) => parts[p] && (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 mb-2">
-      <span>By <b className="text-gray-700 dark:text-gray-300">{parts[p].worker}</b> · {when(parts[p].sent_at)}{parts[p].send_count > 1 ? ` · sent ${parts[p].send_count} times` : ''}</span>
-      {!parts[p].owner_cleared && (
-        <button type="button" onClick={() => clearOwner(p)} className="flex items-center gap-1 text-gray-500 hover:text-gray-800"><Unlock className="w-3.5 h-3.5" /> Let someone else send</button>
+  const actions = (r) => (
+    <div className="flex justify-end gap-1">
+      {r.url && (
+        <button type="button" onClick={(e) => { e.stopPropagation(); copy(r.url) }} title="Copy link" aria-label={`Copy ${r.worker}'s link`}
+          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white">
+          <Copy className="w-4 h-4" />
+        </button>
       )}
+      <button type="button" disabled={busy === r.key} onClick={(e) => { e.stopPropagation(); cancel(r) }} title="Cancel link" aria-label={`Cancel ${r.worker}'s link`}
+        className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-300 disabled:opacity-40">
+        {busy === r.key ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" />}
+      </button>
     </div>
   )
 
   return (
-    <Drawer onClose={onClose}>
-      <div className="px-5 py-4 border-b dark:border-white/10 flex items-start justify-between gap-3">
-        <div>
-          <div className="text-lg font-bold text-gray-900 dark:text-gray-100">{c.name}</div>
-          <div className="text-xs text-gray-500">{[c.city, c.phone, c.panels && `${c.panels} panels`, c.panel_company, c.inverter_make].filter(Boolean).join(' · ')}</div>
-        </div>
-        <div className="flex items-center gap-1">
-          {canManage && <button type="button" onClick={() => setManage(true)} title="Open Manage" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><Wrench className="w-4 h-4" /></button>}
-          <button type="button" onClick={onClose} aria-label="Close" className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10"><X className="w-5 h-5" /></button>
-        </div>
+    <>
+      <div className="px-3 sm:px-4 py-2.5 border-b border-gray-100 dark:border-white/5 text-xs text-gray-600 dark:text-gray-400">
+        One line per job out on a link that hasn&apos;t come back yet. Copy or cancel the link here; new links go out from Send on the Today page.
       </div>
-
-      <div className="p-5 space-y-6 overflow-y-auto flex-1">
-        {d.attention.length > 0 && (
-          <div className="rounded-lg bg-amber-50 text-amber-900 dark:bg-amber-500/10 dark:text-amber-300 text-sm px-3 py-2">
-            {d.attention.map((a) => <div key={a} className="flex gap-1.5"><AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />{a}</div>)}
-          </div>
-        )}
-
-        <section>
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Links</h3>
-          {!d.links?.length ? (
-            <div className="text-sm text-gray-400">No link open. Assign a worker on the Today page and tap Send.</div>
-          ) : (
-            <ul className="text-sm divide-y dark:divide-white/10 border rounded-lg dark:border-white/10">
-              {d.links.map((l) => (
-                <li key={l.url} className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <Link2 className="w-4 h-4 text-gray-400" />
-                  <span className="font-medium text-gray-900 dark:text-gray-100">{l.worker}</span>
-                  <span className="text-xs text-gray-500 flex-1">
-                    {l.scoped ? (l.jobs.map((k) => PARTS[k] || k).join(', ') || 'no jobs') : 'every job (old link)'}
-                    {' · '}sent {day(l.sent_at)} · {l.opened_at ? `opened ${day(l.opened_at)}` : 'not opened'} · open until {day(l.expires_at)}
-                  </span>
-                  <button type="button" onClick={() => copyUrl(l.url)} className="px-2 py-1 rounded border text-xs">Copy</button>
-                  <button type="button" disabled={busy} onClick={() => cancelLink(l.worker)} className="px-2 py-1 rounded border text-xs text-red-700 border-red-200">Cancel</button>
-                </li>
+      {!data ? <Loading /> : !data.rows.length ? (
+        <Empty>{filtersOn ? 'No link out matches.' : 'No link is waiting: everything sent out has come back.'}</Empty>
+      ) : (
+        <div className={loading ? 'opacity-60 transition-opacity' : ''}>
+          <table className="hidden lg:table w-full table-fixed text-[13px]">
+            <thead>
+              <tr>
+                <th scope="col" className={`${th} w-[24%]`}>Customer</th>
+                <th scope="col" className={`${th} w-[14%]`}>Job</th>
+                <th scope="col" className={`${th} w-[13%]`}>Worker</th>
+                <th scope="col" className={`${th} w-[13%] hidden xl:table-cell`}>Dealer</th>
+                <th scope="col" className={`${th} w-[10%]`}>Link sent</th>
+                <th scope="col" className={`${th} w-[12%]`}>Opened</th>
+                <th scope="col" className={`${th} w-[9%] text-right`}>Waiting</th>
+                <th scope="col" className={`${th} w-[90px] text-right`}><span className="sr-only">Link</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((r) => (
+                <tr key={r.key} onClick={() => onOpen(r.id)} className="cursor-pointer hover:bg-gray-50/80 dark:hover:bg-white/[.03]">
+                  <td className={td}>
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id) }}
+                      className="font-semibold text-gray-900 dark:text-gray-100 text-left hover:underline underline-offset-2 truncate max-w-full">{r.name}</button>
+                    {r.similar && <div><SimilarBadge similar shape="tag" /></div>}
+                    <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{[r.consumer_no, r.city].filter(Boolean).join(' · ')}</div>
+                  </td>
+                  <td className={`${td} font-medium text-gray-800 dark:text-gray-200`}>{r.job_label}</td>
+                  <td className={`${td} truncate text-gray-700 dark:text-gray-300`}>{r.worker}</td>
+                  <td className={`${td} hidden xl:table-cell truncate text-gray-700 dark:text-gray-300`}>{r.dealer || '—'}</td>
+                  <td className={`${td} text-gray-700 dark:text-gray-300`}>{day(r.sent_at)}</td>
+                  <td className={td}><OpenedPill at={r.opened_at} /></td>
+                  <td className={`${td} text-right`}><Days n={r.days} /></td>
+                  <td className={td}>{actions(r)}</td>
+                </tr>
               ))}
-            </ul>
-          )}
-        </section>
+            </tbody>
+          </table>
 
-        {PHOTO_PARTS.filter((k) => parts[k]).map((k) => (
-          <section key={k}>
-            <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">{PARTS[k]}</h3>
-            {partHead(k)}
-            <PhotoGrid photos={parts[k].photos} onOpen={(items, index) => setViewer({ items, index, kind: null })} />
-          </section>
-        ))}
-
-        <section>
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Panels</h3>
-          {!parts.panels ? <div className="text-sm text-gray-400">Not sent yet</div> : (
-            <>
-              {partHead('panels')}
-              <table className="w-full text-sm mb-2">
-                <tbody>
-                  {d.panel_rows.map((r, i) => (
-                    <tr key={r.slot} className="border-b last:border-0 dark:border-white/10 align-top">
-                      <td className="py-1.5 pr-2 text-gray-500 w-8">{r.slot}.</td>
-                      <td className="py-1.5 pr-2">
-                        <input value={panelEdits[i]} onChange={(e) => { const v = e.target.value; setPanelEdits((p) => p.map((x, j) => (j === i ? v : x))) }}
-                          placeholder={r.how === 'photo' ? 'Type from the label photo' : ''}
-                          className={`w-full font-mono px-2 py-1 rounded border text-sm dark:bg-transparent ${!r.value ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/10' : r.warnings.length ? 'border-amber-300' : ''}`} />
-                        {r.warnings.map((w) => <div key={w} className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">{w}</div>)}
-                      </td>
-                      <td className="py-1.5 w-24 text-xs text-gray-500">
-                        {r.photo && parts.panels.photos[r.photo] && (
-                          <button type="button" onClick={() => openLabels(r.photo)} title={r.how === 'scan' ? 'Open big: check the scan against the label' : 'Open big and type the serial'}>
-                            <img src={parts.panels.photos[r.photo]} alt="label" className="w-20 h-14 object-cover rounded" />
-                          </button>
-                        )}
-                        {r.how === 'photo' ? (
-                          !parts.panels.photos[r.photo] && <span className="flex items-center gap-1"><Camera className="w-3.5 h-3.5" /> photo</span>
-                        ) : (
-                          <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="w-3.5 h-3.5" /> scanned{r.read_by_office ? ' · edited' : ''}</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {d.dcr_missing.length > 0 && (
-                <div className="text-xs text-red-700 mb-2">In the DCR but not sent from site: {d.dcr_missing.join(', ')}</div>
-              )}
-              <div className="flex flex-wrap gap-2 mb-3">
-                {labelItems.length > 0 && (
-                  <button type="button" onClick={() => openLabels()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm"><ScanText className="w-4 h-4" /> {scannedWithPhoto ? 'Check panel photos' : 'Read label photos'}{unread.length ? ` (${unread.length} to type)` : ` (${labelItems.length})`}</button>
-                )}
-                <button type="button" onClick={copySerials} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm"><ClipboardCopy className="w-4 h-4" /> Copy serials for portal</button>
-                <button type="button" disabled={!changedSlots.length || busy} onClick={savePanels}
-                  className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save serials{changedSlots.length ? ` (${changedSlots.length})` : ''}</button>
-              </div>
-              <PhotoGrid photos={Object.fromEntries(Object.entries(parts.panels.photos).filter(([s]) => s === 'installation'))}
-                onOpen={(items, index) => setViewer({ items, index, kind: null })} />
-              <GeoLine geo={parts.panels.geo} pin={c.pin} />
-              {d.photo_waiting && (
-                <div className="mt-2 text-sm flex flex-wrap items-center gap-2">
-                  <span className="text-amber-700">The office had already uploaded an installation photo; it was kept.</span>
-                  <button type="button" disabled={busy} onClick={() => act(() => applySitePhoto(customerId), 'Replaced')}
-                    className="px-3 py-1.5 rounded-lg border text-sm">Use this one instead</button>
-                </div>
-              )}
-            </>
-          )}
-        </section>
-
-        <section>
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-2">Wiring &amp; inverter</h3>
-          <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">Inverter</h4>
-          {!parts.inverter ? <div className="text-sm text-gray-400">Not sent yet</div> : (
-            <>
-              {partHead('inverter')}
-              {d.inverter.conflict && (
-                <div className="text-sm text-amber-800 dark:text-amber-300 mb-2">
-                  The customer already had <span className="font-mono">{d.inverter.conflict}</span>; the site sent <span className="font-mono">{d.inverter.value}</span>. Save the right one below.
-                </div>
-              )}
-              <div className="flex gap-2 mb-1">
-                <input value={inv} onChange={(e) => setInv(e.target.value)} placeholder={d.inverter.how === 'photo' ? 'Type from the label photo' : !d.inverter.value ? 'No serial sent from site' : ''}
-                  className={`flex-1 font-mono px-2 py-1.5 rounded border text-sm dark:bg-transparent ${!d.inverter.value ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/10' : ''}`} />
-                <button type="button" disabled={busy || !inv.trim() || (inv.trim().toUpperCase() === (d.inverter.value || '') && !d.inverter.conflict)} onClick={saveInverter}
-                  className="px-3 py-1.5 rounded-lg bg-[#1a3a2a] text-white text-sm disabled:opacity-40">Save</button>
-              </div>
-              <div className="text-xs text-gray-500 mb-2">Saved on the customer: <span className="font-mono">{c.inverter_sr_no || '—'}</span></div>
-              {d.inverter.warnings.map((w) => <div key={w} className="text-xs text-amber-700 mb-1">{w}</div>)}
-              <PhotoGrid photos={parts.inverter.photos}
-                onOpen={(items, index) => setViewer({ items: inverterItems, index: Math.max(inverterItems.findIndex((it) => it.key === items[index].key), 0), kind: 'inverter' })} />
-            </>
-          )}
-          <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mt-4 mb-1">Wiring</h4>
-          {!parts.wiring ? <div className="text-sm text-gray-400">Not sent yet</div> : (
-            <>
-              {partHead('wiring')}
-              <PhotoGrid photos={parts.wiring.photos} labels={parts.wiring.labels}
-                onOpen={(items, index) => setViewer({ items, index, kind: null })} />
-            </>
-          )}
-        </section>
-
-        <section className="border-t dark:border-white/10 pt-4">
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Something went wrong?</h3>
-          <p className="text-xs text-gray-500 mb-2">Delete what was sent from site and untick the steps it ticked, so it can be sent again from blank.</p>
-          <div className="flex flex-wrap gap-2">
-            {[PHOTO_PARTS.some((k) => parts[k]) && 'structure_work', parts.panels && 'panels', (parts.wiring || parts.inverter) && 'wiring_inverter', 'all'].filter(Boolean).map((k) => (
-              <button key={k} type="button" disabled={busy} onClick={() => setResetScope(k)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm ${k === 'all' ? 'border-red-300 text-red-700 hover:bg-red-50 dark:hover:bg-red-500/10' : 'hover:bg-gray-50 dark:hover:bg-white/5'}`}>
-                <Trash2 className="w-4 h-4" /> {RESET_SCOPES[k].label}
-              </button>
+          <ul className="lg:hidden divide-y divide-gray-100 dark:divide-white/5">
+            {data.rows.map((r) => (
+              <li key={r.key} className="flex items-start gap-3 px-4 py-3">
+                <button type="button" onClick={() => onOpen(r.id)} className="flex-1 min-w-0 text-left">
+                  <div className="font-semibold text-gray-900 dark:text-gray-100">{r.name} <SimilarBadge customer={r} shape="tag" /></div>
+                  <div className="text-xs text-gray-500 dark:text-gray-400">{[r.consumer_no, r.city, r.dealer].filter(Boolean).join(' · ')}</div>
+                  <div className="text-[13px] mt-1 text-gray-800 dark:text-gray-200"><b className="font-semibold">{r.job_label}</b> · {r.worker}</div>
+                  <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500">
+                    Sent {day(r.sent_at)} <OpenedPill at={r.opened_at} /> <Days n={r.days} />
+                  </div>
+                </button>
+                {actions(r)}
+              </li>
             ))}
-          </div>
-        </section>
-      </div>
-
-      {resetScope && (
-        <ResetSiteModal customerId={customerId} customerName={c.name} scope={resetScope}
-          onClose={() => setResetScope(null)}
-          onDone={(out) => {
-            setResetScope(null)
-            onChanged()
-            if (out.anything_left) show(out.review)
-            else onClose()
-          }} />
-      )}
-      {viewer && (
-        <PhotoViewer items={viewer.items} index={viewer.index} onClose={() => setViewer(null)}
-          field={viewer.kind ? viewerField : null} footer={viewerFooter || null} />
-      )}
-      {manage && (
-        <InstallationModal customer={{ id: customerId, CONSUMER_NAME: c.name, CONSUMER_PHONE: c.phone, INSTALLATION_CITY: c.city }}
-          onClose={() => setManage(false)} onChanged={() => { load(); onChanged() }} />
+          </ul>
+        </div>
       )}
       {dialog}
-    </Drawer>
+    </>
   )
 }
 
-function Drawer({ children, onClose }) {
+function Pager({ data, page, setPage, limit, setLimit, noun }) {
+  const from = (data.page - 1) * data.limit + 1
+  const to = Math.min(data.page * data.limit, data.total)
   return (
-    <div className="fixed inset-0 z-50 bg-black/30 flex justify-end" onClick={onClose}>
-      <div className="bg-white dark:bg-[#121a16] w-full max-w-2xl h-full flex flex-col shadow-2xl" onClick={(e) => e.stopPropagation()}
-        role="dialog" aria-modal="true">
-        {children}
-      </div>
+    <div className="flex flex-wrap items-center gap-3 px-3 sm:px-4 py-2.5 border-t border-gray-200 dark:border-white/10 text-[13px] text-gray-600 dark:text-gray-400">
+      <span className="tabular-nums">{from}–{to} of {data.total} {noun}{data.total === 1 ? '' : 's'}</span>
+      <span className="flex-1" />
+      <label className="flex items-center gap-1.5">Rows
+        <select value={limit} onChange={(e) => setLimit(Number(e.target.value))} className={`${control} pl-2 pr-6`}>
+          {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+      {data.pages > 1 && (
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={() => setPage(page - 1)} disabled={page <= 1} aria-label="Previous page"
+            className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-white/5">
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          {pageList(page, data.pages).map((p) => (typeof p === 'string' ? <span key={p} className="px-1">…</span> : (
+            <button key={p} type="button" onClick={() => setPage(p)} aria-current={p === page ? 'page' : undefined}
+              className={`min-w-8 h-8 px-2 rounded-lg text-[13px] font-semibold tabular-nums ${p === page
+                ? 'bg-[#1a3a2a] text-white dark:bg-emerald-500 dark:text-[#0f2419]'
+                : 'border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5'}`}>{p}</button>
+          )))}
+          <button type="button" onClick={() => setPage(page + 1)} disabled={page >= data.pages} aria-label="Next page"
+            className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-white/5">
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
     </div>
+  )
+}
+
+const TEAM_COLS = [['structure', 'Structure'], ['grouting', 'Grouting'], ['painting', 'Colour'], ['wiring', 'Wiring'], ['inverter', 'Inverters']]
+
+function TeamView({ onWorker }) {
+  const [period, setPeriod] = useState(() => stored('siteWork.period', 'month', (v) => PERIODS.some(([k]) => k === v)))
+  const [custom, setCustom] = useState(() => { const [f, t] = periodRange('month'); return { from: f, to: t } })
+  const [team, setTeam] = useState(null)   // the last answer (+ its period)
+  const [from, to] = periodRange(period, custom)
+  const loading = !!team && team.key !== `${from}|${to}`
+
+  useEffect(() => {
+    if (!from || !to || from > to) return undefined
+    let live = true
+    siteWorkTeam(from, to)
+      .then(({ data }) => { if (live) setTeam({ ...data.data, key: `${from}|${to}` }) })
+      .catch((e) => { if (live) toast.error(e.response?.data?.detail || 'Could not load the team summary') })
+    return () => { live = false }
+  }, [from, to])
+
+  const t = team?.totals
+  const tile = (label, value, sub) => (
+    <div className="rounded-xl border border-gray-200 dark:border-white/10 px-3 py-2.5">
+      <div className="text-xs text-gray-500 dark:text-gray-400">{label}</div>
+      <div className="text-[22px] font-bold text-gray-900 dark:text-gray-100 tabular-nums">{value ?? '—'}</div>
+      {sub && <div className="text-[11px] text-gray-500 dark:text-gray-400">{sub}</div>}
+    </div>
+  )
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4 py-2.5 border-b border-gray-100 dark:border-white/5">
+        {PERIODS.map(([k, label]) => (
+          <button key={k} type="button" onClick={() => { setPeriod(k); remember('siteWork.period', k) }} aria-pressed={period === k}
+            className={`h-8 px-3 rounded-full text-xs font-semibold border ${period === k
+              ? 'bg-[#1a3a2a] border-[#1a3a2a] text-white dark:bg-emerald-500 dark:border-emerald-500 dark:text-[#0f2419]'
+              : 'bg-white dark:bg-transparent border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-300'}`}>{label}</button>
+        ))}
+        {period === 'custom' && (
+          <span className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
+            <input type="date" aria-label="From" value={custom.from} max={custom.to} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} className={`${control} px-2`} />
+            to
+            <input type="date" aria-label="To" value={custom.to} min={custom.from} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} className={`${control} px-2`} />
+          </span>
+        )}
+        <span className="flex-1" />
+        <span className="text-xs text-gray-500 dark:text-gray-400">Counted on the day the work was done (the photos&apos; day) · panels in units</span>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-3 sm:px-4 py-3 border-b border-gray-100 dark:border-white/5">
+        {tile('Jobs came back', t?.jobs)}
+        {tile('Panels installed', t?.panel_units, t ? `${t.panels} site${t.panels === 1 ? '' : 's'}` : null)}
+        {tile('Inverters installed', t?.inverter)}
+        {tile('Structures up', t?.structure)}
+      </div>
+
+      {!team ? <Loading /> : !team.rows.length ? (
+        <Empty>Nothing came back in this period.</Empty>
+      ) : (
+        <div className={`overflow-x-auto ${loading ? 'opacity-60' : ''}`}>
+          <table className="w-full min-w-[760px] text-[13px]">
+            <thead>
+              <tr>
+                <th scope="col" className={`${th} w-[20%]`}>Worker</th>
+                {TEAM_COLS.map(([k, label]) => <th key={k} scope="col" className={`${th} text-right`}>{label}</th>)}
+                <th scope="col" className={`${th} text-right`}>Panels (units)</th>
+                <th scope="col" className={`${th} text-right`}>Waiting now</th>
+                <th scope="col" className={`${th} text-right`}>Needs a look</th>
+              </tr>
+            </thead>
+            <tbody>
+              {team.rows.map((r) => (
+                <tr key={r.worker}>
+                  <th scope="row" className={`${td} text-left font-normal`}>
+                    <button type="button" onClick={() => onWorker(r.worker)} title={`See what came back from ${r.worker}`}
+                      className="font-semibold text-gray-900 dark:text-gray-100 hover:underline underline-offset-2">{r.worker}</button>
+                    <div className="text-xs text-gray-500 dark:text-gray-400">{r.jobs} job{r.jobs === 1 ? '' : 's'} back</div>
+                  </th>
+                  {TEAM_COLS.map(([k]) => (
+                    <td key={k} className={`${td} text-right tabular-nums ${k === 'inverter' ? 'font-semibold' : ''} ${r[k] ? 'text-gray-900 dark:text-gray-100' : 'text-gray-400'}`}>{r[k]}</td>
+                  ))}
+                  <td className={`${td} text-right tabular-nums font-semibold ${r.panel_units ? 'text-gray-900 dark:text-gray-100' : 'text-gray-400'}`}>
+                    {r.panel_units}{r.panels ? <span className="font-normal text-xs text-gray-500"> · {r.panels} site{r.panels === 1 ? '' : 's'}</span> : null}
+                  </td>
+                  <td className={`${td} text-right tabular-nums ${r.waiting ? 'text-amber-700 dark:text-amber-400 font-semibold' : 'text-gray-400'}`}>{r.waiting}</td>
+                  <td className={`${td} text-right tabular-nums ${r.look ? 'text-amber-700 dark:text-amber-400 font-semibold' : 'text-gray-400'}`}>{r.look}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="font-semibold">
+                <th scope="row" className="px-3 py-2.5 text-left bg-gray-50/80 dark:bg-white/[.03]">Total</th>
+                {TEAM_COLS.map(([k]) => <td key={k} className="px-3 py-2.5 text-right tabular-nums bg-gray-50/80 dark:bg-white/[.03]">{t[k]}</td>)}
+                <td className="px-3 py-2.5 text-right tabular-nums bg-gray-50/80 dark:bg-white/[.03]">{t.panel_units}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums bg-gray-50/80 dark:bg-white/[.03]">{t.waiting}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums bg-gray-50/80 dark:bg-white/[.03]">{t.look}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </>
   )
 }

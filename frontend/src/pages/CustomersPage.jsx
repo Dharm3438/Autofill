@@ -9,11 +9,14 @@ import CatalogModal from '../components/CatalogModal'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { PERM, canWorkAnywhere, isDealerScoped } from '../utils/access'
+import { PORTAL_FILTER_LABEL } from '../utils/portal'
 
 // Sort options — values match the server's `sort` param (customers router).
-// Registered date = portal date, else application date, else the day added
-// (the same order Installations, Today and Sales use).
+// Portal date = SUBSIDY_APP_DATE (the default; customers without one go last).
+// Registered date = portal date, else application date, else the day added.
 const SORTS = {
+  portal_date_desc: 'Portal date (latest)',
+  portal_date_asc: 'Portal date (oldest)',
   registered_desc: 'Registered date (latest)',
   registered_asc: 'Registered date (earliest)',
   newest: 'Newest added',
@@ -23,7 +26,7 @@ const SORTS = {
   cost_asc: 'System cost (lowest)',
   capacity_desc: 'Solar capacity (largest)',
 }
-const DEFAULT_SORT = 'registered_desc'
+const DEFAULT_SORT = 'portal_date_desc'
 
 // The lists, as tabs. '' = all. New and Old leave on-hold customers out, like
 // Installations; On hold is admin-only. A search looks at everyone.
@@ -39,7 +42,8 @@ const PAGE_SIZES = [10, 20, 50]
 // Remembered per browser; storage can be unavailable (private window).
 // v2: everyone starts on the registered date once (the old default was Newest
 // added, and the application / portal date sorts were replaced by it).
-const SORT_STORAGE_KEY = 'customers.sort.v2'
+// v3: everyone starts on the portal date (latest first) once.
+const SORT_STORAGE_KEY = 'customers.sort.v3'
 const LIMIT_STORAGE_KEY = 'customers.limit'
 function load(key, ok, fallback) {
   try {
@@ -97,6 +101,8 @@ export default function CustomersPage() {
   // Portal application date range (YYYY-MM-DD), '' = open.
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  // '' = everyone, 'found' / 'missing' = on / not on the portal list (PortalBadge).
+  const [portal, setPortal] = useState('')
   // True from the start so the first paint shows the spinner, not the empty state.
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
@@ -126,7 +132,7 @@ export default function CustomersPage() {
     try {
       const res = await getCustomers({
         search: debouncedSearch, page, limit, sort,
-        category: searching ? '' : category, date_from: dateFrom, date_to: dateTo,
+        category: searching ? '' : category, date_from: dateFrom, date_to: dateTo, portal,
       })
       if (id !== requestIdRef.current) return
       const count = res.data.total
@@ -143,7 +149,7 @@ export default function CustomersPage() {
     } finally {
       if (id === requestIdRef.current) setLoading(false)
     }
-  }, [debouncedSearch, page, limit, sort, category, searching, dateFrom, dateTo])
+  }, [debouncedSearch, page, limit, sort, category, searching, dateFrom, dateTo, portal])
 
   useEffect(() => {
     fetchCustomers()
@@ -217,7 +223,7 @@ export default function CustomersPage() {
           <p className="text-[13px] text-gray-500 dark:text-gray-400 tabular-nums">
             {searching
               ? `${total} found in all customers`
-              : `${total} ${tabLabel.toLowerCase()} ${total === 1 ? 'customer' : 'customers'}${ownOnly ? ' added by you' : ''}${dealerOnly ? (user?.dealer_name ? ` of ${user.dealer_name}` : ' added by you') : ''}${hasDates ? ' in these dates' : ''}`}
+              : `${total} ${tabLabel.toLowerCase()} ${total === 1 ? 'customer' : 'customers'}${ownOnly ? ' added by you' : ''}${dealerOnly ? (user?.dealer_name ? ` of ${user.dealer_name}` : ' added by you') : ''}${hasDates ? ' in these dates' : ''}${portal ? ` · ${PORTAL_FILTER_LABEL[portal].toLowerCase()}` : ''}`}
           </p>
         </div>
         {canManageCatalog && (
@@ -328,6 +334,20 @@ export default function CustomersPage() {
                 </button>
               )}
             </div>
+
+            <label className="flex items-center" title="Is the customer's consumer number on the government portal's application list?">
+              <span className="sr-only">In portal or missing</span>
+              <select
+                value={portal}
+                onChange={(e) => { setPortal(e.target.value); setPage(1) }}
+                className={`${control} pl-2.5 pr-7 ${portal ? 'border-[#1a3a2a]/50 dark:border-emerald-500/50' : ''}`}
+              >
+                <option value="">Portal: all</option>
+                {Object.entries(PORTAL_FILTER_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
 
             <label className="flex items-center">
               <span className="sr-only">Sort customers by</span>

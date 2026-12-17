@@ -24,10 +24,33 @@ duplicate on the customer, never on another customer (routers/site.py).
 import hashlib
 import re
 from collections import Counter
+from datetime import date, datetime
+
+from ..core.localtime import BUSINESS_TZ
+from ..models.installation import EARLIEST_WORK_DAY, group_step_keys
+from .formatting import fmt_date
 
 PARTS = ("structure", "grouting", "painting", "panels", "wiring", "inverter")
 PART_LABELS = {"structure": "Structure", "grouting": "Cement grouting", "painting": "Colour",
                "panels": "Panel installation", "wiring": "Wiring", "inverter": "Inverter"}
+
+# The checklist steps each part's send ticks (services/work_steps.site_tick).
+PART_STEPS = {
+    "structure": ("structure",),
+    "grouting": ("cement_grouting",),
+    "painting": ("painting",),
+    "panels": ("panels",),
+    "wiring": tuple(group_step_keys("wiring")),
+    "inverter": ("inverter",),
+}
+STEP_PART = {k: part for part, keys in PART_STEPS.items() for k in keys}
+
+# How the phone knows when a photo was taken (`taken` in a send):
+#   camera  taken on the page's own camera (or a serial scanned there): the phone's clock then
+#   exif    picked from the gallery, the date written inside the photo
+#   file    picked from the gallery without one: the file's date (a guess — a
+#           photo forwarded on WhatsApp carries the day it was saved)
+TAKEN_HOW = ("camera", "exif", "file")
 
 # Photo-only parts: how many photos are required (photo_1 … photo_n), plus
 # EXTRA_SLOTS optional ones. Nothing is stamped on them (no geo-tag).
@@ -54,6 +77,7 @@ SLOT_LABELS = {
 MAX_PANELS = 60
 MAX_PHOTO_BYTES = 400 * 1024   # the page shrinks photos to ~150-280 KB
 MAX_LABEL_CHARS = 40
+MAX_TAKEN = MAX_PANELS * 2 + 10   # capture times in one send
 
 # A serial after cleaning: letters / digits (and - or /), 5 to 30 long.
 SERIAL_RE = re.compile(r"^[A-Z0-9][A-Z0-9/\-]{4,29}$")
@@ -117,21 +141,29 @@ def serial_problem(value: str) -> str | None:
 # learned from what earlier customers with that make carry (same length, same
 # leading letters). A serial that doesn't fit is a warning, never a refusal.
 
-def serial_shape(values, *, min_samples: int = 3) -> dict | None:
-    """{length, prefix, samples} when most known serials share a length
-    (prefix = their common leading letters, may be ""); None if too few."""
+SHAPE_PREFIX_MAX = 8   # how many leading characters are compared
+
+
+def serial_shape(values, *, min_samples: int = 3, share: float = 0.8) -> dict | None:
+    """{length, prefix, samples}: what most of a make's serials have in common.
+
+    length = the usual length (must be `share` of them, else None);
+    prefix = the LONGEST start (letters or digits, up to SHAPE_PREFIX_MAX
+    characters) that `share` of the same-length serials carry, "" if none.
+    One odd serial in the list can't spoil it. None when too few."""
     vals = [clean_serial(v) for v in values or [] if clean_serial(v)]
     if len(vals) < min_samples:
         return None
     length, n = Counter(len(v) for v in vals).most_common(1)[0]
-    if n / len(vals) < 0.8:
+    if n / len(vals) < share:
         return None
     same = [v for v in vals if len(v) == length]
-    prefix = same[0]
-    for v in same[1:]:
-        while prefix and not v.startswith(prefix):
-            prefix = prefix[:-1]
-    prefix = re.match(r"^[A-Z]*", prefix).group(0)[:6]
+    prefix = ""
+    for k in range(min(length, SHAPE_PREFIX_MAX), 0, -1):
+        start, count = Counter(v[:k] for v in same).most_common(1)[0]
+        if count / len(same) >= share:
+            prefix = start
+            break
     return {"length": length, "prefix": prefix, "samples": len(vals)}
 
 
@@ -142,6 +174,17 @@ def shape_warning(value: str, shape: dict | None) -> str | None:
         start = f"start with {shape['prefix']}, " if shape["prefix"] else ""
         return f"Other serials of this make {start}{shape['length']} characters long"
     return None
+
+
+def odd_serials(values) -> list[str]:
+    """Serials of ONE customer's panels that differ from the rest (same make, so
+    they should look alike): a different length or a different start than most
+    of that customer's other panels. Needs 4+ serials and a clear majority."""
+    vals = [clean_serial(v) for v in values or [] if clean_serial(v)]
+    shape = serial_shape(vals, min_samples=4, share=0.6)
+    if not shape:
+        return []
+    return [v for v in vals if shape_warning(v, shape)]
 
 
 # ── Sends ─────────────────────────────────────────────────────────────────────
@@ -314,10 +357,85 @@ CLEANERS = {
 }
 
 
+def _taken_day(at) -> date | None:
+    """India's day of an ISO time from the phone (no zone = India time)."""
+    if not isinstance(at, str) or not 10 <= len(at) <= 40:
+        return None
+    try:
+        dt = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=BUSINESS_TZ)
+    return dt.astimezone(BUSINESS_TZ).date()
+
+
+def clean_taken(raw, slots) -> dict:
+    """The capture times a send carries, for its own photos (`slots`) and the
+    scanned serial ("serial"): {key: {at, how}}. Anything else is dropped."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, v in list(raw.items())[:MAX_TAKEN]:
+        if key not in slots and key != "serial":
+            continue
+        if not isinstance(v, dict) or _taken_day(v.get("at")) is None:
+            continue
+        how = v.get("how") if v.get("how") in TAKEN_HOW else "file"
+        out[key] = {"at": v["at"][:40], "how": how}
+    return out
+
+
+def work_day(taken: dict, today: date) -> tuple[str, list[str]]:
+    """The day a part's work was done = the day its photos were taken (the
+    latest, when they span days), not the day they were sent. Returns
+    (day "YYYY-MM-DD", notes for "Needs a look"). Times in the future or
+    before EARLIEST_WORK_DAY are left out; with no usable time, today."""
+    days, guessed, bad = [], False, False
+    for v in (taken or {}).values():
+        d = _taken_day((v or {}).get("at"))
+        if d is None:
+            continue
+        if not EARLIEST_WORK_DAY <= d <= today:
+            bad = True
+            continue
+        days.append(d)
+        guessed = guessed or v.get("how") == "file"
+    notes = []
+    if bad:
+        notes.append("A photo's date was impossible (in the future or before 2020): left out")
+    if not days:
+        notes.append("Capture date unknown: the day it was sent is used")
+        return today.isoformat(), notes
+    day = max(days)
+    if min(days) != day:
+        notes.append(f"Photos taken on different days ({fmt_date(min(days).isoformat())} to "
+                     f"{fmt_date(day.isoformat())}): {fmt_date(day.isoformat())} used")
+    if guessed:
+        notes.append("Photo date guessed from the file (no date inside the photo)")
+    return day.isoformat(), notes
+
+
 def panel_values(panels: dict | None) -> list[str]:
     """The panel serials known so far (photo-only slots the office hasn't read
     yet are left out)."""
     return [s["value"] for s in (panels or {}).get("serials") or [] if s.get("value")]
+
+
+def look_sig(panels: dict | None) -> str:
+    """What the office looks at when it checks the panels: the installation
+    photo's location + the serials. A look is remembered against this, so a
+    new photo or a corrected serial is looked at again."""
+    panels = panels or {}
+    geo = panels.get("geo") or {}
+    raw = "|".join([str(geo.get("taken_at") or ""), str(geo.get("source") or ""), str(geo.get("postcode") or ""),
+                    str(geo.get("accuracy") or ""), str(bool(geo.get("missing"))), ",".join(panel_values(panels))])
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def looked_at(panels: dict | None) -> bool:
+    """The office already opened the photo / serials as they are now."""
+    return bool(((panels or {}).get("looked") or {}).get("sig")) and panels["looked"]["sig"] == look_sig(panels)
 
 
 def needs_attention(site: dict, customer: dict) -> list[str]:
@@ -327,11 +445,19 @@ def needs_attention(site: dict, customer: dict) -> list[str]:
     todo = sum(1 for s in panels.get("serials") or [] if not s.get("value"))
     if todo:
         out.append(f"{todo} panel serial{'s' if todo != 1 else ''} to read from photo")
-    if panels.get("panel_count"):
+    seen = looked_at(panels)   # opened by the office: the photo / serial notes go away
+    odd = [] if seen else odd_serials(panel_values(panels))
+    if odd:
+        out.append(f"{len(odd)} panel serial{'s' if len(odd) != 1 else ''} look different from the others "
+                   f"({', '.join(odd[:3])}{'…' if len(odd) > 3 else ''})")
+    # Compared with the record as it is now: once the record is corrected to
+    # the site's count, the note is gone.
+    if panels.get("panel_count") and panels["panel_count"] != customer.get("NO_OF_PANEL"):
         out.append(f"Site says {panels['panel_count']} panels (record: {customer.get('NO_OF_PANEL') or '—'})")
     if panels.get("photo_waiting"):
         out.append("Installation photo waiting (office photo kept)")
-    out += geo_warnings(panels.get("geo"), customer.get("PIN_CODE"))
+    if not seen:
+        out += geo_warnings(panels.get("geo"), customer.get("PIN_CODE"))
     inv = site.get("inverter") or {}
     if inv and not inv.get("serial"):
         out.append("Inverter serial not sent")
@@ -339,4 +465,13 @@ def needs_attention(site: dict, customer: dict) -> list[str]:
         out.append("Inverter serial to read from photo")
     if inv.get("conflict"):
         out.append("Inverter serial differs from the one saved")
+    made = customer.get("doc_started_at") or ""
+    for part in PARTS:
+        doc = site.get(part) or {}
+        out += [f"{PART_LABELS[part]}: {n}" for n in doc.get("day_notes") or []]
+        moved = doc.get("install_date_changed") or {}
+        # Until the documents are made again after the change.
+        if moved and made and made < (moved.get("at") or ""):
+            out.append(f"Installation date changed by the site photos ({fmt_date(moved.get('from')) or '—'} → "
+                       f"{fmt_date(moved.get('to')) or '—'}): make the documents again")
     return out

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
+import SimilarBadge from '../components/SimilarBadge'
 import {
   RefreshCw, Search, Check, BadgeCheck, X, ChevronRight, UserPlus, TriangleAlert, History, Power, ShieldCheck,
 } from 'lucide-react'
@@ -8,7 +9,7 @@ import { getUsers, updateUserAccess } from '../api/users'
 import { useAuth } from '../context/AuthContext'
 import { useCatalog } from '../context/CatalogContext'
 import { apiError, usernameProblem } from '../utils/authForm'
-import { filterBySearch } from '../utils/search'
+import { filterBySearch, onlySimilar } from '../utils/search'
 import { Change } from '../components/ConfirmDialog'
 import { useConfirm } from '../utils/useConfirm'
 
@@ -456,8 +457,10 @@ export default function UsersPage() {
     let list = filterBySearch(users, search, (u) => [u.name, u.email, u.username])
     if (status !== 'all') list = list.filter((u) => statusOf(u) === status)
     if (role) list = list.filter((u) => u.roles.includes(role))
-    // Accounts waiting for access first, then newest first (the server's order).
-    return [...list].sort((a, b) => (isWaiting(a) ? 0 : 1) - (isWaiting(b) ? 0 : 1))
+    // A search lists exact matches first (similar spellings tagged); then
+    // accounts waiting for access first, then newest first (the server's order).
+    const similar = (u) => (onlySimilar(search, [u.name, u.email, u.username]) ? 1 : 0)
+    return [...list].sort((a, b) => similar(a) - similar(b) || (isWaiting(a) ? 0 : 1) - (isWaiting(b) ? 0 : 1))
   }, [users, search, status, role])
 
   const open = users.find((u) => u.id === openId)
@@ -577,6 +580,7 @@ export default function UsersPage() {
                         <div className="min-w-0">
                           <p className="font-semibold text-[13.5px] text-gray-900 dark:text-gray-100 truncate">
                             {u.name}{u.id === me?.id && <span className={`ml-1.5 text-[12px] font-normal ${muted}`}>(you)</span>}
+                            {onlySimilar(search, [u.name, u.email, u.username]) && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
                           </p>
                           <p className={`flex items-center gap-1 text-[12px] ${muted} min-w-0`}>
                             {u.username && <span className="font-medium text-gray-600 dark:text-gray-300">@{u.username}</span>}

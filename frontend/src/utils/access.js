@@ -28,6 +28,7 @@ export const PERM = {
   QUOTATIONS_ALL: 'quotations:all',       // admin: see everyone's, view only
   ACTIVITY_VIEW: 'activity:view',         // admin: Activity page (who did what on a day)
   INVOICES_MANAGE: 'invoices:manage',     // admin: tax invoices (Payment card → Invoice)
+  SUBSIDY_CHECK: 'subsidy:check',         // admin: Subsidy check page (portal MIS → Subsidy Received)
   SITE_REVIEW: 'site:review',             // admin: site links for workers + the Site work page
 }
 

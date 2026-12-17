@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, ListChecks, Users, Wrench, FileText, HandCoins, TrendingUp, History, ShieldCheck, HardHat,
+  LayoutDashboard, ListChecks, Users, Wrench, FileText, HandCoins, TrendingUp, History, ShieldCheck, HardHat, BadgeCheck,
   Sun, Moon, LogOut, PanelLeftClose, PanelLeftOpen, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 import { logout } from '../api/auth'
 import { PERM, CUSTOMERS_VIEW, ROLE_NAMES } from '../utils/access'
+import { useSiteWorkLook } from '../utils/siteWorkBadge'
 
 // Every page in the app, grouped. A link shows only for someone who can open
 // its page; a group with no links left is dropped.
@@ -19,12 +20,13 @@ const GROUPS = [
   { label: 'Customers', links: [
     { path: '/customers', Icon: Users, label: 'Customers', perm: CUSTOMERS_VIEW },
     { path: '/installations', Icon: Wrench, label: 'Installations', perm: PERM.INSTALLATIONS_READ },
-    { path: '/site-work', Icon: HardHat, label: 'Site work', perm: PERM.SITE_REVIEW },
+    { path: '/site-work', Icon: HardHat, label: 'Site work', perm: PERM.SITE_REVIEW, badge: 'siteWork' },
     { path: '/quotations', Icon: FileText, label: 'Quotations', perm: PERM.QUOTATIONS_MANAGE },
   ] },
   { label: 'Money', links: [
     { path: '/payments', Icon: HandCoins, label: 'Request payments', perm: PERM.PAYMENTS_MANAGE },
     { path: '/sales', Icon: TrendingUp, label: 'Sales', perm: PERM.SALES_VIEW },
+    { path: '/portal', Icon: BadgeCheck, label: 'Portal', perm: PERM.SUBSIDY_CHECK },
   ] },
   { label: 'Admin', links: [
     { path: '/activity', Icon: History, label: 'Activity', perm: PERM.ACTIVITY_VIEW },
@@ -40,6 +42,9 @@ export default function Sidebar({ expanded, onToggle, mobileOpen, onMobileClose 
   const { user, setUser, can } = useAuth()
   const { isDark, toggleTheme } = useTheme()
   const navigate = useNavigate()
+  // Site work: how many customers need a look (amber count beside the link).
+  const siteWorkLook = useSiteWorkLook(can(PERM.SITE_REVIEW))
+  const badges = { siteWork: siteWorkLook ? { n: siteWorkLook, title: `${siteWorkLook} need a look` } : null }
 
   const groups = GROUPS
     .map((g) => ({ ...g, links: g.links.filter((l) => can(l.perm)) }))
@@ -103,16 +108,30 @@ export default function Sidebar({ expanded, onToggle, mobileOpen, onMobileClose 
                   onClick={onMobileClose}
                   title={expanded ? undefined : link.label}
                   aria-label={link.label}
-                  className={({ isActive }) => `flex items-center gap-3 h-10 px-3 rounded-lg text-sm font-medium transition-colors ${iconOnly} ${
+                  className={({ isActive }) => `relative flex items-center gap-3 h-10 px-3 rounded-lg text-sm font-medium transition-colors ${iconOnly} ${
                     isActive ? 'bg-white/12 text-white' : 'text-white/70 hover:bg-white/[.06] hover:text-white'
                   }`}
                 >
-                  {({ isActive }) => (
-                    <>
-                      <link.Icon className={`w-[18px] h-[18px] flex-shrink-0 ${isActive ? 'text-emerald-300' : ''}`} />
-                      <span className={`truncate ${label}`}>{link.label}</span>
-                    </>
-                  )}
+                  {({ isActive }) => {
+                    const badge = link.badge && badges[link.badge]
+                    return (
+                      <>
+                        {/* The current page: a thin green bar on the left edge. */}
+                        {isActive && <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-emerald-300" />}
+                        <link.Icon className={`w-[18px] h-[18px] flex-shrink-0 ${isActive ? 'text-emerald-300' : ''}`} />
+                        <span className={`truncate flex-1 ${label}`}>{link.label}</span>
+                        {badge && (
+                          <>
+                            <span title={badge.title} className={`min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-[#1f1300] text-[11px] font-bold leading-5 text-center tabular-nums ${label}`}>
+                              {badge.n > 99 ? '99+' : badge.n}
+                            </span>
+                            {/* Collapsed menu: a dot on the icon instead. */}
+                            {!expanded && <span title={badge.title} aria-hidden="true" className="hidden md:block absolute top-1.5 right-3.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#0f2419]" />}
+                          </>
+                        )}
+                      </>
+                    )
+                  }}
                 </NavLink>
               ))}
             </div>

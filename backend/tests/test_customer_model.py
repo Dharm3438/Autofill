@@ -68,6 +68,11 @@ class ValidationTest(unittest.TestCase):
         # An update that doesn't send it leaves the stored answer alone.
         self.assertNotIn("NAME_CHANGE", CustomerCreate(PIN_CODE="425001").to_store(only_sent=True))
 
+    def test_inspection_tick_box_is_gone(self):
+        # Inspection comes from the portal now (portal_stage), never from the form.
+        self.assertNotIn("INSPECTION_DONE", CustomerCreate().to_store())
+        self.assertNotIn("INSPECTION_DONE", CustomerCreate(INSPECTION_DONE=True).to_store())
+
     def test_dates_validated_and_iso(self):
         self.assertEqual(CustomerCreate(CONSUMER_APP_DATE="2026-03-05").to_store()["CONSUMER_APP_DATE"],
                          "2026-03-05")

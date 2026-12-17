@@ -45,7 +45,11 @@ ACTION_CATEGORY = {
     "site_serials_edited": "step",
     "site_photo_used": "step",
     "site_owner_cleared": "step",
+    "site_look_done": "step",
+    "site_photo_rotated": "step",
     "site_reset": "step",
+    "subsidy_check_uploaded": "step",
+    "subsidy_check_marked": "step",
     "payment_saved": "pay",
     "payments_imported": "pay",
     "payments_import_undone": "pay",
@@ -81,7 +85,11 @@ VERBS = {
     "site_serials_edited": "corrected site serials for",
     "site_photo_used": "used the site installation photo for",
     "site_owner_cleared": "let a site part be sent again for",
+    "site_look_done": "looked at the site photo and serials of",
+    "site_photo_rotated": "turned a site photo for",
     "site_reset": "reset the site work of",
+    "subsidy_check_uploaded": "uploaded the portal MIS file",
+    "subsidy_check_marked": "ticked Subsidy Received from the portal MIS file",
     "payment_saved": "saved payments for",
     "payments_imported": "imported Tally payments for",
     "payments_import_undone": "undid the Tally payment import for",
@@ -117,7 +125,7 @@ UPLOAD_KINDS = {"installation": "Installation photo", "np_stamp": "Stamped NP pa
                 "aadhar": "Aadhaar photo"}
 PAYMENT_MODES = {"cash": "Cash", "online": "Online", "cheque": "Cheque"}
 JOB_LABELS = {"structure": "Solar Structure", "grouting": "Cement Grouting", "colour": "Painting / Coating",
-              "wiring": "Wiring & Electrical", "inverter": "Inverter", "panels": "Solar Panels",
+              "wiring": "Wiring & Inverter", "inverter": "Inverter", "panels": "Solar Panels",
               "painting": "Painting / Coating", "office": "Documents Ready", "dcr_rts": "DCR Ready & RTS Upload",
               "net_meter": "Net Meter Installation"}
 OTHER_LABELS = {"roles": "Roles", "is_active": "Active", "dealer_name": "Dealer", "email": "Email", "username": "Username",
@@ -260,7 +268,7 @@ def describe(a: dict, created: dict | None = None) -> dict:
         changes = [{"label": f"Worker · {job}", "from": w.get("from") or DASH, "to": w.get("to") or DASH}]
     elif action == "site_link_sent":
         if d.get("worker"):
-            jobs = ", ".join(PART_LABELS.get(j, j) for j in d.get("jobs") or [])
+            jobs = ", ".join(JOB_LABELS.get(j) or PART_LABELS.get(j, j) for j in d.get("jobs") or [])
             note = f"Link for {d['worker']}" + (f": {jobs}" if jobs else "") + (" (new link)" if d.get("renew") or d.get("new") else "")
     elif action == "site_link_cancelled":
         note = "Link of " + ", ".join(d.get("workers") or []) if d.get("workers") else ""
@@ -299,6 +307,18 @@ def describe(a: dict, created: dict | None = None) -> dict:
         for ch in d.get("changes") or []:
             label = what if d.get("part") == "inverter" else f"Panel {ch.get('slot')}"
             changes.append({"label": label, "from": ch.get("from") or DASH, "to": ch.get("to") or DASH})
+    elif action == "subsidy_check_uploaded":
+        n = d.get("counts") or {}
+        st = d.get("status") or {}
+        moved = f"{st.get('moved', 0)} moved on the portal, " if st else ""
+        note = (f"{d.get('file') or 'MIS file'}: {moved}{n.get('new', 0)} subsidies not ticked here, "
+                f"{n.get('already', 0)} already ticked, {n.get('coming', 0)} coming")
+    elif action == "subsidy_check_marked":
+        for t in d.get("ticked") or []:
+            changes.append({"label": t.get("name") or "Customer", "from": "Pending",
+                            "to": f"Received {fmt_date(t.get('date')) or DASH}"
+                                  + (f" · ₹{fmt_inr(t['amount'])}" if t.get("amount") else "")})
+        note = d.get("file") or ""
     elif action in ("payments_imported", "payments_import_undone"):
         for p in d.get("added") or []:
             changes.append({"label": "Payment added (Tally)", "from": DASH, "to": _payment_text(p)})
@@ -336,6 +356,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
         note = UPLOAD_KINDS.get(d.get("kind"), d.get("kind") or "File")
     elif action == "signing_link_sent":
         note = "Sent on WhatsApp" if d.get("via") == "whatsapp" else ("Link copied" if d.get("via") == "copy" else "")
+        if d.get("otp_skipped"):
+            note = (note + " · " if note else "") + "no OTP"
     elif action in ("quotation_created", "quotation_updated", "quotation_deleted"):
         subject = d.get("name") or "a prospect"
         bits = [show_value("kw", d["kw"])] if d.get("kw") is not None else []
@@ -365,6 +387,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
     verb = VERBS.get(action) or (ACTIONS.get(action) or action or "").lower()
     if action == "customer_signed":
         subject = ""
+        if d.get("otp_skipped"):
+            note = (note + " · " if note else "") + "Signed without OTP"
     if action == "signing_incomplete":
         note = d.get("problem") or note
     return {"verb": verb, "subject": subject, "changes": changes, "note": note}

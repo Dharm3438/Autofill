@@ -150,6 +150,10 @@ class _Cursor:
         self.cur = self.cur.skip(n)
         return self
 
+    async def to_list(self, length=None):
+        docs = list(self.cur)
+        return docs if length is None else docs[:length]
+
     def __aiter__(self):
         self.it = iter(self.cur)
         return self
@@ -226,6 +230,17 @@ class RouterTest(unittest.TestCase):
         # A search counts only its matches.
         found = run(quotations.list_quotations("Lead 05", "", self.admin))
         self.assertEqual(found["total"], 1)
+
+    def test_search_lists_exact_matches_first(self):
+        for i, name in enumerate(["Sunil Chaudhary", "Anil Chowdhary", "Vimal Chaudhari", "Ganesh Patil"]):
+            run(quotations.create_quotation(body(customer_name=name, mobile=f"900000001{i}"), self.admin))
+        found = run(quotations.list_quotations("Chaudhary", "", self.admin))
+        self.assertEqual(found["total"], 3)
+        # Newest first within each part: the exact match, then the similar spellings.
+        self.assertEqual([(r["customer_name"], bool(r.get("similar"))) for r in found["data"]],
+                         [("Sunil Chaudhary", False), ("Vimal Chaudhari", True), ("Anil Chowdhary", True)])
+        page2 = run(quotations.list_quotations("Chaudhary", "", self.admin, page=2, limit=2))
+        self.assertEqual([r["customer_name"] for r in page2["data"]], ["Anil Chowdhary"])
 
     def test_unknown_id_is_404(self):
         for call in (lambda: quotations.update_quotation("bad", body(), self.admin),
