@@ -399,7 +399,7 @@ class TodayLinkTest(_SiteBase):
         step = self.steps_done()["painting"]                          # the photos are the proof
         self.assertEqual((step["completed_date"], step["performed_by"], step["source"]), (day, "Ramesh", "site"))
         self.assertEqual(self.stored()["site"]["painting"]["ticked"], ["painting"])
-        self.assertEqual(self.locked(token), {"painting": {"why": "sent", "by": "Ramesh"}})
+        self.assertEqual(self.locked(token), {})                      # his own send: he may still correct it
 
     def test_part_ticked_in_manage_and_given_to_someone_else_leaves_the_link(self):
         from app.services import work_steps
@@ -414,14 +414,27 @@ class TodayLinkTest(_SiteBase):
             self.send_photos(token, "painting", ["photo_1"])
         self.assertEqual(e.exception.status_code, 403)
 
-    def test_a_sent_part_stays_to_look_at_only(self):
+    def test_a_sent_part_stays_editable_by_its_worker(self):
         self.assign("grouting", "Ramesh")
         token = self.token_of(self.send_links("Ramesh")[self.id])
         self.send_photos(token, "grouting", ["photo_1"])               # ticks the step: no longer assigned
         self.assertEqual(self.scope(token), ["grouting"])
-        self.assertEqual(self.locked(token), {"grouting": {"why": "sent", "by": "Ramesh"}})
+        self.assertEqual(self.locked(token), {})                       # still his to correct
+        self.send_photos(token, "grouting", ["photo_1", "extra_1"])    # a resend replaces it
+        part = self.stored()["site"]["grouting"]
+        self.assertEqual((part["send_count"], set(part["photos"])), (2, {"photo_1", "extra_1"}))
+        self.assertIn("cement_grouting", self.steps_done())
+
+    def test_a_part_sent_by_someone_else_is_look_only(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("panels", "Ramesh")
+        self.assign("wiring", "Sunil")
+        ramesh = self.token_of(self.send_links("Ramesh")[self.id])
+        sunil = self.token_of(self.send_links("Sunil")[self.id])
+        self.send_photos(sunil, "wiring", ["acdb_dcdb"])
+        self.assertEqual(self.locked(ramesh), {"wiring": {"why": "sent", "by": "Sunil"}})
         with self.assertRaises(HTTPException) as e:
-            self.send_photos(token, "grouting", ["photo_1"])
+            self.send_photos(ramesh, "wiring", ["earthing"])
         self.assertEqual(e.exception.status_code, 403)
 
     def test_a_sent_part_unticked_in_manage_leaves_the_link(self):
@@ -463,9 +476,9 @@ class TodayLinkTest(_SiteBase):
         self.assertEqual(done["inverter"]["performed_by"], "Sunil")
         self.assertTrue(all(k in done for k in site.PART_STEPS["wiring"]))
         self.assertNotIn("wiring", self.stored().get("today_assign") or {})   # both in: job finished
-        self.assertEqual(self.scope(sunil), ["wiring", "inverter"])     # still shown, to look at
-        self.assertEqual(self.locked(sunil), {"wiring": {"why": "sent", "by": "Sunil"},
-                                              "inverter": {"why": "sent", "by": "Sunil"}})
+        self.assertEqual(self.scope(sunil), ["wiring", "inverter"])     # still shown, his to correct
+        self.assertEqual(self.locked(sunil), {})
+        self.send_photos(sunil, "inverter", ["inverter", "label"])      # a correction goes through
 
     def test_inverter_first_then_wiring_is_not_refused(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
@@ -486,7 +499,7 @@ class TodayLinkTest(_SiteBase):
         self.assertEqual(self.scope(ramesh), ["wiring", "inverter"])    # inverter still open: job still his
         self.assertEqual(self.locked(ramesh), {})                       # done by hand, no photos: open
         self.send_photos(ramesh, "inverter", ["inverter"])              # inverter in: job finished
-        self.assertEqual(self.locked(ramesh), {"inverter": {"why": "sent", "by": "Ramesh"}})
+        self.assertEqual(self.locked(ramesh), {})                       # his own send stays editable
         self.send_photos(ramesh, "wiring", ["earthing"])                # the Manage tick is taken over
         done = self.steps_done()
         self.assertTrue(all(done[k]["source"] == "site" and done[k]["performed_by"] == "Ramesh"
@@ -521,13 +534,14 @@ class TodayLinkTest(_SiteBase):
                 photos={"installation": True})))
         self.assertNotIn("panels", self.stored().get("today_assign") or {})   # panels job finished
         self.assertEqual(self.scope(ramesh), ["panels", "wiring", "inverter"])
-        self.assertEqual(self.locked(ramesh), {"panels": {"why": "sent", "by": "Ramesh"}})
+        self.assertEqual(self.locked(ramesh), {})                       # his panels: still his to correct
         self.send_photos(ramesh, "wiring", ["acdb_dcdb"])               # same visit, sent afterwards
         self.assertEqual(self.steps_done()["wiring"]["performed_by"], "Ramesh")
         self.assign("wiring", "Sunil")                                  # given to Sunil later: the panels
         self.assertEqual(self.scope(ramesh), ["panels", "wiring", "inverter"])   # worker still sees both,
-        self.assertEqual(self.locked(ramesh), {"panels": {"why": "sent", "by": "Ramesh"},   # wiring as sent,
-                                               "wiring": {"why": "sent", "by": "Ramesh"}})  # inverter open
+        self.assertEqual(self.locked(ramesh), {})                       # his own sends stay his
+        self.assertEqual(self.locked(self.token_of(self.send_links("Sunil")[self.id])),
+                         {"wiring": {"why": "sent", "by": "Ramesh"}})   # Sunil only looks at Ramesh's wiring
 
     def test_panels_sent_keeps_wiring_even_if_the_link_was_sent_for_something_else(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})

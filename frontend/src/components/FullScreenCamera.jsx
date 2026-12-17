@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, RefreshCw, RotateCcw, Check } from 'lucide-react'
+import { X, RefreshCw, RotateCcw, Check, Flashlight, Zap } from 'lucide-react'
 
 // Full-screen camera for the installation photo (rear camera first). What the
 // screen shows is what is kept: the video fills the screen (edges cut) and the
@@ -10,6 +10,11 @@ import { X, RefreshCw, RotateCcw, Check } from 'lucide-react'
 //
 // Where the browser has no live camera (or it is refused), the phone's own
 // camera app opens through a file input instead, and its photo is used.
+//
+// Night work: where the phone lets the browser switch its light on (Android
+// Chrome: the track's `torch`), a Light button keeps it on while aiming. Where
+// it can't (iPhone, some phones), a Flash button opens the phone's own camera
+// app instead, which has its flash.
 
 const MAX_PX = 1600
 const MAX_BYTES = 280 * 1024
@@ -52,6 +57,8 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
   const [facing, setFacing] = useState('environment')
   const [status, setStatus] = useState('Starting camera…')
   const [shot, setShot] = useState(null)   // { url, canvas }
+  const [torch, setTorch] = useState(false)
+  const [torchAvailable, setTorchAvailable] = useState(false)
 
   function stop() {
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -63,6 +70,8 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
     async function start() {
       stop()
       setStatus('Starting camera…')
+      setTorch(false)
+      setTorchAvailable(false)
       if (!navigator.mediaDevices?.getUserMedia) {
         fallbackRef.current?.click()
         return
@@ -73,6 +82,8 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
         })
         if (!live) { stream.getTracks().forEach((t) => t.stop()); return }
         streamRef.current = stream
+        const caps = stream.getVideoTracks()[0]?.getCapabilities?.() || {}
+        setTorchAvailable(Boolean(caps.torch))
         videoRef.current.srcObject = stream
         await videoRef.current.play().catch(() => {})
         setStatus('')
@@ -94,6 +105,13 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
     window.addEventListener('keydown', onKey)
     return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey) }
   }, [onClose])
+
+  function toggleTorch() {
+    const track = streamRef.current?.getVideoTracks()[0]
+    if (!track) return
+    const next = !torch
+    track.applyConstraints({ advanced: [{ torch: next }] }).then(() => setTorch(next)).catch(() => {})
+  }
 
   function capture() {
     const video = videoRef.current
@@ -156,7 +174,26 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
             disabled={!!status}
             className="w-[72px] h-[72px] rounded-full border-4 border-white bg-white/25 active:bg-white disabled:opacity-40"
           />
-          <span className="w-12" />
+          {torchAvailable ? (
+            <button
+              type="button"
+              title={torch ? 'Light off' : 'Light on'}
+              aria-pressed={torch}
+              onClick={toggleTorch}
+              className={`w-12 h-12 rounded-full flex items-center justify-center ${torch ? 'bg-yellow-400 text-black' : 'bg-white/15 text-white'}`}
+            >
+              <Flashlight className="w-5 h-5" />
+            </button>
+          ) : facing === 'environment' && !status ? (
+            <button
+              type="button"
+              title="Flash: use the phone's camera"
+              onClick={() => { stop(); fallbackRef.current?.click() }}
+              className="w-12 h-12 rounded-full bg-white/15 text-white flex flex-col items-center justify-center text-[10px] leading-none gap-0.5"
+            >
+              <Zap className="w-5 h-5" /> Flash
+            </button>
+          ) : <span className="w-12" />}
         </div>
       )}
 

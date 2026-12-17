@@ -157,7 +157,9 @@ def link_view(c: dict, link: dict, work: Optional[Work] = None) -> tuple[list, d
       • a job this link was sent for that is now done and given to nobody
         else stays: ticked in Manage without photos it can still be sent
         (the send then takes over the Manage tick, with the photos' date);
-        once sent, it is look only ("You sent this").
+        once sent it stays editable on that worker's own link (a resend
+        replaces what they sent) while the link is live.
+    A part sent by someone else is look only.
     Nothing else: a part given to someone else, or done and un-ticked in
     Manage since (no longer done, not assigned), is gone from the link.
     Links made before links came from the Today page (no `scoped`) show
@@ -185,7 +187,7 @@ def link_view(c: dict, link: dict, work: Optional[Work] = None) -> tuple[list, d
             other = _owned_by_other(doc, link) if doc else None
             if other:
                 locked[p] = {"why": "sent", "by": other}
-            elif doc and not wi_open and _part_finished(work, p):
+            elif doc and not wi_open and not _mine(doc, link) and _part_finished(work, p):
                 locked[p] = {"why": "sent", "by": doc.get("worker")}
         elif p in WI_PARTS:
             continue
@@ -193,11 +195,10 @@ def link_view(c: dict, link: dict, work: Optional[Work] = None) -> tuple[list, d
             scope.append(p)
         elif PART_JOB[p] in held:
             scope.append(p)
-            if doc:
+            if doc and not _mine(doc, link):
                 locked[p] = {"why": "sent", "by": doc.get("worker")}
         elif doc.get("worker") == worker and _part_finished(work, p):
-            scope.append(p)
-            locked[p] = {"why": "sent", "by": worker}
+            scope.append(p)   # their own send: they may still correct it
     return scope, locked
 
 
