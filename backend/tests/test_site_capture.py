@@ -374,6 +374,11 @@ class TodayLinkTest(_SiteBase):
             "key": "dcr_ready", "status": "done", "completed_date": "2026-12-12", "performed_by": "Office", "source": "dcr"}}})
         dcr = run(site.list_site_work(self.admin))["data"]["rows"][0]["dcr"]
         self.assertEqual(dcr, {"date": "2026-12-12", "by": "Office", "source": "dcr"})
+        self.assertIsNone(run(site.list_site_work(self.admin))["data"]["rows"][0]["rts"])
+        self.raw.customers.update_one({"_id": self.oid}, {"$push": {"installation_steps": {
+            "key": "rts_upload", "status": "done", "completed_date": "2026-12-13", "performed_by": "Kiran"}}})
+        rts = run(site.list_site_work(self.admin))["data"]["rows"][0]["rts"]
+        self.assertEqual((rts["date"], rts["by"]), ("2026-12-13", "Kiran"))
 
     def locked(self, token):
         return run(site.open_site_link(token))["data"]["locked"]

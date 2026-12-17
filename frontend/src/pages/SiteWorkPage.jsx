@@ -238,22 +238,32 @@ function Chips({ jobs }) {
   )
 }
 
-// DCR Ready ticked or not (DCR upload or Manage): a green tick with the day, or "Pending".
-function DcrMark({ dcr }) {
-  if (!dcr) {
+// An office step ticked or not (DCR Ready: DCR upload or Manage; RTS Upload:
+// Manage): a green tick with the day, or "<label> pending".
+function OfficeMark({ label, step }) {
+  if (!step) {
     return (
-      <span title="DCR not done yet" className="inline-flex items-center h-5 px-2 rounded-full text-[11px] font-semibold whitespace-nowrap bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400">
-        DCR pending
+      <span title={`${label} not done yet`} className="inline-flex items-center h-5 px-2 rounded-full text-[11px] font-semibold whitespace-nowrap bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400">
+        {label} pending
       </span>
     )
   }
-  const how = dcr.source === 'dcr' ? ' (DCR upload)' : ''
+  const how = step.source === 'dcr' ? ' (DCR upload)' : ''
   return (
-    <span title={`DCR done ${ddmm(dcr.date)}${dcr.by ? ` by ${dcr.by}` : ''}${how}`}
+    <span title={`${label} done ${ddmm(step.date)}${step.by ? ` by ${step.by}` : ''}${how}`}
       className="inline-flex items-center gap-1 h-5 px-2 rounded-full text-[11px] font-semibold whitespace-nowrap bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
       <svg viewBox="0 0 16 16" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
-      DCR{dcr.date ? ` · ${day(dcr.date)}` : ''}
+      {label}{step.date ? ` · ${day(step.date)}` : ''}
     </span>
+  )
+}
+
+function OfficeMarks({ row, className = '' }) {
+  return (
+    <div className={`flex gap-1 ${className}`}>
+      <OfficeMark label="DCR" step={row.dcr} />
+      <OfficeMark label="RTS" step={row.rts} />
+    </div>
   )
 }
 
@@ -304,7 +314,7 @@ function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
                 <th scope="col" className={`${th} w-[12%] hidden xl:table-cell`}>Dealer</th>
                 <th scope="col" className={`${th} w-[15%] hidden xl:table-cell`}>System</th>
                 <th scope="col" className={`${th} w-[170px]`}>Jobs</th>
-                <th scope="col" className={`${th} w-[100px]`}>DCR</th>
+                <th scope="col" className={`${th} w-[110px]`}>DCR · RTS</th>
                 <th scope="col" className={th}>Last came back</th>
               </tr>
             </thead>
@@ -330,7 +340,7 @@ function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
                     <div className="truncate text-gray-500 dark:text-gray-400">{r.panels || '—'}</div>
                   </td>
                   <td className={td}><Chips jobs={r.jobs} /></td>
-                  <td className={td}><DcrMark dcr={r.dcr} /></td>
+                  <td className={td}><OfficeMarks row={r} className="flex-col items-start" /></td>
                   <td className={td}>
                     <div className="truncate font-medium text-gray-800 dark:text-gray-200">
                       {PART_LABELS[r.last.part]}{sentText(r.last.part, r.last.summary) ? ` · ${sentText(r.last.part, r.last.summary)}` : ''}
@@ -354,7 +364,7 @@ function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
                   </div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{[r.consumer_no, r.np_no, r.city].filter(Boolean).join(' · ')}</div>
                   <div className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">{[r.dealer, kwText(r.kw), r.inverter, r.panels].filter(Boolean).join(' · ')}</div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2"><Chips jobs={r.jobs} /><DcrMark dcr={r.dcr} /></div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2"><Chips jobs={r.jobs} /><OfficeMarks row={r} /></div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">
                     Last back: <span className="font-medium text-gray-700 dark:text-gray-300">{PART_LABELS[r.last.part]}</span> · {r.last.worker} · {ago(r.last.sent_at)}
                   </div>

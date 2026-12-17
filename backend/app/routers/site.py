@@ -925,9 +925,9 @@ def _entry(c: dict) -> Optional[dict]:
             "attention": sc.needs_attention(site, c) if sent else []}
 
 
-def _dcr_line(work: Work) -> Optional[dict]:
-    """DCR Ready ticked (DCR upload or Manage): when and by whom; None = pending."""
-    step = work.by_key.get("dcr_ready") if work.is_done("dcr_ready") else None
+def _office_line(work: Work, key: str) -> Optional[dict]:
+    """An office step (DCR Ready / RTS Upload) ticked: when, by whom, how; None = pending."""
+    step = work.by_key.get(key) if work.is_done(key) else None
     return {"date": step.get("completed_date"), "by": step.get("performed_by"),
             "source": step.get("source")} if step else None
 
@@ -943,7 +943,8 @@ def _back_row(e: dict) -> dict:
         "waiting": [j["part"] for j in jobs if j["status"] in ("link_sent", "opened")],
         "workers": sorted({j["worker"] for j in jobs if j["worker"]} | set(e["links"])),
         "attention": e["attention"],
-        "dcr": _dcr_line(e["work"]),
+        "dcr": _office_line(e["work"], "dcr_ready"),
+        "rts": _office_line(e["work"], "rts_upload"),
         "last": {"part": last, "worker": doc.get("worker"), "sent_at": doc.get("sent_at"),
                  "summary": next(j["sent"] for j in jobs if j["part"] == last)},
         "last_sent_at": site.get("last_sent_at") or doc.get("sent_at"),
