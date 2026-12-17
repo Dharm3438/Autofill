@@ -921,8 +921,15 @@ def _entry(c: dict) -> Optional[dict]:
         links[x.get("worker")] = x
     work = Work(merge_steps(c.get("installation_steps")))
     jobs = [_job_line(c, p, work, links) for p in sc.PARTS]
-    return {"c": c, "site": site, "links": links, "jobs": jobs, "sent": sent,
+    return {"c": c, "site": site, "links": links, "jobs": jobs, "sent": sent, "work": work,
             "attention": sc.needs_attention(site, c) if sent else []}
+
+
+def _dcr_line(work: Work) -> Optional[dict]:
+    """DCR Ready ticked (DCR upload or Manage): when and by whom; None = pending."""
+    step = work.by_key.get("dcr_ready") if work.is_done("dcr_ready") else None
+    return {"date": step.get("completed_date"), "by": step.get("performed_by"),
+            "source": step.get("source")} if step else None
 
 
 def _back_row(e: dict) -> dict:
@@ -936,6 +943,7 @@ def _back_row(e: dict) -> dict:
         "waiting": [j["part"] for j in jobs if j["status"] in ("link_sent", "opened")],
         "workers": sorted({j["worker"] for j in jobs if j["worker"]} | set(e["links"])),
         "attention": e["attention"],
+        "dcr": _dcr_line(e["work"]),
         "last": {"part": last, "worker": doc.get("worker"), "sent_at": doc.get("sent_at"),
                  "summary": next(j["sent"] for j in jobs if j["part"] == last)},
         "last_sent_at": site.get("last_sent_at") or doc.get("sent_at"),
