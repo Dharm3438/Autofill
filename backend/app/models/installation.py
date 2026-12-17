@@ -192,14 +192,24 @@ def summarize_steps(steps: List[dict]) -> dict:
     }
 
 
+# Once either of these is ticked the customer leaves "In progress" for
+# "RTS & subsidy": the site and office work is in, only the net meter and the
+# subsidy are left (the Installations page's status strip).
+RTS_STATUS_STEPS = ("rts_upload", "net_meter")
+
+
 def compute_overall_status(steps: List[dict]) -> str:
-    """not_started (0 done) / in_progress (some done) / completed (all done)."""
+    """not_started (0 done) / in_progress (some done) / rts_subsidy (RTS upload
+    or net meter done, not everything) / completed (all done). The overview
+    pipeline (`_overview_base_pipeline`) computes the same in MongoDB."""
     total = len(steps)
-    done = sum(1 for s in steps if s.get("status") == "done")
-    if total == 0 or done == 0:
+    done = {s.get("key") for s in steps if s.get("status") == "done"}
+    if total == 0 or not done:
         return "not_started"
-    if done == total:
+    if len(done) >= total:
         return "completed"
+    if done & set(RTS_STATUS_STEPS):
+        return "rts_subsidy"
     return "in_progress"
 
 

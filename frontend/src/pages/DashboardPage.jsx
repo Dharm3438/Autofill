@@ -246,7 +246,7 @@ export default function DashboardPage() {
         </>}
         {canInstall && <>
           <Tile label="Installations in progress" value={s?.in_progress} onClick={() => navigate('/installations')}
-            note={<span className={muted}>{s ? `${s.not_started} not started yet` : ' '}</span>} />
+            note={<span className={muted}>{s ? `${s.not_started} not started · ${s.rts_subsidy ?? 0} at RTS & subsidy` : ' '}</span>} />
           <Tile label="Completed" value={s?.completed} onClick={() => navigate('/installations')}
             note={<span className={muted}>{s ? `of ${s.total_customers} new customers` : ' '}</span>} />
         </>}

@@ -117,12 +117,12 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(self.names(self.overview()),
                          ["ahead", "new_portal", "app_only", "b_same", "old_portal", "no_date"])
 
-    def test_money_ahead_ties_latest_date_first(self):
+    def test_money_received_ties_latest_date_first(self):
         self.add("old", SUBSIDY_APP_DATE="2025-01-01", **paid(50))
         self.add("new", CONSUMER_APP_DATE="2026-09-01", **paid(50))
         self.add("none", **paid(50))
         self.add("unpaid_new", SUBSIDY_APP_DATE="2026-11-01", **paid(0))
-        self.assertEqual(self.names(self.overview(sort="money_ahead")),
+        self.assertEqual(self.names(self.overview(sort="money_received")),
                          ["new", "old", "none", "unpaid_new"])
 
     def test_sorted_by_progress_then_name_case_insensitive(self):
@@ -158,6 +158,7 @@ class OverviewTest(unittest.TestCase):
         self.add("legacy", installation_steps=None)  # created before the feature
         self.add("garbled", installation_steps="oops")
         self.add("some", done=KEYS[:3])
+        self.add("rts", done=KEYS[:3] + ["rts_upload"])
         self.add("all", done=KEYS)
         # Unknown and duplicate done keys must not inflate the count.
         self.raw.customers.insert_one({
@@ -174,10 +175,11 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(by_name["legacy"]["overall_status"], "not_started")
         self.assertEqual(by_name["garbled"]["overall_status"], "not_started")
         self.assertEqual(by_name["some"]["overall_status"], "in_progress")
+        self.assertEqual(by_name["rts"]["overall_status"], "rts_subsidy")
         self.assertEqual(by_name["all"]["overall_status"], "completed")
         self.assertEqual(by_name["junk"]["done_count"], 1)
         # The DB-side status filter agrees with the Python-computed status.
-        for st in ("not_started", "in_progress", "completed"):
+        for st in installations.OVERVIEW_STATUSES:
             got = sorted(self.names(self.overview(status=st, fetch_all=True)))
             want = sorted(n for n, r in by_name.items() if r["overall_status"] == st)
             self.assertEqual(got, want, st)
@@ -257,7 +259,7 @@ class OverviewTest(unittest.TestCase):
         row = self.overview(roles=["installation"])["data"][0]
         for key in ("total_payment", "received_payment", "received_payments", "payment_status", "paid_percent"):
             self.assertNotIn(key, row)
-        for kw in ({"payment": "due"}, {"sort": "money_ahead"}):
+        for kw in ({"payment": "due"}, {"sort": "money_received"}, {"sort": "money_ahead"}):
             with self.assertRaises(HTTPException) as ctx:
                 self.overview(roles=["installation"], **kw)
             self.assertEqual(ctx.exception.status_code, 403)
@@ -315,34 +317,53 @@ class OverviewTest(unittest.TestCase):
         res = self.overview(done_step=subsidy, payment="due")
         self.assertEqual(self.names(res), ["owes"])
 
-    def test_money_ahead_sort(self):
-        half = len(KEYS) // 2
-        # 50% paid, nothing started → +50: the one to start first.
-        self.add("paid_not_started", **paid(50))
-        # 80% paid, half the work done → +30.
-        self.add("paid_half_done", done=KEYS[:half], **paid(80))
-        # Fully paid and fully done → 0, as is nothing paid and nothing done;
-        # the tie goes to the higher paid %.
-        self.add("all_done", done=KEYS, **paid(100))
-        self.add("fresh", **paid(0))
-        # No cost set → treated as 0% paid.
-        self.add("no_cost", SYSTEM_COST=None)
-        # Work well ahead of payment → negative, last.
-        self.add("work_ahead", done=KEYS[:-1], **paid(20))
-        res = self.overview(sort="money_ahead")
-        self.assertEqual(self.names(res),
-                         ["paid_not_started", "paid_half_done", "all_done", "fresh", "no_cost", "work_ahead"])
-        # The default sort is unchanged: most steps done first.
-        self.assertEqual(self.names(self.overview())[:2], ["all_done", "work_ahead"])
+    def test_money_received_sort(self):
+        # Rupees received, most first — the system cost and the steps done
+        # play no part, so ticking a step never moves a customer.
+        self.add("big_cost_half", SYSTEM_COST=300000, received_payments=[{"amount": 150000, "date": "2026-01-01"}])
+        self.add("small_cost_full", done=KEYS[:5], SYSTEM_COST=100000,
+                 received_payments=[{"amount": 100000, "date": "2026-01-01"}])
+        self.add("no_cost_paid", SYSTEM_COST=None, received_payments=[{"amount": 20000, "date": "2026-01-01"}])
+        self.add("nothing")
+        self.assertEqual(self.names(self.overview(sort="money_received")),
+                         ["big_cost_half", "small_cost_full", "no_cost_paid", "nothing"])
+        # Ticking more steps leaves the order alone.
+        self.raw.customers.update_one({"CONSUMER_NAME": "big_cost_half"},
+                                      {"$set": {"installation_steps": _steps(KEYS[:-1])}})
+        self.assertEqual(self.names(self.overview(sort="money_received"))[0], "big_cost_half")
 
-    def test_money_ahead_sort_pages_and_filters(self):
+    def test_retired_money_ahead_sort_answers_money_received(self):
+        self.add("less", **paid(20))
+        self.add("more", **paid(80))
+        self.assertNotIn("money_ahead", installations.SORTS)
+        self.assertEqual(self.names(self.overview(sort="money_ahead")), ["more", "less"])
+
+    def test_money_received_sort_pages_and_filters(self):
         for i in range(5):
             self.add(f"c{i}", **paid(i * 20))
-        first = self.names(self.overview(sort="money_ahead", limit=2))
-        second = self.names(self.overview(sort="money_ahead", limit=2, page=2))
+        first = self.names(self.overview(sort="money_received", limit=2))
+        second = self.names(self.overview(sort="money_received", limit=2, page=2))
         self.assertEqual(first + second, ["c4", "c3", "c2", "c1"])
-        res = self.overview(sort="money_ahead", status="not_started", fetch_all=True)
+        res = self.overview(sort="money_received", status="not_started", fetch_all=True)
         self.assertEqual(self.names(res), ["c4", "c3", "c2", "c1", "c0"])
+
+    def test_rts_or_net_meter_moves_off_in_progress(self):
+        before_rts = KEYS[:KEYS.index("rts_upload")]
+        self.add("site_done", done=before_rts)
+        self.add("rts", done=before_rts + ["rts_upload"])
+        self.add("net_meter_only", done=["structure", "net_meter"])
+        self.add("waiting_subsidy", done=[k for k in KEYS if k != "subsidy_received"])
+        self.add("all", done=KEYS)
+        res = self.overview(fetch_all=True)
+        got = {r["CONSUMER_NAME"]: r["overall_status"] for r in res["data"]}
+        self.assertEqual(got, {"site_done": "in_progress", "rts": "rts_subsidy",
+                               "net_meter_only": "rts_subsidy", "waiting_subsidy": "rts_subsidy",
+                               "all": "completed"})
+        s = res["summary"]
+        self.assertEqual((s["not_started"], s["in_progress"], s["rts_subsidy"], s["completed"]), (0, 1, 3, 1))
+        self.assertEqual(sorted(self.names(self.overview(status="rts_subsidy"))),
+                         ["net_meter_only", "rts", "waiting_subsidy"])
+        self.assertEqual(self.names(self.overview(status="in_progress")), ["site_done"])
 
     def full(self):
         """Every expected field filled in."""
