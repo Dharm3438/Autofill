@@ -28,16 +28,21 @@ const LIMIT_STORAGE_KEY = 'installations.limit'
 const STATUS_LABEL = {
   completed: 'Completed',
   in_progress: 'In Progress',
+  rts_subsidy: 'RTS & Subsidy',
   not_started: 'Not Started',
 }
 
 // The status strip above the list: the counts split the filtered list by
 // status (the summary follows every filter except status); clicking one sets
-// the status filter. '' = every status.
+// the status filter. '' = every status. Once RTS upload or the net meter is
+// ticked a customer leaves In progress for RTS & subsidy (the server's
+// compute_overall_status).
 const STATUS_TABS = [
   { key: '', label: 'All', count: 'total_customers', dot: 'bg-gray-400' },
   { key: 'not_started', label: 'Not started', count: 'not_started', dot: 'bg-gray-300 dark:bg-gray-500' },
   { key: 'in_progress', label: 'In progress', count: 'in_progress', dot: 'bg-amber-400' },
+  { key: 'rts_subsidy', label: 'RTS & subsidy', count: 'rts_subsidy', dot: 'bg-sky-500',
+    title: 'RTS upload or net meter done: waiting for the net meter / subsidy' },
   { key: 'completed', label: 'Completed', count: 'completed', dot: 'bg-emerald-500' },
 ]
 
@@ -65,7 +70,7 @@ const SORT_LABEL = {
   portal_date_desc: 'Portal date (latest)',
   portal_date_asc: 'Portal date (oldest)',
   progress: 'Progress',
-  money_ahead: 'Money ahead of work',
+  money_received: 'Money received (most first)',
   registered_desc: 'Registered date (latest)',
   registered_asc: 'Registered date (earliest)',
 }
@@ -75,7 +80,7 @@ const SORT_HINT = {
   portal_date_desc: 'Latest subsidy portal application date first; customers without one last',
   portal_date_asc: 'Oldest subsidy portal application date first (most days since it); customers without one last',
   progress: 'Most steps done first; equal progress shows the latest registered date first',
-  money_ahead: 'Paid % minus work-done % — customers who have paid but whose work is behind come first; ties show the latest registered date first',
+  money_received: 'Most ₹ received first; ties show the latest registered date first',
   registered_desc: 'Latest registered first (portal date, else application date, else the day added)',
   registered_asc: 'Earliest registered first (portal date, else application date, else the day added)',
 }
@@ -87,7 +92,9 @@ const DEFAULT_SORT = 'portal_date_desc'
 const SORT_STORAGE_KEY = 'installations.sort.v3'
 function loadSort() {
   try {
-    const v = localStorage.getItem(SORT_STORAGE_KEY)
+    // The retired "money ahead of work" sort became "money received".
+    const stored = localStorage.getItem(SORT_STORAGE_KEY)
+    const v = stored === 'money_ahead' ? 'money_received' : stored
     return v && SORT_LABEL[v] ? v : DEFAULT_SORT
   } catch {
     return DEFAULT_SORT
@@ -250,14 +257,9 @@ function StepChips({ customer: c, stepDefs }) {
 }
 
 // Received of total with a thin bar; "₹80,000 due" / "Fully paid" under it.
-// With `showGap` (the "money ahead of work" sort) it also shows the numbers
-// that sort is based on, e.g. "50% paid · 0% done · +50".
-function PaymentCell({ customer: c, showGap }) {
+function PaymentCell({ customer: c }) {
   const received = c.received_payment || 0
   const total = c.total_payment || 0
-  const paidPct = Math.round(c.paid_percent || 0)
-  const workPct = c.total ? Math.round((c.done_count / c.total) * 100) : 0
-  const gap = paidPct - workPct
   return (
     <div className="min-w-0 text-[12px] leading-tight">
       <p className="tabular-nums truncate">
@@ -279,16 +281,6 @@ function PaymentCell({ customer: c, showGap }) {
             : <span className="font-medium text-emerald-700 dark:text-emerald-400">Fully paid</span>
         ) : (
           <span className="italic text-gray-400 dark:text-gray-500">Total not set</span>
-        )}
-        {showGap && (
-          <span
-            title={`Paid % minus work-done %: ${paidPct}% paid · ${workPct}% done`}
-            className={`px-1 rounded text-[10.5px] font-semibold ${gap > 0
-              ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
-              : 'bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400'}`}
-          >
-            {gap > 0 ? '+' : ''}{gap}
-          </span>
         )}
       </p>
     </div>
@@ -365,7 +357,7 @@ export default function InstallationsPage() {
   // The Payment card in Manage: installation staff too (add / edit, no removing).
   const canRecordPayments = can(PERM.PAYMENTS_RECORD)
   // A remembered money sort from an admin session falls back for everyone else.
-  const sortBy = !canPayments && savedSort === 'money_ahead' ? DEFAULT_SORT : savedSort
+  const sortBy = !canPayments && savedSort === 'money_received' ? DEFAULT_SORT : savedSort
   // Printing the report is admin-only too.
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // On hold: only admins move customers there (in Manage) and see that list.
@@ -849,7 +841,7 @@ export default function InstallationsPage() {
                 title={SORT_HINT[sortBy]}
                 className={`${control} pl-2.5 pr-7`}
               >
-                {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_ahead').map(([value, label]) => (
+                {Object.entries(SORT_LABEL).filter(([value]) => canPayments || value !== 'money_received').map(([value, label]) => (
                   <option key={value} value={value} title={SORT_HINT[value]}>Sort: {label}</option>
                 ))}
               </select>
@@ -867,7 +859,7 @@ export default function InstallationsPage() {
                 type="button"
                 onClick={() => { setStatusFilter(t.key); setPage(1) }}
                 aria-pressed={active}
-                title={t.key ? `Show only ${t.label.toLowerCase()}` : 'Show every status'}
+                title={t.title || (t.key ? `Show only ${t.label.toLowerCase()}` : 'Show every status')}
                 className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors ${active
                   ? 'bg-white text-gray-900 shadow-sm ring-1 ring-gray-200 dark:bg-white/10 dark:text-gray-100 dark:ring-white/10'
                   : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'}`}
@@ -1005,7 +997,7 @@ export default function InstallationsPage() {
 
                   {/* Payment */}
                   {canPayments && (
-                    <PaymentCell customer={c} showGap={sortBy === 'money_ahead'} />
+                    <PaymentCell customer={c} />
                   )}
 
                   {/* Manage — top-right of the card on phones */}
