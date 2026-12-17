@@ -364,6 +364,16 @@ class TodayLinkTest(_SiteBase):
         self.assertEqual(jobs["grouting"]["status"], "none")
         self.assertEqual(rows[0]["waiting"], ["panels", "wiring", "inverter"])
         self.assertEqual(rows[0]["sent"], 1)
+        self.assertIsNone(rows[0]["dcr"])                               # DCR still pending
+
+    def test_site_work_row_says_whether_the_dcr_is_done(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"site.last_sent_at": "2026-12-10T10:00:00+05:30",
+                                                                    "site.structure": {"worker": "Ramesh", "sent_at": "2026-12-10T10:00:00+05:30"}}})
+        self.assertIsNone(run(site.list_site_work(self.admin))["data"]["rows"][0]["dcr"])
+        self.raw.customers.update_one({"_id": self.oid}, {"$push": {"installation_steps": {
+            "key": "dcr_ready", "status": "done", "completed_date": "2026-12-12", "performed_by": "Office", "source": "dcr"}}})
+        dcr = run(site.list_site_work(self.admin))["data"]["rows"][0]["dcr"]
+        self.assertEqual(dcr, {"date": "2026-12-12", "by": "Office", "source": "dcr"})
 
     def locked(self, token):
         return run(site.open_site_link(token))["data"]["locked"]
