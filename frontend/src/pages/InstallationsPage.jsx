@@ -236,16 +236,21 @@ function StepChips({ customer: c, stepDefs }) {
     <div className="mt-1.5 flex flex-wrap items-center gap-[3px]">
       {steps.map((s) => {
         const done = s.status === 'done'
+        // Pending but given to a worker (Today / Manage "Assign to…"): amber.
+        const assigned = !done && s.assigned_to
         const label = s.label || s.key
         const who = [s.completed_date && fmtDate(s.completed_date), s.performed_by].filter(Boolean).join(' · ')
         return (
           <span
             key={s.key}
-            title={done ? `${label} — Done${who ? ` (${who})` : ''}` : `${label} — Pending`}
+            title={done ? `${label} — Done${who ? ` (${who})` : ''}`
+              : assigned ? `${label} — Assigned to ${s.assigned_to}` : `${label} — Pending`}
             className={`inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[9.5px] font-bold leading-none cursor-default select-none ${
               done
                 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                : 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25'
+                : assigned
+                  ? 'bg-amber-100 text-amber-800 ring-1 ring-inset ring-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30'
+                  : 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25'
             }`}
           >
             {s.short || label.slice(0, 2)}
