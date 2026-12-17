@@ -1023,7 +1023,7 @@ export default function InstallationsPage() {
                       className="inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] transition-colors"
                     >
                       <Settings2 className="w-3.5 h-3.5" />
-                      Manage
+                      {can(PERM.INSTALLATIONS_WRITE) ? 'Manage' : 'View'}
                     </button>
                   </div>
                 </li>
@@ -1095,7 +1095,8 @@ export default function InstallationsPage() {
       {manageCustomer && (
         <InstallationModal
           customer={manageCustomer}
-          canPayments={canRecordPayments}
+          canPayments={canRecordPayments || can(PERM.PAYMENTS_VIEW)}
+          readOnly={!can(PERM.INSTALLATIONS_WRITE)}
           canHold={canHold}
           onClose={() => setManageCustomer(null)}
           onChanged={() => { fetchData({ fresh: true }) }}

@@ -10,6 +10,8 @@ reach the public/auth endpoints.
 The frontend receives the computed permission list from /auth/me and uses it to
 show/hide UI, but that is cosmetic — every API route enforces it here.
 """
+import re
+
 from bson import ObjectId
 from fastapi import Depends, HTTPException, status
 
@@ -20,6 +22,7 @@ class P:
     """Permission names (kept as plain strings so they serialize to the UI)."""
     CUSTOMERS_READ_ALL = "customers:read_all"
     CUSTOMERS_READ_OWN = "customers:read_own"
+    CUSTOMERS_READ_DEALER = "customers:read_dealer"  # a dealer: their dealer's customers + ones they added (view only)
     CUSTOMERS_CREATE = "customers:create"
     CUSTOMERS_UPDATE = "customers:update"      # scoped by read_all / read_own
     CUSTOMERS_DELETE = "customers:delete"
@@ -36,6 +39,7 @@ class P:
     SALES_VIEW = "sales:view"                  # Sales page: totals, dealers, outstanding (admin only)
     PAYMENTS_MANAGE = "payments:manage"        # payments everywhere: Request payments, list filters, removing payments (admin only)
     PAYMENTS_RECORD = "payments:record"        # Installations → Manage: see / add / edit payments, send / print receipts (no removing)
+    PAYMENTS_VIEW = "payments:view"            # Installations → Manage: see the Payment card, change nothing (dealers)
     CUSTOMERS_HOLD = "customers:hold"          # put customers on hold / see the On Hold list (admin only)
     TODAY_VIEW = "today:view"                  # Today page: each team's jobs (admin only for now)
     QUOTATIONS_MANAGE = "quotations:manage"    # Quotations page: make / share / edit / delete your own quotations (every role)
@@ -70,8 +74,15 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         P.SIGNING_SEND,
         P.QUOTATIONS_MANAGE,
     }),
-    # A dealer making quotations for their own prospects: nothing else.
+    # A dealer: their own customers only (customers whose DEALER_NAME is the
+    # dealer linked to their account, plus any they added), everything view
+    # only — Customers, Installations progress, the Payment card. They may add
+    # a customer (filed under their dealer) but never edit one; quotations too.
     "dealer": frozenset({
+        P.CUSTOMERS_READ_DEALER,
+        P.CUSTOMERS_CREATE,
+        P.INSTALLATIONS_READ,
+        P.PAYMENTS_VIEW,
         P.QUOTATIONS_MANAGE,
     }),
 }
@@ -81,7 +92,7 @@ ROLE_LABELS = {
     "data_entry": "Data Entry",
     "installation": "Installation",
     "documents": "Document Generation",
-    "dealer": "Dealer (quotations only)",
+    "dealer": "Dealer (own customers, view only)",
 }
 
 VALID_ROLES = frozenset(ROLE_PERMISSIONS)
@@ -126,23 +137,48 @@ def require(*perms: str, any_of: bool = False):
     return checker
 
 
+def is_dealer_scoped(user: dict) -> bool:
+    """A dealer account limited to its own customers (no staff role that sees
+    everyone). Their new customers are filed under their dealer, and the
+    dropdown lists leave out other dealers and everyone's phone numbers."""
+    granted = user_permissions(user)
+    return (
+        P.CUSTOMERS_READ_DEALER in granted
+        and P.CUSTOMERS_READ_ALL not in granted
+        and P.INSTALLATIONS_WRITE not in granted
+    )
+
+
+def dealer_scope(user: dict) -> dict:
+    """A dealer's customers: those under the dealer linked to the account
+    (`dealer_name`, case ignored — old/imported data may differ in case) plus
+    any the account added itself. No dealer linked = only the ones they added."""
+    own = {"created_by": str(user["_id"])}
+    name = (user.get("dealer_name") or "").strip()
+    if not name:
+        return own
+    return {"$or": [{"DEALER_NAME": {"$regex": f"^{re.escape(name)}$", "$options": "i"}}, own]}
+
+
 def customer_scope(user: dict) -> dict:
     """
-    Mongo filter limiting which customers this user can see/edit.
+    Mongo filter limiting which customers this user can see/edit — on the
+    Customers AND the Installations pages.
       • read_all → no restriction
-      • read_own + installations:read → no restriction: they already see every
-        customer on the Installations page, so the Customers page shows (and
-        lets them edit) everyone too
+      • installations:write (installation staff) → no restriction: they work on
+        every customer, so with read_own too the Customers page shows (and lets
+        them edit) everyone
+      • read_dealer → their dealer's customers + ones they added (dealer_scope)
       • read_own → only customers they created
       • neither  → matches nothing
     Applied inside the query itself, so a customer outside the scope is a plain
     404 — the caller can't even confirm it exists.
     """
     granted = user_permissions(user)
-    if P.CUSTOMERS_READ_ALL in granted:
+    if P.CUSTOMERS_READ_ALL in granted or P.INSTALLATIONS_WRITE in granted:
         return {}
-    if P.CUSTOMERS_READ_OWN in granted and P.INSTALLATIONS_READ in granted:
-        return {}
+    if P.CUSTOMERS_READ_DEALER in granted:
+        return dealer_scope(user)
     if P.CUSTOMERS_READ_OWN in granted:
         return {"created_by": str(user["_id"])}
     return {"_id": {"$exists": False}}

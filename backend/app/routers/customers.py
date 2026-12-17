@@ -4,7 +4,7 @@ import re
 from fastapi import APIRouter, HTTPException, Depends, Query, Response, status
 from pymongo.errors import DuplicateKeyError
 from ..core.database import get_db
-from ..core.permissions import P, require, customer_scope, user_permissions, parse_object_id
+from ..core.permissions import P, require, customer_scope, is_dealer_scoped, user_permissions, parse_object_id
 from ..services import activity, storage
 from ..services.pdf_work import run_pdf
 from ..services.fuzzy_search import search_plan
@@ -185,7 +185,7 @@ async def list_customers(
     date_from: str = Query(default=""),  # portal application date range, YYYY-MM-DD
     date_to: str = Query(default=""),
     portal: str = "",                    # found | missing (PORTAL_QUERIES); a query param
-    user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
+    user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, P.CUSTOMERS_READ_DEALER, any_of=True)),
 ):
     sort_spec = LIST_SORTS.get(sort)
     if sort_spec is None:
@@ -325,6 +325,10 @@ async def zone_suggestions(_=Depends(require(P.CUSTOMERS_CREATE, P.CUSTOMERS_UPD
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS_CREATE))):
     data = _strip_document_fields(body.to_store(), user)
+    # A dealer's customers are always filed under their own dealer, so each one
+    # they add shows on their pages (and never on another dealer's).
+    if is_dealer_scoped(user) and user.get("dealer_name"):
+        data["DEALER_NAME"] = user["dealer_name"]
     _require_fields(data)
     db = get_db()
     catalog = await Catalog.load(db)
@@ -361,7 +365,7 @@ async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS
 @router.get("/{customer_id}")
 async def get_customer(
     customer_id: str,
-    user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
+    user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, P.CUSTOMERS_READ_DEALER, any_of=True)),
 ):
     db = get_db()
     c = await db.customers.find_one(scoped(user, {"_id": parse_object_id(customer_id)}))
@@ -373,7 +377,7 @@ async def get_customer(
 @router.get("/{customer_id}/details-sheet")
 async def customer_details_sheet(
     customer_id: str,
-    user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, any_of=True)),
+    user=Depends(require(P.CUSTOMERS_READ_ALL, P.CUSTOMERS_READ_OWN, P.CUSTOMERS_READ_DEALER, any_of=True)),
 ):
     """The filled one-page Customer Details PDF, opened inline for printing.
 

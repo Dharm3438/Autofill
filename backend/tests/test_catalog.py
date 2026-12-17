@@ -186,12 +186,28 @@ class CatalogRouterTest(unittest.TestCase):
                 run(catalog.update_catalog_item(bad, CatalogItemUpdate(active=False), user=None))
             self.assertEqual(ctx.exception.status_code, 404)
 
-    def test_dealer_sees_only_the_quotation_lists(self):
-        data = run(catalog.list_catalog(user=make_user("dealer")))["data"]
+    def test_quotation_only_user_sees_only_the_quotation_lists(self):
+        # A role with nothing but quotations (no customer form / installations).
+        from app.core import permissions as perms
+        perms.ROLE_PERMISSIONS["_quotes"] = frozenset({perms.P.QUOTATIONS_MANAGE})
+        try:
+            data = run(catalog.list_catalog(user=make_user("_quotes")))["data"]
+        finally:
+            del perms.ROLE_PERMISSIONS["_quotes"]
         self.assertEqual(set(data["items"]), set(catalog.QUOTATION_TYPES))
         self.assertEqual({t["key"] for t in data["types"]}, set(catalog.QUOTATION_TYPES))
         full = run(catalog.list_catalog(user=make_user("data_entry")))["data"]
         self.assertIn("dealer", full["items"])
+
+    def test_dealer_gets_form_lists_without_others_or_phones(self):
+        mine = self._add("dealer", "Shree Solar")
+        self._add("dealer", "Other Dealer")
+        dealer = {**make_user("dealer"), "dealer_id": mine["id"], "dealer_name": "Shree Solar"}
+        data = run(catalog.list_catalog(user=dealer))["data"]
+        self.assertIn("district", data["items"])           # the customer form's lists
+        self.assertNotIn("worker", data["items"])          # no workers
+        self.assertEqual([i["value"] for i in data["items"]["dealer"]], ["Shree Solar"])
+        self.assertTrue(all("phone" not in i for rows in data["items"].values() for i in rows))
 
 
 class CatalogAccessTest(unittest.TestCase):

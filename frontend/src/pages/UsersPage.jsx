@@ -7,6 +7,7 @@ import {
 import toast from 'react-hot-toast'
 import { getUsers, updateUserAccess } from '../api/users'
 import { useAuth } from '../context/AuthContext'
+import { useCatalog } from '../context/CatalogContext'
 import { apiError, usernameProblem } from '../utils/authForm'
 import { filterBySearch, onlySimilar } from '../utils/search'
 import { Change } from '../components/ConfirmDialog'
@@ -27,7 +28,7 @@ const ROLE_HINTS = {
   data_entry: 'Add customers and edit only their own; own quotations',
   installation: 'Installation steps for all customers, add / edit payments in Manage (removing is admin-only); own quotations',
   documents: 'Generate, upload, print and send documents; edit customers; own quotations',
-  dealer: 'Only the Quotations page: make, send, edit and delete their own quotations',
+  dealer: "Their own customers only (pick the dealer below): Customers, Installations progress and payments, view only; can add new customers but not edit them; own quotations",
 }
 
 const STATUSES = [
@@ -120,7 +121,39 @@ function UserPanel({ user, roles, me, saving, onRoles, onActive, onSaved, onClos
   const [username, setUsername] = useState(user.username || '')
   const [busy, setBusy] = useState(false)
   const [confirm, dialog] = useConfirm()
+  const { items: catalogItems } = useCatalog()
+  const dealers = (catalogItems.dealer || []).filter((d) => d.active !== false || d.id === user.dealer_id)
   const isMe = user.id === me?.id
+
+  // A dealer account sees the customers of the dealer picked here.
+  async function saveDealer(dealerId) {
+    const picked = dealers.find((d) => d.id === dealerId)
+    const ok = await confirm({
+      title: picked ? `Show ${user.name} the customers of ${picked.value}?` : `Unlink ${user.name}'s dealer?`,
+      confirmLabel: picked ? 'Link dealer' : 'Unlink',
+      body: (
+        <>
+          <Change label="Dealer" from={user.dealer_name || 'None'} to={picked?.value || 'None'} />
+          <p className="mt-2 text-gray-500 dark:text-gray-400">
+            {picked
+              ? `They will see every customer whose dealer is ${picked.value} (view only), and new customers they add are filed under it.`
+              : 'They will see only the customers they added themselves.'}
+          </p>
+        </>
+      ),
+    })
+    if (!ok) return
+    setBusy(true)
+    try {
+      const res = await updateUserAccess(user.id, { dealer_id: dealerId || '' })
+      onSaved(res.data.data)
+      toast.success(picked ? `${user.name} now sees ${picked.value}'s customers` : 'Dealer unlinked')
+    } catch (err) {
+      toast.error(apiError(err, 'Failed to link the dealer'))
+    } finally {
+      setBusy(false)
+    }
+  }
   const cleanName = name.trim().replace(/\s+/g, ' ')
   const dirty = cleanName !== (user.name || '') || email.trim().toLowerCase() !== user.email
     || username.trim().toLowerCase() !== (user.username || '')
@@ -262,6 +295,27 @@ function UserPanel({ user, roles, me, saving, onRoles, onActive, onSaved, onClos
                 Several roles add up. A change works on their next action — no need to sign out.
               </p>
             </Section>
+
+            {user.roles.includes('dealer') && (
+              <Section title="Dealer" note="Whose customers they see">
+                <select value={user.dealer_id || ''} disabled={busy} onChange={(e) => saveDealer(e.target.value)} className={field}>
+                  <option value="">No dealer linked</option>
+                  {dealers.map((d) => <option key={d.id} value={d.id}>{d.value}{d.active === false ? ' (hidden)' : ''}</option>)}
+                </select>
+                {!user.dealer_id && (
+                  <p className="flex gap-2 mt-2 text-[12.5px] text-amber-800 dark:text-amber-200">
+                    <TriangleAlert className="w-4 h-4 flex-shrink-0 mt-px" />
+                    No dealer linked: they see only the customers they added themselves.
+                  </p>
+                )}
+                {['admin', 'data_entry', 'documents', 'installation'].some((r) => user.roles.includes(r)) && (
+                  <p className="flex gap-2 mt-2 text-[12.5px] text-amber-800 dark:text-amber-200">
+                    <TriangleAlert className="w-4 h-4 flex-shrink-0 mt-px" />
+                    They also have a staff role, which lets them edit (and, for Installation / Documents / Admin, see every customer). For a view-only dealer, give only the Dealer role.
+                  </p>
+                )}
+              </Section>
+            )}
 
             <Section title="Profile">
               <form onSubmit={saveProfile} className="space-y-3">

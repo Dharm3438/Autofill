@@ -81,7 +81,7 @@ function HoldBadge({ c }) {
 // work completion letter, every other bank the guarantee certificate.
 const isBajajLoan = (c) => /bajaj/i.test(c.BANK_LOAN || '')
 
-export default function CustomerTable({ customers, onEdit, onManage, onRefresh, onRowReplace, onRowPatch }) {
+export default function CustomerTable({ customers, onEdit, onManage, manageViewOnly = false, onRefresh, onRowReplace, onRowPatch }) {
   // Customer shown in the details panel (id, so it follows row updates).
   const [openId, setOpenId] = useState(null)
   const [loadingId, setLoadingId] = useState(null)
@@ -407,12 +407,12 @@ export default function CustomerTable({ customers, onEdit, onManage, onRefresh, 
 
         {onManage && (
         <button
-          title="Manage: steps, payments, assign workers"
+          title={manageViewOnly ? 'View progress and payments' : 'Manage: steps, payments, assign workers'}
           onClick={() => onManage(c)}
           className="inline-flex items-center gap-1 h-7 px-2.5 mr-0.5 rounded-lg bg-[#1a3a2a] text-white text-[12px] font-semibold hover:bg-[#2d5a3d] transition-colors"
         >
           <Settings2 className="w-3.5 h-3.5" />
-          Manage
+          {manageViewOnly ? 'View' : 'Manage'}
         </button>
         )}
 

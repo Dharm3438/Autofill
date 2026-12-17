@@ -11,7 +11,7 @@ from pymongo.errors import DuplicateKeyError
 from ..services import activity, catalog_usage
 from ..services.workers import forget_workers
 from ..core.database import get_db
-from ..core.permissions import P, has_perm, parse_object_id, require
+from ..core.permissions import P, has_perm, is_dealer_scoped, parse_object_id, require
 from ..models.catalog import (
     CATALOG_TYPES,
     WORKER_TASKS,
@@ -71,9 +71,22 @@ async def list_catalog(user=Depends(require(*_READERS, any_of=True))):
     full = any(has_perm(user, p) for p in _FULL_READERS)
     shown = CATALOG_TYPES if full else {k: CATALOG_TYPES[k] for k in QUOTATION_TYPES}
     items: dict[str, list] = {t: [] for t in shown}
+    # A dealer account (customer form + view-only pages) gets no workers, no
+    # other dealers and no phone numbers: only their own dealer's name.
+    dealer_only = is_dealer_scoped(user)
+    if dealer_only:
+        shown = {k: v for k, v in shown.items() if k != "worker"}
+        items.pop("worker", None)
+    own_dealer = (user.get("dealer_name") or "").strip().lower()
     async for doc in db.catalog_items.find({} if full else {"type": {"$in": list(QUOTATION_TYPES)}}):
-        if doc.get("type") in items:
-            items[doc["type"]].append(item_to_out(doc))
+        if doc.get("type") not in items:
+            continue
+        out = item_to_out(doc)
+        if dealer_only:
+            if doc["type"] == "dealer" and doc.get("value", "").strip().lower() != own_dealer:
+                continue
+            out.pop("phone", None)
+        items[doc["type"]].append(out)
     for t, rows in items.items():
         rows.sort(key=lambda r: sort_key(t, r["value"]))
     types = [

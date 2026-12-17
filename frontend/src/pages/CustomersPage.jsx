@@ -8,7 +8,7 @@ import CustomerTable from '../components/CustomerTable'
 import CatalogModal from '../components/CatalogModal'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
-import { PERM, canWorkAnywhere } from '../utils/access'
+import { PERM, canWorkAnywhere, isDealerScoped } from '../utils/access'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
 
 // Sort options — values match the server's `sort` param (customers router).
@@ -82,7 +82,8 @@ export default function CustomersPage() {
   const [showCatalog, setShowCatalog] = useState(false)
   // Data-entry users only ever receive their own customers from the API —
   // unless they also work on installations (see customer_scope).
-  const ownOnly = !can(PERM.CUSTOMERS_READ_ALL) && !can(PERM.INSTALLATIONS_READ)
+  const dealerOnly = isDealerScoped(user)
+  const ownOnly = !dealerOnly && !can(PERM.CUSTOMERS_READ_ALL) && !can(PERM.INSTALLATIONS_READ)
   const tabs = TABS.filter((t) => !t.hold || canHold)
   const [customers, setCustomers] = useState([])
   const [total, setTotal] = useState(0)
@@ -222,7 +223,7 @@ export default function CustomersPage() {
           <p className="text-[13px] text-gray-500 dark:text-gray-400 tabular-nums">
             {searching
               ? `${total} found in all customers`
-              : `${total} ${tabLabel.toLowerCase()} ${total === 1 ? 'customer' : 'customers'}${ownOnly ? ' added by you' : ''}${hasDates ? ' in these dates' : ''}${portal ? ` · ${PORTAL_FILTER_LABEL[portal].toLowerCase()}` : ''}`}
+              : `${total} ${tabLabel.toLowerCase()} ${total === 1 ? 'customer' : 'customers'}${ownOnly ? ' added by you' : ''}${dealerOnly ? (user?.dealer_name ? ` of ${user.dealer_name}` : ' added by you') : ''}${hasDates ? ' in these dates' : ''}${portal ? ` · ${PORTAL_FILTER_LABEL[portal].toLowerCase()}` : ''}`}
           </p>
         </div>
         {canManageCatalog && (
@@ -395,7 +396,8 @@ export default function CustomersPage() {
             <CustomerTable
               customers={customers}
               onEdit={openEdit}
-              onManage={workAnywhere ? setManageCustomer : undefined}
+              onManage={workAnywhere || dealerOnly ? setManageCustomer : undefined}
+              manageViewOnly={dealerOnly}
               onRefresh={refreshAll}
               onRowReplace={replaceRow}
               onRowPatch={patchRow}
@@ -466,7 +468,8 @@ export default function CustomersPage() {
       {manageCustomer && (
         <InstallationModal
           customer={manageCustomer}
-          canPayments={can(PERM.PAYMENTS_RECORD)}
+          canPayments={can(PERM.PAYMENTS_RECORD) || can(PERM.PAYMENTS_VIEW)}
+          readOnly={!can(PERM.INSTALLATIONS_WRITE)}
           canHold={canHold}
           onClose={() => setManageCustomer(null)}
           onChanged={() => refreshAll()}

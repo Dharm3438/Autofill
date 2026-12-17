@@ -4,7 +4,7 @@ import { X, UserPlus, Pencil, Check, CheckCircle2, AlertCircle, Loader2 } from '
 import { createCustomer, updateCustomer, checkUnique, getZones } from '../api/customers'
 import { useCatalog } from '../context/CatalogContext'
 import { useAuth } from '../context/AuthContext'
-import { PERM } from '../utils/access'
+import { PERM, isDealerScoped } from '../utils/access'
 import toast from 'react-hot-toast'
 import ComboBox from './ComboBox'
 import { Change } from './ConfirmDialog'
@@ -27,7 +27,12 @@ const btnPrimary = `${btn} bg-[#1a3a2a] text-white hover:bg-[#24503a] dark:bg-em
 const btnGhost = `${btn} border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/10`
 
 export default function CustomerModal({ customer, onClose, onSaved }) {
-  const [form, setForm] = useState(NEW_DEFAULTS)
+  const { can, user } = useAuth()
+  // A dealer's new customers are always under their own dealer (the server
+  // sets it too), so the form starts with it filled in.
+  const [form, setForm] = useState(() => (
+    !customer && isDealerScoped(user) && user?.dealer_name ? { ...NEW_DEFAULTS, DEALER_NAME: user.dealer_name } : NEW_DEFAULTS
+  ))
   const [loading, setLoading] = useState(false)
   // Problems shown under each field: { CONSUMER_NO: 'Must be exactly 12 digits…' }
   const [errors, setErrors] = useState({})
@@ -38,7 +43,6 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   const formRef = useRef(form)
   useEffect(() => { formRef.current = form })
   const isEdit = Boolean(customer)
-  const { can } = useAuth()
   const { values: catalogValues, warrantyFor, items: catalogItems } = useCatalog()
   const showDocuments = isEdit && can(PERM.DOCUMENTS_MANAGE)
   const sections = SECTIONS.filter(s => !s.documentsOnly || showDocuments)

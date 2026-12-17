@@ -227,6 +227,9 @@ class UserAccessUpdate(BaseModel):
     email: Optional[EmailStr] = None
     username: Optional[str] = None
     name: Optional[str] = None
+    # The dealer (a `dealer` catalog item id) a dealer account sees customers
+    # of; "" unlinks it.
+    dealer_id: Optional[str] = None
 
     @field_validator("name")
     @classmethod
