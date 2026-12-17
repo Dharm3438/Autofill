@@ -315,10 +315,13 @@ DEALER_NAME, INSTALLATION_DISTRICT, INSTALLATION_CITY, BANK_LOAN — active cata
 NAME_CHANGE (bool, false by default)           — tick box: the consumer's name has changed
 portal_stage                                   — where the application stands on the government portal; **no tick box,
   nobody sets it by hand** (the old INSPECTION_DONE tick box is gone; old records may still carry it, nothing reads
-  it). Stages (`models/portal_stage.py`, JS copy `utils/portalStage.js`: change both), from the MIS "Current Status"
+  it). Stages (`models/portal_stage.py`, JS copy `utils/portalStage.js`: change both), from the application list's
+  "Status" + sub-status in brackets (`portal.status` / `portal.sub_status`, `split_status`), else the MIS "Current Status"
   + its dates: agreement (Upload Agreement — ours), installation (ours: submit the installation), inspection (DISCOM),
-  subsidy_request (ours: raise it; no redeem date), subsidy_requested, subsidy_verified (portal), subsidy_received,
-  other, not_on_portal (missing = not on portal). Set by every MIS upload on the Portal page (see Portal page); startup
+  subsidy_request (ours: raise it; Not Redeemed / no redeem date), subsidy_returned (ours: the portal sent it back —
+  "(Return)", or an MIS return date after the redeem date), subsidy_requested (Redeemed), subsidy_verified (Pending),
+  subsidy_received (Disbursed / disbursed date), other, not_on_portal (missing = not on portal). Set by every upload on the
+  Portal page (see Portal page); startup
   `fill_portal_stage` fills customers without one from the stored `portal`; `import_portal.py` sets it too. Customer
   answers and overview rows carry it; Installations rows show `PortalStageBadge` (amber ours, blue DISCOM, violet
   portal, green done; hidden when not on portal — "Portal missing" says it), the Filters menu's **Portal stage** box
@@ -578,8 +581,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   structure done, panels or inverter not done), so only the waiting customers are read (~35, not ~780);
   `build_orders` still makes the final call. Tests: `backend/tests/test_inventory_orders.py`.
 - **Portal page** (`/portal`, admin only — `subsidy:check`; Money group; `pages/PortalPage.jsx`; `/subsidy-check` redirects to
-  its Subsidy tab; server `routers/subsidy_check.py`, still `/api/subsidy-check`). The admin uploads the portal's MIS export
-  (.csv); one upload feeds both tabs (remembered per device, `localStorage` `portal.tab`; `?tab=`) and is one record in
+  its Subsidy tab; server `routers/subsidy_check.py`, still `/api/subsidy-check`). The admin uploads **both portal files in
+  one upload** (`files`, either order, told apart by their columns, `read_portal_file`): the **application list**
+  (`My_Applications_List.xlsx`, `read_list`: its Status is up to date and says Return / Redeemed / Disbursed; the MIS lags
+  for customers who just moved and hides subsidy returns) and the **MIS export** (.csv: dates, subsidy amounts, loans).
+  `combine` joins them per application: status + sub-status from the list (`portal.mis_status` = the MIS's), everything
+  else from the MIS. Either alone works: the list alone updates stages, keeps the stored dates / loan and checks no
+  subsidy (`subsidy_checked: false`, the Subsidy tab asks for the MIS); the MIS alone clears `sub_status` and works as
+  before (the page tags "MIS only" / "List only"). One upload feeds both tabs (remembered per device, `localStorage` `portal.tab`; `?tab=`) and is one record in
   `subsidy_checks` (Past uploads, `GET /api/subsidy-check`, 30). Lines are matched like the portal import (`match` in
   `services/subsidy_check.py`: consumer-number digits, then SUBSIDY_APP_NO; a second line for a customer is left out).
   **Status tab** (`components/portal/PortalStatusTab.jsx`; `services/portal_status.py`, pure `sync`): the upload writes on
@@ -590,7 +599,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   forward first, `back` = earlier stage or off the list, each with the stage's portal date), `todo` ("Do on the portal":
   agreement / installation / subsidy_request, waiting longest first, with what is done here — "Panels in …"), `look`
   (`installed_here`: panels in but the portal before installation; `net_meter_here`: net meter in, portal still at
-  inspection; inspection / subsidy returned; portal lines not in the app), `summary`. **Subsidy tab**: `compare` sorts each
+  inspection; inspection / subsidy returned; portal lines not in the app; `mis_behind`: the MIS status ≠ the list's, its
+  dates aren't in yet; the list's `reverification` / `duplicate` flags), `summary`. "Do on the portal" also has Subsidy
+  returned (with the portal's comment). **Subsidy tab**: `compare` sorts each
   line: **new** (Subsidy Disbursed Date set, Subsidy Received not ticked here; grouped by that date, newest first),
   **already** (counted), **coming** ("Subsidy Disbursal" / verified, no date yet), **look** (`not_in_app`, `not_disbursed` =
   ticked here but no portal disbursal, `date_differs`). **Mark** (`POST /api/subsidy-check/{id}/mark` `{customer_ids}`, only
@@ -1150,7 +1161,7 @@ submitted_at, ip_address
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
 
 ### Portal page (admin only, `subsidy:check`)
-- `POST /api/subsidy-check` (multipart `file`, the MIS .csv) — sync every customer's portal status, compare subsidies, save the check, answer it
+- `POST /api/subsidy-check` (multipart `files`: the application list .xlsx and/or the MIS .csv; `file` still taken) — sync every customer's portal status, compare subsidies (MIS only), save the check, answer it
 - `GET  /api/subsidy-check` — past checks · `GET /api/subsidy-check/{id}` — one with its lists
 - `POST /api/subsidy-check/{id}/mark` — `{customer_ids}`: tick Subsidy Received with the portal date, "Portal MIS"
 

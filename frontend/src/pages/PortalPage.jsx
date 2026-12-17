@@ -12,8 +12,10 @@ import PortalStatusTab from '../components/portal/PortalStatusTab'
 import { muted, card, th, td, plural } from '../components/portal/styles'
 import { Tile, Fold } from '../components/portal/ui'
 
-// Portal page (admin, subsidy:check): upload the portal's MIS export. One
-// upload feeds both tabs. Status: every customer's portal stage (saved on the
+// Portal page (admin, subsidy:check): upload the portal's application list
+// (My_Applications_List.xlsx: the up-to-date status) and its MIS export (.csv:
+// dates, subsidy amounts, loans), both together or either alone. One upload
+// feeds both tabs; the Subsidy tab needs the MIS. Status: every customer's portal stage (saved on the
 // customers), what moved, what to do on the portal (components/portal/PortalStatusTab.jsx).
 // Subsidy: whose subsidy came in that isn't ticked here yet, by the date it was
 // disbursed; tick them in one go. Server: routers/subsidy_check.py.
@@ -83,22 +85,30 @@ export default function PortalPage() {
     })()
   }, [loadHistory, show])
 
-  async function upload(file) {
-    if (!file) return
-    if (!/\.csv$/i.test(file.name)) {
-      toast.error('Upload the .csv file from the portal (Vendor My Applications List).')
+  async function upload(fileList) {
+    const files = [...(fileList || [])]
+    if (!files.length) return
+    if (files.length > 2) {
+      toast.error('Choose at most two files: the application list (.xlsx) and the MIS export (.csv).')
+      return
+    }
+    if (files.some((f) => !/\.(csv|xlsx)$/i.test(f.name))) {
+      toast.error('Upload the portal files: My_Applications_List (.xlsx) and/or Vendor_My_Applications_List (.csv).')
       return
     }
     setUploading(true)
     setError('')
     try {
-      const res = await uploadSubsidyCheck(file)
-      show(res.data.data)
+      const res = await uploadSubsidyCheck(files)
+      const data = res.data.data
+      show(data)
       loadHistory().catch(() => {})
-      const n = res.data.data.counts.new
-      const moved = res.data.data.status?.summary?.moved ?? 0
-      toast.success(`Portal status read: ${plural(moved, 'customer')} moved. ${n
-        ? `${plural(n, 'subsidy', 'subsidies')} not ticked yet.` : 'Every disbursed subsidy is ticked.'}`, { duration: 6000 })
+      const n = data.counts.new || 0
+      const moved = data.status?.summary?.moved ?? 0
+      const subsidy = !data.subsidy_checked ? 'Subsidies not checked: add the MIS file for that.'
+        : n ? `${plural(n, 'subsidy', 'subsidies')} not ticked yet.` : 'Every disbursed subsidy is ticked.'
+      const noList = !data.files?.list ? ' Add the application list too: its status is more up to date.' : ''
+      toast.success(`Portal status read: ${plural(moved, 'customer')} moved. ${subsidy}${noList}`, { duration: 8000 })
     } catch (e) {
       toast.error(apiError(e, "Couldn't read the file"))
     } finally {
@@ -194,8 +204,9 @@ export default function PortalPage() {
         <div>
           <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Portal</h1>
           <p className={`text-[13px] ${muted} max-w-2xl`}>
-            Upload the portal's MIS export (Vendor_My_Applications_List_….csv): every customer's portal stage is brought
-            up to date, and you see whose subsidy came in that isn't ticked here yet.
+            Upload both portal files together: the application list (My_Applications_List.xlsx), whose status is up to
+            date, and the MIS export (Vendor_My_Applications_List_….csv) for the dates, subsidies and loans. Every
+            customer's portal stage is brought up to date, and you see whose subsidy came in that isn't ticked here yet.
           </p>
         </div>
         {history[0] && (
@@ -210,7 +221,7 @@ export default function PortalPage() {
       <label
         onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
         onDragLeave={() => setDragging(false)}
-        onDrop={(e) => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files?.[0]) }}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files) }}
         className={`flex flex-wrap items-center gap-4 p-5 rounded-xl border-2 border-dashed cursor-pointer transition-colors mb-5
           ${dragging ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/10' : 'border-gray-300 dark:border-white/15 bg-white dark:bg-[#16201b] hover:border-[#1a3a2a]/50'}`}>
         <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 flex items-center justify-center">
@@ -219,13 +230,14 @@ export default function PortalPage() {
         </div>
         <div className="flex-1 min-w-[220px]">
           <div className="text-[15px] font-semibold text-gray-900 dark:text-gray-100">
-            {uploading ? 'Checking the file…' : 'Drop the MIS .csv here, or tap to choose it'}
+            {uploading ? 'Checking the files…' : 'Drop both files here (list .xlsx + MIS .csv), or tap to choose them'}
           </div>
-          <div className={`text-[13px] ${muted}`}>Uploading updates each customer's portal stage, nothing else. Subsidies are ticked only when you choose.</div>
+          <div className={`text-[13px] ${muted}`}>Select both at once (Ctrl or long-press). Either alone works too: the list alone updates the stages, the MIS is needed for subsidies. Uploading updates each customer's portal stage, nothing else; subsidies are ticked only when you choose.</div>
         </div>
-        <span className="inline-flex items-center h-11 px-4 rounded-lg bg-[#1a3a2a] text-white text-[14px] font-semibold">Choose file</span>
-        <input ref={fileRef} type="file" accept=".csv,text/csv" className="sr-only" disabled={uploading}
-          onChange={(e) => upload(e.target.files?.[0])} />
+        <span className="inline-flex items-center h-11 px-4 rounded-lg bg-[#1a3a2a] text-white text-[14px] font-semibold">Choose files</span>
+        <input ref={fileRef} type="file" multiple className="sr-only" disabled={uploading}
+          accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          onChange={(e) => upload(e.target.files)} />
       </label>
 
       {loading && <div className={`text-[14px] ${muted}`}>Loading…</div>}
@@ -235,7 +247,9 @@ export default function PortalPage() {
         <>
           <div className="flex items-center gap-2 mb-3 text-[13px]">
             <FileSpreadsheet className={`w-4 h-4 ${muted}`} />
-            <span className="font-semibold text-gray-800 dark:text-gray-100 truncate">{check.file_name || 'MIS file'}</span>
+            <span className="font-semibold text-gray-800 dark:text-gray-100 truncate">{check.file_name || 'Portal file'}</span>
+            {!check.files?.list && <span className="rounded bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300 text-[11.5px] font-semibold px-1.5 py-px" title="Without the application list the status comes from the MIS, which can be behind">MIS only</span>}
+            {!check.files?.mis && <span className="rounded bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300 text-[11.5px] font-semibold px-1.5 py-px" title="Without the MIS there are no dates, subsidy amounts or loans">List only</span>}
             <span className={muted}>· {counts.lines} applications · uploaded {atText(check.at)}{check.by_name ? ` by ${check.by_name}` : ''}</span>
           </div>
 
@@ -262,7 +276,15 @@ export default function PortalPage() {
         </>
       )}
 
-      {check && tab === 'subsidy' && (
+      {check && tab === 'subsidy' && check.subsidy_checked === false && (
+        <div className={`${card} p-5 mb-5 flex items-start gap-2 text-[14px] text-gray-700 dark:text-gray-200`}>
+          <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0" />
+          <div>This upload had only the application list, which has no subsidy dates or amounts. Upload the MIS export
+            (with the list) to see whose subsidy came in and tick it.</div>
+        </div>
+      )}
+
+      {check && tab === 'subsidy' && check.subsidy_checked !== false && (
         <>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">

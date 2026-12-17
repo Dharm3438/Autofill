@@ -160,7 +160,8 @@ class MarkTest(unittest.TestCase):
                                                 "portal": {"status": "x"}}).inserted_id
 
     def upload(self, data, name="Vendor_My_Applications_List.csv"):
-        return run(router.upload_check(UploadFile(file=io.BytesIO(data), filename=name), user=self.admin))["data"]
+        return run(router.upload_check(files=[], file=UploadFile(file=io.BytesIO(data), filename=name),
+                                       user=self.admin))["data"]
 
     def step(self, oid):
         c = self.raw.customers.find_one({"_id": oid})
@@ -206,6 +207,32 @@ class MarkTest(unittest.TestCase):
         check = self.upload(mis_csv(line("111", disbursed="2026-12-08 00:00:00")))
         with self.assertRaises(HTTPException) as e:
             run(router.mark_received(check["id"], router.MarkIn(customer_ids=[str(self.b)]), user=self.admin))
+        self.assertEqual(e.exception.status_code, 400)
+
+    def upload_files(self, *files):
+        ups = [UploadFile(file=io.BytesIO(d), filename=n) for n, d in files]
+        return run(router.upload_check(files=ups, file=None, user=self.admin))["data"]
+
+    def test_both_files_in_one_upload(self):
+        from test_portal_status import list_xlsx
+        check = self.upload_files(("My_Applications_List.xlsx", list_xlsx(("111", "Subsidy Disbursal (Disbursed)"),
+                                                                          ("222", "Subsidy Request (Return)"))),
+                                  ("Vendor.csv", mis_csv(line("111", disbursed="2026-12-08 00:00:00"),
+                                                         line("222", status="Subsidy Request"))))
+        self.assertEqual(check["files"], {"mis": "Vendor.csv", "list": "My_Applications_List.xlsx"})
+        self.assertTrue(check["subsidy_checked"])
+        self.assertEqual(check["counts"]["new"], 1)
+        self.assertEqual(self.raw.customers.find_one({"_id": self.b})["portal_stage"], "subsidy_returned")
+
+    def test_the_list_alone_syncs_status_but_checks_no_subsidy(self):
+        from test_portal_status import list_xlsx
+        check = self.upload_files(("My_Applications_List.xlsx", list_xlsx(("111", "Subsidy Disbursal (Disbursed)"))))
+        self.assertFalse(check["subsidy_checked"])
+        self.assertEqual(check["new"], [])
+        self.assertEqual(self.raw.customers.find_one({"_id": self.a})["portal_stage"], "subsidy_received")
+        with self.assertRaises(HTTPException) as e:
+            self.upload_files(("a.xlsx", list_xlsx(("111", "Installation (Pending)"))),
+                              ("b.xlsx", list_xlsx(("111", "Installation (Pending)"))))
         self.assertEqual(e.exception.status_code, 400)
 
     def test_wrong_file_is_a_422(self):
