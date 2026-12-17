@@ -105,6 +105,17 @@ class OverviewTest(unittest.TestCase):
     def names(self, res):
         return [r["CONSUMER_NAME"] for r in res["data"]]
 
+    def test_pending_assigned_steps_carry_the_worker(self):
+        # Today's Assign: a pending step of an assigned job carries the worker
+        # (amber box); a done step never does; wiring covers the inverter too.
+        self.add("a", done=["structure"], today_assign={
+            "structure": {"name": "Ravi"}, "wiring": {"name": "Sunil"}, "panels": {"x": 1}})
+        steps = {s["key"]: s for s in self.overview()["data"][0]["steps"]}
+        self.assertNotIn("assigned_to", steps["structure"])
+        self.assertEqual(steps["inverter"]["assigned_to"], "Sunil")
+        self.assertNotIn("assigned_to", steps["panels"])
+        self.assertNotIn("assigned_to", steps["net_meter"])
+
     def test_progress_ties_latest_date_first(self):
         # Same progress: portal date, else application date, latest first;
         # no date at all goes last; name only breaks exact ties.

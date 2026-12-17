@@ -221,9 +221,15 @@ function FlagBadges({ customer: c }) {
 }
 
 // The 15 steps as small boxes under the customer's name and phone — green =
-// done, red = pending — in checklist order (the step list from the server;
-// a row's steps carry only key / status / date / who). Hover for the step's
-// name, date and who did it.
+// done, amber = assigned to a worker (Today's Assign, `assigned_to` on the
+// row's step), red = pending — in checklist order (the step list from the
+// server; a row's steps carry only key / status / date / who / assigned_to).
+// Hover for the step's name, date and who did it / is doing it.
+const CHIP_TONE = {
+  done: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+  assigned: 'bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-300 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30',
+  pending: 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25',
+}
 function StepChips({ customer: c, stepDefs }) {
   const byKey = new Map((c.steps || []).map((s) => [s.key, s]))
   const known = new Set(stepDefs.map((s) => s.key))
@@ -236,17 +242,17 @@ function StepChips({ customer: c, stepDefs }) {
     <div className="mt-1.5 flex flex-wrap items-center gap-[3px]">
       {steps.map((s) => {
         const done = s.status === 'done'
+        const state = done ? 'done' : s.assigned_to ? 'assigned' : 'pending'
         const label = s.label || s.key
         const who = [s.completed_date && fmtDate(s.completed_date), s.performed_by].filter(Boolean).join(' · ')
+        const title = state === 'done' ? `${label} — Done${who ? ` (${who})` : ''}`
+          : state === 'assigned' ? `${label} — Assigned to ${s.assigned_to}`
+            : `${label} — Pending`
         return (
           <span
             key={s.key}
-            title={done ? `${label} — Done${who ? ` (${who})` : ''}` : `${label} — Pending`}
-            className={`inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[9.5px] font-bold leading-none cursor-default select-none ${
-              done
-                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                : 'bg-red-50 text-red-500 ring-1 ring-inset ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/25'
-            }`}
+            title={title}
+            className={`inline-flex items-center justify-center min-w-[22px] h-[18px] px-0.5 rounded text-[9.5px] font-bold leading-none cursor-default select-none ${CHIP_TONE[state]}`}
           >
             {s.short || label.slice(0, 2)}
           </span>

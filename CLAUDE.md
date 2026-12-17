@@ -439,7 +439,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (fixed widths for the progress and Manage): name + Old/On hold + "N missing" (opens the customer form),
   phone · consumer no, an equipment line ("Inverter UTL 3 kW | Panels WAAREE 6 × 550 W", `EquipmentLine`; "not set"
   when blank), then one small box per step under them (`StepChips`: checklist order, the step's short
-  code, green = done, red = pending, hover = name / date / who); Dealer · site (city, portal date; from xl, below
+  code, green = done, amber = assigned to a worker (Today's Assign: overview rows give a pending step of an assigned
+  job `assigned_to`, `_row_steps` via `STEP_JOB`; the 45-day plan prints it as an amber dashed box), red = pending,
+  hover = name / date / who); Dealer · site (city, portal date; from xl, below
   that on the name's second line; the name wraps, never cut off); "done/total done" + "Next: <first pending step>"
   under it (the column is 150 px); payment (received / total, bar, due) for
   `payments:manage`. Rows per page 10/20/50, 20 by default (`installations.limit`). On phones each row is a card.

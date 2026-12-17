@@ -64,6 +64,9 @@ _OVERVIEW_FIELDS = (
     # The portal's own subsidy amount (MIS import): the 45-day plan's Work plan
     # view works out each customer's own share with it (customer_subsidy_info).
     "portal.subsidy_amount",
+    # Who each job is assigned to (the Today page's Assign): a pending step
+    # that is assigned shows amber on the row and in the 45-day plan.
+    "today_assign",
 )
 
 # The "Only" filter (Bank loan / Name change): customers carrying that flag.
@@ -288,6 +291,23 @@ def _hold_fields(c: dict, user: dict) -> dict:
 _ROW_STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
 
 
+def _row_steps(c: dict, steps: list) -> list:
+    """A row's steps (key / status / date / who) and, on a pending step whose
+    Today job is assigned (`today_assign.<job>`, STEP_JOB), `assigned_to` =
+    the worker's name: the step boxes show it amber ("Assigned")."""
+    from .today import STEP_JOB   # lazy: today imports site / inventory
+    assign = c.get("today_assign") or {}
+    out = []
+    for st in steps:
+        row = {k: st[k] for k in _ROW_STEP_FIELDS}
+        if st.get("status") != "done":
+            a = assign.get(STEP_JOB.get(st["key"]))
+            if isinstance(a, dict) and a.get("name"):
+                row["assigned_to"] = a["name"]
+        out.append(row)
+    return out
+
+
 def _overview_row(c: dict, user: dict) -> dict:
     steps = merge_steps(c.get("installation_steps"))
     return {
@@ -324,7 +344,7 @@ def _overview_row(c: dict, user: dict) -> dict:
         # Residential / Commercial (the 45-day plan printout shows R / C).
         "INSTALLATION_TYPE": c.get("INSTALLATION_TYPE"),
         **_summarize(steps),
-        "steps": [{k: st[k] for k in _ROW_STEP_FIELDS} for st in steps],
+        "steps": _row_steps(c, steps),
         **_payment_fields(c, user),
         **_subsidy_fields(c, user),
         **_hold_fields(c, user),

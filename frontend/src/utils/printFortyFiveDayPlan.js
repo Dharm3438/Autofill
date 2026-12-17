@@ -219,12 +219,20 @@ export function flatFortyFiveDayPlan(rows, today, { portal = 'found' } = {}) {
     .sort(planOrder)
 }
 
+// Who a still-to-do step is assigned to (Today's Assign; `assigned_to` on the row's step).
+const assignedTo = (row, key) => (row.steps || []).find((s) => s.key === key && s.status !== 'done')?.assigned_to || ''
+
 // One small box per step under the customer's name: filled green = done,
-// white = still to do (the short code in both, so it reads in black and white).
+// amber with a dashed border = assigned to a worker, white = still to do
+// (the short code in all three; the dashed border reads in black and white).
 function stepChips(row) {
-  return `<div class="chips">${STEP_BOXES.map((s) => (isDone(row, s.key)
-    ? `<span class="chip done" title="${esc(s.label)}: done">${esc(s.short)}</span>`
-    : `<span class="chip" title="${esc(s.label)}: to do">${esc(s.short)}</span>`)).join('')}</div>`
+  return `<div class="chips">${STEP_BOXES.map((s) => {
+    if (isDone(row, s.key)) return `<span class="chip done" title="${esc(s.label)}: done">${esc(s.short)}</span>`
+    const who = assignedTo(row, s.key)
+    return who
+      ? `<span class="chip asg" title="${esc(s.label)}: assigned to ${esc(who)}">${esc(s.short)}</span>`
+      : `<span class="chip" title="${esc(s.label)}: to do">${esc(s.short)}</span>`
+  }).join('')}</div>`
 }
 
 const clean = (v) => String(v ?? '').trim()
@@ -455,6 +463,7 @@ export const PLAN_CSS = `
   .chip { display: inline-block; min-width: 17px; padding: 1px 2px; text-align: center; font-size: 7.5px;
     font-weight: 700; line-height: 10px; border: 1px solid #9aa8a0; border-radius: 2px; color: #4b5a52; background: #fff; }
   .chip.done { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
+  .chip.asg { background: #fde68a; border: 1px dashed #b45309; color: #78350f; }
   td.equip { font-size: 10px; }
   .eq { white-space: nowrap; line-height: 1.5; }
   .loan { font-size: 9.5px; color: #1d4ed8; }
@@ -822,7 +831,8 @@ function whoMeta(f) {
 function legend(groups = true) {
   return `${groups ? `<p class="legend"><b>Groups:</b> ${PLAN_GROUPS.map((g) => `${g.id} = ${esc(g.title)}`).join(' · ')}</p>` : ''}
     <p class="legend"><b>Steps:</b> ${STEP_BOXES.map((s) => `${esc(s.short)} = ${esc(s.label)}`).join(' · ')}
-      &nbsp;·&nbsp; green box = done, white box = still to do.
+      &nbsp;·&nbsp; <span class="chip done">&nbsp;</span> green box = done, <span class="chip asg">&nbsp;</span> amber dashed box = assigned to a worker,
+      <span class="chip">&nbsp;</span> white box = still to do.
       <b>Days</b> = since the portal date: <span class="ok">green</span> up to ${PORTAL_WARN_DAYS},
       <span class="warn">amber</span> ${PORTAL_WARN_DAYS + 1}–${PORTAL_TARGET_DAYS},
       <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>`
