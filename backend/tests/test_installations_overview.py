@@ -489,6 +489,18 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(len(res["data"]), 3)
         self.assertEqual(res["summary"]["total_customers"], 4)
 
+    def test_pending_step_carries_assigned_worker(self):
+        # A pending step whose Today job has a worker shows amber: the row's
+        # step carries `assigned_to`. Done steps and unassigned ones don't.
+        self.add("a", done=["structure"], today_assign={
+            "structure": {"name": "Ravi"}, "wiring": {"name": "Sunil"}, "panels": {"name": ""}})
+        steps = {s["key"]: s for s in self.overview()["data"][0]["steps"]}
+        self.assertNotIn("assigned_to", steps["structure"])          # done
+        self.assertEqual(steps["wiring"].get("assigned_to"), "Sunil")
+        self.assertEqual(steps["inverter"].get("assigned_to"), "Sunil")  # same job as wiring
+        self.assertNotIn("assigned_to", steps["panels"])              # blank name
+        self.assertNotIn("assigned_to", steps["net_meter"])           # not assigned
+
     def test_unknown_sort_rejected(self):
         from fastapi import HTTPException
         with self.assertRaises(HTTPException) as ctx:

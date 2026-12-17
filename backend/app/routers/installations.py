@@ -61,6 +61,9 @@ _OVERVIEW_FIELDS = (
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
     "SOLAR_CAPACITY", "BANK_LOAN", "NAME_CHANGE", "portal_found", "INSTALLATION_TYPE",
     "SUBSIDY_APP_NO", "portal_stage",
+    # Who each Today job is assigned to: a pending step whose job has a worker
+    # shows amber ("assigned") instead of red on the row and the 45-day plan.
+    "today_assign",
     # The portal's own subsidy amount (MIS import): the 45-day plan's Work plan
     # view works out each customer's own share with it (customer_subsidy_info).
     "portal.subsidy_amount",
@@ -288,6 +291,23 @@ def _hold_fields(c: dict, user: dict) -> dict:
 _ROW_STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
 
 
+def _row_steps(c: dict, steps: list) -> list:
+    """The row's steps; a pending step whose Today job (`STEP_JOB`) has a worker
+    assigned (`today_assign.<job>`, the same the Today page and Manage set)
+    also carries `assigned_to` = that worker: the step box shows amber."""
+    from .today import STEP_JOB   # lazy: today imports site / inventory
+    assigned = {job: a.get("name") for job, a in (c.get("today_assign") or {}).items()
+                if isinstance(a, dict) and a.get("name")}
+    out = []
+    for st in steps:
+        row = {k: st[k] for k in _ROW_STEP_FIELDS}
+        who = assigned.get(STEP_JOB.get(st["key"])) if st["status"] != "done" else None
+        if who:
+            row["assigned_to"] = who
+        out.append(row)
+    return out
+
+
 def _overview_row(c: dict, user: dict) -> dict:
     steps = merge_steps(c.get("installation_steps"))
     return {
@@ -324,7 +344,7 @@ def _overview_row(c: dict, user: dict) -> dict:
         # Residential / Commercial (the 45-day plan printout shows R / C).
         "INSTALLATION_TYPE": c.get("INSTALLATION_TYPE"),
         **_summarize(steps),
-        "steps": [{k: st[k] for k in _ROW_STEP_FIELDS} for st in steps],
+        "steps": _row_steps(c, steps),
         **_payment_fields(c, user),
         **_subsidy_fields(c, user),
         **_hold_fields(c, user),
