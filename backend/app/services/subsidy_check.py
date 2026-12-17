@@ -13,6 +13,12 @@ page uploads it and `compare` sorts every line against the customers:
   look      needs a person: disbursed but no customer matches, ticked here but
             the portal shows no disbursal, or the two dates differ
 
+The Portal page takes the MIS export and the portal's application list
+(My_Applications_List.xlsx: fewer columns, but its "Status" is up to date and
+says Return / Redeemed / Disbursed) in one upload; `read_portal_file` tells
+them apart and `combine` joins them per application: the status from the list,
+dates, amounts and loans from the MIS.
+
 Matching is the portal import's: consumer-number digits first (stored numbers
 may carry "-U2"), then the portal application number (SUBSIDY_APP_NO).
 Pure functions only; routers/subsidy_check.py reads the file and writes.
@@ -20,8 +26,10 @@ Pure functions only; routers/subsidy_check.py reads the file and writes.
 import csv
 import io
 import re
+import zipfile
 
 from ..models.installation import SUBSIDY_STEP
+from ..models.portal_stage import split_status
 from . import portal_mis
 
 # "Done by" on a Subsidy Received tick made from this page.
@@ -36,7 +44,115 @@ CUSTOMER_FIELDS = {
 
 
 class NotMisFile(ValueError):
-    """The upload isn't the portal's MIS export."""
+    """The upload isn't the portal's MIS export (or its application list)."""
+
+
+# The application list's columns (our key → header).
+LIST_HEADERS = {
+    "app_no": "Application Number",
+    "consumer_no": "Consumer Number",
+    "name": "Consumer Name",
+    "status": "Status",
+    "circle": "Circle Name",
+    "division": "Division Name",
+    "sub_division": "Sub Division Name",
+    "reverification": "Reverification",
+    "duplicate": "Duplicate Sr. No.",
+}
+LIST_SIGNATURE = ("Application Number", "Consumer Number", "Status")
+WRONG_FILE = ("This isn't a portal file. Upload the MIS export (“Vendor My Applications List”, .csv) "
+              "and/or the application list (“My Applications List”, .xlsx).")
+
+
+def _table(data: bytes, filename: str = "") -> list[list]:
+    """The file's rows: an .xlsx (first sheet) or a CSV."""
+    if data[:2] == b"PK" or filename.lower().endswith((".xlsx", ".xlsm")):
+        import openpyxl
+        import warnings
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")   # the portal's xlsx has no default style
+                wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        except (zipfile.BadZipFile, OSError, KeyError, ValueError):
+            raise NotMisFile(WRONG_FILE)
+        try:
+            return [["" if v is None else str(v) for v in r] for r in wb.worksheets[0].iter_rows(values_only=True)]
+        finally:
+            wb.close()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    return list(csv.reader(io.StringIO(text)))
+
+
+def _yes(value) -> bool:
+    return str(value or "").strip().lower() in ("yes", "y")
+
+
+def read_list(rows: list[list]) -> list[dict]:
+    """The application list's lines (header in one of the first rows)."""
+    at = next((i for i, r in enumerate(rows[:10]) if all(h in [str(c).strip() for c in r] for h in LIST_SIGNATURE)),
+              None)
+    if at is None:
+        raise NotMisFile(WRONG_FILE)
+    header = [str(h).strip() for h in rows[at]]
+    ix = {k: header.index(col) for k, col in LIST_HEADERS.items() if col in header}
+    out = []
+    for r in rows[at + 1:]:
+        cell = lambda k: (r[ix[k]] if k in ix and ix[k] < len(r) else "")  # noqa: E731
+        app_no = portal_mis.text(cell("app_no"))
+        if not app_no and not portal_mis.text(cell("consumer_no")):
+            continue
+        status, sub = split_status(cell("status"))
+        out.append({
+            "consumer_no": consumer_digits(cell("consumer_no")) or None,
+            "app_no": app_no,
+            "name": portal_mis.text(cell("name")),
+            "status": status, "sub_status": sub,
+            "circle": portal_mis.text(cell("circle")), "division": portal_mis.text(cell("division")),
+            "sub_division": portal_mis.text(cell("sub_division")),
+            "reverification": _yes(cell("reverification")), "duplicate": _yes(cell("duplicate")),
+        })
+    return out
+
+
+def read_portal_file(data: bytes, filename: str = "") -> tuple[str, list[dict]]:
+    """("mis", MIS lines) or ("list", application-list lines); NotMisFile otherwise."""
+    rows = _table(data, filename)
+    header = [str(h).strip() for h in rows[0]] if rows else []
+    if portal_mis.is_mis(header):
+        return "mis", read_mis(data)
+    return "list", read_list(rows)
+
+
+def combine(mis: list[dict] | None, listed: list[dict] | None) -> list[dict]:
+    """One line per application: the MIS line (dates, amount, every column in
+    `mis`) with the list's up-to-date status over it (`list`). A list line the
+    MIS doesn't have stands alone (no dates); with no list, the MIS as it is."""
+    if not listed:
+        return [{**ln, "list": None} for ln in mis or []]
+    by_app = {app_no_key(ln["app_no"]): ln for ln in listed if ln["app_no"]}
+    by_no = {}
+    for ln in listed:
+        if ln["consumer_no"]:
+            by_no.setdefault(ln["consumer_no"], ln)
+    out, used = [], set()
+    for ln in mis or []:
+        hit = by_app.get(app_no_key(ln["app_no"])) or (by_no.get(ln["consumer_no"]) if ln["consumer_no"] else None)
+        if hit is not None and id(hit) in used:
+            hit = None
+        if hit is not None:
+            used.add(id(hit))
+            out.append({**ln, "status": hit["status"] or ln["status"], "mis_status": ln["status"], "list": hit})
+        else:
+            out.append({**ln, "list": None})
+    for ln in listed:
+        if id(ln) not in used:
+            out.append({"consumer_no": ln["consumer_no"], "app_no": ln["app_no"], "name": ln["name"],
+                        "status": ln["status"], "amount": None, "verified_on": None, "disbursed_on": None,
+                        "mis": None, "list": ln})
+    return out
 
 
 def consumer_digits(value) -> str:

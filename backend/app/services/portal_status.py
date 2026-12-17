@@ -1,14 +1,17 @@
 """
-Portal status sync: the Portal page's MIS upload brings every customer's portal
-status into the app (models/portal_stage.py).
+Portal status sync: the Portal page's upload (the MIS export and/or the
+application list, joined by subsidy_check.combine) brings every customer's
+portal status into the app (models/portal_stage.py).
 
-`sync(lines, customers, now)` is pure: it matches each MIS line to a customer
+`sync(lines, customers, now)` is pure: it matches each line to a customer
 (services/subsidy_check.match: consumer-number digits, then the portal
 application number) and works out, per customer,
 
   • the new `portal` sub-document (the line's details merged over the stored
-    one, portal_mis.merge_portal), `loan` (everything the portal has on the
-    loan, None without one), `portal_found` and `portal_stage`;
+    one, portal_mis.merge_portal; the list's status + sub-status over the MIS
+    status, `mis_status` = what the MIS said), `loan` (everything the portal has
+    on the loan, None without one; only from the MIS: a list-only upload keeps
+    the stored loan and portal dates), `portal_found` and `portal_stage`;
   • only the customers where one of those changed are written (`updates`);
   • customers the file doesn't list become not found / not on portal.
 
@@ -19,7 +22,9 @@ and what the Status tab shows:
   todo     "Do on portal": the stages whose next move is ours, each customer
            with what is already done here (panels in, net meter in…)
   look     needs a person: a step done here that the portal is behind on, a
-           return (inspection / subsidy sent back), portal lines no customer matches
+           return (inspection / subsidy sent back), portal lines no customer
+           matches, the MIS behind the list (its dates aren't in yet), the
+           list's Reverification / Duplicate flags
 
 Only the portal fields above are written; customer details and checklist steps
 are never touched (Subsidy Received is ticked only by the Subsidy tab's Mark).
@@ -37,6 +42,27 @@ from . import portal_mis
 SYNC_FIELDS = {"portal": 1, "loan": 1, "portal_found": 1, "portal_stage": 1}
 # Keys of `portal` that change on every write and say nothing about the portal.
 _VOLATILE = ("synced_at", "batch", "source")
+
+
+def _list_part(ln: dict) -> dict:
+    """What the application list sets on `portal`."""
+    lst = ln["list"]
+    return {"status": lst["status"], "sub_status": lst["sub_status"], "app_no": lst["app_no"],
+            "circle": lst["circle"], "division": lst["division"], "sub_division": lst["sub_division"],
+            "reverification": lst["reverification"], "duplicate": lst["duplicate"]}
+
+
+def new_portal(stored, ln: dict, now: str) -> dict:
+    """The customer's `portal` after this line."""
+    if ln.get("mis") is not None:
+        portal = portal_from_line(ln["mis"], now)
+        if ln.get("list"):
+            portal.update(_list_part(ln), mis_status=portal["status"], source="list+mis")
+        else:   # the MIS alone has no sub-status: an older list's would contradict it
+            portal.update(sub_status=None, mis_status=portal["status"])
+    else:
+        portal = {**_list_part(ln), "synced_at": now, "source": "list"}
+    return portal_mis.merge_portal(stored, portal)
 
 
 def portal_from_line(mis: dict, now: str) -> dict:
@@ -78,6 +104,16 @@ def _here(work: Work) -> list[str]:
     return out
 
 
+def _norm(value) -> str:
+    return " ".join(str(value or "").lower().split())
+
+
+def _status_text(portal: dict) -> str | None:
+    """"Subsidy Request (Return)"; the MIS alone: "Subsidy Request"."""
+    status, sub = portal.get("status"), portal.get("sub_status")
+    return f"{status} ({sub})" if status and sub else status
+
+
 def _dmy(iso) -> str:
     return f"{iso[8:10]}-{iso[5:7]}-{iso[:4]}" if iso and len(iso) >= 10 else ""
 
@@ -93,15 +129,15 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
     matched = set()
 
     for ln, c in match(lines, customers):
-        mis = ln.get("mis") or {}
+        mis = ln.get("mis")
         if c is None:
             look.append({"kind": "not_in_app", "customer_id": None, "name": ln["name"],
                          "portal_consumer_no": ln["consumer_no"], "portal_app_no": ln["app_no"],
                          "status": ln["status"]})
             continue
         matched.add(c["_id"])
-        portal = portal_mis.merge_portal(c.get("portal"), portal_from_line(mis, now))
-        loan = portal_mis.loan_doc(mis)
+        portal = new_portal(c.get("portal"), ln, now)
+        loan = portal_mis.loan_doc(mis) if mis is not None else c.get("loan")
         stage = stage_of(portal)
         before = customer_stage(c)
         counts[stage] += 1
@@ -111,15 +147,18 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
             updates.append((c["_id"], {"portal": portal, "loan": loan, "portal_found": True,
                                        "portal_stage": stage, "portal_checked_at": now}))
 
-        person = {**_person(c), "status": portal.get("status")}
+        person = {**_person(c), "status": _status_text(portal)}
         if before != stage:
             moves[(before, stage)].append({**person, "date": portal.get(STAGE_DATE.get(stage, ""))})
 
         work = Work(c.get("installation_steps"))
         here = _here(work)
         if stage in todo:
-            todo[stage].append({**person, "here": here,
-                                "since": portal.get(STAGE_DATE.get(stage, "")) or portal.get("submitted_on")})
+            row = {**person, "here": here,
+                   "since": portal.get(STAGE_DATE.get(stage, "")) or portal.get("submitted_on")}
+            if stage == "subsidy_returned":
+                row["comment"] = portal.get("subsidy_return_comment") or portal.get("last_comment")
+            todo[stage].append(row)
         # A step done here the portal hasn't caught up with.
         if stage in ("agreement", "installation") and work.reached("panels"):
             look.append({"kind": "installed_here", **person, "our_date": work.date("panels")})
@@ -128,10 +167,17 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
         if portal.get("inspection_returned_on"):
             look.append({"kind": "inspection_returned", **person, "date": portal["inspection_returned_on"],
                          "comment": portal.get("inspection_return_comment")})
-        if portal.get("subsidy_returned_on"):
+        if portal.get("subsidy_returned_on") and stage != "subsidy_returned":
             look.append({"kind": "subsidy_returned", **person, "date": portal["subsidy_returned_on"],
                          "comment": portal.get("subsidy_return_comment"),
                          "returned_to": portal.get("subsidy_returned_to")})
+
+        if ln.get("list") and mis is not None and _norm(ln.get("mis_status")) != _norm(portal.get("status")):
+            look.append({"kind": "mis_behind", **person, "mis_status": ln.get("mis_status")})
+        if portal.get("reverification") and ln.get("list"):
+            look.append({"kind": "reverification", **person})
+        if portal.get("duplicate") and ln.get("list"):
+            look.append({"kind": "duplicate", **person})
 
     for c in customers:
         if c["_id"] in matched:

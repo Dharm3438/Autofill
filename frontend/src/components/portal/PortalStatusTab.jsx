@@ -7,7 +7,7 @@ import { card, muted, th, td, plural } from './styles'
 import { Fold, NameCell } from './ui'
 
 // Portal page → Status tab: where every customer stands on the portal after
-// the uploaded MIS file (server: services/portal_status.py, saved on the check
+// the uploaded portal file(s) (server: services/portal_status.py, saved on the check
 // as `status`): counts per stage, what moved since the last upload, what we
 // still have to do on the portal, and what needs a look.
 
@@ -15,6 +15,7 @@ const DO_ON_PORTAL = [
   { key: 'agreement', title: 'Upload agreement', hint: 'Agreement not uploaded on the portal yet' },
   { key: 'installation', title: 'Submit installation', hint: 'Agreement is up; installation details not submitted' },
   { key: 'subsidy_request', title: 'Request subsidy', hint: 'Inspected; raise the subsidy request' },
+  { key: 'subsidy_returned', title: 'Subsidy returned', hint: 'The portal sent the subsidy request back: fix it and send it again' },
 ]
 
 const LOOK_TEXT = {
@@ -23,6 +24,9 @@ const LOOK_TEXT = {
   inspection_returned: 'The portal sent the inspection back',
   subsidy_returned: 'The portal sent the subsidy back',
   not_in_app: 'On the portal, but no customer here has this consumer no or application no',
+  mis_behind: 'The MIS file is behind the application list: its dates for this customer are not in yet',
+  reverification: 'The portal marks this application for reverification',
+  duplicate: 'The portal marks this application as a duplicate',
 }
 
 // Whole days from an ISO date to today (India's day in the browser).
@@ -36,7 +40,7 @@ function daysSince(iso) {
 
 function StageTiles({ counts }) {
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5 mb-5">
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mb-5">
       {STAGES.filter((s) => s.key !== 'other' || counts.other).map((s) => (
         <Link key={s.key} to={`/installations?portal_stage=${s.key}`}
           title={`${s.hint}. Opens these customers on Installations.`}
@@ -106,7 +110,9 @@ function TodoTable({ rows, onOpen }) {
           const days = daysSince(r.since)
           return (
             <tr key={r.customer_id}>
-              <td className={td}><NameCell row={r} onOpen={onOpen} sub={<div className={`text-[12px] ${muted}`}>{r.city || ''}</div>} /></td>
+              <td className={td}><NameCell row={r} onOpen={onOpen} sub={<div className={`text-[12px] ${muted}`}>
+                {r.city || ''}{r.comment && <div className="text-amber-800 dark:text-amber-300">“{r.comment}”</div>}
+              </div>} /></td>
               <td className={td}>{r.consumer_no || '—'}<div className={`text-[12px] ${muted}`}>{r.subsidy_app_no || ''}</div></td>
               <td className={td}>{r.dealer || <span className={muted}>—</span>}</td>
               <td className={`${td} text-right tabular-nums whitespace-nowrap`}>
@@ -136,7 +142,7 @@ export default function PortalStatusTab({ check, onOpen }) {
   if (!status) {
     return (
       <div className={`${card} p-5 text-[14px] text-gray-700 dark:text-gray-200`}>
-        This upload was made before the portal status was read. Upload the latest MIS file to see every customer's portal stage.
+        This upload was made before the portal status was read. Upload the latest portal files to see every customer's portal stage.
       </div>
     )
   }
@@ -183,7 +189,7 @@ export default function PortalStatusTab({ check, onOpen }) {
       </div>
 
       <Fold title="Needs a look" count={look.length} tone={look.length ? 'red' : undefined}
-        hint="Work done here that the portal is behind on, returns, portal lines not in the app"
+        hint="Work done here that the portal is behind on, returns, the MIS behind the list, portal flags, lines not in the app"
         open={!!open.look} onToggle={() => toggle('look')}>
         {look.length === 0 ? <div className={`text-[13px] ${muted}`}>Nothing.</div> : (
           <table className="w-full min-w-[760px] border-separate border-spacing-0">
@@ -201,7 +207,7 @@ export default function PortalStatusTab({ check, onOpen }) {
                       <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-px" />
                       <span>{LOOK_TEXT[r.kind] || r.kind}{r.comment ? `: “${r.comment}”` : ''}</span>
                     </div>
-                    {r.status && <div className={`text-[12px] ${muted}`}>Portal status: {r.status}</div>}
+                    {r.status && <div className={`text-[12px] ${muted}`}>Portal status: {r.status}{r.mis_status ? ` · MIS still says ${r.mis_status}` : ''}</div>}
                   </td>
                   <td className={td}>{fmtDate(r.date || r.our_date) || '—'}{r.our_date && !r.date && <div className={`text-[11.5px] ${muted}`}>done here</div>}</td>
                 </tr>

@@ -1,18 +1,19 @@
 // Portal stage: where the customer's application stands on the government
 // portal. A copy of backend/app/models/portal_stage.py (keys, labels, whose
-// move it is): change both. Set only by the Portal page's MIS upload; it
-// replaced the "Inspection Done" tick box.
+// move it is): change both. Set only by the Portal page's upload (application
+// list + MIS); it replaced the "Inspection Done" tick box.
 
 export const STAGES = [
   { key: 'agreement', label: 'Upload agreement', owner: 'ours', hint: 'Agreement not uploaded on the portal yet' },
   { key: 'installation', label: 'Submit installation', owner: 'ours', hint: 'Agreement is up; installation details not submitted on the portal' },
   { key: 'inspection', label: 'Inspection pending', owner: 'discom', hint: 'Installation submitted; waiting for the DISCOM inspection' },
   { key: 'subsidy_request', label: 'Request subsidy', owner: 'ours', hint: 'Inspected; the subsidy request is not raised yet' },
+  { key: 'subsidy_returned', label: 'Subsidy returned', owner: 'ours', hint: 'The portal sent the subsidy request back; fix it and send it again' },
   { key: 'subsidy_requested', label: 'Subsidy requested', owner: 'portal', hint: 'Subsidy requested; waiting for verification' },
   { key: 'subsidy_verified', label: 'Subsidy verified', owner: 'portal', hint: 'Verified; the money is not sent yet' },
   { key: 'subsidy_received', label: 'Subsidy received', owner: 'done', hint: 'The portal shows the subsidy disbursed' },
   { key: 'other', label: 'Other portal status', owner: 'none', hint: 'A portal status the app does not know yet' },
-  { key: 'not_on_portal', label: 'Not on portal', owner: 'none', hint: 'Not in the last MIS file uploaded on the Portal page' },
+  { key: 'not_on_portal', label: 'Not on portal', owner: 'none', hint: 'Not in the last file uploaded on the Portal page' },
 ]
 export const STAGE = Object.fromEntries(STAGES.map((s) => [s.key, s]))
 export const OWNER_LABEL = { ours: 'Our move', discom: 'DISCOM', portal: 'Portal', done: 'Done', none: '' }

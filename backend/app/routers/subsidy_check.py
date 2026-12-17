@@ -1,10 +1,11 @@
 """
-Portal page (admin only, `subsidy:check`): upload the portal's MIS export.
-One upload feeds both tabs: Status (every customer's portal stage, what moved,
+Portal page (admin only, `subsidy:check`): upload the portal's MIS export and
+its application list (either, or both together: the list's status is up to
+date, the MIS has the dates, subsidy amounts and loans). One upload feeds both tabs: Status (every customer's portal stage, what moved,
 what to do on the portal) and Subsidy (whose subsidy came in that isn't ticked
 here, tick them).
 
-POST /api/subsidy-check              upload the CSV → sync portal status, compare, save the check
+POST /api/subsidy-check              upload the file(s) (`files`) → sync portal status, compare, save the check
 GET  /api/subsidy-check              past checks (newest first), counts only
 GET  /api/subsidy-check/{id}         one check with its lists
 POST /api/subsidy-check/{id}/mark    {customer_ids}: tick Subsidy Received for those
@@ -29,7 +30,9 @@ from ..core.database import get_db
 from ..core.permissions import P, parse_object_id, require
 from ..models.installation import SUBSIDY_STEP
 from ..services import activity, portal_status, work_steps
-from ..services.subsidy_check import CUSTOMER_FIELDS, PORTAL_MIS_BY, NotMisFile, compare, read_mis
+from ..services.subsidy_check import (
+    CUSTOMER_FIELDS, PORTAL_MIS_BY, NotMisFile, combine, compare, read_portal_file,
+)
 
 router = APIRouter(prefix="/subsidy-check", tags=["subsidy-check"])
 
@@ -47,6 +50,9 @@ def _summary(doc: dict) -> dict:
         "at": doc["at"],
         "by_name": doc.get("by_name"),
         "file_name": doc.get("file_name"),
+        "files": doc.get("files") or {"mis": doc.get("file_name")},
+        # A list-only upload has no subsidy comparison (no disbursed dates).
+        "subsidy_checked": doc.get("subsidy_checked", True),
         "counts": doc.get("counts") or {},
         "ticked_count": len(doc.get("ticked") or []),
         "last_marked_at": doc.get("last_marked_at"),
@@ -74,17 +80,40 @@ async def _check(db, check_id: str) -> dict:
     return doc
 
 
+async def _read_files(uploads: list[UploadFile]) -> dict:
+    """{"mis": (name, lines), "list": (name, lines)}: each file told apart by its columns."""
+    if not uploads:
+        raise HTTPException(status_code=400, detail="Choose the MIS export and/or the application list")
+    if len(uploads) > 2:
+        raise HTTPException(status_code=400, detail="Upload at most two files: the MIS export and the application list")
+    found = {}
+    for up in uploads:
+        name = (up.filename or "")[:200] or None
+        data = await up.read()
+        if not data:
+            raise HTTPException(status_code=400, detail=f"{name or 'The file'} is empty")
+        if len(data) > MAX_BYTES:
+            raise HTTPException(status_code=413, detail=f"{name or 'The file'} is bigger than 10 MB. Is it a portal file?")
+        try:
+            kind, lines = read_portal_file(data, name or "")
+        except NotMisFile as e:
+            raise HTTPException(status_code=422, detail=f"{name}: {e}" if name else str(e))
+        if kind in found:
+            what = "MIS exports" if kind == "mis" else "application lists"
+            raise HTTPException(status_code=400, detail=f"Both files are {what}. Upload one MIS export and one application list.")
+        if not lines:
+            raise HTTPException(status_code=422, detail=f"{name or 'The file'} has no applications in it")
+        found[kind] = (name, lines)
+    return found
+
+
 @router.post("")
-async def upload_check(file: UploadFile = File(...), user=Depends(require(P.SUBSIDY_CHECK))):
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="The file is empty")
-    if len(data) > MAX_BYTES:
-        raise HTTPException(status_code=413, detail="The file is bigger than 10 MB. Is it the MIS export?")
-    try:
-        lines = read_mis(data)
-    except NotMisFile as e:
-        raise HTTPException(status_code=422, detail=str(e))
+async def upload_check(files: list[UploadFile] = File(default=[]), file: UploadFile | None = File(default=None),
+                       user=Depends(require(P.SUBSIDY_CHECK))):
+    found = await _read_files([*files, *([file] if file else [])])   # `file`: pages opened before
+    mis = found.get("mis", (None, None))
+    listed = found.get("list", (None, None))
+    lines = combine(mis[1], listed[1])
 
     db = get_db()
     customers = [c async for c in db.customers.find({}, {**CUSTOMER_FIELDS, **portal_status.SYNC_FIELDS})]
@@ -94,14 +123,18 @@ async def upload_check(file: UploadFile = File(...), user=Depends(require(P.SUBS
     if updates:
         await db.customers.bulk_write([UpdateOne({"_id": oid}, {"$set": fields}) for oid, fields in updates],
                                       ordered=False)
-    result = compare(lines, customers)
+    # Without the MIS there are no disbursed dates or amounts: no subsidy comparison.
+    result = compare(lines, customers) if mis[1] else {"counts": {"lines": len(lines)}, "new": [], "coming": [],
+                                                       "look": []}
     for ln in lines:      # the full MIS values aren't kept on the check
         ln.pop("mis", None)
     doc = {
         "at": now,
         "by": str(user["_id"]) if user.get("_id") is not None else None,
         "by_name": _who(user),
-        "file_name": (file.filename or "")[:200] or None,
+        "file_name": " + ".join(n for n in (mis[0], listed[0]) if n) or None,
+        "files": {"mis": mis[0], "list": listed[0]},
+        "subsidy_checked": bool(mis[1]),
         **result,
         "status": status,
         "ticked": [],
@@ -109,7 +142,7 @@ async def upload_check(file: UploadFile = File(...), user=Depends(require(P.SUBS
     res = await db.subsidy_checks.insert_one(doc)
     doc["_id"] = res.inserted_id
     await activity.record("subsidy_check_uploaded", user, detail={
-        "file": doc["file_name"], "counts": result["counts"], "status": status["summary"]})
+        "file": doc["file_name"], "files": doc["files"], "counts": result["counts"], "status": status["summary"]})
     return {"success": True, "data": _full(doc)}
 
 
