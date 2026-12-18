@@ -43,6 +43,13 @@ assert.equal(names(filterPlan(items, F({ portal: 'all' }))), 'ABCDEHKL')
 // Priority: more than 30 days, never on hold, no portal date left out.
 assert.equal(names(filterPlan(items, F({ portal: 'all', view: 'priority' }))), 'ABCD')
 assert.equal(names(filterPlan(items, F({ view: 'priority' }))), 'ABC')
+// The Priority threshold is changeable: a higher one lists fewer, a lower one more, and it reaches the titles.
+const days = (it) => it.days
+const maxDays = Math.max(...filterPlan(items, F({ view: 'priority' })).map(days))
+assert.equal(filterPlan(items, F({ view: 'priority', priorityDays: maxDays })).length, 0)
+assert.ok(filterPlan(items, F({ view: 'priority', priorityDays: 1 })).length >= filterPlan(items, F({ view: 'priority' })).length)
+assert.ok(planTitle(F({ view: 'priority', priorityDays: 25 })).includes('25+ days'))
+assert.ok(planTitle(F({ view: 'priority' })).includes('30+ days'))
 // Dealer order: most past 45 days first (Sai: C at 75 days; Om: A, B at 44), "Dealer not set" last.
 assert.deepEqual(priorityByDealer(filterPlan(items, F({ portal: 'all', view: 'priority' })))
   .map((d) => [d.dealer, d.items.map((i) => i.row.CONSUMER_NAME).join('')]),

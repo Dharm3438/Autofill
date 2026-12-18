@@ -473,7 +473,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   one bank (`BANK_LOAN`, case ignored); **Type** All / Residential / Commercial (`INSTALLATION_TYPE`, `typeOf`: blank
   counts as Residential, also in the row's R/C tag); **Portal stage** All / Our move on the portal (any) / one stage
   (`portal_stage`, `stageMatch`; only the stages someone is at are offered, each counted); **View** Groups (default) / List (one table, most days first) /
-  **Priority (30+ days)** (the priority sheet: only customers more than `PRIORITY_DAYS` = 30 days past the portal date,
+  **Priority (30+ days)** (the priority sheet: only customers more than `PRIORITY_DAYS` days past the portal date (30 by default; the **Priority days** box in the filter bar, shown with the Priority / Collect views, sets any 1–200 and is remembered with the other filters as `priorityDays`),
   never on hold or without a portal date; no groups — page 1 one line per dealer (mobile, 30+, past 45, 31–45, most days,
   money), then each dealer's customers in one table, most days first, with an empty "Action / remarks" column and a
   "Portal missing" tag under All; dealers ordered by most past 45 days, then most 30+ (`priorityByDealer`); continuous,
