@@ -68,7 +68,17 @@ import { STAGES, stageOf } from './portalStage.js'
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays.js'
 
 // Priority view: customers more than this many days past the portal date.
-export const PRIORITY_DAYS = PORTAL_WARN_DAYS
+// Changeable from the plan window's "Priority days" box (`f.priorityDays`); the report
+// functions copy it here first (`syncPriority`) so every label and filter reads one value.
+export let PRIORITY_DAYS = PORTAL_WARN_DAYS
+export const PRIORITY_MIN = 1
+export const PRIORITY_MAX = 200
+/** A whole number of days from 1 to 200, else the default (30). */
+export const cleanPriorityDays = (v) => {
+  const n = Math.floor(Number(v))
+  return Number.isFinite(n) && n >= PRIORITY_MIN && n <= PRIORITY_MAX ? n : PORTAL_WARN_DAYS
+}
+const syncPriority = (f) => { PRIORITY_DAYS = cleanPriorityDays(f?.priorityDays) }
 
 // Collect payment view: more than this many days past the portal date …
 export const COLLECT_DAYS = 15
@@ -522,7 +532,9 @@ const FILTER_CSS = `
   .toolbar label span { font-size: 11px; color: #5a6b62; }
   .toolbar select { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid #cfdcd4;
     background: #fff; max-width: 240px; }
-  .toolbar select.on { border-color: #d97706; background: #fffbeb; }
+  .toolbar select.on, .toolbar input[type=number].on { border-color: #d97706; background: #fffbeb; }
+  .toolbar input[type=number] { font: inherit; font-size: 13px; width: 64px; padding: 6px 8px; border-radius: 8px;
+    border: 1px solid #cfdcd4; background: #fff; }
   .toolbar label.tick { font-size: 13px; font-weight: 600; cursor: pointer; }
   .toolbar label.tick input { width: 16px; height: 16px; accent-color: #1a3a2a; }
   .toolbar button { margin-left: auto; }
@@ -541,14 +553,14 @@ const FILTER_CSS = `
 // ── Filters ────────────────────────────────────────────────────────────────
 
 export const PORTAL_CHOICES = [['found', 'On portal'], ['missing', 'Portal missing'], ['hold', 'On hold'], ['all', 'All']]
-export const VIEW_CHOICES = [['groups', 'Groups'], ['list', 'List'], ['priority', `Priority (${PRIORITY_DAYS}+ days)`],
+export const VIEW_CHOICES = [['groups', 'Groups'], ['list', 'List'], ['priority', 'Priority'],
   ['collect', `Collect payment (${COLLECT_DAYS}+ days)`], ['work', 'Work plan (by payment)']]
 // Views that need payment amounts (offered only to payments users).
 export const MONEY_VIEWS = ['collect', 'work']
 export const LOAN_ANY = '*any'
 export const LOAN_NONE = '*none'
 export const TYPE_CHOICES = ['Residential', 'Commercial']
-export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', type: '', stage: '', view: 'groups', byDealer: false }
+export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', type: '', stage: '', view: 'groups', byDealer: false, priorityDays: PORTAL_WARN_DAYS }
 // The Portal stage picker: '' = all, 'ours' = every stage whose next move is ours, else one stage key.
 export const STAGE_OURS = 'ours'
 const stageChoice = (v) => v === STAGE_OURS || STAGES.some((s) => s.key === v)
@@ -662,6 +674,7 @@ function loanMatch(row, loan) {
 
 /** The items the filters keep; `skip` leaves one filter out (to count a picker's options). Pure. */
 export function filterPlan(items, f, skip = '') {
+  syncPriority(f)
   const priority = f.view === 'priority'
   const collect = f.view === 'collect'
   return items.filter((it) => (skip === 'portal' || f.portal === 'all' || it.kind === f.portal)
@@ -717,6 +730,7 @@ const portalLabel = (p) => (PORTAL_CHOICES.find(([k]) => k === p) || PORTAL_CHOI
 
 /** "45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial" */
 export function planTitle(f) {
+  syncPriority(f)
   return ['45-day plan', f.view === 'priority' ? `Priority (${PRIORITY_DAYS}+ days)`
     : f.view === 'collect' ? `Collect payment (${COLLECT_DAYS}+ days)`
       : f.view === 'work' ? 'Work plan (by payment)' : '',
@@ -977,7 +991,7 @@ export function priorityByDealer(items) {
       || b.over - a.over || b.items.length - a.items.length || a.dealer.localeCompare(b.dealer))
 }
 
-const PRIORITY_NOTE = `Customers more than ${PRIORITY_DAYS} days past the portal date whose work up to the net meter
+const priorityNote = () => `Customers more than ${PRIORITY_DAYS} days past the portal date whose work up to the net meter
   isn't finished and whose subsidy hasn't come in. On-hold customers and customers without a portal date are left out.
   Dealers with the most customers past ${PORTAL_TARGET_DAYS} days come first; inside each dealer, most days first.`
 
@@ -998,7 +1012,7 @@ function priorityHtml(shown, f, { showMoney, printedText, dealerPhones }) {
     <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
     <h1>Installations — ${esc(planTitle(f))}</h1>
     <p class="meta">${filterLine(f)}</p>
-    <p class="meta">${PRIORITY_NOTE}</p>
+    <p class="meta">${priorityNote()}</p>
     <table class="sum">
       <thead><tr><th>Dealer</th><th>Mobile</th><th class="c">Customers ${PRIORITY_DAYS}+ days</th>
         <th class="c">Past ${PORTAL_TARGET_DAYS} days</th><th class="c">${PRIORITY_DAYS + 1}–${PORTAL_TARGET_DAYS} days</th>
@@ -1188,6 +1202,7 @@ function workHtml(shown, f, { showMoney, printedText }) {
  * bar. Pure (given `now`).
  */
 export function planReportHtml(items, f, { showMoney = true, now = new Date(), dealerPhones = {} } = {}) {
+  syncPriority(f)
   const printedText = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
   const shown = filterPlan(items, f)
   if (f.view === 'priority') {
@@ -1244,6 +1259,7 @@ function readPrefs(storage) {
       type: TYPE_CHOICES.includes(p.type) ? p.type : '',
       stage: stageChoice(p.stage) ? p.stage : '',
       byDealer: p.byDealer === true,
+      priorityDays: cleanPriorityDays(p.priorityDays),
     }
   } catch {
     return {}
@@ -1281,7 +1297,8 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     <label><span>Bank loan</span><select id="f-loan"></select></label>
     <label><span>Type</span><select id="f-type"></select></label>
     <label><span>Portal stage</span><select id="f-stage"></select></label>
-    <label><span>View</span><select id="f-view">${views.map(([k, l]) => opt(k, l, k === f.view)).join('')}</select></label>
+    <label><span>View</span><select id="f-view">${views.map(([k, l]) => opt(k, k === 'priority' ? `Priority (${f.priorityDays}+ days)` : l, k === f.view)).join('')}</select></label>
+    <label id="f-days-box" title="Priority view: customers more than this many days past the portal date"><span>Priority days</span><input type="number" id="f-days" min="${PRIORITY_MIN}" max="${PRIORITY_MAX}" step="1" value="${f.priorityDays}" /></label>
     <label class="tick"><input type="checkbox" id="f-split"${f.byDealer ? ' checked' : ''} /> Each dealer on own pages</label>
     <button type="button" onclick="window.print()">Print</button>
   </div>
@@ -1308,13 +1325,16 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
   }
   function render() {
     pickers()
+    $('f-view').querySelector('option[value="priority"]').textContent = `Priority (${f.priorityDays}+ days)`
+    $('f-days-box').style.display = f.view === 'priority' || f.view === 'collect' ? '' : 'none'
+    $('f-days').classList.toggle('on', f.priorityDays !== PORTAL_WARN_DAYS)
     for (const [id, active] of [['f-dealer', !!f.dealer], ['f-loan', !!f.loan], ['f-type', !!f.type], ['f-stage', !!f.stage], ['f-portal', f.portal !== 'found']]) {
       $(id).classList.toggle('on', active)
     }
     doc.title = planTitle(f)
     $('report').innerHTML = planReportHtml(items, f, { showMoney, now, dealerPhones: opts.dealerPhones || {} })
     try {
-      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, stage: f.stage, byDealer: f.byDealer }))
+      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, stage: f.stage, byDealer: f.byDealer, priorityDays: f.priorityDays }))
     } catch { /* private mode: not remembered */ }
   }
   const on = (id, key, read = (el) => el.value) => $(id).addEventListener('change', (e) => {
@@ -1328,6 +1348,13 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
   on('f-stage', 'stage')
   on('f-view', 'view')
   on('f-split', 'byDealer', (el) => el.checked)
+  // Any number of days (1–200); a blank or wrong entry goes back to the last good value.
+  $('f-days').addEventListener('change', (e) => {
+    const n = Math.floor(Number(e.target.value))
+    if (Number.isFinite(n) && n >= PRIORITY_MIN && n <= PRIORITY_MAX) f.priorityDays = n
+    e.target.value = f.priorityDays
+    render()
+  })
   render()
   return true
 }
