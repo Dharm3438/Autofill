@@ -9,7 +9,14 @@ Amounts are whole rupees; the tax split is in paise.
 
 The PDF is drawn in the browser (utils/invoicePdf.js, which has a copy of
 `line_tax` / `invoice_totals`: change both together). The invoice number is
-typed by the admin (required, unique across customers; `INVOICE_NO_RE`).
+given by the server on the first save (`services/invoice_no.py`:
+INV/<FY>/5000, 5001, … per financial year) and never changes; invoices saved
+before that keep the number someone typed (`INVOICE_NO_RE`).
+
+A new invoice has exactly two lines (`DEFAULT_LINES`): "Solar Power Generation
+System" (70% of the total; carries `details` = the inverter and panel lines and
+`serials` = the panel serial numbers, any of which may be absent) and "Solar
+Panel Installation" (the other 30%).
 """
 import re
 from typing import List, Optional
@@ -25,16 +32,16 @@ INVOICE_NO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9/\-._ ]{0,39}$")
 # accountant's call; DEFAULT_LINES only pre-fills a sensible start.
 GST_RATES = (0, 5, 12, 18, 28)
 
-MAX_LINES = 8   # what fits on the one-page PDF
+MAX_LINES = 8   # what fits on the one-page PDF (old invoices may have more than two)
+MAX_SERIALS = 40
+KIT_SHARE = 70  # percent of the total on the generation-system line; installation gets the rest
 
-# The two standard lines, in print order, with the share of the total each
-# starts with: the solar kit (panels + inverter, goods) and everything else
-# (structure, balance of system, installation), which takes whatever is left so
-# the sum is exact. 70 / 30 at 5% / 18% is the usual split for a solar system;
-# HSN/SAC, GST % and the amounts can be changed per invoice.
+# The two lines of every new invoice, in print order. The kit takes KIT_SHARE %
+# of the total (whole rupees), installation takes whatever is left so the sum is
+# exact. HSN/SAC and GST % can be changed per invoice.
 DEFAULT_LINES = (
-    {"key": "kit", "hsn": "8541 43", "unit": "Set", "gst_rate": 5, "share": 0.70},
-    {"key": "bos", "hsn": "9954", "unit": "Job", "gst_rate": 18, "share": None},
+    {"key": "kit", "description": "Solar Power Generation System", "hsn": "854143", "unit": "Set", "gst_rate": 5},
+    {"key": "install", "description": "Solar Panel Installation", "hsn": "995461", "unit": "Job", "gst_rate": 18},
 )
 
 GSTIN_RE = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
@@ -50,7 +57,9 @@ def _clean(v):
 class InvoiceLine(BaseModel):
     key: Optional[str] = Field(default=None, max_length=20)
     description: str = Field(min_length=1, max_length=160)
-    note: Optional[str] = Field(default=None, max_length=160)   # small second line
+    note: Optional[str] = Field(default=None, max_length=160)   # small second line (old invoices)
+    details: List[str] = Field(default_factory=list, max_length=4)   # inverter / panel lines under the description
+    serials: List[str] = Field(default_factory=list, max_length=MAX_SERIALS)  # panel serial numbers (table below)
     hsn: Optional[str] = Field(default=None, max_length=12)
     qty: float = Field(gt=0, le=100000)
     unit: Optional[str] = Field(default=None, max_length=10)
@@ -58,6 +67,26 @@ class InvoiceLine(BaseModel):
     gst_rate: int
 
     _strip = field_validator("key", "description", "note", "hsn", "unit", mode="before")(_clean)
+
+    @field_validator("details", mode="before")
+    @classmethod
+    def _details(cls, v):
+        out = [_clean(x) for x in (v or []) if isinstance(x, str)]
+        out = [x[:160] for x in out if x]
+        return out
+
+    @field_validator("serials", mode="before")
+    @classmethod
+    def _serials(cls, v):
+        if isinstance(v, str):
+            v = re.split(r"[,;\s]+", v)
+        out, seen = [], set()
+        for x in v or []:
+            x = _clean(x) if isinstance(x, str) else None
+            if x and x.upper() not in seen:
+                seen.add(x.upper())
+                out.append(x[:40])
+        return out
 
     @field_validator("hsn")
     @classmethod
@@ -75,7 +104,7 @@ class InvoiceLine(BaseModel):
 
 
 class InvoiceIn(BaseModel):
-    invoice_no: str                            # typed by the admin, required, unique
+    invoice_no: Optional[str] = None           # ignored: the server numbers a new invoice and keeps the number
     date: str                                  # "YYYY-MM-DD"
     total: int = Field(gt=0, le=100_000_000)   # rupees, GST included
     customer_gstin: Optional[str] = None
@@ -88,10 +117,8 @@ class InvoiceIn(BaseModel):
     @classmethod
     def _invoice_no(cls, v):
         v = _clean(v) if isinstance(v, str) else None
-        if not v:
-            raise ValueError("Invoice number is required")
-        if not INVOICE_NO_RE.match(v):
-            raise ValueError("Invoice number: up to 40 letters, digits and / - . _ (like INV/26-27/0001)")
+        if v and not INVOICE_NO_RE.match(v):
+            raise ValueError("Invoice number: up to 40 letters, digits and / - . _ (like INV/26-27/5000)")
         return v
 
     @field_validator("customer_gstin", mode="before")
@@ -175,36 +202,54 @@ def _num(v):
     return int(n) if n == int(n) else round(n, 2)
 
 
-def default_lines(c: dict, total: int) -> list:
-    """The two standard lines pre-filled from the customer, with `total`
-    split by DEFAULT_LINES' shares (rounded to Rs 100; the second takes the rest)."""
-    kw = _num(c.get("SOLAR_CAPACITY"))
-    watt, count = _num(c.get("PANEL_WATT")), _num(c.get("NO_OF_PANEL"))
-    inv_kw = _num(c.get("INVERTER_CAPACITY"))
-    panels = " ".join(x for x in [
-        "Solar PV modules", c.get("PANEL_COMPANY") or "", f"{watt} Wp" if watt else "",
-        "DCR", f"x {count}" if count else ""] if x)
-    inverter = " ".join(x for x in ["on-grid inverter", c.get("INVERTER_MAKE") or "",
-                                    f"{inv_kw} kW" if inv_kw else ""] if x)
-    kit_note = " · ".join(x for x in [
-        f"Inverter sr. no. {c['INVERTER_SR_NO']}" if c.get("INVERTER_SR_NO") else "",
-        f"Panel warranty {c['PANEL_GUARANTEE']} YEAR" if c.get("PANEL_GUARANTEE") else "",
-        f"Inverter warranty {c['INVERTER_GUARANTEE']} YEAR" if c.get("INVERTER_GUARANTEE") else "",
-    ] if x) or None
-    text = {
-        "kit": (f"{panels} + {inverter}"[:160], kit_note and kit_note[:160]),
-        "bos": ("Structure, balance of system & installation" + (f" for {kw} kW" if kw else ""),
-                "Mounting structure, DCDB, ACDB, DC/AC cables, earthing, lightning arrester; "
-                "installation, testing & commissioning"),
-    }
-    lines, used = [], 0
-    for d in DEFAULT_LINES:
-        if d["share"] is None:
-            amount = max(total - used, 0)
-        else:
-            amount = int(round(total * d["share"] / 100.0)) * 100
-            used += amount
-        desc, note = text[d["key"]]
-        lines.append({"key": d["key"], "description": desc, "note": note, "hsn": d["hsn"],
-                      "qty": 1, "unit": d["unit"], "amount": amount, "gst_rate": d["gst_rate"]})
+def split_total(total: int) -> tuple[int, int]:
+    """(kit, installation) rupees: the kit's KIT_SHARE % rounded half up, installation the rest."""
+    total = int(total or 0)
+    kit = (total * KIT_SHARE + 50) // 100
+    return kit, total - kit
+
+
+def _years(n) -> str | None:
+    n = _num(n)
+    return f"{n} {'Year' if n == 1 else 'Years'}" if n else None
+
+
+def kit_details(c: dict) -> list:
+    """The inverter line and the panel line, each built from what the customer has
+    (a missing serial, make or warranty is simply left out):
+    "UTL Inverter - 3.6 kW - Inverter No: S3A1 - 10 Years performance warranty"
+    "WAAREE Panel - 550 W x 6 Nos - 30 Years performance warranty"."""
+    inv_kw, watt, count = _num(c.get("INVERTER_CAPACITY")), _num(c.get("PANEL_WATT")), _num(c.get("NO_OF_PANEL"))
+    inverter = [
+        f"{c.get('INVERTER_MAKE') or ''} Inverter".strip(),
+        f"{inv_kw} kW" if inv_kw else None,
+        f"Inverter No: {c['INVERTER_SR_NO']}" if c.get("INVERTER_SR_NO") else None,
+        f"{_years(c.get('INVERTER_GUARANTEE'))} performance warranty" if _years(c.get("INVERTER_GUARANTEE")) else None,
+    ]
+    panel = [
+        f"{c.get('PANEL_COMPANY') or ''} Panel".strip(),
+        (f"{watt} W" + (f" x {count} Nos" if count else "")) if watt else (f"{count} Nos" if count else None),
+        f"{_years(c.get('PANEL_GUARANTEE'))} performance warranty" if _years(c.get("PANEL_GUARANTEE")) else None,
+    ]
+    has = lambda parts, own: any(parts[1:]) or c.get(own)
+    out = []
+    if has(inverter, "INVERTER_MAKE"):
+        out.append(" - ".join(x for x in inverter if x)[:160])
+    if has(panel, "PANEL_COMPANY"):
+        out.append(" - ".join(x for x in panel if x)[:160])
+    return out
+
+
+def default_lines(c: dict, total: int, serials: list | None = None) -> list:
+    """The two standard lines pre-filled from the customer: the generation
+    system (inverter / panel lines and panel serials when known) and installation."""
+    kit, install = split_total(total)
+    lines = []
+    for d, amount in zip(DEFAULT_LINES, (kit, install)):
+        line = {"key": d["key"], "description": d["description"], "note": None, "details": [], "serials": [],
+                "hsn": d["hsn"], "qty": 1, "unit": d["unit"], "amount": amount, "gst_rate": d["gst_rate"]}
+        if d["key"] == "kit":
+            line["details"] = kit_details(c)
+            line["serials"] = list(serials or [])[:MAX_SERIALS]
+        lines.append(line)
     return lines

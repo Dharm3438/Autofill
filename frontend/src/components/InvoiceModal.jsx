@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  X, Download, Printer, Loader2, Save, FileText, Plus, Trash2, MessageCircle, AlertTriangle, Check,
+  X, Download, Printer, Loader2, Save, FileText, MessageCircle, AlertTriangle, Check,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getInvoice, markInvoice, saveInvoice } from '../api/invoices'
@@ -12,21 +12,38 @@ import { fmtINR, fmtLocalDay } from '../utils/format'
 import { localToday, workDayProblem, EARLIEST_WORK_DAY } from '../utils/workDay'
 import { useConfirm } from '../utils/useConfirm'
 
-const MAX_LINES = 8 // same as models/invoice.py
+const KIT_SHARE = 70 // percent of the total on the generation-system line, same as models/invoice.py
+const MAX_SERIALS = 40
 const input = 'w-full rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-2.5 py-1.5 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/30'
 const label = 'block text-[11px] font-medium text-gray-500 dark:text-gray-400 mb-0.5'
 const btn = 'inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-xl disabled:opacity-50'
 const wa = `${btn} border border-[#25D366] text-[#128C7E] dark:text-[#25D366] hover:bg-[#25D366]/10`
 
-// Same rule as INVOICE_NO_RE in models/invoice.py.
-const INVOICE_NO_RE = /^[A-Za-z0-9][A-Za-z0-9/\-._ ]{0,39}$/
-const invoiceNoChars = (v) => String(v ?? '').replace(/[^A-Za-z0-9/\-._ ]/g, '').slice(0, 40)
-
 const wholeRupees = (v) => String(v ?? '').replace(/[^0-9]/g, '')
+
+// (kit, installation) rupees from the total: same as split_total in models/invoice.py.
+const splitTotal = (total) => {
+  const kit = Math.floor((Number(total) * KIT_SHARE + 50) / 100)
+  return [kit, Number(total) - kit]
+}
+
+const splitSerials = (v) => {
+  const seen = new Set()
+  return String(v || '').split(/[,;\s]+/).map((x) => x.trim().slice(0, 40)).filter((x) => {
+    const k = x.toUpperCase()
+    if (!x || seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+}
+
+// A new-format invoice: the generation system + installation, amounts always 70 / 30.
+const isStandard = (lines) => lines.length === 2 && lines[0].key === 'kit' && lines[1].key === 'install'
 
 // The form's state from a saved invoice or the server's draft.
 function toForm(src) {
   return {
+    standard: isStandard(src.lines || []),
     invoice_no: src.invoice_no || '',
     date: src.date || localToday(),
     total: src.total ? String(src.total) : '',
@@ -35,6 +52,8 @@ function toForm(src) {
       key: l.key || null,
       description: l.description || '',
       note: l.note || '',
+      details: l.key === 'kit' ? [...(l.details || []), '', ''].slice(0, Math.max(2, (l.details || []).length)) : (l.details || []),
+      serials: (l.serials || []).join(', '),
       hsn: l.hsn || '',
       qty: l.qty != null ? String(l.qty) : '1',
       unit: l.unit || '',
@@ -46,27 +65,28 @@ function toForm(src) {
 
 // The form as the server takes it (and as the PDF draws it).
 function toInvoice(form) {
+  const split = splitTotal(Number(form.total) || 0)
   return {
-    invoice_no: form.invoice_no.trim().replace(/\s+/g, ' '),
+    invoice_no: form.invoice_no,
     date: form.date,
     total: Number(form.total) || 0,
     customer_gstin: form.customer_gstin.trim() || null,
-    lines: form.lines.map((l) => ({
+    lines: form.lines.map((l, i) => ({
       key: l.key,
       description: l.description.trim(),
       note: l.note.trim() || null,
+      details: l.details.map((d) => d.trim()).filter(Boolean),
+      serials: splitSerials(l.serials),
       hsn: l.hsn.trim() || null,
       qty: Number(l.qty) || 0,
       unit: l.unit.trim() || null,
-      amount: Number(l.amount) || 0,
+      amount: form.standard ? split[i] : Number(l.amount) || 0,
       gst_rate: Number(l.gst_rate),
     })),
   }
 }
 
 function problem(inv, savedDate) {
-  if (!inv.invoice_no) return 'Enter the invoice number'
-  if (!INVOICE_NO_RE.test(inv.invoice_no)) return 'Invoice number: letters, digits and / - . _ only (like INV/26-27/0001)'
   if (!inv.date) return 'Enter the invoice date'
   const dp = workDayProblem(inv.date, savedDate)
   if (dp) return `Invoice date: ${dp}`
@@ -76,6 +96,7 @@ function problem(inv, savedDate) {
     if (!l.description) return `Line ${i + 1}: enter a description`
     if (!(l.qty > 0)) return `Line ${i + 1}: enter the quantity`
     if (l.hsn && !/^[0-9 ]{2,12}$/.test(l.hsn)) return `Line ${i + 1}: HSN/SAC is digits only`
+    if (l.serials.length > MAX_SERIALS) return `Line ${i + 1}: at most ${MAX_SERIALS} serial numbers`
   }
   const sum = inv.lines.reduce((a, l) => a + l.amount, 0)
   if (sum !== inv.total) return `The lines add up to ${fmtINR(sum)}, not the total ${fmtINR(inv.total)}`
@@ -86,7 +107,7 @@ function problem(inv, savedDate) {
 }
 
 // A customer's tax invoice (admin only): the total and its split over the line
-// items, a live preview, Save (the admin types the invoice number), then Download,
+// items, a live preview, Save (the server gives the invoice number, INV/<FY>/5000…), then Download,
 // Print and WhatsApp (two steps, like receipts: message, then the PDF).
 // `onChange(summary)` gets {invoice_no, date, total, sent_at, printed_at} after a save / mark.
 export default function InvoiceModal({ customer, onClose, onChange }) {
@@ -147,6 +168,7 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  const setDetail = (i, k, value) => setLine(i, { details: form.lines[i].details.map((d, j) => (j === k ? value : d)) })
   const setLine = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }))
 
   function fillDifference() {
@@ -284,15 +306,16 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
             <div className="space-y-4 min-w-0">
               {!saved && (
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Pre-filled from the customer. Check the split and the GST rates with your accountant, type the invoice number, then Save.
+                  Pre-filled from the customer: 70% on the generation system, 30% on installation. Inverter / panel serial numbers print only if we have them. Check the GST rates with your accountant, then Save.
                 </p>
               )}
 
               <div>
-                <label className={label} htmlFor="inv-no">Invoice number <span className="text-red-500">*</span></label>
-                <input id="inv-no" className={`${input} font-semibold ${form.invoice_no.trim() ? '' : 'border-red-300 dark:border-red-500/50'}`}
-                  value={form.invoice_no} maxLength={40} placeholder="e.g. INV/26-27/0001" required autoFocus={!saved}
-                  onChange={(e) => setForm({ ...form, invoice_no: invoiceNoChars(e.target.value) })} />
+                <span className={label}>Invoice number</span>
+                <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                  {saved?.invoice_no || form.invoice_no}
+                  {!saved && <span className="ml-2 text-xs font-normal text-gray-500 dark:text-gray-400">given automatically when you save</span>}
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -338,35 +361,50 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
                       <div className="flex gap-1.5 items-start">
                         <span className="text-xs text-gray-400 pt-2 w-4">{i + 1}</span>
                         <div className="flex-1 min-w-0 space-y-1.5">
-                          <input aria-label={`Line ${i + 1} description`} className={input} value={l.description} placeholder="Description"
+                          <input aria-label={`Line ${i + 1} description`} className={`${input} font-semibold`} value={l.description} placeholder="Description"
                             onChange={(e) => setLine(i, { description: e.target.value })} />
-                          <input aria-label={`Line ${i + 1} note`} className={`${input} text-xs`} value={l.note} placeholder="Second line (optional): serial no., warranty…"
-                            onChange={(e) => setLine(i, { note: e.target.value })} />
+                          {l.details.map((d, k) => (
+                            <input key={k} aria-label={`Line ${i + 1} detail ${k + 1}`} className={`${input} text-xs`} value={d}
+                              placeholder={k === 0 ? 'Inverter: make - kW - Inverter No - warranty' : 'Panel: make - watt x nos - warranty'}
+                              onChange={(e) => setDetail(i, k, e.target.value)} />
+                          ))}
+                          {l.key === 'kit' && (
+                            <div>
+                              <label className={label}>Panel serial numbers (optional, separate with commas or new lines)</label>
+                              <textarea aria-label="Panel serial numbers" rows={3} className={`${input} text-xs font-mono`} value={l.serials}
+                                placeholder="Leave empty if there are none yet"
+                                onChange={(e) => setLine(i, { serials: e.target.value })} />
+                            </div>
+                          )}
+                          {!form.standard && (
+                            <input aria-label={`Line ${i + 1} note`} className={`${input} text-xs`} value={l.note} placeholder="Second line (optional)"
+                              onChange={(e) => setLine(i, { note: e.target.value })} />
+                          )}
                         </div>
-                        <button type="button" title="Remove line" disabled={form.lines.length <= 1}
-                          onClick={() => setForm({ ...form, lines: form.lines.filter((_, j) => j !== i) })}
-                          className="p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 disabled:opacity-30">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       </div>
-                      <div className="grid grid-cols-[1fr_0.7fr_0.7fr_1.2fr_0.8fr] gap-1.5 pl-5">
+                      <div className={`grid ${form.standard ? 'grid-cols-[1fr_1.2fr_0.8fr]' : 'grid-cols-[1fr_0.7fr_0.7fr_1.2fr_0.8fr]'} gap-1.5 pl-5`}>
                         <div>
                           <label className={label}>HSN/SAC</label>
                           <input className={input} value={l.hsn} inputMode="numeric"
                             onChange={(e) => setLine(i, { hsn: e.target.value.replace(/[^0-9 ]/g, '') })} />
                         </div>
+                        {!form.standard && (
+                          <>
+                            <div>
+                              <label className={label}>Qty</label>
+                              <input className={input} value={l.qty} inputMode="decimal"
+                                onChange={(e) => setLine(i, { qty: e.target.value.replace(/[^0-9.]/g, '') })} />
+                            </div>
+                            <div>
+                              <label className={label}>Unit</label>
+                              <input className={input} value={l.unit} maxLength={10} onChange={(e) => setLine(i, { unit: e.target.value })} />
+                            </div>
+                          </>
+                        )}
                         <div>
-                          <label className={label}>Qty</label>
-                          <input className={input} value={l.qty} inputMode="decimal"
-                            onChange={(e) => setLine(i, { qty: e.target.value.replace(/[^0-9.]/g, '') })} />
-                        </div>
-                        <div>
-                          <label className={label}>Unit</label>
-                          <input className={input} value={l.unit} maxLength={10} onChange={(e) => setLine(i, { unit: e.target.value })} />
-                        </div>
-                        <div>
-                          <label className={label}>Amount ₹</label>
-                          <input className={`${input} text-right font-medium`} value={l.amount} inputMode="numeric"
+                          <label className={label}>Amount ₹{form.standard && ` (${i === 0 ? KIT_SHARE : 100 - KIT_SHARE}%)`}</label>
+                          <input className={`${input} text-right font-medium ${form.standard ? 'bg-gray-100 dark:bg-white/10' : ''}`}
+                            value={form.standard ? String(inv.lines[i].amount) : l.amount} inputMode="numeric" readOnly={form.standard}
                             onChange={(e) => setLine(i, { amount: wholeRupees(e.target.value) })} />
                         </div>
                         <div>
@@ -384,13 +422,6 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
                     </div>
                   )
                 })}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" disabled={form.lines.length >= MAX_LINES}
-                    onClick={() => setForm({ ...form, lines: [...form.lines, { key: null, description: '', note: '', hsn: '', qty: '1', unit: 'No', amount: '0', gst_rate: 18 }] })}
-                    className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-40">
-                    <Plus className="w-3.5 h-3.5" /> Add line
-                  </button>
-                </div>
               </div>
 
               <div className={`rounded-xl p-3 text-sm ${lineSum === inv.total
@@ -407,9 +438,11 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
                     <span className="flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5" />
                       {lineSum > inv.total ? `${fmtINR(lineSum - inv.total)} too much` : `${fmtINR(inv.total - lineSum)} short`}
                     </span>
-                    <button type="button" onClick={fillDifference} className="underline font-medium">
-                      Adjust the last line to match
-                    </button>
+                    {!form.standard && (
+                      <button type="button" onClick={fillDifference} className="underline font-medium">
+                        Adjust the last line to match
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
