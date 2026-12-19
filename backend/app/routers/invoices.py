@@ -6,11 +6,11 @@ router hands the browser the customer's details plus the saved invoice (or a
 pre-filled draft) and stores what the admin saves. See models/invoice.py.
 
   GET /invoices/{id}             customer details, saved invoice or draft
-  PUT /invoices/{id}             save (the admin types the invoice number)
+  PUT /invoices/{id}             save (a new invoice is numbered here, INV/<FY>/5000…)
   PUT /invoices/{id}/mark        {what: sent|printed}: WhatsApp / print marks
 """
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
@@ -23,6 +23,8 @@ from ..models.invoice import (
 )
 from ..services import activity
 from ..services.formatting import fmt_inr
+from ..services.invoice_no import next_invoice_no, peek_invoice_no
+from .bank_letter import letter_serials
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -34,7 +36,14 @@ CUSTOMER_FIELDS = (
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL", "PANEL_GUARANTEE",
     "INVERTER_MAKE", "INVERTER_CAPACITY", "INVERTER_SR_NO", "INVERTER_GUARANTEE",
 )
-_READ = {**{f: 1 for f in CUSTOMER_FIELDS}, "invoice": 1, "received_payments": 1}
+_READ = {**{f: 1 for f in CUSTOMER_FIELDS}, "invoice": 1, "received_payments": 1,
+         "site_panel_serials": 1, "dcr": 1, "portal.panel_serials": 1}
+
+
+def panel_serials(c: dict) -> list:
+    """Panel serials on record, if any: the site link's, else the DCR's / portal's."""
+    site = [s for s in c.get("site_panel_serials") or [] if isinstance(s, str) and s.strip()]
+    return site or letter_serials(c)[0]
 
 
 async def number_taken(db, invoice_no: str, customer_id) -> bool:
@@ -44,7 +53,7 @@ async def number_taken(db, invoice_no: str, customer_id) -> bool:
         {"_id": {"$ne": customer_id}, "invoice.invoice_no": {"$regex": pattern, "$options": "i"}}, {"_id": 1}))
 
 
-def _answer(c: dict) -> dict:
+async def _answer(db, c: dict) -> dict:
     inv = c.get("invoice")
     suggested = c.get("AGREEMENT_SYSTEM_COST") or c.get("SYSTEM_COST") or 0
     return {
@@ -55,13 +64,13 @@ def _answer(c: dict) -> dict:
         "totals": invoice_totals(inv["lines"]) if inv else None,
         # Pre-filled start for a customer without an invoice.
         "draft": None if inv else {
-            "invoice_no": None,                # the admin types it
+            "invoice_no": await peek_invoice_no(db, local_today()),   # given for real when saved
             "date": local_today().isoformat(),
             "total": suggested,
             "total_source": ("agreement" if c.get("AGREEMENT_SYSTEM_COST") else
                              "system" if c.get("SYSTEM_COST") else None),
             "customer_gstin": None,
-            "lines": default_lines(c, suggested),
+            "lines": default_lines(c, suggested, panel_serials(c)),
         },
         "gst_rates": list(GST_RATES),
     }
@@ -77,7 +86,7 @@ async def _customer(db, customer_id: str) -> dict:
 @router.get("/{customer_id}")
 async def get_invoice(customer_id: str, _=Depends(require(P.INVOICES_MANAGE))):
     c = await _customer(get_db(), customer_id)
-    return {"success": True, "data": _answer(c)}
+    return {"success": True, "data": await _answer(get_db(), c)}
 
 
 def _line_text(line: dict) -> str:
@@ -121,13 +130,20 @@ async def save_invoice(customer_id: str, body: InvoiceIn, user=Depends(require(P
         check_invoice_date(body.date, (stored or {}).get("date"))
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err))
-    if await number_taken(db, body.invoice_no, c["_id"]):
-        raise HTTPException(status_code=409, detail=f"Invoice number {body.invoice_no} is already used "
-                                                    "for another customer")
+    if stored:
+        invoice_no = stored.get("invoice_no")      # the number never changes
+    else:
+        invoice_no = None
+        for _ in range(20):                        # skip a number someone typed by hand in the old days
+            invoice_no = await next_invoice_no(db, date.fromisoformat(body.date))
+            if not await number_taken(db, invoice_no, c["_id"]):
+                break
+        else:
+            raise HTTPException(status_code=409, detail="Could not get a free invoice number. Try again.")
 
     now = datetime.now(timezone.utc).isoformat()
     who = activity.user_label(user)
-    data = body.model_dump(exclude={"base_updated_at"})
+    data = {**body.model_dump(exclude={"base_updated_at"}), "invoice_no": invoice_no}
     if stored:
         invoice = {**stored, **data, "updated_at": now, "updated_by_name": who, "updated_by": str(user["_id"])}
         guard = {"invoice.updated_at": stored.get("updated_at")}
@@ -142,7 +158,7 @@ async def save_invoice(customer_id: str, body: InvoiceIn, user=Depends(require(P
     try:
         res = await db.customers.update_one({"_id": c["_id"], **guard}, {"$set": {"invoice": invoice}})
     except DuplicateKeyError:   # the unique index: saved for someone else at the same moment
-        raise HTTPException(status_code=409, detail=f"Invoice number {body.invoice_no} is already used "
+        raise HTTPException(status_code=409, detail=f"Invoice number {invoice_no} is already used "
                                                     "for another customer")
     if not getattr(res, "matched_count", 1):
         raise HTTPException(status_code=409, detail="Someone else saved this invoice meanwhile. "
@@ -153,7 +169,7 @@ async def save_invoice(customer_id: str, body: InvoiceIn, user=Depends(require(P
                 "changes": _changes(stored, invoice)},
     )
     c["invoice"] = invoice
-    return {"success": True, "message": f"Invoice {invoice['invoice_no']} saved", "data": _answer(c)}
+    return {"success": True, "message": f"Invoice {invoice['invoice_no']} saved", "data": await _answer(db, c)}
 
 
 @router.put("/{customer_id}/mark")
@@ -169,4 +185,4 @@ async def mark_invoice(customer_id: str, body: InvoiceMark, user=Depends(require
     await activity.record(f"invoice_{body.what}", user, customer=c,
                           detail={"invoice_no": c["invoice"].get("invoice_no")})
     c["invoice"][field] = now
-    return {"success": True, "data": _answer(c)}
+    return {"success": True, "data": await _answer(db, c)}

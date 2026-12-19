@@ -186,18 +186,39 @@ function layoutInvoice(d, inv, reg, bold) {
   t.right('GST AMT', col.gstAmt, hy, head)
   y -= headH
   const descW = col.hsn - 8 - col.desc
+  const fullW = R - 5 - col.desc
   inv.lines.forEach((l, i) => {
-    const descLines = t.wrapRuns([{ s: l.description || '' }], 8.8, descW).slice(0, 2)
+    const rich = !!((l.details && l.details.length) || (l.serials && l.serials.length))
+    const descLines = t.wrapRuns([{ s: l.description || '', font: rich ? 'bold' : 'reg' }], rich ? 9.4 : 8.8, descW).slice(0, 2)
+    // the numbers sit on the first line only, so the detail lines may use the whole row
+    const detailLines = (l.details || []).flatMap((d) => t.wrapRuns([{ s: d }], 8, fullW).slice(0, 2))
     const noteLines = l.note ? t.wrapRuns([{ s: l.note }], 7.3, descW).slice(0, 1) : []
-    const rowH = 8 + descLines.length * 11 + noteLines.length * 9.5 + 3
+    // Panel serial numbers: a small table under the item, only when there are any.
+    const serials = l.serials || []
+    const cols = serials.length > 24 ? 5 : 4
+    const cellW = fullW / cols
+    const serialRows = Math.ceil(serials.length / cols)
+    const serialH = serials.length ? 13 + serialRows * 11 + 3 : 0
+    const rowH = 8 + descLines.length * 11 + detailLines.length * 10.5 + noteLines.length * 9.5 + serialH + 3
     if (i % 2 === 1) rect(L, y - rowH, CW, rowH, BAND)
     const top = y - 12
     const tx = totals.lines[i]
     const qty = Number(l.qty) || 1
     t.text(String(i + 1), col.no, top, { size: 8.5 })
     let dy = top
-    for (const ln of descLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy, { size: 8.8 }); dy -= 11 }
+    for (const ln of descLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy, { size: rich ? 9.4 : 8.8, font: rich ? 'bold' : 'reg' }); dy -= 11 }
+    for (const ln of detailLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy, { size: 8 }); dy -= 10.5 }
     for (const ln of noteLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy + 1.5, { size: 7.3, color: MUTED }); dy -= 9.5 }
+    if (serials.length) {
+      t.text(`Panel serial nos. (${serials.length})`, col.desc, dy - 2, { size: 7, color: MUTED, font: 'bold' })
+      const gy = dy - 6
+      serials.forEach((sn, k) => {
+        const cx = col.desc + (k % cols) * cellW
+        const cy = gy - Math.floor(k / cols) * 11
+        rect(cx, cy - 11, cellW, 11, null, { stroke: LINE })
+        t.text(`${k + 1}. ${sn}`, cx + 4, cy - 8, { size: 7 })
+      })
+    }
     t.text(l.hsn || '-', col.hsn, top, { size: 8.5 })
     t.right(qtyText(l), col.qty, top, { size: 8.5 })
     t.right(paise(Math.round(tx.taxable / qty)), col.rate, top, { size: 8.5 })
