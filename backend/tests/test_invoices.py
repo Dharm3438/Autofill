@@ -22,6 +22,8 @@ from pydantic import ValidationError  # noqa: E402
 from app.core import database  # noqa: E402
 from app.core.localtime import local_today  # noqa: E402
 from app.core.permissions import P  # noqa: E402
+from bson import ObjectId  # noqa: E402
+from app.services.receipts import fy_label  # noqa: E402
 from app.models.invoice import InvoiceIn, default_lines, invoice_totals, line_tax  # noqa: E402
 from app.routers import installations, invoices  # noqa: E402
 from app.routers.customers import customer_to_out  # noqa: E402
@@ -53,29 +55,50 @@ class TaxMathsTest(unittest.TestCase):
         self.assertEqual(list(s["by_rate"]), [5, 18])
         self.assertEqual(s["taxable"] + s["tax"], (103950 + 17700 + 21000) * 100)
 
-    def test_default_lines_split_the_total_exactly(self):
+    def test_default_lines_are_two_and_split_70_30(self):
         c = {"SOLAR_CAPACITY": 3.3, "PANEL_COMPANY": "WAAREE", "PANEL_WATT": 550, "NO_OF_PANEL": 6,
-             "INVERTER_MAKE": "SOLIS", "INVERTER_CAPACITY": 3, "INVERTER_SR_NO": "S3A1",
+             "INVERTER_MAKE": "UTL", "INVERTER_CAPACITY": 3.6, "INVERTER_SR_NO": "S3A1",
              "INVERTER_GUARANTEE": 10, "PANEL_GUARANTEE": 30}
-        lines = default_lines(c, 180450)
+        lines = default_lines(c, 180450, ["P1", "P2"])
+        self.assertEqual([l["key"] for l in lines], ["kit", "install"])       # two rows only
+        self.assertEqual([l["description"] for l in lines],
+                         ["Solar Power Generation System", "Solar Panel Installation"])
+        self.assertEqual([l["hsn"] for l in lines], ["854143", "995461"])
+        self.assertEqual(lines[0]["amount"], 126315)                          # 70% of 180450
         self.assertEqual(sum(l["amount"] for l in lines), 180450)
-        self.assertEqual([l["key"] for l in lines], ["kit", "bos"])     # two rows only
-        self.assertEqual(lines[0]["amount"], 126300)                    # 70%, to Rs 100
         self.assertEqual([l["gst_rate"] for l in lines], [5, 18])
-        self.assertIn("WAAREE 550 Wp DCR x 6", lines[0]["description"])
-        self.assertIn("SOLIS 3 kW", lines[0]["description"])
-        self.assertIn("S3A1", lines[0]["note"])
-        self.assertIn("installation", lines[1]["note"])
-        self.assertTrue(all(len(l["description"]) <= 160 for l in default_lines({"PANEL_COMPANY": "X" * 200}, 1)))
+        self.assertEqual(lines[0]["details"], [
+            "UTL Inverter - 3.6 kW", "S3A1", "10 Years performance warranty",
+            "WAAREE Panel - 550 W x 6 Nos", "30 Years performance warranty"])
+        self.assertEqual(lines[0]["serials"], ["P1", "P2"])
+        self.assertEqual(lines[1]["details"], [])
+
+    def test_missing_serials_and_details_still_make_a_valid_invoice(self):
+        lines = default_lines({}, 100000)
+        self.assertEqual(lines[0]["details"], [])
+        self.assertEqual(lines[0]["serials"], [])
+        self.assertEqual(sum(l["amount"] for l in lines), 100000)
+        # inverter without a serial, panel without a warranty
+        only = default_lines({"INVERTER_MAKE": "UTL", "INVERTER_CAPACITY": 3, "INVERTER_GUARANTEE": 1,
+                              "PANEL_COMPANY": "X", "PANEL_WATT": 540}, 1000)[0]["details"]
+        self.assertEqual(only, ["UTL Inverter - 3 kW", "1 Year performance warranty", "X Panel - 540 W"])
         self.assertEqual(sum(l["amount"] for l in default_lines({}, 0)), 0)
+        self.assertEqual(sum(l["amount"] for l in default_lines({}, 99999)), 99999)
+
+    def test_serials_are_cleaned(self):
+        from app.models.invoice import InvoiceLine
+        l = InvoiceLine(description="x", qty=1, amount=1, gst_rate=5, serials="A1, a1;B2\nC3  ")
+        self.assertEqual(l.serials, ["A1", "B2", "C3"])
 
 
 def _body(total=180000, **kw):
     lines = kw.pop("lines", None) or [
-        {"description": "Solar PV modules", "qty": 6, "unit": "Nos", "hsn": "8541 43", "amount": total - 20000, "gst_rate": 5},
-        {"description": "Installation", "qty": 1, "unit": "Job", "hsn": "9954", "amount": 20000, "gst_rate": 18},
+        {"key": "kit", "description": "Solar Power Generation System", "qty": 1, "unit": "Set", "hsn": "854143",
+         "amount": total - 20000, "gst_rate": 5, "details": ["UTL Inverter - 3 kW"], "serials": ["A1", "A2"]},
+        {"key": "install", "description": "Solar Panel Installation", "qty": 1, "unit": "Job", "hsn": "995461",
+         "amount": 20000, "gst_rate": 18},
     ]
-    return InvoiceIn(invoice_no=kw.pop("invoice_no", "INV/26-27/0001"), date=kw.pop("date", TODAY),
+    return InvoiceIn(invoice_no=kw.pop("invoice_no", None), date=kw.pop("date", TODAY),
                      total=total, lines=lines, **kw)
 
 
@@ -88,11 +111,11 @@ class ValidationTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             _body(total=100, lines=[{"description": "x", "qty": 1, "amount": 100, "gst_rate": 7}])
 
-    def test_invoice_number_is_required(self):
-        for bad in (None, "", "   ", "INV#1", "/starts-with-slash", "x" * 41):
+    def test_invoice_number_is_optional_in_the_request(self):
+        self.assertIsNone(_body(invoice_no=None).invoice_no)
+        for bad in ("INV#1", "/starts-with-slash", "x" * 41):
             with self.assertRaises(ValidationError, msg=repr(bad)):
                 _body(invoice_no=bad)
-        self.assertEqual(_body(invoice_no="  RA/26-27   0012 ").invoice_no, "RA/26-27 0012")
 
     def test_customer_gstin_format(self):
         self.assertEqual(_body(customer_gstin="27abcde1234f1z5").customer_gstin, "27ABCDE1234F1Z5")
@@ -121,34 +144,51 @@ class SaveTest(unittest.TestCase):
     def test_draft_uses_the_agreement_cost(self):
         d = run(invoices.get_invoice(self.id, _=self.admin))["data"]
         self.assertIsNone(d["invoice"])
-        self.assertIsNone(d["draft"]["invoice_no"])      # the admin types it
+        self.assertTrue(d["draft"]["invoice_no"].endswith("/5000"))      # automatic
         self.assertEqual(d["draft"]["total"], 195000)
         self.assertEqual(d["draft"]["total_source"], "agreement")
         self.assertEqual(sum(l["amount"] for l in d["draft"]["lines"]), 195000)
         self.assertEqual(d["received"], 50000)
 
-    def test_the_typed_number_is_saved_and_can_be_changed(self):
-        d = self.save(_body(invoice_no="INV/26-27/0042"))
+    def test_numbers_are_automatic_from_5000_and_never_change(self):
+        d = run(invoices.get_invoice(self.id, _=self.admin))["data"]
+        self.assertEqual(d["draft"]["invoice_no"], f"INV/{fy_label(local_today())}/5000")   # a preview
+        fy = fy_label(local_today())
+        d = self.save(_body(invoice_no="INV/typed/1"))           # a typed number is ignored
         inv = d["invoice"]
-        self.assertEqual(inv["invoice_no"], "INV/26-27/0042")
-        self.assertIsNone(d["draft"])
+        self.assertEqual(inv["invoice_no"], f"INV/{fy}/5000")
         self.assertEqual(d["totals"]["taxable"] + d["totals"]["tax"], 180000 * 100)
-        d = self.save(_body(invoice_no="INV/26-27/0043", total=190000, base_updated_at=inv["updated_at"]))
-        self.assertEqual(d["invoice"]["invoice_no"], "INV/26-27/0043")
+        # Editing keeps the number, and uses up no new one.
+        d = self.save(_body(total=190000, base_updated_at=inv["updated_at"]))
+        self.assertEqual(d["invoice"]["invoice_no"], f"INV/{fy}/5000")
         self.assertEqual(d["invoice"]["total"], 190000)
-        # Re-saving with its own number is fine.
-        self.save(_body(invoice_no="INV/26-27/0043", base_updated_at=d["invoice"]["updated_at"]))
-
-    def test_a_number_used_for_another_customer_is_refused(self):
-        self.save(_body(invoice_no="INV/26-27/0001"))
         other = str(self.raw.customers.insert_one({"CONSUMER_NAME": "B"}).inserted_id)
-        for taken in ("INV/26-27/0001", "inv/26-27/0001"):
-            with self.assertRaises(HTTPException) as ctx:
-                run(invoices.save_invoice(other, _body(invoice_no=taken), user=self.admin))
-            self.assertEqual(ctx.exception.status_code, 409)
-        self.assertNotIn("invoice", self.raw.customers.find_one({"CONSUMER_NAME": "B"}))
-        d = run(invoices.save_invoice(other, _body(invoice_no="INV/26-27/0002"), user=self.admin))["data"]
-        self.assertEqual(d["invoice"]["invoice_no"], "INV/26-27/0002")
+        d = run(invoices.save_invoice(other, _body(), user=self.admin))["data"]
+        self.assertEqual(d["invoice"]["invoice_no"], f"INV/{fy}/5001")
+        preview = run(invoices.get_invoice(str(self.raw.customers.insert_one({"CONSUMER_NAME": "C"}).inserted_id),
+                                           _=self.admin))["data"]
+        self.assertEqual(preview["draft"]["invoice_no"], f"INV/{fy}/5002")
+
+    def test_a_hand_typed_number_in_the_way_is_skipped(self):
+        fy = fy_label(local_today())
+        self.raw.customers.insert_one({"CONSUMER_NAME": "Old", "invoice": {"invoice_no": f"INV/{fy}/5000"}})
+        d = self.save(_body())
+        self.assertEqual(d["invoice"]["invoice_no"], f"INV/{fy}/5001")
+
+    def test_old_invoices_keep_their_typed_number(self):
+        self.raw.customers.update_one({"_id": ObjectId(self.id)}, {"$set": {"invoice": {
+            "invoice_no": "RA-112", "date": TODAY, "total": 180000, "updated_at": "t0",
+            "lines": [{"description": "Solar PV", "qty": 1, "amount": 180000, "gst_rate": 5}]}}})
+        d = self.save(_body(base_updated_at="t0"))
+        self.assertEqual(d["invoice"]["invoice_no"], "RA-112")
+
+    def test_draft_serials_come_from_the_site_link_then_the_dcr(self):
+        self.raw.customers.update_one({"_id": ObjectId(self.id)}, {"$set": {"dcr": {"serials": ["D1", "D2"]}}})
+        d = run(invoices.get_invoice(self.id, _=self.admin))["data"]
+        self.assertEqual(d["draft"]["lines"][0]["serials"], ["D1", "D2"])
+        self.raw.customers.update_one({"_id": ObjectId(self.id)}, {"$set": {"site_panel_serials": ["S1"]}})
+        d = run(invoices.get_invoice(self.id, _=self.admin))["data"]
+        self.assertEqual(d["draft"]["lines"][0]["serials"], ["S1"])
 
     def test_a_stale_form_is_refused(self):
         self.save(_body())
@@ -173,7 +213,7 @@ class SaveTest(unittest.TestCase):
     def test_payment_card_summary_only_for_invoice_users(self):
         self.save(_body())
         d = run(installations.get_installation(self.id, user=self.admin))["data"]
-        self.assertEqual(d["invoice"]["invoice_no"], "INV/26-27/0001")
+        self.assertTrue(d["invoice"]["invoice_no"].startswith("INV/"))
         staff = run(installations.get_installation(self.id, user=make_user("installation")))["data"]
         self.assertNotIn("invoice", staff)
 

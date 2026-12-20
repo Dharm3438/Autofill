@@ -11,7 +11,7 @@
 // The standard PDF fonts can't draw ₹, so amounts print as "Rs.".
 
 import { A4, textTools } from './pdfOps'
-import { COMPANY } from './quotationPdf'
+import { BANK, COMPANY, DEFAULT_HEADER } from './quotationPdf'
 import {
   BAND, DARK, LINE, MUTED, STAMP_PT, WHITE, buildLetterPdf, drawFooter, drawLetterhead, drawLetterPreview, fmtDay,
   num, printLetter,
@@ -124,7 +124,7 @@ function layoutInvoice(d, inv, reg, bold) {
   let y = H - bandH - 4 - 26
 
   // ── Title row ──
-  t.text('State: Maharashtra (27)', L, y, { size: 8.5, color: MUTED })
+  t.text(`GSTIN ${DEFAULT_HEADER.company_gstin}   ·   State code 27 - Maharashtra`, L, y, { size: 8.5, color: MUTED })
   t.right('TAX INVOICE', R, y + 2, { font: 'bold', size: 15, color: DARK })
   t.right('ORIGINAL FOR RECIPIENT', R, y - 9, { size: 6.5, color: MUTED })
   y -= 16
@@ -171,7 +171,7 @@ function layoutInvoice(d, inv, reg, bold) {
   const totals = invoiceTotals(inv.lines)
   // column right edges / left edges
   // x of each column: hsn = its left edge, the numbers = their right edges
-  const col = { no: L + 6, desc: L + 22, hsn: L + 250, qty: L + 322, rate: L + 386, taxable: L + 448, gst: L + 474, gstAmt: R - 5 }
+  const col = { no: L + 6, desc: L + 22, hsn: L + 262, qty: L + 322, rate: L + 386, taxable: L + 448, gst: L + 474, gstAmt: R - 5 }
   const headH = 18
   rect(L, y - headH, CW, headH, DARK)
   const hy = y - 12
@@ -186,18 +186,54 @@ function layoutInvoice(d, inv, reg, bold) {
   t.right('GST AMT', col.gstAmt, hy, head)
   y -= headH
   const descW = col.hsn - 8 - col.desc
+  // Everything about an item stays inside the description column; the numbers
+  // sit on its first row only.
+  const isWarranty = (d) => /warranty\s*$/i.test(d)
+  // A word wider than the column (a long serial number) is cut into pieces that fit,
+  // so it wraps onto the next row instead of running into the numbers.
+  const breakLong = (text, font, size) => String(text).split(/\s+/).map((w) => {
+    if (t.widthOf(w, font, size) <= descW) return w
+    const parts = []
+    let cur = ''
+    for (const ch of w) {
+      if (cur && t.widthOf(cur + ch, font, size) > descW) { parts.push(cur); cur = '' }
+      cur += ch
+    }
+    return [...parts, cur].join(' ')
+  }).join(' ')
   inv.lines.forEach((l, i) => {
-    const descLines = t.wrapRuns([{ s: l.description || '' }], 8.8, descW).slice(0, 2)
-    const noteLines = l.note ? t.wrapRuns([{ s: l.note }], 7.3, descW).slice(0, 1) : []
-    const rowH = 8 + descLines.length * 11 + noteLines.length * 9.5 + 3
+    const rich = !!((l.details && l.details.length) || (l.serials && l.serials.length))
+    const rows = []   // {s, size, font, color, lead}: lead = space taken above the baseline
+    const add = (text, size, opts = {}, lead = size + 2.5) => {
+      t.wrapRuns([{ s: breakLong(text, opts.font || 'reg', size), font: opts.font || 'reg' }], size, descW).forEach((ln, k) => {
+        rows.push({ s: ln.map((w) => w.s).join(' '), size, font: opts.font || 'reg', color: opts.color, lead: k ? size + 2.5 : lead })
+      })
+    }
+    add(l.description || '', rich ? 9.4 : 8.8, { font: rich ? 'bold' : 'reg' }, 0)
+    // One size for every row under the item: a new product (inverter / panel) starts
+    // with a little space, its serial number and warranty (grey) follow close under it,
+    // and the panel serial numbers come last as plain comma-separated text.
+    const SUB = 8
+    ;(l.details || []).forEach((d) => {
+      if (isWarranty(d)) add(d, SUB, { color: MUTED }, 10.5)
+      else if (/inverter|panel/i.test(d)) add(d, SUB, {}, 13)
+      else add(d, SUB, {}, 10.5)
+    })
+    if (l.note) add(l.note, SUB, { color: MUTED }, 10.5)
+    const serials = l.serials || []
+    if (serials.length) add(serials.join(', '), SUB, {}, 13)
+    const textH = rows.reduce((a, r) => a + r.lead, 0)
+    const rowH = 12 + textH + 7
     if (i % 2 === 1) rect(L, y - rowH, CW, rowH, BAND)
     const top = y - 12
     const tx = totals.lines[i]
     const qty = Number(l.qty) || 1
     t.text(String(i + 1), col.no, top, { size: 8.5 })
     let dy = top
-    for (const ln of descLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy, { size: 8.8 }); dy -= 11 }
-    for (const ln of noteLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy + 1.5, { size: 7.3, color: MUTED }); dy -= 9.5 }
+    for (const r of rows) {
+      dy -= r.lead
+      t.text(r.s, col.desc, dy, { size: r.size, font: r.font, color: r.color })
+    }
     t.text(l.hsn || '-', col.hsn, top, { size: 8.5 })
     t.right(qtyText(l), col.qty, top, { size: 8.5 })
     t.right(paise(Math.round(tx.taxable / qty)), col.rate, top, { size: 8.5 })
@@ -262,13 +298,28 @@ function layoutInvoice(d, inv, reg, bold) {
   ty -= 26
   if (showsBalance(d, inv)) {
     const received = Number(d.received) || 0
-    t.text(`Received so far  Rs. ${rupees(received)}`, tx0, ty, { size: 8.5, color: MUTED })
-    t.right(`Balance  Rs. ${rupees(Math.max(Number(inv.total) - received, 0))}`, R, ty, { size: 8.5, font: 'bold' })
+    t.text('Payment status', tx0, ty, { size: 7.5, color: MUTED })
+    t.right(`Received Rs. ${rupees(received)}   ·   Balance Rs. ${rupees(Math.max(Number(inv.total) - received, 0))}`,
+      R, ty, { size: 7.5, color: MUTED })
     ty -= 12
   }
   y = Math.min(leftBottom, ty) - 14
 
-  // ── Terms (left) and sign-off with the stamp (right) ──
+  // ── Foot of the page: terms (left) and sign-off with the stamp (right), then
+  // our bank details full width. Sits at the bottom of the page whatever the
+  // items take, unless they reach down that far (then it follows them).
+  const bankHeadH = 16
+  const bankRowH = 12
+  const bankRows = [
+    [['Account name', BANK.account_name], ['IFSC', BANK.ifsc]],
+    [['Bank', BANK.bank], ['Branch', BANK.branch]],
+    [['Account no.', BANK.account_no], ['Account type', BANK.account_type]],
+  ]
+  const bankH = bankHeadH + bankRows.length * bankRowH + 6
+  const SIGN_H = 13 + 6 + STAMP_PT + 6 + 11   // "For," down to "Authorised Signatory"
+  const footH = SIGN_H + 16 + bankH
+  y = Math.min(y, 32 + footH)
+
   const signX = R - 160
   let fy = y
   t.text('TERMS', L, fy, { size: 6.5, color: MUTED })
@@ -287,6 +338,22 @@ function layoutInvoice(d, inv, reg, bold) {
   const sigY = sy - 6 - STAMP_PT - 6
   line(signX, sigY, R, sigY, 0.6, MUTED)
   t.text('Authorised Signatory', signX, sigY - 11, { size: 8, color: MUTED })
+
+  const bankTop = Math.min(fy, sigY - 11) - 16
+  rect(L, bankTop - bankH, CW, bankH, BAND)
+  rect(L, bankTop - bankHeadH, CW, bankHeadH, DARK)
+  t.text('Bank Details for Payment', L + 8, bankTop - 11.5, { font: 'bold', size: 9, color: WHITE })
+  t.text(`  (NEFT / RTGS / IMPS / Cheque in favour of "${BANK.account_name}")`,
+    L + 8 + t.widthOf('Bank Details for Payment', 'bold', 9), bankTop - 11.5, { size: 8, color: WHITE })
+  rect(L, bankTop - bankH, CW, bankH, null, { stroke: DARK })
+  bankRows.forEach((row, i) => {
+    const by = bankTop - bankHeadH - 12 - i * bankRowH
+    row.forEach(([label, value], k) => {
+      const x = L + 8 + k * (CW / 2)
+      t.text(label, x, by, { size: 8.5, color: MUTED })
+      t.text(value, x + 78, by, { font: 'bold', size: 9 })
+    })
+  })
 
   t.centered('This is a computer-generated invoice.', W / 2, 18, { size: 7, color: MUTED })
   drawFooter(ops)

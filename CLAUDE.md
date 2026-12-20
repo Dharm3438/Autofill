@@ -932,24 +932,37 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   its reason in red (never falls back to a message-only share).
   Tests: `backend/tests/test_site_capture.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
-  `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
-  {invoice_no (admin-typed), date, total, customer_gstin, lines[{key, description, note, hsn, qty, unit, amount, gst_rate}],
+  `services/invoice_no.py`, `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
+  {invoice_no, date, total, customer_gstin, lines[{key, description, details[], serials[], note, hsn, qty, unit, amount, gst_rate}],
   created/updated at+by, sent_at, printed_at}. Opened from an **Invoice** row at the top of the Payment card
   (so both Installations → Manage and the Dashboard's Payment Receipt window have it; `GET /api/installations/{id}`
   adds `invoice` = the short summary for invoice users). The admin picks the total (GST included; buttons for
-  AGREEMENT_SYSTEM_COST / SYSTEM_COST, the draft starts from the agreement cost) and splits it over up to 8 lines
-  (`MAX_LINES`, what fits the page); the draft pre-fills **2 lines** from the customer (`DEFAULT_LINES`: panels + inverter — make, Wp, count,
-  inverter kW, serial, warranties — 70% at 5%, HSN 8541 43; structure, balance of system & installation — the rest
-  at 18%, SAC 9954; to be confirmed by the accountant, all editable). **Each line's amount includes its GST**;
+  AGREEMENT_SYSTEM_COST / SYSTEM_COST, the draft starts from the agreement cost). **A new invoice has exactly two lines**
+  (`DEFAULT_LINES`, keys `kit` / `install`, amounts never typed: `split_total` = 70% rounded half up / the rest, JS copy
+  `splitTotal` in `InvoiceModal.jsx`: change both): **Solar Power Generation System** (70%, HSN 854143, 5%) carrying
+  `details` — up to five rows: "UTL Inverter - 3.6 kW", the inverter's serial number(s) alone, no label (own row; a serial
+  too long for the column is cut onto the next row, `breakLong`), "10 Years performance warranty", "WAAREE Panel -
+  550 W x 6 Nos", "30 Years performance warranty" (`kit_details`: any part the customer lacks is simply left out; every row
+  prints at one size, a row ending in "warranty" in grey) — and `serials` = the panel serial numbers, printed last as plain
+  comma-separated text with no label. Everything about an item wraps inside the description
+  column; the numbers sit on its first row only (`panel_serials`: the site link's
+  `site_panel_serials`, else the DCR's / portal's via `letter_serials`; **none is fine** — the table and the details just don't
+  print; editable in the form, max 40; the form shows the kit as five boxes, `kitRows`); **Solar Panel Installation** (30%, HSN 995461, 18%). HSN and GST % stay editable.
+  Invoices saved before this (other lines / keys) still open and print: amounts editable, no auto split (`isStandard`).
+  **Each line's amount includes its GST**;
   the tax is worked backwards in paise (`line_tax` / `invoice_totals`, JS copy `lineTax` / `invoiceTotals`:
   change both), so the lines always add up to the total (the server refuses a save that doesn't, 422). CGST + SGST
-  only (intra-state, place of supply 27). **The invoice number is typed by the admin** (required; up to 40
-  letters, digits and / - . _, `INVOICE_NO_RE`, JS copy in `InvoiceModal.jsx`; may be changed later) and is
-  unique across customers, case ignored (409; partial unique index on `invoice.invoice_no`). Invoice date: not in the future, not before
+  only (intra-state, place of supply 27). **The invoice number is automatic** (`services/invoice_no.py`): `INV/<FY>/5000`,
+  5001, … per financial year of the invoice date, from the `counters` doc `invoice:<fy>`, given on the **first save** and
+  never changed after (a number typed in the request is ignored; the draft shows the next one as a preview, nothing used up).
+  A save that fails after the number was taken leaves a gap (never reused). It skips a number an older hand-typed invoice
+  already holds; unique across customers, case ignored (409; partial unique index on `invoice.invoice_no`). Invoice date: not in the future, not before
   2020 (`check_work_day`). A save sends `base_updated_at`; someone else's save in between → 409. The PDF is drawn
   in the browser (shared green letterhead `drawLetterhead(ops, t, head)` with the quotation's Chalisgaon header,
-  `INVOICE_HEAD`; signed stamp; amounts as "Rs." since the standard fonts lack ₹); "Received so far / Balance"
-  prints only when the invoice total = SYSTEM_COST. Download / Print / WhatsApp (two steps like receipts) need the
+  `INVOICE_HEAD`; our GSTIN + state code under it; signed stamp; amounts as "Rs." since the standard fonts lack ₹); a small
+  grey "Payment status: Received … · Balance …" line prints only when the invoice total = SYSTEM_COST. Terms + sign-off
+  and the "Bank Details for Payment" box (`BANK` from `quotationPdf.js`) sit at the foot of the page (they follow the items
+  only when those reach that far). No GST declaration line for now. Download / Print / WhatsApp (two steps like receipts) need the
   invoice saved; Print and WhatsApp set `printed_at` / `sent_at` (`PUT /api/invoices/{id}/mark`). `invoice` is a
   payment field in customer answers (`_PAYMENT_FIELDS`). Activity: `invoice_saved` (old → new date, total, GSTIN,
   each line's amount @ rate), `invoice_sent`, `invoice_printed`. Tests: `backend/tests/test_invoices.py`.
@@ -1100,7 +1113,7 @@ submitted_at, ip_address
 
 ### Invoices (admin only, `invoices:manage`)
 - `GET /api/invoices/{customer_id}`       — customer details, received total, the saved invoice (+ `totals`) or a pre-filled `draft`
-- `PUT /api/invoices/{customer_id}`       — save `{invoice_no, date, total, customer_gstin?, lines[], base_updated_at}`; `invoice_no` required, unique (409)
+- `PUT /api/invoices/{customer_id}`       — save `{date, total, customer_gstin?, lines[], base_updated_at}`; a new invoice is numbered here (`INV/<FY>/5000…`)
 - `PUT /api/invoices/{customer_id}/mark`  — `{what: sent|printed}`
 
 ### Users (admin only)
