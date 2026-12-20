@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, RefreshCw, RotateCcw, Check, Flashlight, Zap } from 'lucide-react'
+import { useBackClose } from '../utils/backClose'
 
 // Full-screen camera (rear camera first) for site photos, the installation
 // photo and office uploads. **The whole picture**: the screen shows the whole
@@ -88,6 +89,7 @@ async function canvasToJpegFile(canvas) {
 }
 
 export default function FullScreenCamera({ title = 'Installation photo', onCapture, onClose }) {
+  useBackClose(true, onClose)   // the phone's Back closes the camera, not the page
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const fallbackRef = useRef(null)

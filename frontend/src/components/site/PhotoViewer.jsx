@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, ExternalLink, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { useBackClose } from '../../utils/backClose'
 
 // A photo from site, big, on the same page (Site work review): zoom (wheel,
 // pinch, buttons, double-click), drag to move, rotate, ← / → through the
@@ -16,6 +17,7 @@ const START = { s: 1, x: 0, y: 0 }
 const photoId = (item) => `${item.part || ''}/${item.key}`
 
 export default function PhotoViewer({ items, index = 0, onClose, field, footer, onRotate, simple = false }) {
+  useBackClose(true, onClose)   // the phone's Back closes the photo, not the page
   const [i, setI] = useState(Math.min(Math.max(index, 0), items.length - 1))
   const [view, setView] = useState(START)
   const [turned, setTurned] = useState({})   // photoId -> degrees, turned while open

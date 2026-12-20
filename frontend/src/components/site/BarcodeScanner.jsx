@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Flashlight, Keyboard } from 'lucide-react'
 import { getBarcodeReader } from '../../utils/barcodeScan'
+import { useBackClose } from '../../utils/backClose'
 
 // Full-screen live scanner. Reads a few frames a second; each code found goes
 // to `onCode(text, format)`, which answers {ok, message, done}: ok = taken
@@ -140,6 +141,7 @@ function beep(ok) {
 }
 
 export default function BarcodeScanner({ title, hint, progress, onCode, onClose, onTypeInstead }) {
+  useBackClose(true, onClose)   // the phone's Back closes the scanner, not the page
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const lastRef = useRef({ text: '', at: 0 })
