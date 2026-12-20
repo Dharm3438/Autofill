@@ -26,6 +26,10 @@ and what the Status tab shows:
            matches, the MIS behind the list (its dates aren't in yet), the
            list's Reverification / Duplicate flags
 
+`sync` only works things out: nothing is written until the admin approves
+(routers/subsidy_check.py `apply-status`). `missing` = customers that were on
+the portal and are in neither file now.
+
 Only the portal fields above are written; customer details and checklist steps
 are never touched (Subsidy Received is ticked only by the Subsidy tab's Mark).
 routers/subsidy_check.py writes `updates`.
@@ -126,6 +130,7 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
     moves = defaultdict(list)
     todo = {k: [] for k in OUR_STAGES}
     look = []
+    missing = []                       # were on the portal, in neither file now
     matched = set()
 
     for ln, c in match(lines, customers):
@@ -185,7 +190,7 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
         counts[NOT_ON_PORTAL] += 1
         before = customer_stage(c)
         if before != NOT_ON_PORTAL:
-            moves[(before, NOT_ON_PORTAL)].append({**_person(c), "status": None, "date": None})
+            missing.append({**_person(c), "last_stage": before, "last_stage_label": STAGE_LABEL[before]})
         if c.get("portal_found") is not False or c.get("portal_stage") != NOT_ON_PORTAL:
             updates.append((c["_id"], {"portal_found": False, "portal_stage": NOT_ON_PORTAL,
                                        "portal_checked_at": now}))
@@ -211,7 +216,8 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
         "moves": move_list,
         "todo": todo,
         "look": look,
-        "summary": {"moved": sum(len(m["people"]) for m in move_list),
+        "missing": sorted(missing, key=lambda r: r["name"] or ""),
+        "summary": {"moved": sum(len(m["people"]) for m in move_list), "missing": len(missing),
                     "todo": sum(len(v) for v in todo.values()),
                     "look": len(look), "updated": len(updates)},
     }

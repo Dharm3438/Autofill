@@ -8,13 +8,16 @@ here, tick them).
 POST /api/subsidy-check              upload the file(s) (`files`) → sync portal status, compare, save the check
 GET  /api/subsidy-check              past checks (newest first), counts only
 GET  /api/subsidy-check/{id}         one check with its lists
+POST /api/subsidy-check/{id}/apply-status  {customer_ids, details}: save the status changes the admin
+                                     approved (the upload itself saves nothing)
 POST /api/subsidy-check/{id}/mark    {customer_ids}: tick Subsidy Received for those
                                      in the check's `new` list, with the portal's
                                      disbursed date, "Done by" Portal MIS
 
-The status sync is services/portal_status.py: an upload writes each customer's
-`portal`, `loan`, `portal_found` and `portal_stage` (only where they changed),
-nothing else. The subsidy comparison is services/subsidy_check.py; only Mark ticks steps (through
+The status sync is services/portal_status.py: an upload works out each customer's
+`portal`, `loan`, `portal_found` and `portal_stage` changes and keeps them on the check as
+`pending`; nothing is written to customers until the admin approves (apply-status). The
+Status tab lists the stage moves and the customers missing from the portal, each with a tick. The subsidy comparison is services/subsidy_check.py; only Mark ticks steps (through
 services/work_steps.tick, source "portal") and saves the portal's subsidy
 amount + disbursed date on the customer's `portal` (Request payments reads
 portal.subsidy_amount).
@@ -62,6 +65,24 @@ def _summary(doc: dict) -> dict:
     }
 
 
+def _approval_ids(doc: dict) -> tuple[set, set]:
+    """(ids the admin ticks one by one: stage moves + missing, ids refreshed together as "details")."""
+    status = doc.get("status") or {}
+    listed = {p["customer_id"] for m in status.get("moves") or [] for p in m["people"]}
+    listed |= {r["customer_id"] for r in status.get("missing") or []}
+    pending = {p["customer_id"] for p in doc.get("pending") or []}
+    return listed & pending, pending - listed
+
+
+def _approval(doc: dict) -> dict:
+    """What still waits for approval. Checks made before approval existed have no `pending`."""
+    applied = set(doc.get("applied") or [])
+    listed, details = _approval_ids(doc)
+    return {"ticks": sorted(listed - applied),      # rows still waiting for a tick
+            "details": len(details - applied),      # plain refreshes that move nobody
+            "waiting": len((listed | details) - applied)}
+
+
 def _full(doc: dict) -> dict:
     ticked = set(doc.get("ticked") or [])
     return {
@@ -70,6 +91,7 @@ def _full(doc: dict) -> dict:
         "coming": doc.get("coming") or [],
         "look": doc.get("look") or [],
         "status": doc.get("status"),
+        "approval": _approval(doc),
     }
 
 
@@ -119,10 +141,7 @@ async def upload_check(files: list[UploadFile] = File(default=[]), file: UploadF
     customers = [c async for c in db.customers.find({}, {**CUSTOMER_FIELDS, **portal_status.SYNC_FIELDS})]
     now = datetime.now(timezone.utc).isoformat()
     status = portal_status.sync(lines, customers, now)
-    updates = status.pop("updates")
-    if updates:
-        await db.customers.bulk_write([UpdateOne({"_id": oid}, {"$set": fields}) for oid, fields in updates],
-                                      ordered=False)
+    updates = status.pop("updates")      # kept on the check; written only on approval
     # Without the MIS there are no disbursed dates or amounts: no subsidy comparison.
     result = compare(lines, customers) if mis[1] else {"counts": {"lines": len(lines)}, "new": [], "coming": [],
                                                        "look": []}
@@ -137,6 +156,8 @@ async def upload_check(files: list[UploadFile] = File(default=[]), file: UploadF
         "subsidy_checked": bool(mis[1]),
         **result,
         "status": status,
+        "pending": [{"customer_id": str(oid), "fields": fields} for oid, fields in updates],
+        "applied": [],
         "ticked": [],
     }
     res = await db.subsidy_checks.insert_one(doc)
@@ -149,8 +170,9 @@ async def upload_check(files: list[UploadFile] = File(default=[]), file: UploadF
 @router.get("")
 async def list_checks(user=Depends(require(P.SUBSIDY_CHECK))):
     db = get_db()
-    docs = [d async for d in db.subsidy_checks.find({}, {"new": 0, "coming": 0, "look": 0, "status.moves": 0,
-                                                                     "status.todo": 0, "status.look": 0})
+    docs = [d async for d in db.subsidy_checks.find({}, {"new": 0, "coming": 0, "look": 0, "pending": 0, "status.moves": 0,
+                                                                     "status.todo": 0, "status.look": 0,
+                                                                     "status.missing": 0})
             .sort("at", -1).limit(HISTORY_LIMIT)]
     return {"success": True, "data": [_summary(d) for d in docs]}
 
@@ -220,3 +242,41 @@ async def mark_received(check_id: str, body: MarkIn, user=Depends(require(P.SUBS
         msg += f"; {len(failed)} couldn't be ticked"
     return {"success": True, "message": msg,
             "data": {"check": _full(doc), "ticked": ticked, "already": already, "failed": failed}}
+
+
+class ApplyIn(BaseModel):
+    customer_ids: list[str] = Field(default_factory=list, max_length=5000)
+    details: bool = False      # also save the plain refreshes (dates, loan) that move nobody
+
+
+@router.post("/{check_id}/apply-status")
+async def apply_status(check_id: str, body: ApplyIn, user=Depends(require(P.SUBSIDY_CHECK))):
+    db = get_db()
+    doc = await _check(db, check_id)
+    newer = [d async for d in db.subsidy_checks.find({"at": {"$gt": doc["at"]}}, {"_id": 1}).limit(1)]
+    if newer:
+        raise HTTPException(status_code=409, detail="A newer upload exists. Approve from that one.")
+    fields = {p["customer_id"]: p["fields"] for p in doc.get("pending") or []}
+    listed, details = _approval_ids(doc)
+    chosen = list(dict.fromkeys(body.customer_ids))
+    if any(cid not in listed for cid in chosen):
+        raise HTTPException(status_code=400, detail="Some customers aren't in this upload's list. Reload the page.")
+    applied = set(doc.get("applied") or [])
+    ids = [cid for cid in [*chosen, *(sorted(details) if body.details else [])] if cid not in applied]
+    if not ids:
+        raise HTTPException(status_code=400, detail="Nothing to approve")
+
+    await db.customers.bulk_write([UpdateOne({"_id": ObjectId(cid)}, {"$set": fields[cid]}) for cid in ids],
+                                  ordered=False)
+    await db.subsidy_checks.update_one({"_id": doc["_id"]}, {"$addToSet": {"applied": {"$each": ids}}})
+
+    status = doc.get("status") or {}
+    moved = {p["customer_id"] for m in status.get("moves") or [] for p in m["people"]}
+    gone = [r for r in status.get("missing") or [] if r["customer_id"] in set(ids)]
+    await activity.record("portal_status_applied", user, detail={
+        "file": doc.get("file_name"),
+        "moved": len(moved & set(ids)), "details": len(set(ids) - moved - {r["customer_id"] for r in gone}),
+        "missing": [{"name": r.get("name"), "from": r.get("last_stage_label")} for r in gone]})
+    doc = await _check(db, check_id)
+    return {"success": True, "message": f"Saved {len(ids)} customer{'s' if len(ids) != 1 else ''}",
+            "data": _full(doc)}

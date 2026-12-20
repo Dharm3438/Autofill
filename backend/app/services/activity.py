@@ -40,6 +40,7 @@ ACTIONS = {
     "payments_import_undone": "Undid a Tally payment import",
     "subsidy_check_uploaded": "Uploaded the portal MIS (portal status + subsidies)",
     "subsidy_check_marked": "Ticked subsidies received from the portal MIS",
+    "portal_status_applied": "Approved portal status changes",
     "documents_generated": "Generated documents",
     "file_uploaded": "Uploaded a file",
     "signing_link_sent": "Sent a signing link",
