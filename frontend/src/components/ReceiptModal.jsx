@@ -7,7 +7,7 @@ import {
   drawReceipt, printReceiptCanvases, receiptData, receiptImageFile, receiptMessage, receiptPrintTitle,
 } from '../utils/receiptImage'
 import { printCanvases } from '../utils/print'
-import { canShareFile, downloadFile, openWhatsApp } from '../utils/share'
+import { downloadFile, isTouchDevice, canShareFile, openWhatsApp, shareOrDownload } from '../utils/share'
 
 const btn = 'inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50'
 const waSolid = `${btn} bg-[#25D366] text-white hover:bg-[#1ebe5b]`
@@ -32,6 +32,7 @@ export default function ReceiptModal({ customerId, receiptNo, entries, customer,
   const preview = useMemo(() => (r ? drawReceipt(document.createElement('canvas'), r).toDataURL('image/jpeg', 0.85) : ''), [r])
   const [file, setFile] = useState(null)
   const [messageSent, setMessageSent] = useState(false)
+  const [sharingNow, setSharingNow] = useState(false)
 
   useEffect(() => {
     if (!r) return
@@ -60,7 +61,7 @@ export default function ReceiptModal({ customerId, receiptNo, entries, customer,
 
   if (!r) return null
   const p = r.payment
-  const canShare = file ? canShareFile(file) : false
+  const canShare = file ? isTouchDevice() && canShareFile(file) : false
 
   async function recordSent() {
     try {
@@ -99,18 +100,17 @@ export default function ReceiptModal({ customerId, receiptNo, entries, customer,
   }
 
   async function shareImage() {
-    if (!file) return
+    if (!file || sharingNow) return
+    setSharingNow(true)
     try {
-      if (canShare) {
-        await navigator.share({ files: [file] })
-      } else {
-        downloadFile(file)
-        toast.success('Receipt downloaded. Drag it into the WhatsApp chat.')
-      }
-      recordSent()
+      const how = await shareOrDownload(file)
+      if (how === 'downloaded') toast.success('Receipt downloaded. Drag it into the WhatsApp chat.')
+      if (how !== 'busy') recordSent()
     } catch (err) {
       if (err?.name === 'NotAllowedError') toast.error('Tap Share receipt again.')
       else if (err?.name !== 'AbortError') toast.error("Couldn't open sharing. Use Download instead.")
+    } finally {
+      setSharingNow(false)
     }
   }
 
@@ -151,8 +151,8 @@ export default function ReceiptModal({ customerId, receiptNo, entries, customer,
             <button className={`${messageSent ? waOutline : waSolid} justify-center`} onClick={sendMessage}>
               {messageSent ? <Check className="w-4 h-4" /> : <span className="font-bold">1</span>} Send message
             </button>
-            <button className={`${messageSent ? waSolid : waOutline} justify-center`} onClick={shareImage} disabled={!file}>
-              <span className="font-bold">2</span> Share receipt
+            <button className={`${messageSent ? waSolid : waOutline} justify-center`} onClick={shareImage} disabled={!file || sharingNow}>
+              {sharingNow ? <Loader2 className="w-4 h-4 animate-spin" /> : <span className="font-bold">2</span>} Share receipt
             </button>
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">

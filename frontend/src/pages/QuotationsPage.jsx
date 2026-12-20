@@ -19,7 +19,7 @@ import {
   drawQuotationPreview, printQuotation, quotationPdfFile, subsidyForKw, DEFAULT_HEADER,
   CABLE_SIZES, defaultCable, INSTALLATION_TYPES, PHASES,
 } from '../utils/quotationPdf'
-import { canShareFile, downloadFile, openWhatsApp } from '../utils/share'
+import { canShareFile, downloadFile, isTouchDevice, openWhatsApp, shareOrDownload } from '../utils/share'
 
 // Quotations page (every role). Two tabs:
 // - Make quotation: fill in a prospect's details and the system offered, see
@@ -212,7 +212,7 @@ function useIsWide() {
 // takes a few milliseconds and builds no PDF, so this only skips mid-word redraws.
 const PREVIEW_DELAY_MS = 250
 
-const canShareFiles = canShareFile(new File([''], 'q.pdf', { type: 'application/pdf' }))
+const canShareFiles = isTouchDevice() && canShareFile(new File([''], 'q.pdf', { type: 'application/pdf' }))
 
 function Field({ label, hint, children, className = '' }) {
   return (
@@ -452,12 +452,8 @@ export default function QuotationsPage() {
     const saving = save({ quiet: true })
     try {
       const file = await quotationPdfFile(p)
-      if (canShareFiles) {
-        await navigator.share({ files: [file] })
-      } else {
-        downloadFile(file)
-        toast.success('PDF downloaded. Drag it into the WhatsApp chat.')
-      }
+      const how = await shareOrDownload(file)
+      if (how === 'downloaded') toast.success('PDF downloaded. Drag it into the WhatsApp chat.')
     } catch (err) {
       if (err?.name === 'NotAllowedError') toast.error('Tap Send PDF again.')
       else if (err?.name !== 'AbortError') toast.error("Couldn't open sharing. Use Download instead.")
