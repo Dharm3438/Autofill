@@ -1047,6 +1047,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`camTorchSetup` in `public/signing.html`) — shows a **Light** button that keeps the phone's light on where the
   browser can switch it (track `torch`: Android Chrome). Where it can't (iPhone), the rear camera shows **Flash**
   instead, which opens the phone's own camera app (its flash works there) through the existing capture input.
+- **Phone Back button** (`utils/backClose.js`, `useBackClose(open, onClose)`): Back closes what is open on top — a camera
+  (`FullScreenCamera`), the scanner, the photo viewer, a part of the site link (back to its list of parts) — instead of
+  leaving the page (a worker who opened the link from WhatsApp landed back in WhatsApp). Each open layer pushes one
+  history entry (same URL, router state kept); closing it on screen takes the entry back out. New full-screen layers
+  on the site link use it.
 - **Site / upload camera** (`FullScreenCamera.jsx`): the screen shows the **whole camera frame** (object-contain, black
   bars) and the whole frame is saved, so what is seen is what is kept. Zoom buttons on the rear camera: 1 · 2 · 3 · 4,
   plus **0.5** only where the browser reaches the wide lens (an ultra-wide camera listed by name, `ULTRA_WIDE_LABEL`, or a
