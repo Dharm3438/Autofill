@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Search, RefreshCw, Phone, Copy, X, AlertCircle, MessageCircle, PauseCircle, ChevronRight, ChevronDown,
+  Search, RefreshCw, Phone, Copy, X, AlertCircle, PauseCircle, ChevronRight, ChevronDown,
   ArrowUpDown, Info, CheckCircle2, ExternalLink, Check, UserCheck, Pencil,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -13,6 +13,7 @@ import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
 import { portalDays, portalDaysTone } from '../utils/portalDays'
 import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
+import WhatsAppIcon from '../components/WhatsAppIcon'
 import { searchWords, searchPlan, matchesWords, onlySimilar, exactFirst } from '../utils/search'
 import { useConfirm } from '../utils/useConfirm'
 import InstallationModal from '../components/InstallationModal'
@@ -878,7 +879,7 @@ export default function TodayPage() {
               {workers && byWorker.size > 0 && (
                 <div className="px-4 sm:px-5 py-2.5 border-b border-gray-100 dark:border-white/5 bg-gray-50/70 dark:bg-white/[0.02] flex flex-wrap items-center gap-2">
                   <span className={`text-[12px] font-semibold ${muted} inline-flex items-center gap-1.5 mr-1`}>
-                    <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" /> Send each worker their list
+                    <WhatsAppIcon className="w-3.5 h-3.5 text-[#25D366]" /> Send each worker their list
                   </span>
                   {[...byWorker.entries()].map(([w, ids]) => (
                     <button
@@ -1244,7 +1245,7 @@ function Row({ r, p, similar, team, canWrite, busy, jobs, slots, canHold, openin
                 <Slot w={SLOT_W.icon}>
                   {open && who && (
                     <button onClick={() => onSend(r, who)} className={`${iconBtn} text-[#128C7E] dark:text-[#25D366]`} title={SITE_LINK_JOBS.has(j.job) ? `Send ${who} their photo link for ${p.name} on WhatsApp` : `Send ${p.name}'s details to ${who} on WhatsApp`} aria-label={`Send ${p.name} to ${who} on WhatsApp`}>
-                      <MessageCircle className="w-4 h-4" />
+                      <WhatsAppIcon className="w-4 h-4" />
                     </button>
                   )}
                 </Slot>
