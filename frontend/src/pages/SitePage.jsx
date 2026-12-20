@@ -13,6 +13,7 @@ import { readExifGps } from '../utils/exifGps'
 import { makeGeoPhoto, placeOf, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { openWhatsApp } from '../utils/share'
+import { useBackClose } from '../utils/backClose'
 import {
   canShareFiles, copyText, isIOS, loadSharePhotos, MAX_FILES_PER_SHARE, sentParts, shareMessage,
 } from '../utils/siteShare'
@@ -418,6 +419,8 @@ export default function SitePage() {
   const [inFlight, setInFlight] = useState(() => new Set())   // photo `at`s uploading now
   const [bgTick, setBgTick] = useState(0)             // bumps to retry background uploads
   const retryRef = useRef({})
+  // The phone's Back from a part goes to the list of parts, not out of the link.
+  useBackClose(!!part, () => setPart(null))
   // The drafts as of now (state lags a render): every change goes through
   // commit(), so uploads finishing in the background never undo each other.
   const draftsRef = useRef({})
