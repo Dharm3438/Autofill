@@ -1028,6 +1028,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`camTorchSetup` in `public/signing.html`) — shows a **Light** button that keeps the phone's light on where the
   browser can switch it (track `torch`: Android Chrome). Where it can't (iPhone), the rear camera shows **Flash**
   instead, which opens the phone's own camera app (its flash works there) through the existing capture input.
+- **Site / upload camera** (`FullScreenCamera.jsx`): the screen shows the **whole camera frame** (object-contain, black
+  bars) and the whole frame is saved, so what is seen is what is kept. Zoom buttons on the rear camera: 1 · 2 · 3 · 4,
+  plus **0.5** only where the browser reaches the wide lens (an ultra-wide camera listed by name, `ULTRA_WIDE_LABEL`, or a
+  camera zoom range below 1). The camera's own `zoom` is used where it has one (most Android); elsewhere digital zoom
+  (the picture scaled on screen, and exactly the part on screen saved, `shownFrame`). A "Too dark" note (average
+  brightness < `DARK_LEVEL`) points to Light / Flash. No blur check, no grid, by choice: keep it simple for workers.
 - **Printing** (`utils/print.js`, `printCanvases`): canvases → PNGs in a print-only block, `@media print` hides the
   rest, `window.print()`. Works on phones too (printing an iframe or a PDF blob doesn't). `@page` margin 0 keeps the
   browser's URL/date off the paper; sheets stay 296 mm tall so nothing spills onto a second page.
