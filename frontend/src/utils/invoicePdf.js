@@ -189,17 +189,30 @@ function layoutInvoice(d, inv, reg, bold) {
   // Everything about an item stays inside the description column; the numbers
   // sit on its first row only.
   const isWarranty = (d) => /warranty\s*$/i.test(d)
+  // A word wider than the column (a long serial number) is cut into pieces that fit,
+  // so it wraps onto the next row instead of running into the numbers.
+  const breakLong = (text, font, size) => String(text).split(/\s+/).map((w) => {
+    if (t.widthOf(w, font, size) <= descW) return w
+    const parts = []
+    let cur = ''
+    for (const ch of w) {
+      if (cur && t.widthOf(cur + ch, font, size) > descW) { parts.push(cur); cur = '' }
+      cur += ch
+    }
+    return [...parts, cur].join(' ')
+  }).join(' ')
   inv.lines.forEach((l, i) => {
     const rich = !!((l.details && l.details.length) || (l.serials && l.serials.length))
     const rows = []   // {s, size, font, color, lead}: lead = space taken above the baseline
     const add = (text, size, opts = {}, lead = size + 2.5) => {
-      t.wrapRuns([{ s: text, font: opts.font || 'reg' }], size, descW).forEach((ln, k) => {
+      t.wrapRuns([{ s: breakLong(text, opts.font || 'reg', size), font: opts.font || 'reg' }], size, descW).forEach((ln, k) => {
         rows.push({ s: ln.map((w) => w.s).join(' '), size, font: opts.font || 'reg', color: opts.color, lead: k ? size + 2.5 : lead })
       })
     }
     add(l.description || '', rich ? 9.4 : 8.8, { font: rich ? 'bold' : 'reg' }, 0)
     ;(l.details || []).forEach((d) => {
       if (isWarranty(d)) add(d, 7.4, { color: MUTED }, 9.4)
+      else if (/^inverter no/i.test(d)) add(d, 7.8, {}, 10)
       else add(d, 8.2, {}, 12.5)
     })
     if (l.note) add(l.note, 7.3, { color: MUTED }, 10)

@@ -37,21 +37,22 @@ const splitSerials = (v) => {
   })
 }
 
-// The kit's four rows in the form: inverter, its warranty, panel, its warranty
-// (saved without the empty ones; the PDF prints a row ending in "warranty" small under its item).
-const KIT_ROW_HINTS = ['Inverter: make - kW - Inverter No', 'Inverter warranty, e.g. 10 Years performance warranty',
+// The kit's rows in the form: inverter, inverter no. (its own row: serials can be long),
+// inverter warranty, panel, panel warranty. Saved without the empty ones; the PDF prints
+// a row ending in "warranty" small under its item.
+const KIT_ROW_HINTS = ['Inverter: make - kW', 'Inverter No: serial number(s)', 'Inverter warranty, e.g. 10 Years performance warranty',
   'Panel: make - watt x nos', 'Panel warranty, e.g. 30 Years performance warranty']
 function kitRows(details) {
-  const isW = (d) => /warranty\s*$/i.test(d)
-  const out = ['', '', '', '']
-  let slot = 0
+  if (details.length > KIT_ROW_HINTS.length) return details
+  const out = ['', '', '', '', '']
+  let panelSeen = false
   for (const d of details) {
-    // each item goes to the next item slot (0, 2); a warranty to the slot after its item
-    if (isW(d)) { const w = slot % 2 === 1 ? slot : slot + 1; if (w < 4) out[w] = d; slot = w + 1 } else {
-      const it = slot % 2 === 0 ? slot : slot + 1; if (it < 4) out[it] = d; slot = it + 1
-    }
+    if (/^inverter no/i.test(d)) out[1] = d
+    else if (/warranty\s*$/i.test(d)) out[panelSeen ? 4 : 2] = d
+    else if (!out[0] && !panelSeen && !/panel/i.test(d)) out[0] = d
+    else { out[3] = d; panelSeen = true }
   }
-  return details.length > 4 ? details : out
+  return out
 }
 
 // A new-format invoice: the generation system + installation, amounts always 70 / 30.

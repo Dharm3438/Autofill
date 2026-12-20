@@ -58,7 +58,7 @@ class InvoiceLine(BaseModel):
     key: Optional[str] = Field(default=None, max_length=20)
     description: str = Field(min_length=1, max_length=160)
     note: Optional[str] = Field(default=None, max_length=160)   # small second line (old invoices)
-    details: List[str] = Field(default_factory=list, max_length=4)   # inverter / panel lines under the description
+    details: List[str] = Field(default_factory=list, max_length=6)   # inverter / panel lines under the description
     serials: List[str] = Field(default_factory=list, max_length=MAX_SERIALS)  # panel serial numbers (table below)
     hsn: Optional[str] = Field(default=None, max_length=12)
     qty: float = Field(gt=0, le=100000)
@@ -215,9 +215,10 @@ def _years(n) -> str | None:
 
 
 def kit_details(c: dict) -> list:
-    """Up to four rows under "Solar Power Generation System", each built from what
+    """Up to five rows under "Solar Power Generation System", each built from what
     the customer has (a missing serial, size or warranty is simply left out):
-        "UTL Inverter - 3.6 kW - Inverter No: S3A1"
+        "UTL Inverter - 3.6 kW"
+        "Inverter No: S3A1"                (own row: serials can be long)
         "10 Years performance warranty"
         "WAAREE Panel - 550 W x 6 Nos"
         "30 Years performance warranty"
@@ -226,17 +227,19 @@ def kit_details(c: dict) -> list:
     inverter = [
         f"{c.get('INVERTER_MAKE') or ''} Inverter".strip(),
         f"{inv_kw} kW" if inv_kw else None,
-        f"Inverter No: {c['INVERTER_SR_NO']}" if c.get("INVERTER_SR_NO") else None,
     ]
     panel = [
         f"{c.get('PANEL_COMPANY') or ''} Panel".strip(),
         (f"{watt} W" + (f" x {count} Nos" if count else "")) if watt else (f"{count} Nos" if count else None),
     ]
+    sr_no = (c.get("INVERTER_SR_NO") or "").strip()
     out = []
     for parts, own, years in ((inverter, "INVERTER_MAKE", c.get("INVERTER_GUARANTEE")),
                               (panel, "PANEL_COMPANY", c.get("PANEL_GUARANTEE"))):
-        if any(parts[1:]) or c.get(own):
+        if any(parts[1:]) or c.get(own) or (parts is inverter and sr_no):
             out.append(" - ".join(x for x in parts if x)[:160])
+            if parts is inverter and sr_no:
+                out.append(f"Inverter No: {sr_no}"[:160])
             if _years(years):
                 out.append(f"{_years(years)} performance warranty")
     return out

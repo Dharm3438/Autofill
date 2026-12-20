@@ -928,13 +928,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   AGREEMENT_SYSTEM_COST / SYSTEM_COST, the draft starts from the agreement cost). **A new invoice has exactly two lines**
   (`DEFAULT_LINES`, keys `kit` / `install`, amounts never typed: `split_total` = 70% rounded half up / the rest, JS copy
   `splitTotal` in `InvoiceModal.jsx`: change both): **Solar Power Generation System** (70%, HSN 854143, 5%) carrying
-  `details` — up to four rows: "UTL Inverter - 3.6 kW - Inverter No: …", "10 Years performance warranty", "WAAREE Panel -
+  `details` — up to five rows: "UTL Inverter - 3.6 kW", "Inverter No: …" (own row; a serial too long for the column is cut
+  onto the next row, `breakLong`), "10 Years performance warranty", "WAAREE Panel -
   550 W x 6 Nos", "30 Years performance warranty" (`kit_details`: any part the customer lacks is simply left out; a row
   ending in "warranty" prints smaller and grey under its item) — and `serials` = the panel serial numbers, printed as plain
   comma-separated text under a "Panel serial nos. (N)" label. Everything about an item wraps inside the description
   column; the numbers sit on its first row only (`panel_serials`: the site link's
   `site_panel_serials`, else the DCR's / portal's via `letter_serials`; **none is fine** — the table and the details just don't
-  print; editable in the form, max 40; the form shows the kit as four boxes, `kitRows`); **Solar Panel Installation** (30%, HSN 995461, 18%). HSN and GST % stay editable.
+  print; editable in the form, max 40; the form shows the kit as five boxes, `kitRows`); **Solar Panel Installation** (30%, HSN 995461, 18%). HSN and GST % stay editable.
   Invoices saved before this (other lines / keys) still open and print: amounts editable, no auto split (`isStandard`).
   **Each line's amount includes its GST**;
   the tax is worked backwards in paise (`line_tax` / `invoice_totals`, JS copy `lineTax` / `invoiceTotals`:
