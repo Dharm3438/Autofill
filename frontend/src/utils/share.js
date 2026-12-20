@@ -48,6 +48,30 @@ export function canShareFile(file) {
   }
 }
 
+// The browser's share sheet can hold only one request at a time, and on Windows
+// it is the system Share window: asking again while it is open (a second tap,
+// or a share left open behind the browser) can leave it frozen. So there is
+// one share at a time, and computers (no touch screen) download the file
+// instead of opening that window. Returns 'shared' | 'downloaded' | 'busy'.
+let sharing = false
+export function isTouchDevice() {
+  return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+}
+export async function shareOrDownload(file) {
+  if (sharing) return 'busy'
+  if (!isTouchDevice() || !canShareFile(file)) {
+    downloadFile(file)
+    return 'downloaded'
+  }
+  sharing = true
+  try {
+    await navigator.share({ files: [file] })
+    return 'shared'
+  } finally {
+    sharing = false
+  }
+}
+
 export function downloadFile(file) {
   const url = URL.createObjectURL(file)
   const a = document.createElement('a')

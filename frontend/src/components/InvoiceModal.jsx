@@ -7,7 +7,7 @@ import { getInvoice, markInvoice, saveInvoice } from '../api/invoices'
 import {
   buildInvoicePdf, drawInvoicePreview, invoiceFileName, invoiceMessage, invoiceTotals, paise, printInvoice,
 } from '../utils/invoicePdf'
-import { canShareFile, downloadFile, openWhatsApp } from '../utils/share'
+import { canShareFile, downloadFile, isTouchDevice, openWhatsApp, shareOrDownload } from '../utils/share'
 import { fmtINR, fmtLocalDay } from '../utils/format'
 import { localToday, workDayProblem, EARLIEST_WORK_DAY } from '../utils/workDay'
 import { useConfirm } from '../utils/useConfirm'
@@ -264,12 +264,8 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
     setBusy('share')
     try {
       const file = await pdfFile()
-      if (canShareFile(file)) {
-        await navigator.share({ files: [file] }).catch(() => {})
-      } else {
-        downloadFile(file)
-        toast('PDF downloaded: attach it in the WhatsApp chat', { icon: '📎' })
-      }
+      const how = await shareOrDownload(file).catch(() => 'cancelled')
+      if (how === 'downloaded') toast('PDF downloaded: attach it in the WhatsApp chat', { icon: '📎' })
       mark('sent')
     } catch (err) {
       console.error(err)
