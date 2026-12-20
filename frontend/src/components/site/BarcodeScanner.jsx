@@ -9,39 +9,117 @@ import { getBarcodeReader } from '../../utils/barcodeScan'
 // closes the scanner (one-shot scans; the panels scan keeps going until every
 // slot is filled). The same code is not offered again for 2.5 s.
 //
-// onCode's third argument, `snap()`, gives the picture the code was read from
-// (a JPEG Blob of the label around the guide frame, ~50-120 KB), so the office
-// can check every scanned serial against its label.
+// onCode's third argument, `snap()`, gives the picture of the label (a JPEG
+// Blob of the label around the guide frame), so the office can check every
+// scanned serial against it. That picture must be clear:
+//   • it is the very frame the code was read from (the frame is copied first
+//     and read from the copy; reading takes 100-300 ms on an iPhone, and the
+//     live picture taken after it was often a blurred, moved one);
+//   • after the first read the scanner keeps reading for BURST_MS and keeps
+//     the sharpest frame that has the same code; if even that one is very
+//     blurred it says "Hold steady" and keeps trying (for GIVE_UP_MS at most,
+//     then takes the best it saw, so a worker is never stuck);
+//   • on Android, where the browser can take a real still photo
+//     (ImageCapture), it takes one at once and uses it instead when that
+//     photo reads the same code and is at least as sharp.
 
 const SCAN_EVERY_MS = 220
+const BURST_EVERY_MS = 90
+const BURST_MS = 600
+const GIVE_UP_MS = 4000
+const MIN_SHARPNESS = 60     // blur score below this = too blurred to read the label
+const STILL_TIMEOUT_MS = 2000
 const SNAP_MAX_PX = 1100
 const SNAP_QUALITY = 0.72
 const GUIDE_PX = 160   // the guide frame's height on screen (h-40)
 
-// The label around the guide frame, as it is on screen: the visible part of
-// the video (object-cover), cut to a band 3x the guide's height.
-function grabFrame(video) {
+// The whole camera frame, copied (into `c`, reused) before it is read.
+function copyFrame(video, c) {
   const vw = video.videoWidth, vh = video.videoHeight
   if (!vw || !vh) return null
+  if (c.width !== vw) c.width = vw
+  if (c.height !== vh) c.height = vh
+  c.getContext('2d').drawImage(video, 0, 0, vw, vh)
+  return c
+}
+
+// The label around the guide frame, as it is on screen, in the video's own
+// pixels: the visible part of the video (object-cover), cut to a band 3x the
+// guide's height.
+function bandRect(video) {
+  const vw = video.videoWidth, vh = video.videoHeight
   const r = video.getBoundingClientRect()
   const scale = Math.max(r.width / vw, r.height / vh)
   const sw = Math.min(vw, r.width / scale)
   const sh = Math.min(vh, (GUIDE_PX * 3) / scale, r.height / scale)
-  const sx = (vw - sw) / 2, sy = (vh - sh) / 2
+  return { sx: (vw - sw) / 2, sy: (vh - sh) / 2, sw, sh }
+}
+
+// Cut `rect` out of `source` (a frame or a still photo) into a picture at most
+// SNAP_MAX_PX across.
+function cut(source, { sx, sy, sw, sh }) {
   const k = Math.min(1, SNAP_MAX_PX / Math.max(sw, sh))
   const c = document.createElement('canvas')
   c.width = Math.max(1, Math.round(sw * k))
   c.height = Math.max(1, Math.round(sh * k))
-  c.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height)
+  c.getContext('2d').drawImage(source, sx, sy, sw, sh, 0, 0, c.width, c.height)
   return c
 }
 
-function snapper(canvas) {
-  let blob = null
-  return () => {
-    if (!canvas) return Promise.resolve(null)
-    blob ||= new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', SNAP_QUALITY))
-    return blob
+// How sharp a picture is: the variance of its edges (Laplacian), measured at
+// one fixed size so pictures compare fairly. Sharp label ~ thousands, slightly
+// blurred ~ hundreds, too blurred to read < MIN_SHARPNESS.
+function sharpness(source) {
+  const k = Math.min(1, 480 / source.width)
+  const w = Math.max(3, Math.round(source.width * k)), h = Math.max(3, Math.round(source.height * k))
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  ctx.drawImage(source, 0, 0, w, h)
+  const d = ctx.getImageData(0, 0, w, h).data
+  const g = new Float32Array(w * h)
+  for (let i = 0; i < w * h; i++) g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]
+  let sum = 0, sum2 = 0, n = 0
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x
+      const l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]
+      sum += l
+      sum2 += l * l
+      n++
+    }
+  }
+  const mean = sum / n
+  return sum2 / n - mean * mean
+}
+
+const toJpeg = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', SNAP_QUALITY))
+
+// Android: a real still photo from the camera, cut to the same band. Used
+// only when it reads the same code (the label is still the one scanned) and
+// is at least as sharp as the best frame. Null when not possible.
+async function stillBand(track, video, read, text, bestScore) {
+  if (typeof window === 'undefined' || !('ImageCapture' in window) || !track || track.readyState !== 'live') return null
+  try {
+    const blob = await Promise.race([
+      new window.ImageCapture(track).takePhoto(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('slow')), STILL_TIMEOUT_MS)),
+    ])
+    const bmp = await createImageBitmap(blob)
+    const vw = video.videoWidth, vh = video.videoHeight
+    if (!vw || !vh || (bmp.width > bmp.height) !== (vw > vh)) return null   // turned differently: can't line it up
+    // The video is the photo, scaled and with its edges cut (same centre).
+    const s = Math.min(bmp.width / vw, bmp.height / vh)
+    const ox = (bmp.width - vw * s) / 2, oy = (bmp.height - vh * s) / 2
+    const r = bandRect(video)
+    const band = cut(bmp, { sx: ox + r.sx * s, sy: oy + r.sy * s, sw: r.sw * s, sh: r.sh * s })
+    bmp.close?.()
+    const codes = await read(band)
+    if (!codes.some((c) => c.text === text)) return null
+    return sharpness(band) >= bestScore ? band : null
+  } catch {
+    return null
   }
 }
 
@@ -100,30 +178,75 @@ export default function BarcodeScanner({ title, hint, progress, onCode, onClose,
         const read = await getBarcodeReader()
         if (cancelled) return
         setStatus('')
-        timer = setInterval(async () => {
+        // One code being confirmed: {text, format, first, until, best: {band, score}}.
+        let burst = null
+        let stopped = false   // a one-shot scan is done: the scanner is closing
+        const frameCanvas = document.createElement('canvas')
+
+        // The burst is over: hand the code over with its sharpest picture.
+        async function finish(b, video) {
+          const now = Date.now()
+          if (b.best.score < MIN_SHARPNESS && now - b.first < GIVE_UP_MS) {
+            setStatus('Hold steady — keep the label still')
+            b.until = now + BURST_MS   // keep trying, keep the best so far
+            return
+          }
+          burst = null
+          setStatus('')
+          lastRef.current = { text: b.text, at: now }
+          // The picture is made only when the code is taken (onCode calls snap).
+          let photo = null
+          const snap = () => {
+            if (!photo) {
+              const frameJpeg = toJpeg(b.best.band)
+              photo = stillBand(streamRef.current?.getVideoTracks()[0], video, read, b.text, b.best.score)
+                .then((band) => (band ? toJpeg(band) : frameJpeg)).catch(() => frameJpeg)
+            }
+            return photo
+          }
+          const answer = (await onCodeRef.current(b.text, b.format, snap)) || {}
+          beep(Boolean(answer.ok))
+          setResult({ ok: Boolean(answer.ok), text: b.text.trim(), message: answer.message || '' })
+          if (answer.done) { stopped = true; setTimeout(() => onCloseRef.current?.(), 600) }
+        }
+
+        async function tick() {
           const video = videoRef.current
-          if (busy || !video || video.readyState < 2) return
+          if (cancelled || stopped) return
+          if (busy || !video || video.readyState < 2) { timer = setTimeout(tick, SCAN_EVERY_MS); return }
           busy = true
           try {
-            const codes = await read(video)
-            // The frame the code came from, taken before anything moves on.
-            const frame = codes.length ? grabFrame(video) : null
-            for (const code of codes) {
-              const now = Date.now()
-              if (code.text === lastRef.current.text && now - lastRef.current.at < 2500) continue
-              lastRef.current = { text: code.text, at: now }
-              const answer = (await onCodeRef.current(code.text, code.format, snapper(frame))) || {}
-              beep(Boolean(answer.ok))
-              setResult({ ok: Boolean(answer.ok), text: code.text.trim(), message: answer.message || '' })
-              if (answer.done) { setTimeout(() => onCloseRef.current?.(), 600); return }
-              break
+            // Copy the frame first and read the copy: the picture kept is
+            // exactly the one the code was read from.
+            const frame = copyFrame(video, frameCanvas)
+            const codes = frame ? await read(frame) : []
+            const now = Date.now()
+            if (burst) {
+              if (codes.some((c) => c.text === burst.text)) {
+                const band = cut(frame, bandRect(video))
+                const score = sharpness(band)
+                if (score > burst.best.score) burst.best = { band, score }
+              }
+              if (now >= burst.until) await finish(burst, video)
+            } else {
+              for (const code of codes) {
+                if (code.text === lastRef.current.text && now - lastRef.current.at < 2500) continue
+                const band = cut(frame, bandRect(video))
+                burst = { text: code.text, format: code.format, first: now, until: now + BURST_MS,
+                  best: { band, score: sharpness(band) } }
+                setResult(null)
+                setStatus('Hold steady…')
+                break
+              }
             }
           } catch (e) {
             console.warn('scan failed', e)
           } finally {
             busy = false
           }
-        }, SCAN_EVERY_MS)
+          if (!cancelled && !stopped) timer = setTimeout(tick, burst ? BURST_EVERY_MS : SCAN_EVERY_MS)
+        }
+        tick()
       } catch (e) {
         console.warn('camera', e)
         setStatus('The camera could not start. Allow the camera for this site, or type the number.')
@@ -132,7 +255,7 @@ export default function BarcodeScanner({ title, hint, progress, onCode, onClose,
     start()
     return () => {
       cancelled = true
-      clearInterval(timer)
+      clearTimeout(timer)
       streamRef.current?.getTracks().forEach((t) => t.stop())
       streamRef.current = null
     }

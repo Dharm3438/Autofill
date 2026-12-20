@@ -8,13 +8,14 @@ import { ChevronLeft, ChevronRight, ExternalLink, RotateCw, X, ZoomIn, ZoomOut }
 // inverter serial read from that label — so the office types it while looking
 // at it. `footer` is shown under that (e.g. Save serials). Rotation is the
 // photo's own (`item.rotate`, saved by the page through `onRotate(item, deg)`),
-// so a photo opens the way the office last turned it.
+// so a photo opens the way the office last turned it. `simple` (the worker's
+// site page): look and zoom only — no rotate, no Open original.
 
 const MAX_ZOOM = 8
 const START = { s: 1, x: 0, y: 0 }
 const photoId = (item) => `${item.part || ''}/${item.key}`
 
-export default function PhotoViewer({ items, index = 0, onClose, field, footer, onRotate }) {
+export default function PhotoViewer({ items, index = 0, onClose, field, footer, onRotate, simple = false }) {
   const [i, setI] = useState(Math.min(Math.max(index, 0), items.length - 1))
   const [view, setView] = useState(START)
   const [turned, setTurned] = useState({})   // photoId -> degrees, turned while open
@@ -93,8 +94,8 @@ export default function PhotoViewer({ items, index = 0, onClose, field, footer, 
         </div>
         <button type="button" className={btn} onClick={() => zoom(1 / 1.5)} title="Zoom out"><ZoomOut className="w-4 h-4" /></button>
         <button type="button" className={btn} onClick={() => zoom(1.5)} title="Zoom in"><ZoomIn className="w-4 h-4" /></button>
-        <button type="button" className={btn} onClick={rotate} title="Rotate (saved)"><RotateCw className="w-4 h-4" /></button>
-        {item.url && <a href={item.url} target="_blank" rel="noreferrer" className={btn} title="Open original"><ExternalLink className="w-4 h-4" /></a>}
+        {!simple && <button type="button" className={btn} onClick={rotate} title="Rotate (saved)"><RotateCw className="w-4 h-4" /></button>}
+        {item.url && !simple && <a href={item.url} target="_blank" rel="noreferrer" className={btn} title="Open original"><ExternalLink className="w-4 h-4" /></a>}
         <button type="button" className={btn} onClick={onClose} title="Close (Esc)"><X className="w-5 h-5" /></button>
       </div>
 

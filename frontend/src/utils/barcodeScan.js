@@ -34,15 +34,16 @@ async function zxingReader() {
   })
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  return async (video) => {
-    const w = video.videoWidth
-    const h = video.videoHeight
+  // `source`: the live video, a copied frame or a still photo (a canvas).
+  return async (source) => {
+    const w = source.videoWidth || source.width
+    const h = source.videoHeight || source.height
     if (!w || !h) return []
     // Scan at most ~1280 px wide: enough for thin bars, quick on a phone.
     const scale = Math.min(1, 1280 / Math.max(w, h))
     canvas.width = Math.round(w * scale)
     canvas.height = Math.round(h * scale)
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height)
     const results = await readBarcodes(ctx.getImageData(0, 0, canvas.width, canvas.height), {
       formats: ZXING_FORMATS, tryHarder: true, maxNumberOfSymbols: 4,
     })
@@ -50,7 +51,7 @@ async function zxingReader() {
   }
 }
 
-// A function (video) → [{text, format}]. Reused for the whole visit.
+// A function (video or canvas) → [{text, format}]. Reused for the whole visit.
 export function getBarcodeReader() {
   if (!readerPromise) {
     readerPromise = (async () => (await nativeReader()) || (await zxingReader()))()

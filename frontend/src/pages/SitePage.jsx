@@ -7,6 +7,7 @@ import {
 import { openSite, sendSitePart, siteUploadUrls } from '../api/site'
 import BarcodeScanner from '../components/site/BarcodeScanner'
 import FullScreenCamera from '../components/FullScreenCamera'
+import PhotoViewer from '../components/site/PhotoViewer'
 import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
 import { readExifGps } from '../utils/exifGps'
 import { makeGeoPhoto, placeOf, startLocating } from '../utils/geoStamp'
@@ -131,12 +132,24 @@ function Required() {
   return <span className="text-[#c0392b]">*</span>
 }
 
-function Thumb({ photo, className = '', whole = false }) {
+// A photo as it is: always the whole picture (never cut to fill the box, so a
+// worker never thinks the photo was cut and takes it again), on a dark
+// background. A tap opens it full screen, with zoom.
+function Thumb({ photo, className = '', label = 'Photo' }) {
   const blobUrl = useMemo(() => (photo?.blob ? URL.createObjectURL(photo.blob) : null), [photo])
   useEffect(() => () => { if (blobUrl) URL.revokeObjectURL(blobUrl) }, [blobUrl])
+  const [big, setBig] = useState(false)
   const url = blobUrl || photo?.url || null
   if (!url) return null
-  return <img src={url} alt="" className={`${whole ? 'object-contain' : 'object-cover'} rounded-lg bg-[#eeecea] ${className}`} />
+  return (
+    <>
+      <button type="button" onClick={(e) => { e.stopPropagation(); setBig(true) }} aria-label={`Open ${label}`}
+        className={`block overflow-hidden rounded-lg bg-[#1f2420] ${className}`}>
+        <img src={url} alt="" className="w-full h-full object-contain" />
+      </button>
+      {big && <PhotoViewer items={[{ key: 'photo', url, label }]} onClose={() => setBig(false)} simple />}
+    </>
+  )
 }
 
 function PhotoButtons({ onPhoto, camera = true, title, again = false }) {
@@ -189,7 +202,7 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
       {children}
       {photo ? (
         <>
-          <Thumb photo={photo} className="w-full aspect-[4/3] mb-3" />
+          <Thumb photo={photo} label={label} className="w-full h-64 mb-3" />
           {!readOnly && (
             <div className="flex gap-2">
               <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} again /></div>
@@ -1279,7 +1292,7 @@ function GeoPhotoSlot({ photo, update, note }) {
         </div>
       ) : (
         <>
-          {photo && <div className="rounded-xl bg-[#0f1117] p-1.5 mb-3"><Thumb photo={photo} whole className="w-full max-h-96 bg-transparent" /></div>}
+          {photo && <div className="rounded-xl bg-[#0f1117] p-1.5 mb-3"><Thumb photo={photo} label="Installation photo" className="w-full h-96 bg-transparent" /></div>}
           {geo && geo.lat != null && (
             <div className="text-xs text-[#2d6647] bg-[#e6f4ed] rounded-lg px-2.5 py-2 flex items-start gap-1.5 mb-3">
               <MapPin className="w-3.5 h-3.5 mt-px shrink-0" />
@@ -1417,13 +1430,13 @@ function PanelsEditor({ info, draft, slots, update }) {
                 <div className="flex-1 min-w-0">
                   {s?.how === 'scan' && (
                     <span className="flex items-center gap-2">
-                      {labelPhoto && <Thumb photo={labelPhoto} className="w-10 h-10 shrink-0" />}
+                      {labelPhoto && <Thumb photo={labelPhoto} label={`Panel ${i + 1} label`} className="w-10 h-10 shrink-0" />}
                       <span className="font-mono font-medium text-[#0f1117] break-all">{s.value}</span>
                     </span>
                   )}
                   {s?.how === 'photo' && (
                     <span className="flex items-center gap-2">
-                      <Thumb photo={labelPhoto} className="w-10 h-10" />
+                      <Thumb photo={labelPhoto} label={`Panel ${i + 1} label`} className="w-10 h-10" />
                       <span className="text-[#5a5f72]">Label photo{labelPhoto && !labelPhoto.uploaded ? ' · on phone' : ''}</span>
                     </span>
                   )}
@@ -1564,7 +1577,7 @@ function InverterEditor({ info, draft, update }) {
         </div>
         {s?.how === 'scan' && (
           <div className="flex items-center gap-2 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] pl-3.5 pr-1.5 py-2">
-            {draft.photos.label && <Thumb photo={draft.photos.label} className="w-12 h-12 shrink-0" />}
+            {draft.photos.label && <Thumb photo={draft.photos.label} label="Inverter label" className="w-12 h-12 shrink-0" />}
             <div className="flex-1 font-mono text-lg font-bold break-all">{s.value}</div>
             <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
@@ -1572,7 +1585,7 @@ function InverterEditor({ info, draft, update }) {
         {s?.how === 'scan' && shapeWarning(s.value, shape) && <div className="text-xs text-amber-700 mb-3">Check: {shapeWarning(s.value, shape)}</div>}
         {s?.how === 'photo' && (
           <div className="flex items-center gap-3 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] p-2">
-            <Thumb photo={draft.photos.label} className="w-16 h-16" />
+            <Thumb photo={draft.photos.label} label="Inverter label" className="w-16 h-16" />
             <div className="flex-1 text-sm text-[#5a5f72]">Label photo — the office will read it</div>
             <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
