@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import {
   X, Check, Link2, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
-  UserCheck, MessageCircle,
+  UserCheck,
 } from 'lucide-react'
 import {
   getInstallation, updateInstallationStep, updateInstallationGroup, updateInstallationSerials,
@@ -10,6 +10,7 @@ import { assignWorker } from '../api/today'
 import { sendSiteLinks } from '../api/site'
 import toast from 'react-hot-toast'
 import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
+import WhatsAppIcon from './WhatsAppIcon'
 import {
   TONE, customerLines, dateLine, JOB_NAME, linkStatus, shortDay, SITE_LINK_JOBS, jobAllSent,
 } from './today/shared'
@@ -128,7 +129,7 @@ function AssignBox({ job, assign, busy, onAssign, onSend }) {
           aria-label={`Send to ${current} on WhatsApp`}
           className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] text-[#128C7E] dark:text-[#25D366] hover:bg-emerald-50 dark:hover:bg-white/10"
         >
-          <MessageCircle className="w-4 h-4" />
+          <WhatsAppIcon className="w-4 h-4" />
         </button>
       )}
       {status && <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${TONE[status.tone]}`}>{status.text}</span>}
