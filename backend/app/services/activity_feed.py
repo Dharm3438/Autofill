@@ -50,6 +50,7 @@ ACTION_CATEGORY = {
     "site_reset": "step",
     "subsidy_check_uploaded": "step",
     "subsidy_check_marked": "step",
+    "portal_status_applied": "step",
     "payment_saved": "pay",
     "payments_imported": "pay",
     "payments_import_undone": "pay",
@@ -90,6 +91,7 @@ VERBS = {
     "site_reset": "reset the site work of",
     "subsidy_check_uploaded": "uploaded the portal MIS file",
     "subsidy_check_marked": "ticked Subsidy Received from the portal MIS file",
+    "portal_status_applied": "approved the portal status changes from",
     "payment_saved": "saved payments for",
     "payments_imported": "imported Tally payments for",
     "payments_import_undone": "undid the Tally payment import for",
@@ -313,6 +315,12 @@ def describe(a: dict, created: dict | None = None) -> dict:
         moved = f"{st.get('moved', 0)} moved on the portal, " if st else ""
         note = (f"{d.get('file') or 'MIS file'}: {moved}{n.get('new', 0)} subsidies not ticked here, "
                 f"{n.get('already', 0)} already ticked, {n.get('coming', 0)} coming")
+    elif action == "portal_status_applied":
+        for r in d.get("missing") or []:
+            changes.append({"label": r.get("name") or "Customer", "from": r.get("from") or DASH,
+                            "to": "Missing on portal"})
+        note = (f"{d.get('file') or 'Portal file'}: {d.get('moved', 0)} stage changes, "
+                f"{len(d.get('missing') or [])} missing on portal, {d.get('details', 0)} details refreshed")
     elif action == "subsidy_check_marked":
         for t in d.get("ticked") or []:
             changes.append({"label": t.get("name") or "Customer", "from": "Pending",

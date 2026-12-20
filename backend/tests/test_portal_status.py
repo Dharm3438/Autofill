@@ -103,11 +103,11 @@ class SyncTest(unittest.TestCase):
 
         moves = {(m["from"], m["to"]): [p["name"] for p in m["people"]] for m in r["moves"]}
         self.assertEqual(moves, {("installation", "inspection"): ["Moved"],
-                                 ("not_on_portal", "subsidy_request"): ["Fresh"],
-                                 ("inspection", "not_on_portal"): ["Gone"]})
+                                 ("not_on_portal", "subsidy_request"): ["Fresh"]})
+        self.assertEqual([(m["name"], m["last_stage"]) for m in r["missing"]], [("Gone", "inspection")])
+        self.assertEqual(r["summary"]["missing"], 1)
         to_inspection = next(m for m in r["moves"] if m["to"] == "inspection")
         self.assertEqual(to_inspection["people"][0]["date"], "2026-12-12")   # the installation date
-        self.assertTrue(next(m for m in r["moves"] if m["to"] == "not_on_portal")["back"])
 
         writes = {oid: fields for oid, fields in r["updates"]}
         self.assertEqual(writes[moved["_id"]]["portal_stage"], "inspection")
@@ -123,7 +123,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([p["name"] for p in r["todo"]["agreement"]], ["Same"])
         self.assertEqual([p["name"] for p in r["todo"]["subsidy_request"]], ["Fresh"])
         self.assertEqual([x["kind"] for x in r["look"]], ["not_in_app"])
-        self.assertEqual(r["summary"]["moved"], 3)
+        self.assertEqual(r["summary"]["moved"], 2)
 
     def test_nothing_changed_writes_nothing(self):
         c = customer("111", "A")

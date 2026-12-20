@@ -593,8 +593,14 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   before (the page tags "MIS only" / "List only"). One upload feeds both tabs (remembered per device, `localStorage` `portal.tab`; `?tab=`) and is one record in
   `subsidy_checks` (Past uploads, `GET /api/subsidy-check`, 30). Lines are matched like the portal import (`match` in
   `services/subsidy_check.py`: consumer-number digits, then SUBSIDY_APP_NO; a second line for a customer is left out).
-  **Status tab** (`components/portal/PortalStatusTab.jsx`; `services/portal_status.py`, pure `sync`): the upload writes on
-  every customer, **only where something changed** (one `bulk_write`), `portal` (the line merged over the stored one,
+  **Approval first**: an upload saves **nothing** on customers. `sync` works the changes out and the check keeps them as
+  `pending` (+ `applied` ids). The Status tab lists the stage moves and **Missing on portal** (`status.missing`: on the portal
+  before, neither consumer no nor application no in either file now), each row ticked by default; **Approve and save N**
+  (`POST /api/subsidy-check/{id}/apply-status {customer_ids, details}`) writes only the ticked ones (+ the plain date / loan
+  refreshes that move nobody, one checkbox). Only the newest upload can be approved (409); a missing customer becomes not
+  found / not on portal; no dates or badges for removals. Activity `portal_status_applied`.
+  **Status tab** (`components/portal/PortalStatusTab.jsx`; `services/portal_status.py`, pure `sync`): once approved it writes on
+  each ticked customer, **only where something changed** (one `bulk_write`), `portal` (the line merged over the stored one,
   `portal_mis.merge_portal`), `loan` (`portal_mis.loan_doc`), `portal_found` and `portal_stage`; customers the file doesn't
   list become not found / not on portal. Nothing else (no customer detail, no step). Saved on the check as `status`:
   `counts` per stage (tiles link to Installations), `moves` (stage changes against what was stored, grouped from → to,

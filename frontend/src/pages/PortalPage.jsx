@@ -104,11 +104,11 @@ export default function PortalPage() {
       show(data)
       loadHistory().catch(() => {})
       const n = data.counts.new || 0
-      const moved = data.status?.summary?.moved ?? 0
+      const moved = (data.status?.summary?.moved ?? 0) + (data.status?.summary?.missing ?? 0)
       const subsidy = !data.subsidy_checked ? 'Subsidies not checked: add the MIS file for that.'
         : n ? `${plural(n, 'subsidy', 'subsidies')} not ticked yet.` : 'Every disbursed subsidy is ticked.'
       const noList = !data.files?.list ? ' Add the application list too: its status is more up to date.' : ''
-      toast.success(`Portal status read: ${plural(moved, 'customer')} moved. ${subsidy}${noList}`, { duration: 8000 })
+      toast.success(`Portal files read: ${plural(moved, 'customer')} to approve on the Status tab. ${subsidy}${noList}`, { duration: 8000 })
     } catch (e) {
       toast.error(apiError(e, "Couldn't read the file"))
     } finally {
@@ -255,7 +255,7 @@ export default function PortalPage() {
 
           <div role="tablist" aria-label="Portal" className="flex gap-1 border-b border-gray-200 dark:border-white/10 mb-5">
             {TABS.map((t) => {
-              const badge = t.key === 'subsidy' ? pending.length : (check.status?.summary?.moved ?? 0)
+              const badge = t.key === 'subsidy' ? pending.length : ((check.status?.summary?.moved ?? 0) + (check.status?.summary?.missing ?? 0))
               return (
                 <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
                   className={`-mb-px inline-flex items-center gap-2 h-11 px-4 text-[14px] font-semibold border-b-2 transition-colors
@@ -272,7 +272,7 @@ export default function PortalPage() {
             })}
           </div>
 
-          {tab === 'status' && <div className="mb-5"><PortalStatusTab check={check} onOpen={setManage} /></div>}
+          {tab === 'status' && <div className="mb-5"><PortalStatusTab check={check} onOpen={setManage} onCheck={(c) => { show(c); loadHistory().catch(() => {}) }} /></div>}
         </>
       )}
 

@@ -173,7 +173,7 @@ class MarkTest(unittest.TestCase):
         self.assertEqual(check["counts"]["new"], 2)
         a = self.raw.customers.find_one({"_id": self.a})
         self.assertNotIn("installation_steps", a)        # the upload ticks nothing
-        self.assertEqual((a["portal_stage"], a["portal_found"]), ("subsidy_received", True))
+        self.assertNotIn("portal_stage", a)              # nothing is saved until approved
         self.assertEqual(check["status"]["counts"]["subsidy_received"], 2)
 
         out = run(router.mark_received(check["id"], router.MarkIn(customer_ids=[str(self.a)]), user=self.admin))
@@ -182,8 +182,7 @@ class MarkTest(unittest.TestCase):
         self.assertEqual((s["status"], s["completed_date"], s["performed_by"], s["source"]),
                          ("done", "2026-12-08", PORTAL_MIS_BY, "portal"))
         portal = self.raw.customers.find_one({"_id": self.a})["portal"]
-        self.assertEqual((portal["status"], portal["subsidy_disbursed_on"], portal["subsidy_amount"]),
-                         ("Subsidy Disbursal", "2026-12-08", 61800))
+        self.assertEqual((portal["subsidy_disbursed_on"], portal["subsidy_amount"]), ("2026-12-08", 61800))
         self.assertNotIn("installation_steps", self.raw.customers.find_one({"_id": self.b}))
 
         again = run(router.get_check(check["id"], user=self.admin))["data"]
@@ -192,8 +191,7 @@ class MarkTest(unittest.TestCase):
 
         run(router.mark_received(check["id"], router.MarkIn(customer_ids=[str(self.b)]), user=self.admin))
         portal = self.raw.customers.find_one({"_id": self.b})["portal"]
-        self.assertEqual((portal["status"], portal["subsidy_disbursed_on"], portal["subsidy_amount"]),
-                         ("Subsidy Disbursal", "2026-12-01", 78000))
+        self.assertEqual((portal["subsidy_disbursed_on"], portal["subsidy_amount"]), ("2026-12-01", 78000))
 
     def test_a_step_ticked_meanwhile_is_left_alone(self):
         check = self.upload(mis_csv(line("111", disbursed="2026-12-08 00:00:00")))
@@ -222,6 +220,9 @@ class MarkTest(unittest.TestCase):
         self.assertEqual(check["files"], {"mis": "Vendor.csv", "list": "My_Applications_List.xlsx"})
         self.assertTrue(check["subsidy_checked"])
         self.assertEqual(check["counts"]["new"], 1)
+        self.assertNotIn("portal_stage", self.raw.customers.find_one({"_id": self.b}))
+        run(router.apply_status(check["id"], router.ApplyIn(details=True, customer_ids=[str(self.b)]),
+                                user=self.admin))
         self.assertEqual(self.raw.customers.find_one({"_id": self.b})["portal_stage"], "subsidy_returned")
 
     def test_the_list_alone_syncs_status_but_checks_no_subsidy(self):
@@ -229,11 +230,41 @@ class MarkTest(unittest.TestCase):
         check = self.upload_files(("My_Applications_List.xlsx", list_xlsx(("111", "Subsidy Disbursal (Disbursed)"))))
         self.assertFalse(check["subsidy_checked"])
         self.assertEqual(check["new"], [])
+        run(router.apply_status(check["id"], router.ApplyIn(details=True, customer_ids=[str(self.a)]),
+                                user=self.admin))
         self.assertEqual(self.raw.customers.find_one({"_id": self.a})["portal_stage"], "subsidy_received")
         with self.assertRaises(HTTPException) as e:
             self.upload_files(("a.xlsx", list_xlsx(("111", "Installation (Pending)"))),
                               ("b.xlsx", list_xlsx(("111", "Installation (Pending)"))))
         self.assertEqual(e.exception.status_code, 400)
+
+    def test_status_changes_are_saved_only_when_approved(self):
+        self.raw.customers.update_one({"_id": self.b}, {"$set": {"portal_found": True, "portal_stage": "inspection"}})
+        check = self.upload(mis_csv(line("111", status="Installation")))     # 222 is not in the file
+        self.assertEqual([r["name"] for r in check["status"]["missing"]], ["B"])
+        self.assertEqual(set(check["approval"]["ticks"]), {str(self.a), str(self.b)})   # A moves, B is missing
+        b = self.raw.customers.find_one({"_id": self.b})
+        self.assertEqual((b["portal_found"], b["portal_stage"]), (True, "inspection"))   # untouched
+
+        out = run(router.apply_status(check["id"], router.ApplyIn(customer_ids=[str(self.b)]), user=self.admin))
+        b = self.raw.customers.find_one({"_id": self.b})
+        self.assertEqual((b["portal_found"], b["portal_stage"]), (False, "not_on_portal"))
+        self.assertEqual(out["data"]["approval"]["ticks"], [str(self.a)])   # A still waits
+        self.assertNotIn("portal_stage", self.raw.customers.find_one({"_id": self.a}))   # not ticked: unchanged
+
+        with self.assertRaises(HTTPException) as e:                       # asked twice
+            run(router.apply_status(check["id"], router.ApplyIn(customer_ids=[str(self.b)]), user=self.admin))
+        self.assertEqual(e.exception.status_code, 400)
+        with self.assertRaises(HTTPException) as e:                       # not on the list
+            run(router.apply_status(check["id"], router.ApplyIn(customer_ids=["f" * 24]), user=self.admin))
+        self.assertEqual(e.exception.status_code, 400)
+
+    def test_an_old_upload_cannot_be_approved_after_a_newer_one(self):
+        first = self.upload(mis_csv(line("111", status="Installation")))
+        self.upload(mis_csv(line("111", status="Inspection")))
+        with self.assertRaises(HTTPException) as e:
+            run(router.apply_status(first["id"], router.ApplyIn(details=True), user=self.admin))
+        self.assertEqual(e.exception.status_code, 409)
 
     def test_wrong_file_is_a_422(self):
         with self.assertRaises(HTTPException) as e:
