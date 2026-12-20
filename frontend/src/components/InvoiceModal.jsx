@@ -40,17 +40,16 @@ const splitSerials = (v) => {
 // The kit's rows in the form: inverter, inverter no. (its own row: serials can be long),
 // inverter warranty, panel, panel warranty. Saved without the empty ones; the PDF prints
 // a row ending in "warranty" small under its item.
-const KIT_ROW_HINTS = ['Inverter: make - kW', 'Inverter No: serial number(s)', 'Inverter warranty, e.g. 10 Years performance warranty',
+const KIT_ROW_HINTS = ['Inverter: make - kW', 'Inverter serial number(s)', 'Inverter warranty, e.g. 10 Years performance warranty',
   'Panel: make - watt x nos', 'Panel warranty, e.g. 30 Years performance warranty']
 function kitRows(details) {
   if (details.length > KIT_ROW_HINTS.length) return details
   const out = ['', '', '', '', '']
   let panelSeen = false
   for (const d of details) {
-    if (/^inverter no/i.test(d)) out[1] = d
-    else if (/warranty\s*$/i.test(d)) out[panelSeen ? 4 : 2] = d
-    else if (!out[0] && !panelSeen && !/panel/i.test(d)) out[0] = d
-    else { out[3] = d; panelSeen = true }
+    if (/warranty\s*$/i.test(d)) out[panelSeen ? 4 : 2] = d
+    else if (/panel/i.test(d) || panelSeen) { out[3] = d; panelSeen = true } else if (!out[0]) out[0] = d
+    else out[1] = d   // the row under the inverter: its serial number
   }
   return out
 }
@@ -388,7 +387,7 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
                           ))}
                           {l.key === 'kit' && (
                             <div>
-                              <label className={label}>Panel serial numbers (optional, separate with commas or new lines)</label>
+                              <label className={label}>Panel serial numbers (optional, separate with commas or new lines; printed as plain text)</label>
                               <textarea aria-label="Panel serial numbers" rows={3} className={`${input} text-xs font-mono`} value={l.serials}
                                 placeholder="Leave empty if there are none yet"
                                 onChange={(e) => setLine(i, { serials: e.target.value })} />

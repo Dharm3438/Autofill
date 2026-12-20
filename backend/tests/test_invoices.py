@@ -68,7 +68,7 @@ class TaxMathsTest(unittest.TestCase):
         self.assertEqual(sum(l["amount"] for l in lines), 180450)
         self.assertEqual([l["gst_rate"] for l in lines], [5, 18])
         self.assertEqual(lines[0]["details"], [
-            "UTL Inverter - 3.6 kW", "Inverter No: S3A1", "10 Years performance warranty",
+            "UTL Inverter - 3.6 kW", "S3A1", "10 Years performance warranty",
             "WAAREE Panel - 550 W x 6 Nos", "30 Years performance warranty"])
         self.assertEqual(lines[0]["serials"], ["P1", "P2"])
         self.assertEqual(lines[1]["details"], [])

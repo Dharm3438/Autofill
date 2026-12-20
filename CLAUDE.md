@@ -928,11 +928,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   AGREEMENT_SYSTEM_COST / SYSTEM_COST, the draft starts from the agreement cost). **A new invoice has exactly two lines**
   (`DEFAULT_LINES`, keys `kit` / `install`, amounts never typed: `split_total` = 70% rounded half up / the rest, JS copy
   `splitTotal` in `InvoiceModal.jsx`: change both): **Solar Power Generation System** (70%, HSN 854143, 5%) carrying
-  `details` — up to five rows: "UTL Inverter - 3.6 kW", "Inverter No: …" (own row; a serial too long for the column is cut
-  onto the next row, `breakLong`), "10 Years performance warranty", "WAAREE Panel -
-  550 W x 6 Nos", "30 Years performance warranty" (`kit_details`: any part the customer lacks is simply left out; a row
-  ending in "warranty" prints smaller and grey under its item) — and `serials` = the panel serial numbers, printed as plain
-  comma-separated text under a "Panel serial nos. (N)" label. Everything about an item wraps inside the description
+  `details` — up to five rows: "UTL Inverter - 3.6 kW", the inverter's serial number(s) alone, no label (own row; a serial
+  too long for the column is cut onto the next row, `breakLong`), "10 Years performance warranty", "WAAREE Panel -
+  550 W x 6 Nos", "30 Years performance warranty" (`kit_details`: any part the customer lacks is simply left out; every row
+  prints at one size, a row ending in "warranty" in grey) — and `serials` = the panel serial numbers, printed last as plain
+  comma-separated text with no label. Everything about an item wraps inside the description
   column; the numbers sit on its first row only (`panel_serials`: the site link's
   `site_panel_serials`, else the DCR's / portal's via `letter_serials`; **none is fine** — the table and the details just don't
   print; editable in the form, max 40; the form shows the kit as five boxes, `kitRows`); **Solar Panel Installation** (30%, HSN 995461, 18%). HSN and GST % stay editable.
@@ -947,8 +947,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   already holds; unique across customers, case ignored (409; partial unique index on `invoice.invoice_no`). Invoice date: not in the future, not before
   2020 (`check_work_day`). A save sends `base_updated_at`; someone else's save in between → 409. The PDF is drawn
   in the browser (shared green letterhead `drawLetterhead(ops, t, head)` with the quotation's Chalisgaon header,
-  `INVOICE_HEAD`; signed stamp; amounts as "Rs." since the standard fonts lack ₹); "Received so far / Balance"
-  prints only when the invoice total = SYSTEM_COST. Download / Print / WhatsApp (two steps like receipts) need the
+  `INVOICE_HEAD`; our GSTIN + state code under it; signed stamp; amounts as "Rs." since the standard fonts lack ₹); a small
+  grey "Payment status: Received … · Balance …" line prints only when the invoice total = SYSTEM_COST. Terms + sign-off
+  and the "Bank Details for Payment" box (`BANK` from `quotationPdf.js`) sit at the foot of the page (they follow the items
+  only when those reach that far). No GST declaration line for now. Download / Print / WhatsApp (two steps like receipts) need the
   invoice saved; Print and WhatsApp set `printed_at` / `sent_at` (`PUT /api/invoices/{id}/mark`). `invoice` is a
   payment field in customer answers (`_PAYMENT_FIELDS`). Activity: `invoice_saved` (old → new date, total, GSTIN,
   each line's amount @ rate), `invoice_sent`, `invoice_printed`. Tests: `backend/tests/test_invoices.py`.

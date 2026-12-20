@@ -218,11 +218,12 @@ def kit_details(c: dict) -> list:
     """Up to five rows under "Solar Power Generation System", each built from what
     the customer has (a missing serial, size or warranty is simply left out):
         "UTL Inverter - 3.6 kW"
-        "Inverter No: S3A1"                (own row: serials can be long)
+        "S3A1"                             (the inverter's serial: own row, it can be long)
         "10 Years performance warranty"
         "WAAREE Panel - 550 W x 6 Nos"
         "30 Years performance warranty"
-    The PDF prints a row ending in "warranty" smaller, under its item."""
+    The PDF prints a row ending in "warranty" in grey under its item; the panel
+    serial numbers follow as plain comma-separated text (no labels)."""
     inv_kw, watt, count = _num(c.get("INVERTER_CAPACITY")), _num(c.get("PANEL_WATT")), _num(c.get("NO_OF_PANEL"))
     inverter = [
         f"{c.get('INVERTER_MAKE') or ''} Inverter".strip(),
@@ -239,7 +240,7 @@ def kit_details(c: dict) -> list:
         if any(parts[1:]) or c.get(own) or (parts is inverter and sr_no):
             out.append(" - ".join(x for x in parts if x)[:160])
             if parts is inverter and sr_no:
-                out.append(f"Inverter No: {sr_no}"[:160])
+                out.append(sr_no[:160])
             if _years(years):
                 out.append(f"{_years(years)} performance warranty")
     return out
