@@ -242,14 +242,14 @@ class MarkTest(unittest.TestCase):
         self.raw.customers.update_one({"_id": self.b}, {"$set": {"portal_found": True, "portal_stage": "inspection"}})
         check = self.upload(mis_csv(line("111", status="Installation")))     # 222 is not in the file
         self.assertEqual([r["name"] for r in check["status"]["missing"]], ["B"])
-        self.assertEqual(check["approval"]["ticks"], [str(self.b)])
+        self.assertEqual(set(check["approval"]["ticks"]), {str(self.a), str(self.b)})   # A moves, B is missing
         b = self.raw.customers.find_one({"_id": self.b})
         self.assertEqual((b["portal_found"], b["portal_stage"]), (True, "inspection"))   # untouched
 
         out = run(router.apply_status(check["id"], router.ApplyIn(customer_ids=[str(self.b)]), user=self.admin))
         b = self.raw.customers.find_one({"_id": self.b})
         self.assertEqual((b["portal_found"], b["portal_stage"]), (False, "not_on_portal"))
-        self.assertEqual(out["data"]["approval"]["ticks"], [])
+        self.assertEqual(out["data"]["approval"]["ticks"], [str(self.a)])   # A still waits
         self.assertNotIn("portal_stage", self.raw.customers.find_one({"_id": self.a}))   # not ticked: unchanged
 
         with self.assertRaises(HTTPException) as e:                       # asked twice
