@@ -37,6 +37,23 @@ const splitSerials = (v) => {
   })
 }
 
+// The kit's four rows in the form: inverter, its warranty, panel, its warranty
+// (saved without the empty ones; the PDF prints a row ending in "warranty" small under its item).
+const KIT_ROW_HINTS = ['Inverter: make - kW - Inverter No', 'Inverter warranty, e.g. 10 Years performance warranty',
+  'Panel: make - watt x nos', 'Panel warranty, e.g. 30 Years performance warranty']
+function kitRows(details) {
+  const isW = (d) => /warranty\s*$/i.test(d)
+  const out = ['', '', '', '']
+  let slot = 0
+  for (const d of details) {
+    // each item goes to the next item slot (0, 2); a warranty to the slot after its item
+    if (isW(d)) { const w = slot % 2 === 1 ? slot : slot + 1; if (w < 4) out[w] = d; slot = w + 1 } else {
+      const it = slot % 2 === 0 ? slot : slot + 1; if (it < 4) out[it] = d; slot = it + 1
+    }
+  }
+  return details.length > 4 ? details : out
+}
+
 // A new-format invoice: the generation system + installation, amounts always 70 / 30.
 const isStandard = (lines) => lines.length === 2 && lines[0].key === 'kit' && lines[1].key === 'install'
 
@@ -52,7 +69,7 @@ function toForm(src) {
       key: l.key || null,
       description: l.description || '',
       note: l.note || '',
-      details: l.key === 'kit' ? [...(l.details || []), '', ''].slice(0, Math.max(2, (l.details || []).length)) : (l.details || []),
+      details: l.key === 'kit' ? kitRows(l.details || []) : (l.details || []),
       serials: (l.serials || []).join(', '),
       hsn: l.hsn || '',
       qty: l.qty != null ? String(l.qty) : '1',
@@ -365,7 +382,7 @@ export default function InvoiceModal({ customer, onClose, onChange }) {
                             onChange={(e) => setLine(i, { description: e.target.value })} />
                           {l.details.map((d, k) => (
                             <input key={k} aria-label={`Line ${i + 1} detail ${k + 1}`} className={`${input} text-xs`} value={d}
-                              placeholder={k === 0 ? 'Inverter: make - kW - Inverter No - warranty' : 'Panel: make - watt x nos - warranty'}
+                              placeholder={KIT_ROW_HINTS[k] || 'Detail'}
                               onChange={(e) => setDetail(i, k, e.target.value)} />
                           ))}
                           {l.key === 'kit' && (

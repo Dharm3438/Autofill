@@ -68,8 +68,8 @@ class TaxMathsTest(unittest.TestCase):
         self.assertEqual(sum(l["amount"] for l in lines), 180450)
         self.assertEqual([l["gst_rate"] for l in lines], [5, 18])
         self.assertEqual(lines[0]["details"], [
-            "UTL Inverter - 3.6 kW - Inverter No: S3A1 - 10 Years performance warranty",
-            "WAAREE Panel - 550 W x 6 Nos - 30 Years performance warranty"])
+            "UTL Inverter - 3.6 kW - Inverter No: S3A1", "10 Years performance warranty",
+            "WAAREE Panel - 550 W x 6 Nos", "30 Years performance warranty"])
         self.assertEqual(lines[0]["serials"], ["P1", "P2"])
         self.assertEqual(lines[1]["details"], [])
 
@@ -81,7 +81,7 @@ class TaxMathsTest(unittest.TestCase):
         # inverter without a serial, panel without a warranty
         only = default_lines({"INVERTER_MAKE": "UTL", "INVERTER_CAPACITY": 3, "INVERTER_GUARANTEE": 1,
                               "PANEL_COMPANY": "X", "PANEL_WATT": 540}, 1000)[0]["details"]
-        self.assertEqual(only, ["UTL Inverter - 3 kW - 1 Year performance warranty", "X Panel - 540 W"])
+        self.assertEqual(only, ["UTL Inverter - 3 kW", "1 Year performance warranty", "X Panel - 540 W"])
         self.assertEqual(sum(l["amount"] for l in default_lines({}, 0)), 0)
         self.assertEqual(sum(l["amount"] for l in default_lines({}, 99999)), 99999)
 

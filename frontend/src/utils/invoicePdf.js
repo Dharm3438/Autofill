@@ -171,7 +171,7 @@ function layoutInvoice(d, inv, reg, bold) {
   const totals = invoiceTotals(inv.lines)
   // column right edges / left edges
   // x of each column: hsn = its left edge, the numbers = their right edges
-  const col = { no: L + 6, desc: L + 22, hsn: L + 250, qty: L + 322, rate: L + 386, taxable: L + 448, gst: L + 474, gstAmt: R - 5 }
+  const col = { no: L + 6, desc: L + 22, hsn: L + 262, qty: L + 322, rate: L + 386, taxable: L + 448, gst: L + 474, gstAmt: R - 5 }
   const headH = 18
   rect(L, y - headH, CW, headH, DARK)
   const hy = y - 12
@@ -186,38 +186,39 @@ function layoutInvoice(d, inv, reg, bold) {
   t.right('GST AMT', col.gstAmt, hy, head)
   y -= headH
   const descW = col.hsn - 8 - col.desc
-  const fullW = R - 5 - col.desc
+  // Everything about an item stays inside the description column; the numbers
+  // sit on its first row only.
+  const isWarranty = (d) => /warranty\s*$/i.test(d)
   inv.lines.forEach((l, i) => {
     const rich = !!((l.details && l.details.length) || (l.serials && l.serials.length))
-    const descLines = t.wrapRuns([{ s: l.description || '', font: rich ? 'bold' : 'reg' }], rich ? 9.4 : 8.8, descW).slice(0, 2)
-    // the numbers sit on the first line only, so the detail lines may use the whole row
-    const detailLines = (l.details || []).flatMap((d) => t.wrapRuns([{ s: d }], 8, fullW).slice(0, 2))
-    const noteLines = l.note ? t.wrapRuns([{ s: l.note }], 7.3, descW).slice(0, 1) : []
-    // Panel serial numbers: a small table under the item, only when there are any.
+    const rows = []   // {s, size, font, color, lead}: lead = space taken above the baseline
+    const add = (text, size, opts = {}, lead = size + 2.5) => {
+      t.wrapRuns([{ s: text, font: opts.font || 'reg' }], size, descW).forEach((ln, k) => {
+        rows.push({ s: ln.map((w) => w.s).join(' '), size, font: opts.font || 'reg', color: opts.color, lead: k ? size + 2.5 : lead })
+      })
+    }
+    add(l.description || '', rich ? 9.4 : 8.8, { font: rich ? 'bold' : 'reg' }, 0)
+    ;(l.details || []).forEach((d) => {
+      if (isWarranty(d)) add(d, 7.4, { color: MUTED }, 9.4)
+      else add(d, 8.2, {}, 12.5)
+    })
+    if (l.note) add(l.note, 7.3, { color: MUTED }, 10)
     const serials = l.serials || []
-    const cols = serials.length > 24 ? 5 : 4
-    const cellW = fullW / cols
-    const serialRows = Math.ceil(serials.length / cols)
-    const serialH = serials.length ? 13 + serialRows * 11 + 3 : 0
-    const rowH = 8 + descLines.length * 11 + detailLines.length * 10.5 + noteLines.length * 9.5 + serialH + 3
+    if (serials.length) {
+      add(`Panel serial nos. (${serials.length})`, 7.2, { font: 'bold', color: MUTED }, 13)
+      add(serials.join(', '), 7.6, {}, 9.8)
+    }
+    const textH = rows.reduce((a, r) => a + r.lead, 0)
+    const rowH = 12 + textH + 7
     if (i % 2 === 1) rect(L, y - rowH, CW, rowH, BAND)
     const top = y - 12
     const tx = totals.lines[i]
     const qty = Number(l.qty) || 1
     t.text(String(i + 1), col.no, top, { size: 8.5 })
     let dy = top
-    for (const ln of descLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy, { size: rich ? 9.4 : 8.8, font: rich ? 'bold' : 'reg' }); dy -= 11 }
-    for (const ln of detailLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy, { size: 8 }); dy -= 10.5 }
-    for (const ln of noteLines) { t.text(ln.map((w) => w.s).join(' '), col.desc, dy + 1.5, { size: 7.3, color: MUTED }); dy -= 9.5 }
-    if (serials.length) {
-      t.text(`Panel serial nos. (${serials.length})`, col.desc, dy - 2, { size: 7, color: MUTED, font: 'bold' })
-      const gy = dy - 6
-      serials.forEach((sn, k) => {
-        const cx = col.desc + (k % cols) * cellW
-        const cy = gy - Math.floor(k / cols) * 11
-        rect(cx, cy - 11, cellW, 11, null, { stroke: LINE })
-        t.text(`${k + 1}. ${sn}`, cx + 4, cy - 8, { size: 7 })
-      })
+    for (const r of rows) {
+      dy -= r.lead
+      t.text(r.s, col.desc, dy, { size: r.size, font: r.font, color: r.color })
     }
     t.text(l.hsn || '-', col.hsn, top, { size: 8.5 })
     t.right(qtyText(l), col.qty, top, { size: 8.5 })

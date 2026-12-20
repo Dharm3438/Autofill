@@ -215,28 +215,30 @@ def _years(n) -> str | None:
 
 
 def kit_details(c: dict) -> list:
-    """The inverter line and the panel line, each built from what the customer has
-    (a missing serial, make or warranty is simply left out):
-    "UTL Inverter - 3.6 kW - Inverter No: S3A1 - 10 Years performance warranty"
-    "WAAREE Panel - 550 W x 6 Nos - 30 Years performance warranty"."""
+    """Up to four rows under "Solar Power Generation System", each built from what
+    the customer has (a missing serial, size or warranty is simply left out):
+        "UTL Inverter - 3.6 kW - Inverter No: S3A1"
+        "10 Years performance warranty"
+        "WAAREE Panel - 550 W x 6 Nos"
+        "30 Years performance warranty"
+    The PDF prints a row ending in "warranty" smaller, under its item."""
     inv_kw, watt, count = _num(c.get("INVERTER_CAPACITY")), _num(c.get("PANEL_WATT")), _num(c.get("NO_OF_PANEL"))
     inverter = [
         f"{c.get('INVERTER_MAKE') or ''} Inverter".strip(),
         f"{inv_kw} kW" if inv_kw else None,
         f"Inverter No: {c['INVERTER_SR_NO']}" if c.get("INVERTER_SR_NO") else None,
-        f"{_years(c.get('INVERTER_GUARANTEE'))} performance warranty" if _years(c.get("INVERTER_GUARANTEE")) else None,
     ]
     panel = [
         f"{c.get('PANEL_COMPANY') or ''} Panel".strip(),
         (f"{watt} W" + (f" x {count} Nos" if count else "")) if watt else (f"{count} Nos" if count else None),
-        f"{_years(c.get('PANEL_GUARANTEE'))} performance warranty" if _years(c.get("PANEL_GUARANTEE")) else None,
     ]
-    has = lambda parts, own: any(parts[1:]) or c.get(own)
     out = []
-    if has(inverter, "INVERTER_MAKE"):
-        out.append(" - ".join(x for x in inverter if x)[:160])
-    if has(panel, "PANEL_COMPANY"):
-        out.append(" - ".join(x for x in panel if x)[:160])
+    for parts, own, years in ((inverter, "INVERTER_MAKE", c.get("INVERTER_GUARANTEE")),
+                              (panel, "PANEL_COMPANY", c.get("PANEL_GUARANTEE"))):
+        if any(parts[1:]) or c.get(own):
+            out.append(" - ".join(x for x in parts if x)[:160])
+            if _years(years):
+                out.append(f"{_years(years)} performance warranty")
     return out
 
 
