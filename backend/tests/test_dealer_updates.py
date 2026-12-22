@@ -23,7 +23,8 @@ except ImportError:  # pragma: no cover
 from app.core.config import settings  # noqa: E402
 from app.services import dealer_update_send as dus  # noqa: E402
 from app.services.dealer_update import build_dealer_updates, message_values, system_text  # noqa: E402
-from app.services.dealer_update_pdf import dealer_pdf  # noqa: E402
+from app.services.dealer_agreement import agreement_values, build_agreement_updates  # noqa: E402
+from app.services.dealer_update_pdf import agreement_pdf, dealer_pdf  # noqa: E402
 
 TODAY = date(2026, 12, 23)
 
@@ -114,6 +115,25 @@ class BuildTest(unittest.TestCase):
         import fitz
         self.assertGreater(fitz.open("pdf", pdf).page_count, 1)
 
+    def test_page_breaks_never_split_a_customer(self):
+        """Each customer is printed whole on one page, and every page of a list repeats the
+        column header (PyMuPDF left to itself cut rows in half at a page break)."""
+        import fitz
+        many = [cust(f"Zed{i:03d} " + "LONGNAME " * (i % 4), steps=["structure"] if i < 25 else [], days=i,
+                     BANK_LOAN="Union Bank of India" if i % 2 else None) for i in range(120)]
+        doc = fitz.open("pdf", dealer_pdf(self.build(many)["dealers"][0], TODAY))
+        seen = []
+        for page in doc:
+            text = page.get_text()
+            self.assertIn("To collect", text)
+            for line in text.splitlines():
+                if line.startswith("Zed"):
+                    seen.append(line.split()[0])
+            for x0, y0, x1, y1, words, *_ in page.get_text("blocks"):   # nothing past the bottom margin
+                if not words.startswith("Page "):                       # but the page number
+                    self.assertLessEqual(y1, page.rect.height - 30)
+        self.assertEqual(sorted(seen), sorted(f"Zed{i:03d}" for i in range(120)))
+
 
 # ── async face over mongomock, just what the code uses ─────────────────────────
 
@@ -180,7 +200,7 @@ class RunDailyTest(unittest.TestCase):
             self.addCleanup(p.stop)
         self.fail_next = False
 
-    async def fake_link(self, update, today):
+    async def fake_link(self, update, today, report="payment"):
         return "https://r2/x.pdf", "x.pdf", 1000
 
     def fake_send(self, template, to, **kw):
@@ -228,6 +248,72 @@ class RunDailyTest(unittest.TestCase):
         with mock.patch.object(settings, "MSG91_AUTHKEY", ""):
             with self.assertRaises(dus.wa.WhatsAppNotConfigured):
                 self.run_daily()
+
+
+def agr(name, dealer="Om Traders", days=10, stage="agreement", **extra):
+    d = ago(days) if days is not None else None
+    return {"_id": name, "CONSUMER_NAME": name, "DEALER_NAME": dealer, "SUBSIDY_APP_DATE": d,
+            "REGISTERED_DATE": d or TODAY.isoformat(), "portal_stage": stage,
+            "customer_category": "new", **extra}
+
+
+class AgreementTest(unittest.TestCase):
+    def build(self, customers):
+        return build_agreement_updates(customers, DEALERS, TODAY)
+
+    def test_work_started_first_then_not_started_each_oldest_first(self):
+        steps = lambda *k: [{"key": x, "status": "done"} for x in k]  # noqa: E731
+        out = self.build([
+            agr("New", days=1), agr("Old", days=40), agr("Mid", days=20),
+            agr("Built", days=5, installation_steps=steps("structure", "inverter")),
+            agr("Wired", days=25, installation_steps=steps("wiring")),      # proves the structure
+            agr("Office only", days=30, installation_steps=steps("document_upload")),
+            agr("Installation", stage="installation"),           # agreement already with us
+            agr("No dealer", dealer=None),
+        ])
+        d = out["dealers"][0]
+        self.assertEqual([r["name"] for r in d["sections"]["started"]], ["Wired", "Built"])
+        self.assertEqual([r["name"] for r in d["sections"]["not_started"]], ["Old", "Office only", "Mid", "New"])
+        self.assertEqual(d["sections"]["started"][1]["work"], "Structure, Inverter")
+        self.assertEqual((d["count"], d["started"], d["not_started"], d["late"], d["oldest"]), (6, 2, 4, 1, 40))
+        self.assertEqual(out["no_dealer"], 1)
+        self.assertEqual(agreement_values(d, TODAY), ["Om Traders", "23-12-2026", "6", "2", "4"])
+
+    def test_pdf(self):
+        many = [agr(f"Customer {i}", days=i, NAME_CHANGE=i % 4 == 0) for i in range(70)]
+        pdf = agreement_pdf(self.build(many)["dealers"][0], TODAY)
+        import fitz
+        self.assertGreater(fitz.open("pdf", pdf).page_count, 1)
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class AgreementRunTest(RunDailyTest):
+    def setUp(self):
+        super().setUp()
+        self.db.sync.customers.insert_many([
+            agr("P", days=12) | {"_id": "p"},
+            agr("Q", dealer="Sai Solar") | {"_id": "q"},
+        ])
+
+    def test_own_template_pause_and_daily_key(self):
+        out = asyncio.run(dus.run_daily(self.db, TODAY, report="agreement"))
+        self.assertTrue(out["paused"])
+        asyncio.run(dus.save_settings(self.db, {"paused": False}, "agreement"))
+        out = asyncio.run(dus.run_daily(self.db, TODAY, report="agreement"))
+        self.assertEqual(out["sent"], ["Om Traders"])
+        self.assertEqual(self.sent[0][0], "dealer_agreement_pending")
+        self.assertEqual(self.sent[0][2], ["Om Traders", "23-12-2026", "1", "0", "1"])
+        # the payment report is still paused, and its daily send is separate
+        self.assertTrue(asyncio.run(dus.run_daily(self.db, TODAY))["paused"])
+        self.unpause()
+        self.assertEqual(self.run_daily()["sent"], ["Om Traders"])
+        again = asyncio.run(dus.run_daily(self.db, TODAY, report="agreement"))
+        self.assertEqual(again["already"], ["Om Traders"])
+
+    def test_customer_past_agreement_leaves_the_list(self):
+        self.db.sync.customers.update_many({"portal_stage": "agreement"}, {"$set": {"portal_stage": "installation"}})
+        out = asyncio.run(dus.run_daily(self.db, TODAY, automatic=False, report="agreement"))
+        self.assertEqual((out["sent"], self.sent), ([], []))
 
 
 if __name__ == "__main__":

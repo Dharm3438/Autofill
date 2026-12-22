@@ -1,5 +1,5 @@
-# Sends each dealer their daily WhatsApp update (MSG91 template + PDF of their customers
-# whose panels are pending / not started). See routers/dealer_updates.py.
+# Sends each dealer their daily WhatsApp updates (MSG91 templates + PDFs): payments to collect
+# and upload agreement pending, each only while not paused. See routers/dealer_updates.py.
 #
 # Same setup as the daily digest: uses the DIGEST_KEY repository secret (and Render's
 # DIGEST_KEY). The backend does nothing while the Dealer WhatsApp page says "paused", and

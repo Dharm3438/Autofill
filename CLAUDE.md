@@ -674,7 +674,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Not on portal), system, days since the portal date (red > 30, amber 15-30), received, subsidy pending
   (`customer_subsidy`, like the 45-day plan's Subsidy left), **to collect = own share
   (SYSTEM_COST − `customer_subsidy`) − received** ("Cost not set" without a cost). The PDF (`dealer_update_pdf.py`,
-  PyMuPDF Story, English, "Rs.", A4, more pages by itself) goes to R2 `whatsapp/dealer-updates/<day>/` and is sent as a
+  PyMuPDF Story, English, "Rs.", A4; pages are packed by `_pages`, not by Story, which cut rows in half: each list
+  is measured as one table (`element_positions`), split only between rows, its title kept with the header and first
+  row, and "(continued)" + the column header repeated on the next page) goes to R2 `whatsapp/dealer-updates/<day>/` and is sent as a
   7-day link. Template variables (`message_values`): dealer, DD-MM-YYYY, panels count, panels amount, not-started count,
   not-started amount, count over 30 days. Settings in `app_meta` `dealer_updates` {paused (new setups start paused),
   template (default `dealer_daily_update`), language `mr`}. **Once a day per dealer**: the morning send claims
@@ -687,6 +689,18 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `dealer_update_sent`, `dealer_updates_sent`, `dealer_update_settings`. Sample PDF for the template (made-up data):
   `python scripts/dealer_update_sample.py --out sample.pdf`; MSG91 check / trial send: `scripts/whatsapp_test.py`.
   Env `MSG91_AUTHKEY`, `MSG91_WHATSAPP_NUMBER`. Tests: `backend/tests/test_dealer_updates.py`, `test_whatsapp.py`.
+  **Two reports** (`REPORTS` in `dealer_update_send.py`; `report` = payment | agreement on every call, default payment; the
+  page switches with tabs, remembered `dealerUpdates.report`), each with its own template, pause switch (`app_meta`
+  `dealer_updates` / `dealer_updates_agreement`), daily key (`<day>:<dealer>` / `<day>:agreement:<dealer>`) and run
+  record; send records carry `report` (missing = payment); `/daily` runs every report not paused. **Agreement pending**
+  (`services/dealer_agreement.py`, pure; PDF `agreement_pdf`): new customers not on hold at `portal_stage` "agreement"
+  (the new portal rule removes applications whose agreement isn't uploaded in time), no minimum days, one list (what a
+  dealer already sent is not tracked: they confirm with the office; a customer leaves once the portal stage moves on),
+  in two sections — **1. Work started** (any site step done, or the structure proven by a later step; "Done: Structure,
+  Inverter" under the name: signatures needed today) then **2. Work not started** — each most days since the portal date first (red > 30, amber 15-30); a red box tells the dealer what to do (Aadhaar copy
+  front + back, signature on white paper, send to the office, follow up until uploaded) and an empty "Sent on (date)" column. Template `dealer_agreement_pending`, 5 variables: dealer, date, customers pending,
+  of them work started, work not started. A dealer with nobody on the list gets no message (`wanted`). Sample:
+  `python scripts/dealer_update_sample.py --report agreement --out sample.pdf`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without

@@ -12,13 +12,29 @@ import { muted, card, th, td, plural } from '../components/portal/styles'
 import { Tile } from '../components/portal/ui'
 import PageLoading from '../components/PageLoading'
 
-// Dealer WhatsApp (admin, dealer_updates:manage): every morning each dealer gets one Marathi
-// WhatsApp message with a PDF of their customers whose panels are pending, then those not
-// started, oldest first, with the money to collect. Here: today's figures per dealer, preview
-// the PDF, send a test to any number, send one dealer or everyone now, pause the morning run.
-// Server: routers/dealer_updates.py, services/dealer_update*.py.
+// Dealer WhatsApp (admin, dealer_updates:manage): every morning each dealer gets Marathi WhatsApp
+// messages, each with a PDF. Two reports, switched at the top (each its own template, pause and
+// daily send): Payment = panels pending, then not started, with the money to collect; Agreement
+// pending = customers at Upload agreement, the dealer sends us Aadhaar copy + signature. Here:
+// today's figures per dealer, preview the PDF, send a test to any number, send one dealer or
+// everyone now, pause the morning run. Server: routers/dealer_updates.py, services/dealer_*.py.
 
 const TEST_KEY = 'dealerUpdates.testTo'
+const REPORT_KEY = 'dealerUpdates.report'
+const REPORTS = {
+  payment: {
+    tab: 'Payment to collect',
+    about: 'customers whose panels are pending, then those not started, oldest first, with the money to collect (own share − received).',
+    help: 'Document header and 7 variables: dealer, date, panels pending count + amount, not started count + amount, customers over 30 days.',
+    none: 'No dealer has a customer with panels pending or not started.',
+  },
+  agreement: {
+    tab: 'Agreement pending',
+    about: 'customers whose upload agreement is pending on the portal, oldest first: the dealer sends us an Aadhaar copy and a signature on white paper for each, then follows up with us.',
+    help: 'Document header and 5 variables: dealer, date, customers pending, of them work started, work not started.',
+    none: 'No dealer has a customer with upload agreement pending.',
+  },
+}
 const rs = (n) => fmtINR(n || 0)
 const atText = (iso) => {
   if (!iso) return ''
@@ -56,17 +72,27 @@ export default function DealerUpdatesPage() {
   const [busy, setBusy] = useState('')        // "<action>:<dealer>" while a request runs
   const [testTo, setTestTo] = useState(() => localStorage.getItem(TEST_KEY) || '')
   const [tpl, setTpl] = useState({ template: '', language: '' })
+  const [report, setReport] = useState(() => (REPORTS[localStorage.getItem(REPORT_KEY)] ? localStorage.getItem(REPORT_KEY) : 'payment'))
+  const R = REPORTS[report]
+  const isPay = report === 'payment'
 
   const load = useCallback(async () => {
     try {
-      const res = await getDealerUpdates()
+      const res = await getDealerUpdates(report)
       setData(res.data.data)
       setTpl({ template: res.data.data.settings.template, language: res.data.data.settings.language })
       setError('')
     } catch (e) {
       setError(apiError(e, 'Could not load the dealer updates'))
     }
-  }, [])
+  }, [report])
+
+  function pick(next) {
+    if (next === report || busy) return
+    localStorage.setItem(REPORT_KEY, next)
+    setData(null)
+    setReport(next)
+  }
   useEffect(() => { load() }, [load])
 
   async function act(key, fn, ok) {
@@ -87,7 +113,7 @@ export default function DealerUpdatesPage() {
     const win = window.open('', '_blank')
     setBusy(`preview:${dealer}`)
     try {
-      const { url } = (await previewDealerUpdate(dealer)).data.data
+      const { url } = (await previewDealerUpdate(report, dealer)).data.data
       if (win && !win.closed) { win.opener = null; win.location.href = url } else window.open(url, '_blank', 'noopener')
     } catch (e) {
       if (win && !win.closed) win.close()
@@ -101,27 +127,29 @@ export default function DealerUpdatesPage() {
     const to = testTo.replace(/\D/g, '').slice(-10)
     if (to.length !== 10) { toast.error('Type your 10-digit mobile in "Test number" first'); return }
     localStorage.setItem(TEST_KEY, to)
-    act(`test:${dealer}`, () => testDealerUpdate(dealer, to), `Test of ${dealer} sent to ${to}`)
+    act(`test:${dealer}`, () => testDealerUpdate(report, dealer, to), `Test of ${dealer} sent to ${to}`)
   }
 
   async function sendOne(d) {
     const ok = await confirm({
       title: `Send to ${d.dealer} now?`,
-      body: <p>WhatsApp to {d.phone}: {plural(d.panels, 'customer')} with panels pending ({rs(d.panels_to_collect)}) and {plural(d.not_started, 'customer')} not started ({rs(d.not_started_to_collect)}), with the PDF.</p>,
+      body: isPay
+        ? <p>WhatsApp to {d.phone}: {plural(d.panels, 'customer')} with panels pending ({rs(d.panels_to_collect)}) and {plural(d.not_started, 'customer')} not started ({rs(d.not_started_to_collect)}), with the PDF.</p>
+        : <p>WhatsApp to {d.phone}: {plural(d.count, 'customer')} with upload agreement pending ({d.started} with work started, {d.not_started} not started), asking for their Aadhaar copy and signature, with the PDF.</p>,
       confirmLabel: 'Send now',
     })
-    if (ok) act(`send:${d.dealer}`, () => sendDealerUpdate(d.dealer), `Sent to ${d.dealer}`)
+    if (ok) act(`send:${d.dealer}`, () => sendDealerUpdate(report, d.dealer), `Sent to ${d.dealer}`)
   }
 
   async function sendAll() {
-    const ready = data.dealers.filter((d) => d.phone_ok)
+    const ready = data.dealers.filter((d) => d.phone_ok && d.wanted)
     const ok = await confirm({
-      title: 'Send today\'s update to every dealer now?',
+      title: `Send today's ${isPay ? 'payment update' : 'agreement pending list'} to every dealer now?`,
       body: <p>{plural(ready.length, 'dealer')} with a mobile get it now. Anyone who already had today's morning message is skipped. This counts as today's morning send.</p>,
       confirmLabel: 'Send to all',
     })
     if (ok) {
-      act('run', runDealerUpdates, (r) => {
+      act('run', () => runDealerUpdates(report), (r) => {
         const x = r.data
         return `Sent to ${x.sent.length}${x.failed.length ? `, ${x.failed.length} failed` : ''}${x.already.length ? `, ${x.already.length} already had it` : ''}`
       })
@@ -133,15 +161,26 @@ export default function DealerUpdatesPage() {
     const ok = await confirm({
       title: paused ? 'Pause the morning messages?' : 'Start the morning messages?',
       body: <p>{paused ? 'No dealer gets the automatic morning message until you start it again. You can still send by hand.'
-        : `Every morning (about 9:30) every dealer with a mobile gets their update on WhatsApp, using the template "${data.settings.template}".`}</p>,
+        : `Every morning (about 9:30) every dealer with a mobile gets their ${isPay ? 'payment update' : 'agreement pending list'} on WhatsApp, using the template "${data.settings.template}".`}</p>,
       confirmLabel: paused ? 'Pause' : 'Start',
       tone: paused ? 'danger' : undefined,
     })
-    if (ok) act('pause', () => saveDealerUpdateSettings({ paused }), paused ? 'Paused' : 'Morning messages are on')
+    if (ok) act('pause', () => saveDealerUpdateSettings(report, { paused }), paused ? 'Paused' : 'Morning messages are on')
   }
 
-  if (error && !data) return <div className="p-6 text-red-700 dark:text-red-300">{error}</div>
-  if (!data) return <PageLoading />
+  const tabs = (
+    <div className="inline-flex rounded-xl border border-gray-200 dark:border-white/10 p-1 mb-4 bg-white dark:bg-white/5">
+      {Object.entries(REPORTS).map(([k, r]) => (
+        <button key={k} onClick={() => pick(k)}
+          className={`h-8 px-3 rounded-lg text-[13px] font-semibold ${k === report ? 'bg-[#1a3a2a] text-white dark:bg-emerald-700' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5'}`}>
+          {r.tab}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (error && !data) return <div className="p-6"><div className="text-red-700 dark:text-red-300">{error}</div></div>
+  if (!data || data.report !== report) return <div className="px-4 sm:px-6 lg:px-8 py-4">{tabs}<PageLoading /></div>
 
   const s = data.settings
   const sum = (k) => data.dealers.reduce((a, d) => a + (d[k] || 0), 0)
@@ -154,8 +193,7 @@ export default function DealerUpdatesPage() {
         <div>
           <h1 className="text-[22px] font-bold tracking-tight text-gray-900 dark:text-gray-100">Dealer WhatsApp</h1>
           <p className={`text-[13px] ${muted} max-w-2xl`}>
-            Every morning each dealer gets one WhatsApp message with a PDF: customers whose panels are pending, then those
-            not started, oldest first, with the money to collect (own share − received).
+            Every morning each dealer gets a WhatsApp message with a PDF: {R.about}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -171,6 +209,8 @@ export default function DealerUpdatesPage() {
         </div>
       </div>
 
+      {tabs}
+
       {!data.configured && (
         <div className="mb-4 flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
           <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
@@ -181,8 +221,13 @@ export default function DealerUpdatesPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <Tile tone="main" label="Dealers" value={data.dealers.length}
           sub={noPhone.length ? `${noPhone.length} without a mobile` : 'all have a mobile'} />
-        <Tile tone="plain" label="Panels pending" value={sum('panels')} sub={`${rs(sum('panels_to_collect'))} to collect`} />
-        <Tile tone="plain" label="Not started" value={sum('not_started')} sub={`${rs(sum('not_started_to_collect'))} to collect`} />
+        {isPay ? <>
+          <Tile tone="plain" label="Panels pending" value={sum('panels')} sub={`${rs(sum('panels_to_collect'))} to collect`} />
+          <Tile tone="plain" label="Not started" value={sum('not_started')} sub={`${rs(sum('not_started_to_collect'))} to collect`} />
+        </> : <>
+          <Tile tone="plain" label="Work started" value={sum('started')} sub="signatures needed first" />
+          <Tile tone="plain" label="Work not started" value={sum('not_started')} sub={`${sum('count')} agreements pending in all`} />
+        </>}
         <Tile tone="red" label="Over 30 days" value={sum('late')} sub="since the portal date" />
       </div>
 
@@ -204,11 +249,10 @@ export default function DealerUpdatesPage() {
         </label>
         {(tpl.template !== s.template || tpl.language !== s.language) && (
           <button className={main} disabled={!!busy}
-            onClick={() => act('tpl', () => saveDealerUpdateSettings(tpl), 'Template saved')}>Save template</button>
+            onClick={() => act('tpl', () => saveDealerUpdateSettings(report, tpl), 'Template saved')}>Save template</button>
         )}
         <p className={`text-[12px] ${muted} basis-full`}>
-          The template must be approved in MSG91 with a Document header and 7 variables: dealer, date, panels pending
-          count + amount, not started count + amount, customers over 30 days.
+          The template must be approved in MSG91 with a {R.help}
         </p>
       </div>
 
@@ -217,8 +261,13 @@ export default function DealerUpdatesPage() {
           <thead>
             <tr>
               <th className={th}>Dealer</th>
-              <th className={`${th} text-right`}>Panels pending</th>
-              <th className={`${th} text-right`}>Not started</th>
+              {isPay ? <>
+                <th className={`${th} text-right`}>Panels pending</th>
+                <th className={`${th} text-right`}>Not started</th>
+              </> : <>
+                <th className={`${th} text-right`}>Work started</th>
+                <th className={`${th} text-right`}>Not started</th>
+              </>}
               <th className={`${th} text-right`}>Over 30 days</th>
               <th className={th}>Last sent</th>
               <th className={`${th} text-right`}></th>
@@ -233,12 +282,17 @@ export default function DealerUpdatesPage() {
                     {d.phone_ok ? d.phone : 'No mobile in the Dealer list: not sent'}
                   </div>
                 </td>
-                <td className={`${td} text-right tabular-nums`}>
-                  <b>{d.panels}</b><div className={`text-[12px] ${muted}`}>{rs(d.panels_to_collect)}</div>
-                </td>
-                <td className={`${td} text-right tabular-nums`}>
-                  <b>{d.not_started}</b><div className={`text-[12px] ${muted}`}>{rs(d.not_started_to_collect)}</div>
-                </td>
+                {isPay ? <>
+                  <td className={`${td} text-right tabular-nums`}>
+                    <b>{d.panels}</b><div className={`text-[12px] ${muted}`}>{rs(d.panels_to_collect)}</div>
+                  </td>
+                  <td className={`${td} text-right tabular-nums`}>
+                    <b>{d.not_started}</b><div className={`text-[12px] ${muted}`}>{rs(d.not_started_to_collect)}</div>
+                  </td>
+                </> : <>
+                  <td className={`${td} text-right tabular-nums`}><b>{d.started}</b></td>
+                  <td className={`${td} text-right tabular-nums`}>{d.not_started}<div className={`text-[12px] ${muted}`}>oldest {d.oldest} days</div></td>
+                </>}
                 <td className={`${td} text-right tabular-nums ${d.late ? 'text-red-700 dark:text-red-300 font-bold' : ''}`}>{d.late}</td>
                 <td className={td}><StatusChip send={d.last} /></td>
                 <td className={`${td} text-right whitespace-nowrap`}>
@@ -249,7 +303,8 @@ export default function DealerUpdatesPage() {
                     <button className={plain} disabled={!!busy || !data.configured} onClick={() => test(d.dealer)} title="Send this dealer's message to the test number">
                       {busy === `test:${d.dealer}` ? <Loader2 size={14} className="animate-spin" /> : <FlaskConical size={14} />} Test
                     </button>
-                    <button className={main} disabled={!!busy || !data.configured || !d.phone_ok} onClick={() => sendOne(d)}>
+                    <button className={main} disabled={!!busy || !data.configured || !d.phone_ok || !d.wanted} onClick={() => sendOne(d)}
+                      title={d.wanted ? '' : 'Nothing for this dealer to send: not sent'}>
                       {busy === `send:${d.dealer}` ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Send
                     </button>
                   </div>
@@ -257,7 +312,7 @@ export default function DealerUpdatesPage() {
               </tr>
             ))}
             {data.dealers.length === 0 && (
-              <tr><td colSpan={6} className={`${td} text-center ${muted}`}>No dealer has a customer with panels pending or not started.</td></tr>
+              <tr><td colSpan={6} className={`${td} text-center ${muted}`}>{R.none}</td></tr>
             )}
           </tbody>
         </table>
@@ -282,7 +337,7 @@ export default function DealerUpdatesPage() {
               <tr key={x.id}>
                 <td className={td}><b>{x.dealer}</b><div className={`text-[12px] ${muted}`}>to {x.to}{x.by ? ` · by ${x.by}` : ''}</div></td>
                 <td className={`${td} text-[12.5px] ${muted}`}>
-                  Panels {x.figures.panels} · Not started {x.figures.not_started} · Over 30: {x.figures.late}
+                  {isPay ? `Panels ${x.figures.panels} · Not started ${x.figures.not_started}` : `Work started ${x.figures.started ?? '-'} · Not started ${x.figures.not_started ?? '-'}`} · Over 30: {x.figures.late}
                   {x.error && <div className="text-red-700 dark:text-red-300">{x.error}</div>}
                 </td>
                 <td className={td}><StatusChip send={x} /></td>
