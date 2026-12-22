@@ -2,6 +2,7 @@
 (MSG91 / Meta ask for one when a template has a Document header). No real data in it.
 
     python scripts/dealer_update_sample.py [--out sample_dealer_update.pdf]
+    python scripts/dealer_update_sample.py --report agreement --out sample_agreement_pending.pdf
 """
 import argparse
 import os
@@ -13,8 +14,9 @@ os.environ.setdefault("MONGODB_URI", "mongodb://unused")
 os.environ.setdefault("JWT_SECRET", "x" * 40)
 
 from app.core.localtime import local_today  # noqa: E402
+from app.services.dealer_agreement import agreement_values, build_agreement_updates  # noqa: E402
 from app.services.dealer_update import build_dealer_updates, message_values  # noqa: E402
-from app.services.dealer_update_pdf import dealer_pdf  # noqa: E402
+from app.services.dealer_update_pdf import agreement_pdf, dealer_pdf  # noqa: E402
 
 NAMES = ["Sample Customer A", "Sample Customer B", "Sample Customer C", "Sample Customer D",
          "Sample Customer E", "Sample Customer F", "Sample Customer G"]
@@ -41,11 +43,41 @@ def sample_customers(today):
     return out
 
 
+def sample_agreement(today):
+    plan = [  # days since portal date, signed already, bank loan, name change
+        (52, False, None, False), (44, False, "Sample Bank", False), (36, False, None, True),
+        (27, False, None, False), (19, False, None, False), (11, False, "Sample Bank", False),
+        (4, False, None, False), (31, True, None, False),
+    ]
+    out = []
+    for i, (days, signed, loan, rename) in enumerate(plan):
+        d = (today - timedelta(days=days)).isoformat()
+        out.append({"_id": i, "CONSUMER_NAME": f"Sample Customer {chr(65 + i)}", "CONSUMER_PHONE": "90000000%02d" % i,
+                    "INSTALLATION_CITY": "Sample Village", "DEALER_NAME": "Sample Dealer",
+                    "CONSUMER_NO": "0000000000%02d" % i, "SUBSIDY_APP_NO": "NP-SAMPLE-000%02d" % i,
+                    "SOLAR_CAPACITY": 3, "PANEL_COMPANY": "Brand", "PANEL_WATT": 550, "NO_OF_PANEL": 6,
+                    "INVERTER_MAKE": "Brand", "INVERTER_CAPACITY": 3, "SUBSIDY_APP_DATE": d, "REGISTERED_DATE": d,
+                    "BANK_LOAN": loan, "NAME_CHANGE": rename, "portal_stage": "agreement",
+                    "signing_status": "signed" if signed else "none"})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="sample_dealer_update.pdf")
+    ap.add_argument("--report", choices=["payment", "agreement"], default="payment")
+    ap.add_argument("--out", default=None)
     args = ap.parse_args()
     today = local_today()
+    dealer = [{"value": "Sample Dealer", "phone": "9000000000"}]
+    if args.report == "agreement":
+        out = args.out or "sample_agreement_pending.pdf"
+        update = build_agreement_updates(sample_agreement(today), dealer, today)["dealers"][0]
+        with open(out, "wb") as f:
+            f.write(agreement_pdf(update, today))
+        print(f"Wrote {out}")
+        print("Sample values for the template's variables {{1}}..{{4}}:", agreement_values(update, today))
+        return
+    args.out = args.out or "sample_dealer_update.pdf"
     update = build_dealer_updates(sample_customers(today), [{"value": "Sample Dealer", "phone": "9000000000"}],
                                   today)["dealers"][0]
     with open(args.out, "wb") as f:

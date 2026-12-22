@@ -23,7 +23,8 @@ except ImportError:  # pragma: no cover
 from app.core.config import settings  # noqa: E402
 from app.services import dealer_update_send as dus  # noqa: E402
 from app.services.dealer_update import build_dealer_updates, message_values, system_text  # noqa: E402
-from app.services.dealer_update_pdf import dealer_pdf  # noqa: E402
+from app.services.dealer_agreement import agreement_values, build_agreement_updates  # noqa: E402
+from app.services.dealer_update_pdf import agreement_pdf, dealer_pdf  # noqa: E402
 
 TODAY = date(2026, 12, 23)
 
@@ -180,7 +181,7 @@ class RunDailyTest(unittest.TestCase):
             self.addCleanup(p.stop)
         self.fail_next = False
 
-    async def fake_link(self, update, today):
+    async def fake_link(self, update, today, report="payment"):
         return "https://r2/x.pdf", "x.pdf", 1000
 
     def fake_send(self, template, to, **kw):
@@ -228,6 +229,69 @@ class RunDailyTest(unittest.TestCase):
         with mock.patch.object(settings, "MSG91_AUTHKEY", ""):
             with self.assertRaises(dus.wa.WhatsAppNotConfigured):
                 self.run_daily()
+
+
+def agr(name, dealer="Om Traders", days=10, stage="agreement", signing="none", **extra):
+    d = ago(days) if days is not None else None
+    return {"_id": name, "CONSUMER_NAME": name, "DEALER_NAME": dealer, "SUBSIDY_APP_DATE": d,
+            "REGISTERED_DATE": d or TODAY.isoformat(), "portal_stage": stage, "signing_status": signing,
+            "customer_category": "new", **extra}
+
+
+class AgreementTest(unittest.TestCase):
+    def build(self, customers):
+        return build_agreement_updates(customers, DEALERS, TODAY)
+
+    def test_every_agreement_customer_oldest_first_signed_apart(self):
+        out = self.build([
+            agr("New", days=1), agr("Old", days=40), agr("Mid", days=20),
+            agr("Signed", days=35, signing="signed"),
+            agr("Installation", stage="installation"),           # agreement already with us
+            agr("No dealer", dealer=None),
+        ])
+        d = out["dealers"][0]
+        self.assertEqual([r["name"] for r in d["sections"]["send"]], ["Old", "Mid", "New"])
+        self.assertEqual([r["name"] for r in d["sections"]["received"]], ["Signed"])
+        self.assertEqual((d["count"], d["received"], d["late"], d["oldest"]), (3, 1, 1, 40))
+        self.assertEqual(out["no_dealer"], 1)
+        self.assertEqual(agreement_values(d, TODAY), ["Om Traders", "23-12-2026", "3", "1"])
+
+    def test_pdf(self):
+        many = [agr(f"Customer {i}", days=i, NAME_CHANGE=i % 4 == 0) for i in range(70)]
+        pdf = agreement_pdf(self.build(many)["dealers"][0], TODAY)
+        import fitz
+        self.assertGreater(fitz.open("pdf", pdf).page_count, 1)
+
+
+@unittest.skipIf(mongomock is None, "pip install mongomock")
+class AgreementRunTest(RunDailyTest):
+    def setUp(self):
+        super().setUp()
+        self.db.sync.customers.insert_many([
+            agr("P", days=12) | {"_id": "p"},
+            agr("Q", dealer="Sai Solar") | {"_id": "q"},
+        ])
+
+    def test_own_template_pause_and_daily_key(self):
+        out = asyncio.run(dus.run_daily(self.db, TODAY, report="agreement"))
+        self.assertTrue(out["paused"])
+        asyncio.run(dus.save_settings(self.db, {"paused": False}, "agreement"))
+        out = asyncio.run(dus.run_daily(self.db, TODAY, report="agreement"))
+        self.assertEqual(out["sent"], ["Om Traders"])
+        self.assertEqual(self.sent[0][0], "dealer_agreement_pending")
+        self.assertEqual(self.sent[0][2], ["Om Traders", "23-12-2026", "1", "0"])
+        # the payment report is still paused, and its daily send is separate
+        self.assertTrue(asyncio.run(dus.run_daily(self.db, TODAY))["paused"])
+        self.unpause()
+        self.assertEqual(self.run_daily()["sent"], ["Om Traders"])
+        again = asyncio.run(dus.run_daily(self.db, TODAY, report="agreement"))
+        self.assertEqual(again["already"], ["Om Traders"])
+
+    def test_dealer_with_only_received_gets_nothing(self):
+        self.db.sync.customers.delete_many({"portal_stage": "agreement"})
+        self.db.sync.customers.insert_one(agr("S", signing="signed") | {"_id": "s"})
+        out = asyncio.run(dus.run_daily(self.db, TODAY, automatic=False, report="agreement"))
+        self.assertEqual((out["sent"], self.sent), ([], []))
 
 
 if __name__ == "__main__":

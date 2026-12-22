@@ -9,6 +9,7 @@ from html import escape
 
 import fitz
 
+from .dealer_agreement import LATE_DAYS as A_LATE, WARN_DAYS as A_WARN
 from .dealer_update import LATE_DAYS, WARN_DAYS
 from .formatting import fmt_date, fmt_inr
 
@@ -44,6 +45,8 @@ table.list td {{ padding: 3pt 4pt; border-bottom: 1px solid #e5e7eb; vertical-al
 .due {{ font-weight: bold; }}
 .paid {{ color: #15803d; }}
 tr.tot td {{ font-weight: bold; border-top: 1px solid #9ca3af; border-bottom: none; }}
+.todo {{ margin-top: 8pt; padding: 6pt 8pt; border: 1px solid #fca5a5; background-color: #fef2f2; font-size: 8.5pt; line-height: 1.45; }}
+.box {{ border-left: 1px solid #e5e7eb; }}
 .foot {{ margin-top: 12pt; font-size: 8pt; color: #6b7280; }}
 """
 
@@ -136,8 +139,96 @@ def dealer_html(update: dict, today: date) -> str:
 
 
 def dealer_pdf(update: dict, today: date) -> bytes:
-    """A4 PDF of one dealer's update (page numbers at the foot when it runs to more pages)."""
-    story = fitz.Story(html=dealer_html(update, today), user_css=CSS)
+    """A4 PDF of one dealer's payment update."""
+    return html_pdf(dealer_html(update, today))
+
+
+# ── Agreement pending: Aadhaar copy + signature to collect ───────────────────
+
+def _a_days(row) -> str:
+    d = row["days"]
+    if d is None:
+        return '<span class="sm">-</span>'
+    cls = "late" if d > A_LATE else "warn" if d >= A_WARN else "ok"
+    return f'<span class="{cls}">{d}</span><br/><span class="sm">{escape(fmt_date(row["portal_date"]))}</span>'
+
+
+def _a_row(i: int, row: dict, received: bool) -> str:
+    tags = []
+    if row["name_change"]:
+        tags.append("Name change")
+    if row["bank_loan"]:
+        tags.append(f"Bank loan: {row['bank_loan']}")
+    place = " · ".join(x for x in (row["city"], row["phone"]) if x)
+    nos = "<br/>".join(escape(x) for x in (row["consumer_no"], row["app_no"]) if x) or "-"
+    last = ('<span class="paid">Received</span><br/><span class="sm">office uploading</span>' if received
+            else '<span class="sm">&#160;</span>')
+    return (
+        f"<tr><td>{i}</td>"
+        f'<td><span class="nm">{escape(row["name"])}</span><br/><span class="sm">{escape(place)}</span>'
+        + (f'<br/><span class="sm">{escape(" · ".join(tags))}</span>' if tags else "")
+        + f'</td><td><span class="sm">{nos}</span></td><td>{escape(row["system"] or "-")}</td>'
+        f'<td class="r">{_a_days(row)}</td><td class="box">{last}</td></tr>'
+    )
+
+
+def _a_section(title: str, note: str, rows: list, received: bool) -> str:
+    if not rows:
+        return ""
+    body = "".join(_a_row(i, r, received) for i, r in enumerate(rows, 1))
+    return (
+        f"<h2>{escape(title)} ({len(rows)})</h2><p class=\"note\">{escape(note)}</p>"
+        '<table class="list" width="100%"><tr><th width="4%">#</th><th width="30%">Customer</th>'
+        '<th width="20%">Consumer no / Portal app no</th><th width="20%">System</th>'
+        '<th width="10%" align="right">Days</th>'
+        f'<th width="16%">{"Status" if received else "Sent on (date)"}</th></tr>{body}</table>'
+    )
+
+
+def agreement_html(update: dict, today: date) -> str:
+    s = update["sections"]
+    tiles = (
+        '<table class="tiles" width="100%"><tr>'
+        f'<td><div class="tl">Upload agreement pending</div><div class="tv late">{update["count"]}</div>'
+        '<div class="ta">send us Aadhaar + signature</div></td>'
+        f'<td><div class="tl">Over {A_LATE} days since portal date</div><div class="tv late">{update["late"]}</div>'
+        f'<div class="ta">oldest: {update["oldest"]} days</div></td>'
+        f'<td><div class="tl">Already received</div><div class="tv">{update["received"]}</div>'
+        '<div class="ta">office is uploading</div></td>'
+        "</tr></table>"
+    )
+    steps = (
+        '<div class="todo"><b>Please do this for every customer in list 1:</b><br/>'
+        "1. Take a clear copy (Xerox or photo) of the customer's Aadhaar card, front and back.<br/>"
+        "2. Ask the customer to sign clearly on plain white paper with a blue or black pen "
+        "(write the customer's name under the signature).<br/>"
+        f"3. Send both to the office on WhatsApp ({OFFICE_PHONE}) and write the date in \"Sent on\".<br/>"
+        "4. Follow up with us until we confirm the agreement is uploaded on the portal.<br/>"
+        "<b>Under the new government rule, applications whose agreement is not uploaded in time are "
+        "removed from the portal.</b></div>"
+    )
+    return (
+        f'<div class="band"><div class="co">{COMPANY}</div>'
+        '<div class="sub">Upload agreement pending · Aadhaar copy and signature needed</div></div>'
+        f'<div class="who">{escape(update["dealer"])}</div>'
+        f'<div class="when">{today.strftime("%d-%m-%Y")} · Days = days since the portal date '
+        f"(red over {A_LATE}, amber {A_WARN}-{A_LATE}), oldest first.</div>"
+        + tiles + steps
+        + _a_section("1. Send us Aadhaar copy + signature", "Upload agreement is pending on the portal for these customers.",
+                     s["send"], False)
+        + _a_section("2. Already received", "We have the signature and Aadhaar. The office uploads the agreement; "
+                     "check with us if it is done.", s["received"], True)
+        + f'<div class="foot">{COMPANY} · Questions: {OFFICE_PHONE}</div>'
+    )
+
+
+def agreement_pdf(update: dict, today: date) -> bytes:
+    return html_pdf(agreement_html(update, today))
+
+
+def html_pdf(html: str) -> bytes:
+    """A4 PDF of the HTML (page numbers at the foot when it runs to more pages)."""
+    story = fitz.Story(html=html, user_css=CSS)
     buf = io.BytesIO()
     writer = fitz.DocumentWriter(buf)
     page_rect = fitz.paper_rect("a4")
