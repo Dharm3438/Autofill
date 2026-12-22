@@ -357,13 +357,13 @@ export default function InstallationsPage() {
   const workAnywhere = canWorkAnywhere(user)
   const [editCustomer, setEditCustomer] = useState(null)
   const [openingEdit, setOpeningEdit] = useState(null)   // the row whose record is loading
-  // Payments (amounts, the ₹ chip, payment filter, money sort) are admin-only.
-  const canPayments = can(PERM.PAYMENTS_MANAGE)
+  // Payments (amounts, the ₹ chip, payment filter, money sort): admins and documents staff.
+  const canPayments = can(PERM.PAYMENTS_LIST)
   // The Payment card in Manage: installation staff too (add / edit, no removing).
   const canRecordPayments = can(PERM.PAYMENTS_RECORD)
-  // A remembered money sort from an admin session falls back for everyone else.
+  // A remembered money sort from such a session falls back for everyone else.
   const sortBy = !canPayments && savedSort === 'money_received' ? DEFAULT_SORT : savedSort
-  // Printing the report is admin-only too.
+  // Both prints: admins and documents staff.
   const canPrint = can(PERM.INSTALLATIONS_PRINT)
   // On hold: only admins move customers there (in Manage) and see that list.
   const canHold = can(PERM.CUSTOMERS_HOLD)

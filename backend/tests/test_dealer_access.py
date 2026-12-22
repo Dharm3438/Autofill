@@ -138,11 +138,34 @@ class DealerAccessTest(unittest.TestCase):
         res = self.overview(self.dealer)
         self.assertEqual({r["CONSUMER_NAME"] for r in res["data"]}, {"Amit Patil", "Old Import", "Self Added"})
         self.assertEqual(res["total"], 3)
-        # No ₹ on the list (that is payments:manage); a dealer filter can't widen it.
+        # No ₹ on the list (that is payments:list); a dealer filter can't widen it.
         self.assertNotIn("total_received", res["data"][0])
         self.assertEqual(self.overview(self.dealer, dealer="Other Dealer")["total"], 0)
         # Staff still see everyone.
         self.assertEqual(self.overview(make_user("installation"))["total"], 4)
+
+    def test_documents_staff_see_everyone_with_amounts_and_change_nothing(self):
+        docs = make_user("documents")
+        res = self.overview(docs, fetch_all=True)   # what both prints ask for
+        self.assertEqual(res["total"], 4)
+        self.assertEqual(res["data"][0]["received_payment"], 50000)
+        self.assertIn("subsidy", res["data"][0])
+        self.assertEqual(self.overview(docs, sort="money_received")["total"], 4)
+        data = run(installations.get_installation(self.theirs, user=docs))["data"]
+        self.assertEqual(data["received_payments"][0]["amount"], 50000)
+        self.assertNotIn("assign", data)
+        self.assertNotIn("invoice", data)
+        with self.assertRaises(HTTPException) as ctx:
+            self.overview(docs, category="on_hold")
+        self.assertEqual(ctx.exception.status_code, 403)
+        writes = [r for r in installations.router.routes if r.methods & {"POST", "PUT", "PATCH", "DELETE"}]
+        self.assertGreater(len(writes), 5)
+        for r in writes:
+            param = next(p.default.dependency for p in inspect.signature(r.endpoint).parameters.values()
+                         if hasattr(getattr(p.default, "dependency", None), "__required_permissions__"))
+            with self.assertRaises(HTTPException, msg=r.path) as ctx:
+                run(param(user=docs))
+            self.assertEqual(ctx.exception.status_code, 403)
 
     def test_manage_window_shows_payments_view_only(self):
         data = run(installations.get_installation(self.mine, user=self.dealer))["data"]

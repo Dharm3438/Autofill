@@ -35,11 +35,12 @@ class P:
     USERS_MANAGE = "users:manage"
     CATALOG_MANAGE = "catalog:manage"          # add dealers / equipment options
     INVENTORY_MANAGE = "inventory:manage"      # view inventory + set stock (admin only)
-    INSTALLATIONS_PRINT = "installations:print"  # print the Installations report (admin only)
+    INSTALLATIONS_PRINT = "installations:print"  # print the Installations report + 45-day plan (admin, documents)
     SALES_VIEW = "sales:view"                  # Sales page: totals, dealers, outstanding (admin only)
     PAYMENTS_MANAGE = "payments:manage"        # payments everywhere: Request payments, list filters, removing payments (admin only)
     PAYMENTS_RECORD = "payments:record"        # Installations → Manage: see / add / edit payments, send / print receipts (no removing)
-    PAYMENTS_VIEW = "payments:view"            # Installations → Manage: see the Payment card, change nothing (dealers)
+    PAYMENTS_VIEW = "payments:view"            # Installations → Manage: see the Payment card, change nothing (dealers, documents)
+    PAYMENTS_LIST = "payments:list"            # Installations: amounts on the list, payment filter / money sort, both prints (admin, documents); see only
     CUSTOMERS_HOLD = "customers:hold"          # put customers on hold / see the On Hold list (admin only)
     TODAY_VIEW = "today:view"                  # Today page: each team's jobs (admin only for now)
     QUOTATIONS_MANAGE = "quotations:manage"    # Quotations page: make / share / edit / delete your own quotations (every role)
@@ -66,12 +67,18 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         P.PAYMENTS_RECORD,
         P.QUOTATIONS_MANAGE,
     }),
+    # Installations is view only for them (no installations:write, no
+    # payments:record): progress, amounts and both prints, nothing to change.
     "documents": frozenset({
         P.CUSTOMERS_READ_ALL,
         P.CUSTOMERS_UPDATE,
         P.DOCUMENTS_MANAGE,
         P.UPLOADS_MANAGE,
         P.SIGNING_SEND,
+        P.INSTALLATIONS_READ,
+        P.INSTALLATIONS_PRINT,
+        P.PAYMENTS_VIEW,
+        P.PAYMENTS_LIST,
         P.QUOTATIONS_MANAGE,
     }),
     # A dealer: their own customers only (customers whose DEALER_NAME is the
