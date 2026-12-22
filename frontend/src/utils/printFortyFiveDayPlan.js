@@ -30,7 +30,7 @@
 //              each bar capped at the customer's own share = total − subsidy
 //              (the subsidy comes after the work, so nobody pays it first;
 //              `subsidy` on the row: the portal's amount, else ₹0 Commercial,
-//              else by kW, 3 kW+ ₹78,000). Own share paid first, then most
+//              else by kW, subsidyByKw). Own share paid first, then most
 //              days. Under each list, "Waiting for money": the job is open but
 //              the bar isn't reached, with how much more is needed.)
 //   A customer on both sheets stays on both: Collect marks "Also 30+
@@ -59,6 +59,10 @@
 // date last (no day count; oldest registered first, "Registered <date>").
 // With Portal = Both, the portal-missing customers come after the others in a
 // last "Portal missing" table (a sub-heading per group in the Groups view).
+//
+// Money columns: Total, Received, Subsidy left, Balance. Nobody listed has their
+// subsidy in yet, so Balance = total − received − subsidy: what the customer
+// still pays from their own pocket (`moneyLeft`; the four always add up).
 //
 // Rows come from GET /api/installations/overview?all=true&category=new (+
 // category=on_hold for admins). Opened like the other prints:
@@ -299,7 +303,7 @@ function holdLine(row) {
 function rowHtml(it, n, { showMoney, showDealer = true, remarks = false, markMissing = false, collect = false, badges = null, work = null }) {
   const { row, days, left, kind } = it
   const noCost = row.payment_status === 'no_cost'
-  const balance = Number(row.remaining_payment || 0)
+  const { subsidy, balance } = moneyLeft(row)
   const sub = [row.CONSUMER_PHONE, row.CONSUMER_NO, row.SUBSIDY_APP_NO].filter(Boolean).map(esc).join(' · ')
   const t = tone(days)
   const daysCell = days == null
@@ -310,8 +314,9 @@ function rowHtml(it, n, { showMoney, showDealer = true, remarks = false, markMis
   const money = showMoney
     ? `<td class="amt">${noCost ? '<span class="muted">Not set</span>' : esc(fmtINR(row.total_payment))}</td>
        <td class="amt got">${esc(fmtINR(row.received_payment))}</td>
+       <td class="amt ${noCost ? 'muted' : 'sub-amt'}">${noCost ? '—' : esc(fmtINR(subsidy))}</td>
        <td class="amt ${noCost ? 'muted' : balance > 0 ? 'due-amt' : 'got'}">${
-  noCost ? '—' : balance > 0 ? esc(fmtINR(balance)) : 'Paid'}</td>`
+  noCost ? '—' : balance > 0 ? esc(fmtINR(balance)) : subsidy > 0 ? fmtINR(0) : 'Paid'}</td>`
     : ''
   return `<tr>
     <td class="num">${n}</td>
@@ -345,7 +350,7 @@ export function tableHead(showMoney, showDealer = true, remarks = false, collect
   return `<tr>
     <th class="num">#</th><th>Customer · steps</th><th>Inverter / panels</th>${showDealer ? '<th>Dealer</th>' : ''}<th class="c">kW</th>
     <th class="c">Portal date</th><th class="c">Days</th>
-    ${showMoney ? '<th class="amt">Total</th><th class="amt">Received</th><th class="amt">Balance</th>' : ''}
+    ${showMoney ? '<th class="amt">Total</th><th class="amt">Received</th><th class="amt">Subsidy left</th><th class="amt">Balance</th>' : ''}
     ${collect ? '<th class="amt">To collect</th>' : ''}
     ${work ? '<th class="amt">Own share</th>' : ''}
     ${remarks ? `<th class="remarks">${collect ? 'Collected / remarks' : work ? 'Assigned to / date' : 'Action / remarks'}</th>` : ''}
@@ -487,6 +492,7 @@ export const PLAN_CSS = `
   .amt { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .got { color: #1f7a4d; }
   .due-amt { color: #b45309; font-weight: 600; }
+  .sub-amt { color: #6d28d9; }
   table.sum { margin-top: 12px; font-size: 12px; }
   table.sum td, table.sum th { padding: 6px 8px; }
   table.sum th { font-size: 10.5px; }
@@ -589,17 +595,29 @@ export const isCollect = (i) => i.days != null && i.days > COLLECT_DAYS && toCol
 const noCost = (i) => i.row.payment_status === 'no_cost'
 
 // ── Work plan maths ──
-// PM Surya Ghar subsidy by kW — a copy of subsidy_for_kw (models/installation.py)
-// and subsidyForKw (quotationPdf.js), used only when a row has no `subsidy`.
-function subsidyByKw(kw) {
+// Subsidy by kW as this plan counts it: ₹30,000/kW up to 2 kW, a flat ₹60,000
+// from 2 to under 3 kW, ₹78,000 from 3 kW. On purpose not the app's
+// subsidy_for_kw (models/installation.py), which adds ₹18,000/kW between 2 and 3.
+export function subsidyByKw(kw) {
   const n = Number(kw)
   if (!Number.isFinite(n) || n <= 0) return 0
-  return Math.round(30000 * Math.min(n, 2) + 18000 * Math.max(Math.min(n, 3) - 2, 0))
+  return n >= 3 ? 78000 : Math.round(30000 * Math.min(n, 2))
 }
-/** The subsidy the customer will get: the server's (portal amount, else ₹0 Commercial, else by kW). */
+/** The subsidy the customer will get: the portal's own amount, else ₹0 Commercial, else by kW. */
 export function subsidyOf(row) {
-  if (typeof row.subsidy === 'number') return row.subsidy
+  if (row.subsidy_source === 'portal' && typeof row.subsidy === 'number') return row.subsidy
   return typeOf(row) === 'Commercial' ? 0 : subsidyByKw(row.SOLAR_CAPACITY)
+}
+/**
+ * What is still to come: {subsidy, balance}. `subsidy` = the part of the
+ * remaining amount the subsidy covers (all of it, or less once the customer has
+ * paid past their own share); `balance` = the rest. Zeros without a total. Pure.
+ */
+export function moneyLeft(row) {
+  if (row.payment_status === 'no_cost') return { subsidy: 0, balance: 0 }
+  const remaining = Math.max(0, Number(row.remaining_payment || 0))
+  const subsidy = Math.min(subsidyOf(row), remaining)
+  return { subsidy, balance: remaining - subsidy }
 }
 const subsidySource = (row) => row.subsidy_source || (typeOf(row) === 'Commercial' ? 'commercial' : 'kw')
 /** What the customer pays before the subsidy: total − subsidy; null without a total. */
@@ -646,10 +664,12 @@ export function workPlan(items) {
 
 function itemsMoney(items) {
   return items.reduce((a, { row }) => {
-    if (row.payment_status !== 'no_cost') a.balance += Number(row.remaining_payment || 0)
+    const left = moneyLeft(row)
+    a.subsidy += left.subsidy
+    a.balance += left.balance
     a.received += Number(row.received_payment || 0)
     return a
-  }, { received: 0, balance: 0 })
+  }, { received: 0, subsidy: 0, balance: 0 })
 }
 
 export const dealerOf = (row) => clean(row.DEALER_NAME) || NO_DEALER
@@ -747,7 +767,7 @@ const byGroup = (items) => PLAN_GROUPS.map((pg) => ({
 const groupOrder = (a, b) => a.group.id - b.group.id || planOrder(a, b)
 
 function colCount(showMoney, showDealer, remarks = false) {
-  return 6 + (showDealer ? 1 : 0) + (showMoney ? 3 : 0) + (remarks ? 1 : 0)
+  return 6 + (showDealer ? 1 : 0) + (showMoney ? 4 : 0) + (remarks ? 1 : 0)
 }
 
 // One table: a list (most days first), or the Portal missing customers with
@@ -842,13 +862,17 @@ function whoMeta(f) {
         : `${found} Then a “Portal missing” table: ${missing.charAt(0).toLowerCase()}${missing.slice(1)} Last, an “On hold” table (not counted): ${hold.charAt(0).toLowerCase()}${hold.slice(1)}`
 }
 
-function legend(groups = true) {
+const SUBSIDY_RULE = `the portal's amount when it shows one, else by kW: ₹30,000/kW up to 2 kW,
+  ₹60,000 from 2 to under 3 kW, ₹78,000 from 3 kW; ₹0 for Commercial.`
+
+function legend(groups = true, showMoney = true) {
   return `${groups ? `<p class="legend"><b>Groups:</b> ${PLAN_GROUPS.map((g) => `${g.id} = ${esc(g.title)}`).join(' · ')}</p>` : ''}
     <p class="legend"><b>Steps:</b> ${STEP_BOXES.map((s) => `${esc(s.short)} = ${esc(s.label)}`).join(' · ')}
       &nbsp;·&nbsp; green box = done, amber box = assigned to a worker, white box = still to do.
       <b>Days</b> = since the portal date: <span class="ok">green</span> up to ${PORTAL_WARN_DAYS},
       <span class="warn">amber</span> ${PORTAL_WARN_DAYS + 1}–${PORTAL_TARGET_DAYS},
-      <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>`
+      <span class="bad">red</span> over ${PORTAL_TARGET_DAYS}.</p>
+    ${showMoney ? `<p class="legend"><b>Balance</b> = total − received − subsidy left. Subsidy = ${SUBSIDY_RULE}</p>` : ''}`
 }
 
 function needTables(items) {
@@ -870,7 +894,7 @@ function summary(main, extra, f, { printedText, showMoney, held = [] }) {
       <td class="c bad">${count(items, isOver)}</td><td class="c warn">${count(items, isSoon)}</td>
       <td class="c">${count(items, isOk)}</td>
       ${noDateCol ? `<td class="c muted">${count(items, noDate)}</td>` : ''}
-      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
+      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt sub-amt">${esc(fmtINR(m.subsidy))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
   }
   return `<section class="summary">
     <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
@@ -882,7 +906,7 @@ function summary(main, extra, f, { printedText, showMoney, held = [] }) {
       <thead><tr><th>Group</th><th class="c">Customers</th><th class="c">Past 45 days</th>
         <th class="c">39–45 days</th><th class="c">Under 39 days</th>
         ${noDateCol ? '<th class="c">No portal date</th>' : ''}
-        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
+        ${showMoney ? '<th class="amt">Received</th><th class="amt">Subsidy left</th><th class="amt">Balance</th>' : ''}</tr></thead>
       <tbody>${groups.map((g) => `<tr><td><b>${g.id} · ${esc(g.title)}</b></td>${cells(g.items)}</tr>`).join('')}
         ${extra.length ? `<tr class="extra"><td><b>Portal missing</b> <span class="muted">(own table)</span></td>${cells(extra)}</tr>` : ''}</tbody>
       <tfoot><tr><td>Total</td>${cells([...main, ...extra])}</tr>
@@ -890,7 +914,7 @@ function summary(main, extra, f, { printedText, showMoney, held = [] }) {
     </table>
     ${main.length || extra.length || held.length ? '' : '<p class="empty">Nobody matches these filters.</p>'}
     ${needTables([...main, ...extra])}
-    ${legend()}
+    ${legend(true, showMoney)}
   </section>`
 }
 
@@ -919,7 +943,7 @@ function dealerSummary(dealers, f, { printedText, showMoney }) {
       <td class="c">${main.filter(isOk).length || ''}</td>
       ${both ? `<td class="c muted">${extra.length || ''}</td>` : ''}
       ${both ? `<td class="c muted">${held.length || ''}</td>` : ''}
-      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
+      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt sub-amt">${esc(fmtINR(m.subsidy))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
   }
   const allMain = dealers.flatMap((d) => d.main)
   const allExtra = dealers.flatMap((d) => d.extra)
@@ -935,13 +959,13 @@ function dealerSummary(dealers, f, { printedText, showMoney }) {
         <th class="c">${both ? 'On portal' : 'Customers'}</th><th class="c">Past 45 days</th><th class="c">39–45 days</th><th class="c">Under 39 days</th>
         ${both ? '<th class="c" title="Not on the portal\'s list: own table of each dealer">Portal missing</th>' : ''}
         ${both ? '<th class="c" title="On hold: last table of each dealer, not counted">On hold</th>' : ''}
-        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
+        ${showMoney ? '<th class="amt">Received</th><th class="amt">Subsidy left</th><th class="amt">Balance</th>' : ''}</tr></thead>
       <tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>${cells(d.main, d.extra, d.held)}</tr>`).join('')
-  || `<tr><td colspan="14" class="muted c">Nobody matches these filters</td></tr>`}</tbody>
+  || `<tr><td colspan="15" class="muted c">Nobody matches these filters</td></tr>`}</tbody>
       ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealer${dealers.length === 1 ? '' : 's'})</td>${cells(allMain, allExtra, allHeld)}</tr></tfoot>` : ''}
     </table>
     ${needTables([...allMain, ...allExtra])}
-    ${legend()}
+    ${legend(true, showMoney)}
   </section>`
 }
 
@@ -962,7 +986,7 @@ function dealerSection(d, f, { phone, showMoney, printedText }) {
         ${tile('Past 45 days', items.filter(isOver).length, 'bad')}
         ${tile('39–45 days', items.filter(isSoon).length, 'warn')}
         ${tile('Under 39 days', items.filter(isOk).length, 'ok')}
-        ${showMoney ? `${tile('Received', esc(fmtINR(m.received)), 'got')}${tile('Balance', esc(fmtINR(m.balance)), 'due-amt')}` : ''}
+        ${showMoney ? `${tile('Received', esc(fmtINR(m.received)), 'got')}${tile('Subsidy left', esc(fmtINR(m.subsidy)), 'sub-amt')}${tile('Balance', esc(fmtINR(m.balance)), 'due-amt')}` : ''}
         ${d.extra.length ? tile('Portal missing', d.extra.length) : ''}
         ${d.held.length ? tile('On hold', d.held.length, 'bad') : ''}
       </div>
@@ -1006,7 +1030,7 @@ function priorityHtml(shown, f, { showMoney, printedText, dealerPhones }) {
       <td class="c bad">${items.filter(isOver).length || ''}</td>
       <td class="c warn">${items.filter(mid).length || ''}</td>
       <td class="c">${items.length ? oldest : ''}</td>
-      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
+      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt sub-amt">${esc(fmtINR(m.subsidy))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
   }
   const head = `<section class="summary">
     <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
@@ -1017,13 +1041,13 @@ function priorityHtml(shown, f, { showMoney, printedText, dealerPhones }) {
       <thead><tr><th>Dealer</th><th>Mobile</th><th class="c">Customers ${PRIORITY_DAYS}+ days</th>
         <th class="c">Past ${PORTAL_TARGET_DAYS} days</th><th class="c">${PRIORITY_DAYS + 1}–${PORTAL_TARGET_DAYS} days</th>
         <th class="c">Most days</th>
-        ${showMoney ? '<th class="amt">Received</th><th class="amt">Balance</th>' : ''}</tr></thead>
+        ${showMoney ? '<th class="amt">Received</th><th class="amt">Subsidy left</th><th class="amt">Balance</th>' : ''}</tr></thead>
       <tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>
         <td>${esc(dealerPhones[d.dealer] || '')}</td>${cells(d.items)}</tr>`).join('')
-  || `<tr><td colspan="8" class="muted c">Nobody is past ${PRIORITY_DAYS} days under these filters</td></tr>`}</tbody>
+  || `<tr><td colspan="9" class="muted c">Nobody is past ${PRIORITY_DAYS} days under these filters</td></tr>`}</tbody>
       ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealer${dealers.length === 1 ? '' : 's'})</td><td></td>${cells(shown)}</tr></tfoot>` : ''}
     </table>
-    ${legend(false)}
+    ${legend(false, showMoney)}
   </section>`
   const tile = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`
   const sections = dealers.map((d) => {
@@ -1040,7 +1064,7 @@ function priorityHtml(shown, f, { showMoney, printedText, dealerPhones }) {
           ${tile('Customers', d.items.length)}
           ${tile(`Past ${PORTAL_TARGET_DAYS} days`, d.over, 'bad')}
           ${tile(`${PRIORITY_DAYS + 1}–${PORTAL_TARGET_DAYS} days`, d.items.length - d.over, 'warn')}
-          ${showMoney ? `${tile('Received', esc(fmtINR(m.received)), 'got')}${tile('Balance', esc(fmtINR(m.balance)), 'due-amt')}` : ''}
+          ${showMoney ? `${tile('Received', esc(fmtINR(m.received)), 'got')}${tile('Subsidy left', esc(fmtINR(m.subsidy)), 'sub-amt')}${tile('Balance', esc(fmtINR(m.balance)), 'due-amt')}` : ''}
         </div>
       </div>
       <table><thead>${tableHead(showMoney, false, true)}</thead>
@@ -1107,7 +1131,7 @@ function collectHtml(shown, f, { showMoney, printedText, dealerPhones }) {
   || `<tr><td colspan="8" class="muted c">Nobody to collect from under these filters</td></tr>`}</tbody>
       ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealer${dealers.length === 1 ? '' : 's'})</td><td></td>${cells(shown)}</tr></tfoot>` : ''}
     </table>
-    ${legend(false)}
+    ${legend(false, showMoney)}
   </section>`
   const tile = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`
   const sections = dealers.map((d) => {
@@ -1156,8 +1180,7 @@ const workBadges = (it) => (ownSharePaid(it.row) ? '<span class="tag paid" title
 const WORK_NOTE = `What can be done now with the money received. A customer is on every list whose job is still open:
   ${WORK_JOBS.map((j) => `<b>${esc(j.title)}</b> from ${esc(fmtINR(j.bar))} received`).join(', ')}
   — or from their own share (total − subsidy) when that is smaller, as the subsidy is paid only after it reaches them.
-  Subsidy = the portal's amount, else by kW (₹30,000/kW up to 2 kW, ₹18,000/kW from 2 to 3 kW, ${fmtINR(78000)} from 3 kW),
-  ₹0 for Commercial. Own share paid first, then most days since the portal date; no portal date last.
+  Own share paid first, then most days since the portal date; no portal date last.
   Under each list, "Waiting for money": the job is open but not enough is received yet. On-hold customers are left out.`
 
 function workHtml(shown, f, { showMoney, printedText }) {
@@ -1179,7 +1202,7 @@ function workHtml(shown, f, { showMoney, printedText }) {
         <td class="amt due-amt">${p.waiting.length ? esc(fmtINR(sumNeed(p))) : ''}</td></tr>`).join('')}</tbody>
     </table>
     <p class="note">A customer can be on more than one list (for example wiring and panels, once the structure is up).</p>
-    ${legend(false)}
+    ${legend(false, showMoney)}
   </section>`
   const table = (items, job) => `<table><thead>${tableHead(showMoney, true, true, false, true)}</thead>
     <tbody>${items.map((it, i) => rowHtml(it, i + 1, { showMoney, showDealer: true, remarks: true,

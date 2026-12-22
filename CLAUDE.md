@@ -506,7 +506,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`stillToInstall`: structure up vs all listed). Rows: name, name change, On hold (who / when / why), inspection,
   phone · consumer no · NP application no (`SUBSIDY_APP_NO`), city, "Bank loan: <bank>", one box per step, "Left:" line;
   inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`),
-  portal date + due date, days, Total / Received / Balance (`payments:manage`). Row `steps` carry only
+  portal date + due date, days, Total / Received / Subsidy left / Balance (`payments:manage`;
+  `moneyLeft`: Balance = total − received − subsidy, in rows, tiles and summaries). The plan's subsidy (`subsidyOf`, Work plan
+  too) = the portal's amount, else ₹0 Commercial, else its own kW rule `subsidyByKw`: ₹30,000/kW up to 2 kW, flat ₹60,000 from
+  2 to under 3 kW, ₹78,000 from 3 kW — on purpose not `subsidy_for_kw`. Row `steps` carry only
   key/status/date/who — labels come from the step list. The window has a phone viewport (filter bar wraps and isn't
   pinned there; each section scrolls sideways). `node frontend/scripts/check-plan-filters.mjs` checks the filters and
   every combination's customers. Overview rows carry `SOLAR_CAPACITY` and `REGISTERED_DATE` for it. Customer endpoints read only the fields they use (projections;

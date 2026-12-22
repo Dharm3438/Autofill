@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {
   planItems, filterPlan, planChoices, planByDealer, planTitle, planReportHtml,
   PLAN_FILTER_DEFAULTS, LOAN_ANY, LOAN_NONE, NO_DEALER, typeOf, priorityByDealer,
-  collectByDealer, toCollect, workPlan, ownShare, needMore, subsidyOf,
+  collectByDealer, toCollect, workPlan, ownShare, needMore, subsidyOf, subsidyByKw, moneyLeft,
 } from '../src/utils/printFortyFiveDayPlan.js'
 
 const KEYS = ['structure', 'wiring', 'inverter', 'panels', 'document_upload', 'dcr_ready', 'rts_upload', 'net_meter']
@@ -173,6 +173,22 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
     ['agreement:1', 'installation:1', 'inspection:1', 'subsidy_request:1', 'not_on_portal:1'])
   assert.equal(planTitle(F({ stage: 'ours' })), '45-day plan · Portal: our move')
   assert.match(planReportHtml(staged, F({ stage: 'inspection' }), { showMoney: true, now: today }), /Inspection pending/)
+}
+
+// Subsidy left + Balance: ₹60,000 from 2 to under 3 kW, ₹78,000 from 3 kW; balance = total − received − subsidy.
+{
+  assert.deepEqual([0, 1, 2, 2.75, 2.99, 3, 3.3, 10].map(subsidyByKw), [0, 30000, 60000, 60000, 60000, 78000, 78000, 78000])
+  const money = (total, got, extra = {}) => moneyLeft({ SOLAR_CAPACITY: 3.3, total_payment: total, received_payment: got,
+    remaining_payment: total - got, payment_status: 'due', ...extra })
+  assert.deepEqual(money(200000, 50000), { subsidy: 78000, balance: 72000 })
+  assert.deepEqual(money(200000, 150000), { subsidy: 50000, balance: 0 })      // past the own share
+  assert.deepEqual(money(200000, 200000), { subsidy: 0, balance: 0 })          // fully paid
+  assert.deepEqual(money(200000, 0, { INSTALLATION_TYPE: 'Commercial' }), { subsidy: 0, balance: 200000 })
+  assert.deepEqual(money(180000, 0, { SOLAR_CAPACITY: 2.75, subsidy: 73500, subsidy_source: 'kw' }), { subsidy: 60000, balance: 120000 })
+  assert.deepEqual(money(180000, 0, { SOLAR_CAPACITY: 2.75, subsidy: 73500, subsidy_source: 'portal' }), { subsidy: 73500, balance: 106500 })
+  assert.deepEqual(money(0, 10000, { payment_status: 'no_cost' }), { subsidy: 0, balance: 0 })
+  assert.match(planReportHtml(items, F({}), { showMoney: true, now: today }), /Subsidy left<\/th><th class="amt">Balance/)
+  assert.doesNotMatch(planReportHtml(items, F({}), { showMoney: false, now: today }), /[Ss]ubsidy left/)
 }
 
 console.log('45-day plan filters: ok')
