@@ -2,17 +2,17 @@ import { useState, useEffect, useRef } from 'react'
 import PortalBadge from './PortalBadge'
 import { stageOf } from '../utils/portalStage'
 import PortalDays from './PortalDays'
-import { Pencil, Settings2, Trash2, FileText, Send, Download, Printer, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
+import { Pencil, Settings2, Trash2, FileText, Send, Download, FileSignature, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
 import {
-  generateDocs, getDocStatus, downloadZip, downloadNpAgreement,
-  getBundleLinks, getNpAgreementLinks,
+  generateDocs, getDocStatus, downloadZip, getBundleLinks,
 } from '../api/documents'
-import { saveBlob, zipFromLinks, npAgreementFromLinks } from '../utils/directDownload'
+import { saveBlob, zipFromLinks } from '../utils/directDownload'
 import UploadsModal from './UploadsModal'
 import BankLetterModal from './BankLetterModal'
 import MissingFieldsModal from './MissingFieldsModal'
 import SigningLinkModal from './SigningLinkModal'
+import AgreementModal from './AgreementModal'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
@@ -77,6 +77,22 @@ function HoldBadge({ c }) {
   )
 }
 
+// Where the agreement stands (the Agreement window): blank details, then the
+// stamped page 1 and the customer's signature, in either order. null = nothing
+// to show: past "Upload agreement" on the portal, everything signed, or not on
+// the portal and not begun.
+function agreementStatus(c) {
+  const stamped = canSendLink(c), signed = Boolean(c.agreement_signature)
+  if (c.signing_status === 'signed') return null
+  if (c.portal_stage === 'not_on_portal' ? !(stamped || signed) : c.portal_stage !== 'agreement') return null
+  if (c.agreement_missing > 0) return { label: 'Details missing', hint: `${c.agreement_missing} agreement details are blank` }
+  if (c.agreement_reprint) return { label: 'Print page 1 again', hint: 'Agreement: a detail on page 1 changed after it was printed' }
+  if (stamped && signed) return { label: 'Agreement ready', hint: 'Stamped page and signature added: download it', ready: true }
+  if (stamped) return { label: 'Signature pending', hint: 'Agreement: the stamped page is in' }
+  if (signed) return { label: 'Stamp page pending', hint: 'Agreement: the signature is in' }
+  return { label: 'Stamp + sign pending', hint: 'Agreement: print page 1 on stamp paper, and add the signature' }
+}
+
 // Bank document for a customer's loan (BANK_LOAN text): Bajaj Finance gets the
 // work completion letter, every other bank the guarantee certificate.
 const isBajajLoan = (c) => /bajaj/i.test(c.BANK_LOAN || '')
@@ -91,6 +107,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   const [missingFor, setMissingFor] = useState(null)
   // Customer whose signing link is being sent on WhatsApp.
   const [linkFor, setLinkFor] = useState(null)
+  // Customer whose NP Agreement is being made on its own.
+  const [agreementFor, setAgreementFor] = useState(null)
   const pollingRef = useRef({})
 
   // What this user may do. Buttons they can't use aren't rendered at all; the
@@ -159,11 +177,11 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   useEffect(() => {
     if (!openId) return undefined
     const onKey = (e) => {
-      if (e.key === 'Escape' && !uploadsFor && !bankLetterFor && !linkFor && !missingFor) setOpenId(null)
+      if (e.key === 'Escape' && !uploadsFor && !bankLetterFor && !linkFor && !missingFor && !agreementFor) setOpenId(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openId, uploadsFor, bankLetterFor, linkFor, missingFor])
+  }, [openId, uploadsFor, bankLetterFor, linkFor, missingFor, agreementFor])
 
   useEffect(() => () => {
     Object.values(pollingRef.current).forEach(clearInterval)
@@ -186,8 +204,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
     try {
       const res = await generateDocs(customer.id)
       toast.success('Document generation started')
-      // Documents waiting for the inverter serial / installation date are left
-      // out for now; the signing link waits until they are made.
+      // Documents with a blank detail are left out for now; the signing link
+      // waits until they are made.
       const heldMessage = res.data?.data?.held_message
       if (heldMessage) toast(heldMessage, { icon: '⚠️', duration: 9000 })
       // Show it as generating straight away; the poller above takes it from here.
@@ -253,34 +271,6 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
     }
   }
 
-  // The whole filled NP Agreement (unsigned; the generated first page, not the
-  // stamped upload), opened in a new tab to print: the first page goes onto
-  // stamp paper and is uploaded back as the stamped page. The tab opens on the
-  // tap, before the PDF is ready, so pop-up blockers allow it.
-  async function handlePrintAgreement(customer) {
-    setLoadingId(`print-${customer.id}`)
-    const win = window.open('', '_blank')
-    if (win) win.document.write('<p style="font-family:sans-serif;padding:2rem">Preparing NP Agreement…</p>')
-    try {
-      let blob
-      try {
-        blob = await npAgreementFromLinks((await getNpAgreementLinks(customer.id)).data.data)
-      } catch (err) {
-        console.warn('Direct download failed; using the server copy instead.', err)
-        blob = (await downloadNpAgreement(customer.id)).data
-      }
-      const url = URL.createObjectURL(blob)
-      setTimeout(() => URL.revokeObjectURL(url), 10 * 60000)
-      if (win) win.location.href = url
-      else if (!window.open(url, '_blank')) toast.error('Allow pop-ups to open the document for printing')
-    } catch {
-      if (win) win.close()
-      toast.error('Failed to open NP Agreement')
-    } finally {
-      setLoadingId(null)
-    }
-  }
-
   // Opens the filled one-page Customer Details sheet in a new tab, where the
   // browser's PDF viewer prints it exactly as designed. Built from the
   // customer's current data, so it works before documents are generated.
@@ -300,10 +290,15 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   }
 
   function docBadge(c) {
+    // Some documents still wait for their own details (docs_held).
+    const partly = c.doc_status === 'complete' && c.docs_held?.length > 0
     return (
-      <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${DOC_STATUS_STYLES[c.doc_status] || DOC_STATUS_STYLES.none}`}>
+      <span
+        title={partly ? `Not made yet: ${c.docs_held.map((h) => `${h.document} (needs ${h.fields.join(', ')})`).join('; ')}` : undefined}
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${partly ? DOC_STATUS_STYLES.generating : DOC_STATUS_STYLES[c.doc_status] || DOC_STATUS_STYLES.none}`}
+      >
         {c.doc_status === 'generating' && <Loader2 className="w-3 h-3 animate-spin" />}
-        {STATUS_LABELS[c.doc_status] || 'Not generated'}
+        {partly ? 'Partly made' : STATUS_LABELS[c.doc_status] || 'Not generated'}
       </span>
     )
   }
@@ -316,6 +311,18 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${SIGN_STATUS_STYLES[c.signing_status] || SIGN_STATUS_STYLES.none}`}
       >
         {SIGN_LABELS[c.signing_status] || 'Not sent'}
+      </span>
+    )
+  }
+
+  function agreementBadge(c) {
+    const st = agreementStatus(c)
+    if (!st) return null
+    return (
+      <span title={st.hint} className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${st.ready
+        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-300 dark:border-indigo-500/20'
+        : DOC_STATUS_STYLES.generating}`}>
+        {st.label}
       </span>
     )
   }
@@ -344,13 +351,14 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
           {loadingId === `gen-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
         </button>
 
+        {/* The agreement on its own: needs only its own details, not Generate. */}
         <button
-          title="Print NP Agreement (full, filled, unsigned — first page goes on stamp paper)"
-          onClick={() => handlePrintAgreement(c)}
-          disabled={loadingId === `print-${c.id}` || c.doc_status !== 'complete'}
-          className="p-1.5 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          title="Agreement: print page 1, add the stamped page and signature, download"
+          onClick={() => setAgreementFor(c)}
+          className="inline-flex items-center gap-1 p-1.5 xl:h-7 xl:px-2 xl:mx-0.5 rounded-lg xl:border border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 transition-colors"
         >
-          {loadingId === `print-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+          <FileSignature className="w-4 h-4" />
+          <span className="text-[12px] font-semibold lg:hidden xl:inline">Agreement</span>
         </button>
         </>)}
 
@@ -481,7 +489,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   // Room for the action buttons this user gets (each ~30px), so the column
   // never squeezes them onto two lines.
   const actionCount = 1 + (showDocs ? 3 : 0) + (canUpload ? 2 : 0) + (canSign ? 1 : 0) + (canEdit ? 1 : 0) + (canDelete ? 1 : 0)
-  // + the admin's Manage button (~80px).
+  // + the admin's Manage button (~80px). The Agreement button's label (another
+  // 80px) shows from xl, so the column header adds that itself.
   const actionsWidth = actionCount * 30 + (hasDocActions && (canEdit || canDelete) ? 12 : 0) + 24 + (onManage ? 80 : 0)
 
   const open = customers.find((c) => c.id === openId)
@@ -499,8 +508,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
             <th className={`${th} w-[100px]`}>Portal date</th>
             <th className={`${th} w-[120px] hidden xl:table-cell`}>System</th>
             <th className={`${th} w-[160px] hidden xl:table-cell`}>Dealer</th>
-            {showDocs && <th className={`${th} w-[210px]`}>Documents</th>}
-            <th className={`${th} text-right pr-5`} style={{ width: actionsWidth }}>Actions</th>
+            {showDocs && <th className={`${th} w-[140px]`}>Documents</th>}
+            <th className={`${th} text-right pr-5 w-[var(--actions)] ${showDocs ? 'xl:w-[calc(var(--actions)+80px)]' : ''}`} style={{ '--actions': `${actionsWidth}px` }}>Actions</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100 dark:divide-white/[.06]">
@@ -542,7 +551,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
               </td>
               {showDocs && (
                 <td className="px-3 py-[7px]">
-                  <div className="flex gap-1">{docBadge(c)}{signBadge(c)}</div>
+                  <div className="flex flex-wrap gap-1">{docBadge(c)}{signBadge(c)}{agreementBadge(c)}</div>
                 </td>
               )}
               <td className="pl-3 pr-4 py-1">
@@ -576,6 +585,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                 {docBadge(c)}
                 {signBadge(c)}
+                {agreementBadge(c)}
               </div>
             )}
             <div className="mt-2 -ml-1.5 flex flex-wrap items-center gap-0.5">
@@ -624,6 +634,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
                 <span className="text-xs text-gray-500 dark:text-gray-400 mr-1">Documents</span>
                 {docBadge(open)}
                 {signBadge(open)}
+                {agreementBadge(open)}
                 {open.signing_status === 'incomplete' && open.signing_problem && (
                   <p className="w-full text-xs text-red-600 dark:text-red-300">{open.signing_problem}</p>
                 )}
@@ -669,6 +680,16 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
           customer={linkFor}
           onSent={(patch) => onRowPatch(linkFor.id, patch)}
           onClose={() => setLinkFor(null)}
+        />
+      )}
+
+      {agreementFor && (
+        <AgreementModal
+          customer={agreementFor}
+          canEdit={canEdit}
+          onSaved={onRowReplace}
+          onPatch={(patch) => onRowPatch(agreementFor.id, patch)}
+          onClose={() => setAgreementFor(null)}
         />
       )}
 

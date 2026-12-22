@@ -90,11 +90,9 @@ export async function zipFromLinks(files, datasheet = null, quotation = null, cu
   return { blob, datasheet: Boolean(sheet), quotation: Boolean(quote) }
 }
 
-// { url, first_page_url? } from /np-agreement/links → the whole agreement as a PDF Blob.
-export async function npAgreementFromLinks({ url, first_page_url: firstUrl }) {
-  const [first, rest] = await Promise.all([firstUrl ? fetchBytes(firstUrl) : null, fetchBytes(url)])
-  const bytes = first ? await stampInFront(first, rest) : rest
-  return new Blob([bytes], { type: 'application/pdf' })
+// One ready-made PDF from its R2 link (the agreement, api/agreement.js).
+export async function fetchPdfBlob(url) {
+  return new Blob([await fetchBytes(url)], { type: 'application/pdf' })
 }
 
 export function saveBlob(blob, filename) {

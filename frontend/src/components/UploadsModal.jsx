@@ -9,8 +9,8 @@ const SLOTS = [
   {
     kind: 'np_stamp',
     title: 'Stamped NP Agreement First Page',
-    hint: 'Print the first page on ₹100 stamp paper, then upload it back as a PDF.',
-    accept: 'application/pdf',
+    hint: 'Print the first page on ₹100 stamp paper, then upload it back as a PDF or a clear photo.',
+    accept: 'application/pdf,image/png,image/jpeg',
     icon: Stamp,
     required: true,
   },
@@ -101,8 +101,8 @@ export default function UploadsModal({ customer, onClose, onChanged, only }) {
     const key = `${kind}:upload`
     setKey(key, true)
     try {
-      // The installation photo is shrunk on this device first (1280 px JPEG).
-      const res = await uploadDocument(customer.id, kind, kind === 'installation' ? await shrinkPhoto(file) : file)
+      // Photos are shrunk on this device first (the stamped page stays bigger: it is text).
+      const res = await uploadDocument(customer.id, kind, kind === 'installation' ? await shrinkPhoto(file) : await shrinkPhoto(file, 2000))
       toast.success(res?.data?.message || 'Uploaded')
       // The DCR's panel serial numbers are read on upload (for the bank letter):
       // say what to check.
@@ -141,7 +141,7 @@ export default function UploadsModal({ customer, onClose, onChanged, only }) {
           return
         }
         if (!fitsSlot(files[0], accept)) {
-          toast.error(`${label} takes ${accept.includes('pdf') ? 'a PDF' : 'a JPG or PNG photo'} only`)
+          toast.error(`${label} takes ${!accept.includes('image') ? 'a PDF' : accept.includes('pdf') ? 'a PDF or a JPG/PNG photo' : 'a JPG or PNG photo'} only`)
           return
         }
         handleFile(kind, files[0])

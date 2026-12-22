@@ -66,6 +66,11 @@ UPLOAD_PREFIX = "uploads/"
 INSTALLATION_UPLOAD_KEY = UPLOAD_PREFIX + "installation.pdf"
 DCR_UPLOAD_KEY          = UPLOAD_PREFIX + "dcr.pdf"
 NP_STAMP_UPLOAD_KEY     = UPLOAD_PREFIX + "np_first_page_stamped.pdf"
+# The agreement made on its own (services/agreement.py): the signature the
+# customer sent for it, and the last copies made. Never in the bundle.
+AGREEMENT_SIGNATURE_KEY = UPLOAD_PREFIX + "agreement_signature.png"
+AGREEMENT_SIGNED_KEY    = UPLOAD_PREFIX + "agreement_signed.pdf"
+AGREEMENT_PRINT_KEY     = UPLOAD_PREFIX + "agreement_print.pdf"
 
 # Filenames for the uploaded extras in the delivered bundle: the customer's
 # name first, like the generated ones ("Ramesh Patil_DCR.pdf"); the bare names
@@ -282,30 +287,37 @@ def _has_value(customer: dict, key: str) -> bool:
     return str(value).strip() != ""
 
 
-# Details only known once the system is installed. A document that lacks only
-# these is left out of the run instead of stopping every document, so the NP
-# Agreement (its first page goes on stamp paper) can be made before installation.
-# The signing link waits until every document exists (routers/signing.py).
+# Details only known once the system is installed: the missing-fields popup
+# offers them as optional.
 AFTER_INSTALLATION_FIELDS = frozenset({"INVERTER_SR_NO", "INSTALLATION_DATE"})
-# Documents delivered as one file: leaving out the first leaves out the others.
-DELIVERED_WITH = {WCR_DOC_TYPE: (AADHAR_DOC_TYPE,)}
+# Documents delivered as one file: leaving out either leaves out both.
+DELIVERED_TOGETHER = ((WCR_DOC_TYPE, AADHAR_DOC_TYPE), ("NP_Agreement", "NP_Agreement_First_Page"))
 
 
 def documents_on_hold(customer: dict) -> dict[str, list[str]]:
-    """Documents a generation leaves out for now: doc type -> the
-    after-installation fields it waits for (sorted). Empty when every document
-    can be made. Only meaningful once validate_customer_for_generation(...,
-    allow_later=True) passed; other missing fields stop the whole run."""
+    """Documents a generation leaves out for now: doc type -> the blank fields
+    it waits for (sorted). Each document waits only for its own details (a
+    blank application number holds the WCR, never the NP Agreement); documents
+    delivered as one file wait together. Empty when every document can be made.
+    The signing link waits until every document exists (routers/signing.py)."""
     held: dict[str, list[str]] = {}
     for doc_type, fields in required_fields_by_document().items():
-        waiting = sorted(k for k in fields & AFTER_INSTALLATION_FIELDS if not _has_value(customer, k))
+        waiting = sorted(k for k in fields if not _has_value(customer, k))
         if waiting:
             held[doc_type] = waiting
-    for doc_type, partners in DELIVERED_WITH.items():
-        if doc_type in held:
-            for partner in partners:
-                held.setdefault(partner, held[doc_type])
+    for group in DELIVERED_TOGETHER:
+        waiting = sorted({k for doc_type in group for k in held.get(doc_type, ())})
+        if waiting:
+            held.update({doc_type: waiting for doc_type in group})
     return held
+
+
+def generation_blocked(customer: dict) -> dict | None:
+    """The missing-fields report (validate_customer_for_generation) when not a
+    single document can be made yet; None when at least one can."""
+    if set(documents_on_hold(customer)) < set(required_fields_by_document()):
+        return None
+    return validate_customer_for_generation(customer, allow_later=True) or validate_customer_for_generation(customer)
 
 
 def optional_fields_report(customer: dict) -> list[dict]:
@@ -316,7 +328,8 @@ def optional_fields_report(customer: dict) -> list[dict]:
     by_field: dict[str, list[str]] = {}
     for doc_type, keys in held.items():
         for key in keys:
-            by_field.setdefault(key, []).append(document_label(doc_type))
+            if key in AFTER_INSTALLATION_FIELDS:
+                by_field.setdefault(key, []).append(document_label(doc_type))
     return [
         {"key": key, "label": field_label(key), "documents": sorted(docs)}
         for key, docs in sorted(by_field.items(), key=lambda kv: field_label(kv[0]))
@@ -333,19 +346,20 @@ def held_summary(held: dict[str, list[str]]) -> list[dict]:
 
 
 def held_message(held: dict[str, list[str]]) -> str:
-    """One sentence: which documents wait for which details."""
-    def listed(names):
-        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-    docs = [document_label(d) for d in sorted(held, key=document_label)]
-    fields = sorted({field_label(k) for keys in held.values() for k in keys})
-    return f"{listed(docs)} not made yet: fill {listed(fields)}, then Generate again."
+    """Which documents wait, each with the details it needs."""
+    by_fields: dict[tuple, list[str]] = {}
+    for doc_type in sorted(held, key=document_label):
+        by_fields.setdefault(tuple(held[doc_type]), []).append(document_label(doc_type))
+    parts = [f"{' + '.join(docs)} (needs {', '.join(field_label(k) for k in keys)})"
+             for keys, docs in by_fields.items()]
+    return f"Not made yet: {'; '.join(parts)}. Fill these in, then Generate again."
 
 
 def validate_customer_for_generation(customer: dict, allow_later: bool = False) -> dict | None:
     """
     Check that the customer has a value for every data field the templates need.
-    allow_later=True ignores AFTER_INSTALLATION_FIELDS (their documents are
-    left out of the run, see documents_on_hold).
+    allow_later=True ignores AFTER_INSTALLATION_FIELDS. An unsigned customer's
+    run isn't stopped by this: see generation_blocked / documents_on_hold.
 
     Returns None when everything required is present. Otherwise returns a
     structured report the API/UI can show:

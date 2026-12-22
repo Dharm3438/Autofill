@@ -18,6 +18,7 @@ from ..services.doc_generation import (
     list_customer_documents,
     validate_customer_for_generation,
     documents_on_hold,
+    generation_blocked,
     held_summary,
     held_message,
     optional_fields_report,
@@ -27,6 +28,7 @@ from ..services.doc_generation import (
     merge_pdf_front,
 )
 from ..services.pdf_work import run_pdf
+from ..services.signed_docs import needs_signed_generation
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -45,13 +47,14 @@ async def generate_documents(
     if generation_running(customer):
         raise HTTPException(status_code=400, detail="Document generation already in progress")
 
-    # Safety gate: never generate documents while required template fields are
-    # blank, or the output would contain leftover ${...}$ markers / empty values.
-    # 422 carries a structured report so the UI can list exactly what's missing.
-    # Details only known after installation (inverter serial, installation
-    # date) don't stop the run: the documents needing them are left out until
-    # they're filled in, and the signing link waits for them (routers/signing.py).
-    missing = validate_customer_for_generation(customer, allow_later=True)
+    # Each document waits only for its own details: the ones that can be made
+    # are, the rest are listed in the answer. 422 (with a structured report for
+    # the popup) only when none can. A signed customer gets the whole set or
+    # nothing, so for them any missing detail stops the run.
+    if needs_signed_generation(customer):
+        missing = validate_customer_for_generation(customer, allow_later=True)
+    else:
+        missing = generation_blocked(customer)
     if missing:
         raise HTTPException(
             status_code=422,

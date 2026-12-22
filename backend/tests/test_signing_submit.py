@@ -132,7 +132,7 @@ class SubmitTests(unittest.TestCase):
             run(dg.generate_for_customer(
                 {"_id": self.cid, "CONSUMER_NAME": "Ramesh", "signing_status": "signed"},
                 {"signature": buf.getvalue(), "aadhar_front": buf.getvalue(), "aadhar_back": buf.getvalue(),
-                 "photo": None}))
+                 "photo": None}, signed=True))   # as the signing submit runs it
         # photo wasn't given -> fetched from R2 (no_r2 raised, so it's simply absent)
         self.assertEqual(set(seen), {"signature", "aadhar_front", "aadhar_back"})
 

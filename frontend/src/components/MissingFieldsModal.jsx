@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { X, AlertTriangle, FileWarning, Info, Loader2, Sparkles } from 'lucide-react'
-import { useCatalog } from '../context/CatalogContext'
-import ComboBox from './ComboBox'
-import { FIELDS_BY_KEY, NUMERIC, NUMBER_INPUT, selectOptions, comboOptions } from '../utils/customerFields'
+import CustomerFieldInput, { readFields } from './CustomerFieldInput'
+import { FIELDS_BY_KEY } from '../utils/customerFields'
 
 // Extra help shown under specific inputs.
 const FIELD_HELP = {
@@ -50,7 +49,6 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
   const [values, setValues] = useState({})
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
-  const { values: catalogValues, items: catalogItems } = useCatalog()
 
   if (!report) return null
   const missingFields = report.missing_fields || []
@@ -78,20 +76,11 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
 
   async function handleSave(e) {
     e.preventDefault()
-    const data = {}
-    const errs = {}
-    for (const { key, optional } of inlineFields) {
-      const field = editableField(key)
-      const v = String(values[key] ?? '').trim()
-      if (!v) {
-        if (!optional) errs[key] = 'Required.'
-      } else if (NUMERIC[field.kind]) {
-        const n = Number(v)
-        if (!Number.isFinite(n) || n < 0) errs[key] = 'Enter a valid number.'
-        else data[key] = n
-      } else {
-        data[key] = v
-      }
+    // Each document needs only its own details, so any of them may be left
+    // blank; with nothing typed at all there is nothing to save.
+    const { data, errors: errs } = readFields(inlineFields.map((f) => editableField(f.key)), values, () => false)
+    if (!Object.keys(data).length && !Object.keys(errs).length) {
+      for (const f of requiredInline) errs[f.key] = 'Fill in at least one.'
     }
     setErrors(errs)
     if (Object.keys(errs).length) return
@@ -102,9 +91,6 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
       setSaving(false)
     }
   }
-
-  const inputCls =
-    'w-full px-3 py-2 rounded-lg border bg-white dark:bg-white/5 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/25 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50'
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
@@ -131,7 +117,7 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
         <div data-scroll-container className="p-6 space-y-5 overflow-y-auto">
           <p className="text-sm text-gray-600 dark:text-gray-300">
             {inlineFields.length > 0
-              ? 'Fill in the missing details below. They’re saved to the customer, then the documents are generated.'
+              ? 'No document can be made yet. Fill in what you have: each document is made as soon as its own details are in.'
               : report.message || 'Documents can’t be generated until these fields are filled in.'}
           </p>
 
@@ -142,7 +128,6 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
                 const field = editableField(f.key)
                 const id = `missing-${f.key}`
                 const err = errors[f.key]
-                const cls = `${inputCls} ${err ? 'border-red-400 dark:border-red-500' : 'border-gray-200 dark:border-white/10'}`
                 const value = values[f.key] ?? ''
                 return (
                   <div
@@ -160,41 +145,11 @@ export default function MissingFieldsModal({ customerName, report, onClose, onSa
                     {FIELD_HELP[f.key] && (
                       <p className="text-xs text-gray-500 dark:text-gray-400 -mt-0.5 mb-2">{FIELD_HELP[f.key]}</p>
                     )}
-                    {field.type === 'combo' ? (
-                      <ComboBox
-                        id={id}
-                        autoFocus={i === 0}
-                        value={value}
-                        onChange={(v) => setValue(f.key, v)}
-                        options={comboOptions(field, values, catalogItems)}
-                        emptyLabel={field.emptyLabel}
-                        className={cls}
-                      />
-                    ) : field.type === 'select' ? (
-                      <select
-                        id={id}
-                        autoFocus={i === 0}
-                        value={value}
-                        onChange={(e) => setValue(f.key, e.target.value)}
-                        className={`${cls} appearance-none cursor-pointer`}
-                      >
-                        <option value="">Select…</option>
-                        {selectOptions(field, value, catalogValues).map((o) => (
-                          <option key={o.value} value={o.value}>{o.label}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id={id}
-                        autoFocus={i === 0}
-                        type={field.kind === 'date' ? 'date' : NUMERIC[field.kind] ? 'number' : field.type || 'text'}
-                        {...(NUMBER_INPUT[field.kind] || {})}
-                        value={value}
-                        placeholder={FIELD_HELP[f.key] ? '' : field.hint || ''}
-                        onChange={(e) => setValue(f.key, e.target.value)}
-                        className={cls}
-                      />
-                    )}
+                    <CustomerFieldInput
+                      id={id} field={field} autoFocus={i === 0} values={values} value={value} error={err}
+                      placeholder={FIELD_HELP[f.key] ? '' : field.hint || ''}
+                      onChange={(v) => setValue(f.key, v)}
+                    />
                     {err && <p className="mt-1 text-xs text-red-500 dark:text-red-400">{err}</p>}
                     {f.documents?.length > 0 && (
                       <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">

@@ -1189,17 +1189,33 @@ submitted_at, ip_address
 - `DELETE /api/customers/{id}`    — delete
 
 ### Documents
-- `POST /api/documents/generate/{customer_id}`  — trigger doc generation. Details known only after installation
-  (`AFTER_INSTALLATION_FIELDS` in `doc_generation.py`: INVERTER_SR_NO, INSTALLATION_DATE) don't stop it: a document
-  lacking only those is left out (`documents_on_hold`; no inverter serial = no WCR and no Aadhaar Declaration, which
-  are one file, `DELIVERED_WITH`; no installation date = no Annexure-1), so the NP Agreement can be made before
-  installation. When the 422 missing-fields popup opens for other fields, it also lists the blank after-installation
-  details as `optional_fields` (`optional_fields_report`): the inverter serial as an **optional** box (filled = saved
-  and the WCR + Aadhaar made; blank = the rest made), the installation date as a note. The answer's `held_message` is shown as a toast; the run stores `docs_held` [{document, fields}]
-  (cleared by a full run; shown in the Customers details panel). Any other missing field still gives the 422 popup.
+- `POST /api/documents/generate/{customer_id}`  — trigger doc generation. **Each document waits only for its own blank
+  details** (`documents_on_hold` in `doc_generation.py`; files delivered as one wait together, `DELIVERED_TOGETHER`: WCR +
+  Aadhaar Declaration, NP Agreement + its first page): no application no / Aadhaar no / inverter serial = no WCR + Aadhaar,
+  no email / installation date = no Annexure-1, the rest are made. The 422 missing-fields popup comes only when no
+  document can be made (`generation_blocked`; any of its boxes may stay blank) or, for a signed customer (whole set or
+  nothing), when anything but the `AFTER_INSTALLATION_FIELDS` is missing. The answer's `held_message` is shown as a toast;
+  the run stores `docs_held` [{document, fields}] (cleared by a full run; badge "Partly made", listed in the details panel).
   `send-link` refuses (400) while `docs_held` and the details are still blank, and remakes the documents first
-  (409 `refreshing`) once they are filled in. A signed customer's run never leaves anything out. Tests:
-  `backend/tests/test_docs_held.py`.
+  (409 `refreshing`) once they are filled in. Tests: `backend/tests/test_docs_held.py`.
+- **Agreement on its own** (Customers row → **Agreement**; `components/AgreementModal.jsx`, `routers/agreement.py`,
+  `services/agreement.py`; `documents:manage`): the NP Agreement without Generate, the signing link or Aadhaar photos.
+  Three steps: **1 Details** — `GET /api/agreement/{id}` lists `AGREEMENT_FIELDS` and the blank ones; **the user fills those
+  in, nothing is ever suggested or filled automatically** (`PUT /api/customers/{id}`; some may be saved now, the rest later).
+  **2 Page 1 on stamp paper** — `POST .../pdf {part: "first_page"}` prints page 1 only and waits only for its own details
+  (`first_page_fields`: name, consumer no, application date, DISCOM office; never the cost); the stamped page comes back in
+  the same window through the usual `POST /api/uploads/{id}/np-stamp` (PDF, or a photo made into a one-page PDF).
+  **3 Signature** — `PUT|DELETE .../signature`, the photo the customer sent on WhatsApp (cropped / turned / cleaned in the
+  browser, `utils/signatureImage.js`, a copy of the signing page's rules: change both), stored as
+  `uploads/agreement_signature.png` + `agreement_signature {at, by}`; a customer signed through the link uses that signature.
+  Then **Download agreement** (`{part: "complete"}`): stamped page + the rest with the signature, made fresh each time;
+  refused (400) until both are in. It never changes `signing_status`, and these files are never in the Download bundle.
+  Printing stores `agreement_page {at, values}` and the stamped upload `np_stamp_page {at, values}` (both internal): a page 1
+  detail changed since shows "Print page 1 again" (`changed_since_print`; a warning, nothing is blocked). Row badge
+  (`agreementStatus` in `CustomerTable.jsx`; customer answers carry `agreement_missing`, `agreement_reprint`): Details missing / Print page 1 again / Stamp + sign
+  pending / Stamp page pending / Signature pending / Agreement ready, only at portal stage "agreement" (or not on the
+  portal but begun) and not once Signed. Activity `agreement_made` (`part`), `agreement_signature_saved|removed`.
+  Tests: `backend/tests/test_agreement.py`.
 - **Customer quotation** (bank loans; every customer): `/links` also answers `quotation` =
   `customer_quotation(customer)` (`models/quotation.py`): the Quotations page's fields from the record — name,
   address + PIN, mobile, SOLAR_CAPACITY, type, phase, inverter / panels + guarantees, **SYSTEM_COST** as the total
@@ -1231,12 +1247,9 @@ submitted_at, ip_address
   `datasheets_build/` (a vector sheet that won't shrink becomes a picture of itself if that fits; fails if the biggest
   inverter + panel pair is over 300 KB), `upload` puts them in R2 `datasheets/` and writes `DOCS/datasheets/index.json`
   (commit it: the app picks only from it). Tests: `backend/tests/test_datasheets.py`.
-- `GET  /api/documents/download/{customer_id}/np-agreement/links` — the Customers page's Print button: the
-  **whole** filled, unsigned NP Agreement (`{name, url, first_page_url}`: the generated first page, never the
-  stamped upload, + pages 2+); the browser joins them (`npAgreementFromLinks`) and opens the PDF in a tab
-  opened on the tap. The first page goes on stamp paper and comes back as the stamped upload.
-  `.../np-agreement` = the server-joined fallback. `.../np-first-page[/link]` (first page only) stay for
-  pages opened before; the app no longer calls them. Why: Render bills every byte the API sends out;
+- `GET  /api/documents/download/{customer_id}/np-agreement[/links]`, `.../np-first-page[/link]` — older print routes, kept for
+  pages opened before; the app prints through Agreement (above). The first page goes on stamp paper and comes back as the
+  stamped upload. Why: Render bills every byte the API sends out;
   R2 downloads are free. Keep new file downloads on links, never streamed through the API.
 
 ### Site work
