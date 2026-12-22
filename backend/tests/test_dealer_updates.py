@@ -115,6 +115,25 @@ class BuildTest(unittest.TestCase):
         import fitz
         self.assertGreater(fitz.open("pdf", pdf).page_count, 1)
 
+    def test_page_breaks_never_split_a_customer(self):
+        """Each customer is printed whole on one page, and every page of a list repeats the
+        column header (PyMuPDF left to itself cut rows in half at a page break)."""
+        import fitz
+        many = [cust(f"Zed{i:03d} " + "LONGNAME " * (i % 4), steps=["structure"] if i < 25 else [], days=i,
+                     BANK_LOAN="Union Bank of India" if i % 2 else None) for i in range(120)]
+        doc = fitz.open("pdf", dealer_pdf(self.build(many)["dealers"][0], TODAY))
+        seen = []
+        for page in doc:
+            text = page.get_text()
+            self.assertIn("To collect", text)
+            for line in text.splitlines():
+                if line.startswith("Zed"):
+                    seen.append(line.split()[0])
+            for x0, y0, x1, y1, words, *_ in page.get_text("blocks"):   # nothing past the bottom margin
+                if not words.startswith("Page "):                       # but the page number
+                    self.assertLessEqual(y1, page.rect.height - 30)
+        self.assertEqual(sorted(seen), sorted(f"Zed{i:03d}" for i in range(120)))
+
 
 # ── async face over mongomock, just what the code uses ─────────────────────────
 

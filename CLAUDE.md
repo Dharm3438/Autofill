@@ -674,7 +674,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Not on portal), system, days since the portal date (red > 30, amber 15-30), received, subsidy pending
   (`customer_subsidy`, like the 45-day plan's Subsidy left), **to collect = own share
   (SYSTEM_COST − `customer_subsidy`) − received** ("Cost not set" without a cost). The PDF (`dealer_update_pdf.py`,
-  PyMuPDF Story, English, "Rs.", A4, more pages by itself) goes to R2 `whatsapp/dealer-updates/<day>/` and is sent as a
+  PyMuPDF Story, English, "Rs.", A4; pages are packed by `_pages`, not by Story, which cut rows in half: each list
+  is measured as one table (`element_positions`), split only between rows, its title kept with the header and first
+  row, and "(continued)" + the column header repeated on the next page) goes to R2 `whatsapp/dealer-updates/<day>/` and is sent as a
   7-day link. Template variables (`message_values`): dealer, DD-MM-YYYY, panels count, panels amount, not-started count,
   not-started amount, count over 30 days. Settings in `app_meta` `dealer_updates` {paused (new setups start paused),
   template (default `dealer_daily_update`), language `mr`}. **Once a day per dealer**: the morning send claims
