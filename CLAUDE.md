@@ -325,7 +325,9 @@ portal_stage                                   — where the application stands 
   `fill_portal_stage` fills customers without one from the stored `portal`; `import_portal.py` sets it too. Customer
   answers and overview rows carry it; Installations rows show `PortalStageBadge` (amber ours, blue DISCOM, violet
   portal, green done; hidden when not on portal — "Portal missing" says it), the Filters menu's **Portal stage** box
-  (`portal_stage=<key>|ours`, `portal_stage_filter`; indexed) and `/installations?portal_stage=` opens on one stage
+  (`portal_stage=<key>|ours|agreement_installation`, `portal_stage_filter`; indexed. The page **starts on "Upload
+  agreement + Submit installation"** (`DEFAULT_STAGE_FILTER`); like the customer tabs, that default is ignored while
+  searching, and Clear / the chip's × shows every stage) and `/installations?portal_stage=` opens on one stage
   (every customer type); Print list (+ its Excel "Portal stage" column) and the 45-day plan tag each customer.
 INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
   wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),

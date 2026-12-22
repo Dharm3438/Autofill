@@ -47,6 +47,10 @@ STAGE_OWNER = {k: owner for k, _, owner in STAGES}
 NOT_ON_PORTAL = "not_on_portal"
 # The steps whose next move is ours on the portal ("Do on portal").
 OUR_STAGES = tuple(k for k, _, owner in STAGES if owner == "ours")
+# The Installations filter's combined choice, and its default: both uploads we
+# still owe the portal.
+TO_SUBMIT = "agreement_installation"
+TO_SUBMIT_STAGES = ("agreement", "installation")
 # Order along the application's road (other / not on portal outside it).
 STAGE_ORDER = {k: i for i, k in enumerate(STAGE_KEYS[:8])}
 

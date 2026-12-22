@@ -12,7 +12,7 @@ import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
 import PortalBadge from '../components/PortalBadge'
 import PortalStageBadge from '../components/PortalStageBadge'
-import { STAGE_FILTER_LABEL } from '../utils/portalStage'
+import { STAGE_FILTER_LABEL, DEFAULT_STAGE_FILTER } from '../utils/portalStage'
 import SimilarBadge from '../components/SimilarBadge'
 import PortalDays from '../components/PortalDays'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
@@ -342,8 +342,11 @@ export default function InstallationsPage() {
   const [flagFilter, setFlagFilter] = useState('')
   // '' = everyone, 'found' / 'missing' = on / not on the portal list (PortalBadge).
   const [portalFilter, setPortalFilter] = useState('')
-  // '' = everyone, else a portal stage key or 'ours' (STAGE_FILTER_LABEL).
-  const [stageFilter, setStageFilter] = useState(linkedStage)
+  // '' = everyone, else a portal stage key or a combined choice (STAGE_FILTER_LABEL).
+  // Starts on upload agreement + submit installation; like the customer tabs,
+  // that default is ignored while searching (a search looks at everyone).
+  const [stageFilter, setStageFilter] = useState(linkedStage || DEFAULT_STAGE_FILTER)
+  const appliedStage = searching && stageFilter === DEFAULT_STAGE_FILTER ? '' : stageFilter
   // [{key, label}] — the fields every customer should have (from the server).
   const [expectedFields, setExpectedFields] = useState([])
   // The customer whose details are open for filling in (full record).
@@ -408,10 +411,10 @@ export default function InstallationsPage() {
     missing: missingFilter,
     flag: flagFilter,
     portal: portalFilter,
-    portal_stage: stageFilter,
+    portal_stage: appliedStage,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, missingFilter, flagFilter, portalFilter, stageFilter, sortBy, canPayments, canHold])
+    searching, dateFrom, dateTo, missingFilter, flagFilter, portalFilter, appliedStage, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -504,14 +507,14 @@ export default function InstallationsPage() {
         clear: () => setMissingFilter(''), menu: true },
       { label: 'Only', value: FLAG_LABEL[flagFilter] || '', clear: () => setFlagFilter(''), menu: true },
       { label: 'Portal', value: PORTAL_FILTER_LABEL[portalFilter] || '', clear: () => setPortalFilter(''), menu: true },
-      { label: 'Portal stage', value: STAGE_FILTER_LABEL[stageFilter] || '', clear: () => setStageFilter(''), menu: true },
+      { label: 'Portal stage', value: STAGE_FILTER_LABEL[appliedStage] || '', clear: () => setStageFilter(''), menu: true },
       { label: 'Portal date', value: dateFrom || dateTo
         ? `${dateFrom ? fmtDate(dateFrom) : '…'} to ${dateTo ? fmtDate(dateTo) : '…'}` : '',
         clear: () => { setDateFrom(''); setDateTo('') }, menu: true },
     ]
     return list.filter((f) => f.value)
   }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
-    paymentFilter, canPayments, missingFilter, flagFilter, portalFilter, stageFilter, dateFrom, dateTo, stepLabel, fieldLabel])
+    paymentFilter, canPayments, missingFilter, flagFilter, portalFilter, appliedStage, dateFrom, dateTo, stepLabel, fieldLabel])
 
   // The chips row shows only what the tabs / search box don't already show.
   const menuFilters = activeFilters.filter((f) => f.menu)

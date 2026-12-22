@@ -30,7 +30,10 @@ export const OWNER_STYLE = {
 export const stageOf = (row) => STAGE[row?.portal_stage] || STAGE.not_on_portal
 
 // The Installations filter (server: portal_stage_filter in routers/installations.py).
+// The page starts on the combined choice: both uploads we still owe the portal.
+export const DEFAULT_STAGE_FILTER = 'agreement_installation'
 export const STAGE_FILTER_LABEL = {
   ours: 'Our move on the portal (any)',
+  agreement_installation: 'Upload agreement + Submit installation',
   ...Object.fromEntries(STAGES.filter((s) => s.key !== 'other').map((s) => [s.key, s.label])),
 }
