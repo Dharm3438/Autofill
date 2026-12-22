@@ -63,6 +63,9 @@ ACTION_CATEGORY = {
     "dealer_update_settings": "acc",
     "invoice_printed": "pay",
     "documents_generated": "doc",
+    "agreement_made": "doc",
+    "agreement_signature_saved": "doc",
+    "agreement_signature_removed": "doc",
     "file_uploaded": "doc",
     "file_deleted": "doc",
     "signing_link_sent": "doc",
@@ -107,6 +110,9 @@ VERBS = {
     "invoice_sent": "sent the tax invoice to",
     "invoice_printed": "printed the tax invoice for",
     "documents_generated": "generated documents for",
+    "agreement_made": "made the agreement for",
+    "agreement_signature_saved": "added the agreement signature for",
+    "agreement_signature_removed": "removed the agreement signature for",
     "file_uploaded": "uploaded a file for",
     "file_deleted": "removed an uploaded file for",
     "signing_link_sent": "sent a signing link to",
@@ -368,6 +374,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
             note = (note + " · " if note else "") + "on WhatsApp"
     elif action in ("file_uploaded", "file_deleted"):
         note = UPLOAD_KINDS.get(d.get("kind"), d.get("kind") or "File")
+    elif action == "agreement_made":
+        note = "Page 1, for the stamp paper" if d.get("part") == "first_page" else "Complete, signed"
     elif action == "signing_link_sent":
         note = "Sent on WhatsApp" if d.get("via") == "whatsapp" else ("Link copied" if d.get("via") == "copy" else "")
         if d.get("otp_skipped"):

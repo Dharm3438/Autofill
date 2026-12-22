@@ -67,6 +67,30 @@ class OnHoldTest(unittest.TestCase):
         self.assertEqual([f["key"] for f in report["missing_fields"]], ["CONSUMER_NAME"])
 
 
+class EachDocumentOnItsOwnTest(unittest.TestCase):
+    """A blank detail holds only the documents that print it."""
+
+    def held(self, *blank):
+        return set(dg.documents_on_hold(full_customer(**{k: None for k in blank})))
+
+    def test_application_number_holds_only_wcr_and_aadhaar(self):
+        self.assertEqual(self.held("CONSUMER_APP_NO"), {"WCR", "Aadhar"})
+
+    def test_aadhaar_number_holds_the_wcr_file_too(self):
+        self.assertEqual(self.held("CONSUMER_AADHAR"), {"WCR", "Aadhar"})
+
+    def test_email_holds_only_annexure_1(self):
+        self.assertEqual(self.held("CONSUMER_EMAIL"), {"Annexure_1"})
+
+    def test_agreement_cost_holds_both_parts_of_the_agreement(self):
+        self.assertEqual(self.held("AGREEMENT_SYSTEM_COST"), {"NP_Agreement", "NP_Agreement_First_Page"})
+
+    def test_blocked_only_when_nothing_can_be_made(self):
+        self.assertIsNone(dg.generation_blocked(full_customer(CONSUMER_APP_NO=None, CONSUMER_EMAIL=None)))
+        self.assertEqual([f["key"] for f in dg.generation_blocked(full_customer(CONSUMER_NAME=None))["missing_fields"]],
+                         ["CONSUMER_NAME"])
+
+
 class MakeDocumentsTest(unittest.TestCase):
     def setUp(self):
         self.db = mongo_db()
@@ -168,11 +192,30 @@ class OptionalFieldsInPopupTest(unittest.TestCase):
         from fastapi import BackgroundTasks
         from app.routers import documents
         db = mongo_db()
-        cid = db.raw.customers.insert_one(full_customer(CONSUMER_APP_NO=None, INVERTER_SR_NO=None)).inserted_id
+        cid = db.raw.customers.insert_one(full_customer(CONSUMER_NAME=None, INVERTER_SR_NO=None)).inserted_id
         with mock.patch.object(documents, "get_db", lambda: db):
             with self.assertRaises(HTTPException) as e:
                 run(documents.generate_documents(str(cid), BackgroundTasks(), make_user("admin")))
         detail = e.exception.detail
         self.assertEqual(e.exception.status_code, 422)
-        self.assertEqual([f["key"] for f in detail["missing_fields"]], ["CONSUMER_APP_NO"])
+        self.assertEqual([f["key"] for f in detail["missing_fields"]], ["CONSUMER_NAME"])
         self.assertEqual([f["key"] for f in detail["optional_fields"]], ["INVERTER_SR_NO"])
+
+    def generate(self, **over):
+        from fastapi import BackgroundTasks
+        from app.routers import documents
+        db = mongo_db()
+        cid = db.raw.customers.insert_one(full_customer(**over)).inserted_id
+        with mock.patch.object(documents, "get_db", lambda: db), \
+                mock.patch.object(activity, "record", mock.AsyncMock()):
+            return run(documents.generate_documents(str(cid), BackgroundTasks(), make_user("admin")))
+
+    def test_generate_makes_the_rest_without_the_application_number(self):
+        data = self.generate(CONSUMER_APP_NO=None)["data"]
+        self.assertEqual({h["document"] for h in data["held"]}, {"Work Completion Report", "Aadhaar Declaration"})
+        self.assertIn("Application No", data["held_message"])
+
+    def test_signed_customer_still_needs_everything(self):
+        with self.assertRaises(HTTPException) as e:
+            self.generate(CONSUMER_APP_NO=None, signing_status="signed")
+        self.assertEqual(e.exception.status_code, 422)

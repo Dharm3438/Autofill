@@ -95,6 +95,16 @@ async def store_installation_photo(customer_id: str, raw: bytes, from_site: bool
     return len(pdf)
 
 
+def _stamp_page_pdf(raw: bytes) -> bytes:
+    """The stamped first page as a PDF within its budget: a scan, or a photo of it."""
+    if raw.startswith(b"%PDF"):
+        return compress.fit_pdf_under(raw, NP_STAMP_MAX_BYTES)
+    try:
+        return compress.image_to_pdf(raw, NP_STAMP_MAX_BYTES)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Upload the stamped page as a PDF or a JPG/PNG photo.")
+
+
 def _kb(n: int) -> str:
     return f"{max(1, round(n / 1024))} KB"
 
@@ -138,12 +148,17 @@ async def upload_np_stamp(customer_id: str, file: UploadFile = File(...), user=D
     db = get_db()
     customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
-    _ensure_pdf(raw)
-    pdf = await run_pdf(compress.fit_pdf_under, raw, NP_STAMP_MAX_BYTES)
+    pdf = await run_pdf(_stamp_page_pdf, raw)
 
     key = storage.customer_prefix(customer_id) + NP_STAMP_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
-    await _set_upload_flag(db, customer_id, "np_stamp", True)
+    # What this paper says: the details page 1 was last printed with (else
+    # today's), so a later change shows that it must be printed again.
+    from ..services.agreement import first_page_values
+    values = (customer.get("agreement_page") or {}).get("values") or first_page_values(customer)
+    await db.customers.update_one({"_id": customer["_id"]}, {"$set": {
+        "uploads.np_stamp": True,
+        "np_stamp_page": {"at": datetime.now(timezone.utc).isoformat(), "values": values}}})
     await activity.record("file_uploaded", user, customer=customer, detail={"kind": "np_stamp"})
     return {"success": True, "message": f"Stamped NP first page uploaded ({_kb(len(pdf))})", "data": {"size": len(pdf)}}
 
@@ -232,6 +247,8 @@ async def delete_upload(customer_id: str, kind: str, user=Depends(require(P.UPLO
     key = storage.customer_prefix(customer_id) + key_suffix
     await asyncio.to_thread(storage.delete_keys, [key])
     await _set_upload_flag(db, customer_id, flag, False)
+    if kind == "np_stamp":
+        await db.customers.update_one({"_id": customer["_id"]}, {"$unset": {"np_stamp_page": ""}})
     if kind == "dcr":  # the serials read from it go with it (ones typed by hand stay)
         await db.customers.update_one({"_id": customer["_id"], "dcr.edited_at": {"$exists": False}},
                                       {"$unset": {"dcr": ""}})

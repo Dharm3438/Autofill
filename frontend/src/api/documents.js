@@ -13,17 +13,9 @@ export const listDocs = (customerId) =>
 export const getBundleLinks = (customerId) =>
   api.get(`/documents/download/${customerId}/links`)
 
-// The whole filled (unsigned) NP Agreement for printing: links to the
-// generated first page and the rest, joined in the browser.
-export const getNpAgreementLinks = (customerId) =>
-  api.get(`/documents/download/${customerId}/np-agreement/links`)
-
-// Server-built versions: the fallback if the direct R2 route fails.
+// Server-built version: the fallback if the direct R2 route fails.
 export const downloadZip = (customerId) =>
   api.get(`/documents/download/${customerId}/zip`, { responseType: 'blob' })
-
-export const downloadNpAgreement = (customerId) =>
-  api.get(`/documents/download/${customerId}/np-agreement`, { responseType: 'blob' })
 
 
 // The signing link goes out on WhatsApp from the admin's device: this makes

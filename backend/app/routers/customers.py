@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query, Response, status
 from pymongo.errors import DuplicateKeyError
 from ..core.database import get_db
 from ..core.permissions import P, require, customer_scope, is_dealer_scoped, user_permissions, parse_object_id
-from ..services import activity, storage
+from ..services import activity, agreement, storage
 from ..services.pdf_work import run_pdf
 from ..services.fuzzy_search import search_plan
 from ..models.customer import (
@@ -32,12 +32,16 @@ _INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest",
                     # kept for the backend, not used by the UI, and large.
                     "portal", "loan", "import_history",
                     # Site work (routers/site.py): the link's token and what workers sent.
-                    "site")
+                    "site",
+                    # What page 1 of the agreement was printed with (services/agreement.py).
+                    "agreement_page", "np_stamp_page")
 # Left out of the customer list query altogether: never sent (_INTERNAL_FIELDS)
 # or not shown on the Customers page (steps and payments live on Installations).
 # Atlas then sends only what the page uses, and nothing big sits in memory.
 # The edit form needs only the customer's own fields, which stay in.
-_LIST_EXCLUDED = {f: 0 for f in (*_INTERNAL_FIELDS, "installation_steps", "received_payments", "invoice")}
+# The agreement's printed page is read (not sent): the row's badge needs it.
+_LIST_EXCLUDED = {f: 0 for f in (*_INTERNAL_FIELDS, "installation_steps", "received_payments", "invoice")
+                  if f not in ("agreement_page", "np_stamp_page")}
 # Only for users who work on installations / payments.
 _INSTALLATION_FIELDS = ("installation_steps",)
 # Only for users who may see payments (admin).
@@ -45,7 +49,7 @@ _PAYMENT_FIELDS = ("received_payments", "payments_saved", "invoice")
 # Only for users who work on documents.
 _DOCUMENT_FIELDS = ("doc_status", "signing_status", "signing_problem", "signed_docs_at",
                     "signing_link_sent_at", "signing_link_sent_via",
-                    "uploads", "AGREEMENT_SYSTEM_COST", "dcr", "docs_held")
+                    "uploads", "AGREEMENT_SYSTEM_COST", "dcr", "docs_held", "agreement_signature")
 # Customer data fields that only document users may write. Silently dropped for
 # everyone else so a form sending "" for them can't blank or set the value.
 _DOCUMENT_WRITE_FIELDS = ("AGREEMENT_SYSTEM_COST",)
@@ -75,6 +79,10 @@ def customer_to_out(c: dict, user: dict) -> dict:
         for f in _DOCUMENT_FIELDS:
             out.pop(f, None)
     else:
+        # How many of the agreement's own details are blank (the row's agreement badge).
+        out["agreement_missing"] = len(agreement.missing_fields(c))
+        # A page 1 detail changed after it was printed: that stamp paper is out of date.
+        out["agreement_reprint"] = bool(agreement.changed_since_print(c))
         if "doc_status" in out:
             out["doc_status"] = effective_doc_status(c)  # a generation cut off by a restart = failed
         if "signing_status" in out:
