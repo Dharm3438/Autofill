@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {
   planItems, filterPlan, planChoices, planByDealer, planTitle, planReportHtml,
   PLAN_FILTER_DEFAULTS, LOAN_ANY, LOAN_NONE, NO_DEALER, typeOf, priorityByDealer,
-  collectByDealer, toCollect, workPlan, ownShare, needMore, subsidyOf,
+  collectByDealer, toCollect, workPlan, ownShare, needMore, subsidyOf, subsidyByKw, moneyLeft,
 } from '../src/utils/printFortyFiveDayPlan.js'
 
 const KEYS = ['structure', 'wiring', 'inverter', 'panels', 'document_upload', 'dcr_ready', 'rts_upload', 'net_meter']
@@ -173,6 +173,36 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
     ['agreement:1', 'installation:1', 'inspection:1', 'subsidy_request:1', 'not_on_portal:1'])
   assert.equal(planTitle(F({ stage: 'ours' })), '45-day plan · Portal: our move')
   assert.match(planReportHtml(staged, F({ stage: 'inspection' }), { showMoney: true, now: today }), /Inspection pending/)
+}
+
+// Subsidy left + Balance: ₹60,000 from 2 to under 3 kW, ₹78,000 from 3 kW; balance = total − received − subsidy.
+{
+  assert.deepEqual([0, 1, 2, 2.75, 2.99, 3, 3.3, 10].map(subsidyByKw), [0, 30000, 60000, 60000, 60000, 78000, 78000, 78000])
+  const money = (total, got, extra = {}) => moneyLeft({ SOLAR_CAPACITY: 3.3, total_payment: total, received_payment: got,
+    remaining_payment: total - got, payment_status: 'due', ...extra })
+  assert.deepEqual(money(200000, 50000), { subsidy: 78000, balance: 72000 })
+  assert.deepEqual(money(200000, 150000), { subsidy: 50000, balance: 0 })      // past the own share
+  assert.deepEqual(money(200000, 200000), { subsidy: 0, balance: 0 })          // fully paid
+  assert.deepEqual(money(200000, 0, { INSTALLATION_TYPE: 'Commercial' }), { subsidy: 0, balance: 200000 })
+  assert.deepEqual(money(180000, 0, { SOLAR_CAPACITY: 2.75, subsidy: 73500, subsidy_source: 'kw' }), { subsidy: 60000, balance: 120000 })
+  assert.deepEqual(money(180000, 0, { SOLAR_CAPACITY: 2.75, subsidy: 73500, subsidy_source: 'portal' }), { subsidy: 73500, balance: 106500 })
+  assert.deepEqual(money(0, 10000, { payment_status: 'no_cost' }), { subsidy: 0, balance: 0 })
+  assert.match(planReportHtml(items, F({}), { showMoney: true, now: today }), /Subsidy left<\/th><th class="amt">Balance/)
+  assert.doesNotMatch(planReportHtml(items, F({}), { showMoney: false, now: today }), /[Ss]ubsidy left/)
+}
+
+// A total row ends every group's table, adding up that group only.
+{
+  const m = (r, total, got) => Object.assign(r, { SOLAR_CAPACITY: 3.3, NO_OF_PANEL: 6, total_payment: total, received_payment: got,
+    remaining_payment: Math.max(0, total - got), payment_status: total ? 'due' : 'no_cost' })
+  const list = planItems([m(row('T1', { done: 1 }), 200000, 50000), m(row('T2', { done: 1 }), 150000, 0),
+    m(row('T3', { done: 1 }), 0, 5000), m(row('T4', { done: 0 }), 100000, 0)], today)
+  const totals = (opts) => (planReportHtml(list, F({}), { now: today, ...opts }).match(/<tr class="gtotal">[\s\S]*?<\/tr>/g) || [])
+    .map((t) => t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
+  assert.deepEqual(totals({ showMoney: true }), [
+    'Total · 3 customers 3 inverters · 18 panels 9.9 kW ₹3,50,000 1 cost not set ₹55,000 ₹1,56,000 ₹1,44,000',
+    'Total · 1 customer 1 inverter · 6 panels 3.3 kW ₹1,00,000 ₹0 ₹78,000 ₹22,000'])
+  assert.ok(totals({ showMoney: false }).every((t) => !t.includes('₹')))
 }
 
 console.log('45-day plan filters: ok')

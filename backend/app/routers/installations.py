@@ -42,7 +42,9 @@ from ..services.fuzzy_search import search_plan
 from ..models.customer import (
     EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, portal_query,
 )
-from ..models.portal_stage import OUR_STAGES, STAGE_KEYS, customer_stage, stage_query
+from ..models.portal_stage import (
+    OUR_STAGES, STAGE_KEYS, TO_SUBMIT, TO_SUBMIT_STAGES, customer_stage, stage_query,
+)
 
 router = APIRouter(prefix="/installations", tags=["installations"])
 
@@ -77,10 +79,13 @@ FLAG_QUERIES = {
 
 
 def portal_stage_filter(value: str) -> dict:
-    """`?portal_stage=` one stage key (models/portal_stage.py) or "ours" (every
-    stage whose next move is ours on the portal). ValueError otherwise."""
+    """`?portal_stage=` one stage key (models/portal_stage.py), "ours" (every
+    stage whose next move is ours on the portal) or "agreement_installation"
+    (upload agreement + submit installation). ValueError otherwise."""
     if value == "ours":
         return {"portal_stage": {"$in": list(OUR_STAGES)}}
+    if value == TO_SUBMIT:
+        return {"portal_stage": {"$in": list(TO_SUBMIT_STAGES)}}
     if value not in STAGE_KEYS:
         raise ValueError(f"Unknown portal stage: {value}")
     return stage_query(value)
@@ -371,7 +376,7 @@ async def installations_overview(
     date_to: str = Query(default=""),
     missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
     flag: str = Query(default=""),            # bank_loan | name_change (FLAG_QUERIES)
-    portal_stage: str = "",                   # a portal stage key or "ours" (portal_stage_filter); a query param
+    portal_stage: str = "",                   # a stage key or a combined choice (portal_stage_filter); a query param
     portal: str = "",                         # found | missing (PORTAL_QUERIES); a query param
     sort: str = Query(default="portal_date_desc"),    # see SORTS
     page: int = Query(default=1, ge=1),

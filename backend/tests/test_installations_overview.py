@@ -431,6 +431,8 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(got["summary"]["total_customers"], 1)
         self.assertEqual(sorted(self.names(self.overview(portal_stage="not_on_portal"))), ["never", "odd"])
         self.assertEqual(sorted(self.names(self.overview(portal_stage="ours"))), ["agree", "request"])
+        self.add("submit", portal_stage="installation")
+        self.assertEqual(sorted(self.names(self.overview(portal_stage="agreement_installation"))), ["agree", "submit"])
         # Combines with a search.
         self.assertEqual(self.names(self.overview(portal_stage="ours", search="agree")), ["agree"])
         from fastapi import HTTPException

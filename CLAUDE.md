@@ -325,7 +325,9 @@ portal_stage                                   — where the application stands 
   `fill_portal_stage` fills customers without one from the stored `portal`; `import_portal.py` sets it too. Customer
   answers and overview rows carry it; Installations rows show `PortalStageBadge` (amber ours, blue DISCOM, violet
   portal, green done; hidden when not on portal — "Portal missing" says it), the Filters menu's **Portal stage** box
-  (`portal_stage=<key>|ours`, `portal_stage_filter`; indexed) and `/installations?portal_stage=` opens on one stage
+  (`portal_stage=<key>|ours|agreement_installation`, `portal_stage_filter`; indexed. The page **starts on "Upload
+  agreement + Submit installation"** (`DEFAULT_STAGE_FILTER`); like the customer tabs, that default is ignored while
+  searching, and Clear / the chip's × shows every stage) and `/installations?portal_stage=` opens on one stage
   (every customer type); Print list (+ its Excel "Portal stage" column) and the 45-day plan tag each customer.
 INSTALLATION_TYPE ("Residential" / "Commercial"), PHASE ("Single Phase" / "Three Phase") — fixed lists (same
   wording as Quotations; `INSTALLATION_TYPES` / `PHASES` in `models/customer.py`, `options` on the form field),
@@ -504,7 +506,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`stillToInstall`: structure up vs all listed). Rows: name, name change, On hold (who / when / why), inspection,
   phone · consumer no · NP application no (`SUBSIDY_APP_NO`), city, "Bank loan: <bank>", one box per step, "Left:" line;
   inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`),
-  portal date + due date, days, Total / Received / Balance (`payments:list`). Row `steps` carry only
+  portal date + due date, days, Total / Received / Subsidy left / Balance (`payments:list`;
+  `moneyLeft`: Balance = total − received − subsidy, in rows, tiles and summaries). The plan's subsidy (`subsidyOf`, Work plan
+  too) = the portal's amount, else ₹0 Commercial, else its own kW rule `subsidyByKw`: ₹30,000/kW up to 2 kW, flat ₹60,000 from
+  2 to under 3 kW, ₹78,000 from 3 kW — on purpose not `subsidy_for_kw`.
+  Each group's table (and the List / Portal missing / On hold tables) ends in a total row (`totalRow`: customers, inverters, panels, kW, the
+  four money columns); page 1 has the same money totals per group. Row `steps` carry only
   key/status/date/who — labels come from the step list. The window has a phone viewport (filter bar wraps and isn't
   pinned there; each section scrolls sideways). `node frontend/scripts/check-plan-filters.mjs` checks the filters and
   every combination's customers. Overview rows carry `SOLAR_CAPACITY` and `REGISTERED_DATE` for it. Customer endpoints read only the fields they use (projections;
