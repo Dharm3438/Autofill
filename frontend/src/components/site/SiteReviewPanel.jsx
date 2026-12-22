@@ -340,9 +340,19 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
           <div className="flex-1 min-w-0">
             <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 truncate">{c.name}</h2>
             <div className="text-[13px] text-gray-500 dark:text-gray-400">
-              {[c.city, c.pin].filter(Boolean).join(' ')}{c.city && c.phone ? ' · ' : ''}
+              {c.city}{c.city && c.phone ? ' · ' : ''}
               {c.phone && <a href={`tel:${c.phone}`} className="underline-offset-2 hover:underline">{c.phone}</a>}
             </div>
+            {(c.address || c.pin) && (
+              <div className="text-[13px] text-gray-500 dark:text-gray-400 truncate" title={[c.address, c.pin].filter(Boolean).join(' - ')}>
+                {[c.address, c.pin].filter(Boolean).join(' - ')}
+              </div>
+            )}
+            {c.email && (
+              <div className="text-[13px] text-gray-500 dark:text-gray-400 truncate">
+                <a href={`mailto:${c.email}`} className="underline-offset-2 hover:underline">{c.email}</a>
+              </div>
+            )}
           </div>
           {canManage && (
             <button type="button" onClick={() => setManage(true)} className={btn}><Wrench className="w-4 h-4" /> Open Manage</button>

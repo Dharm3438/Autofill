@@ -1122,7 +1122,8 @@ def _review_jobs(c: dict) -> list:
     return [_job_line(c, p, work, links) for p in sc.PARTS]
 
 
-_REVIEW_READ = {**_SITE_READ, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "INSTALLATION_TYPE": 1}
+_REVIEW_READ = {**_SITE_READ, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "INSTALLATION_TYPE": 1,
+                "CONSUMER_ADDRESS": 1, "CONSUMER_EMAIL": 1}
 
 
 async def _review(db, c: dict) -> dict:
@@ -1147,7 +1148,8 @@ async def _review(db, c: dict) -> dict:
     return {
         "customer_id": cid,
         "customer": {**_customer_head(c), **_customer_brief(c),
-                     "inverter_sr_no": c.get("INVERTER_SR_NO") or "", "pin": c.get("PIN_CODE")},
+                     "inverter_sr_no": c.get("INVERTER_SR_NO") or "", "pin": c.get("PIN_CODE"),
+                     "address": c.get("CONSUMER_ADDRESS"), "email": c.get("CONSUMER_EMAIL")},
         "links": [link_out(x) for x in site.get("links") or [] if _live(x)],
         "jobs": _review_jobs(c),
         "parts": {p: _part_out(cid, p, site.get(p)) for p in sc.PARTS},
