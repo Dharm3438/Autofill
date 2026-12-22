@@ -143,7 +143,8 @@ class StaleDocumentsTests(SigningLinkTests):
     def test_old_documents_are_remade_first(self):
         run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"r2_prefix": "customers/x/"}}))
         started = []
-        with mock.patch.object(doc_generation, "validate_customer_for_generation", lambda c: None), \
+        with mock.patch.object(doc_generation, "validate_customer_for_generation", lambda c, **kw: None), \
+                mock.patch.object(doc_generation, "documents_on_hold", lambda c: {}), \
                 mock.patch.object(signing, "_start_background", lambda coro: (started.append(coro), coro.close())):
             self.assertIn("latest layout", self._refuse()["message"])
         self.assertEqual(len(started), 1)
@@ -159,7 +160,7 @@ class StaleDocumentsTests(SigningLinkTests):
 
     def test_customer_missing_fields_keeps_the_old_documents(self):
         run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"r2_prefix": "customers/x/"}}))
-        with mock.patch.object(doc_generation, "validate_customer_for_generation", lambda c: {"missing": ["x"]}):
+        with mock.patch.object(doc_generation, "validate_customer_for_generation", lambda c, **kw: {"missing": ["x"]}):
             self.assertTrue(run(signing.create_signing_link(str(self.cid), self.user))["data"]["token"])
 
 

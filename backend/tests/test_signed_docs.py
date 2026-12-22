@@ -72,7 +72,8 @@ class MakeDocumentsTest(unittest.TestCase):
         self.patches = [
             mock.patch.object(activity, "record", self.record),
             mock.patch.object(dg, "manifest_refresh", mock.AsyncMock(return_value={})),
-            mock.patch.object(dg, "validate_customer_for_generation", lambda c: None),
+            mock.patch.object(dg, "validate_customer_for_generation", lambda c, **kw: None),
+            mock.patch.object(dg, "documents_on_hold", lambda c: {}),
         ]
         for p in self.patches:
             p.start()
@@ -145,7 +146,7 @@ class MakeDocumentsTest(unittest.TestCase):
         async def gen(*a, **k):
             called.append(1)
         with mock.patch.object(dg, "validate_customer_for_generation",
-                               lambda c: {"missing_fields": [{"key": "PIN_CODE", "label": "PIN Code"}]}):
+                               lambda c, **kw: {"missing_fields": [{"key": "PIN_CODE", "label": "PIN Code"}]}):
             self.assertEqual(self.make(gen, {}), "incomplete")
         self.assertFalse(called)
         c = self.customer()

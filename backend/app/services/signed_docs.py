@@ -26,6 +26,7 @@ really not in R2 makes the documents and marks the customer "incomplete".
 from datetime import datetime, timezone
 
 from bson import ObjectId
+from ..models.customer import field_label
 
 from .doc_status import generation_running
 
@@ -72,7 +73,7 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     Returns the customer's signing_status afterwards."""
     from .doc_generation import (DOCS_VERSION, SignedDocsNotMade, generate_for_customer,
                                  manifest_refresh, validate_customer_for_generation,
-                                 held_summary)
+                                 held_summary, documents_on_hold, signing_blockers)
     from .work_steps import auto_tick
     from . import activity
 
@@ -90,9 +91,14 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
         return update
 
     if signed:
-        missing = validate_customer_for_generation(customer)
-        if missing:
-            labels = ", ".join(f["label"] for f in missing["missing_fields"])
+        # Everything but the inverter serial: without it the WCR + Aadhaar wait
+        # and are made, signed, by a later Generate once it is filled in.
+        missing = validate_customer_for_generation(customer, allow_later=True)
+        blockers = signing_blockers(documents_on_hold(customer))
+        if missing or blockers:
+            labels = ", ".join(sorted(
+                {f["label"] for f in (missing or {}).get("missing_fields", [])}
+                | {field_label(k) for keys in blockers.values() for k in keys}))
             update = problem(f"Missing details: {labels}. Fill them in, then Generate the documents again.",
                              "complete" if customer.get("r2_prefix") else "none")
             await db.customers.update_one({"_id": oid}, {"$set": update})
@@ -136,7 +142,10 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     await db.customers.update_one({"_id": oid}, {"$set": update, **({"$unset": unset} if unset else {})})
     print(f"Docs complete for {cid}" + (f" ({status})" if signed else ""))
 
-    if status == "signed" and before != "signed":
+    # Documents Ready only once the whole signed set exists: a signing that left
+    # the WCR waiting for the inverter serial ticks it when a later Generate makes it.
+    complete_now = status == "signed" and not report.get("held")
+    if complete_now and (before != "signed" or customer.get("docs_held")):
         await auto_tick(db, cid, "document_upload", source="signing", user={"name": "Automatic (customer signed)"})
     if signed and status != before and status == "incomplete":
         await activity.record("signing_incomplete", None, customer=customer,

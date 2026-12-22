@@ -629,7 +629,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
                 )}
                 {open.doc_status === 'complete' && open.docs_held?.length > 0 && (
                   <p className="w-full text-xs text-amber-700 dark:text-amber-300">
-                    Not made yet (signing link waits for them):{' '}
+                    Not made yet (Generate again once filled in; a signed customer's signature is added then):{' '}
                     {open.docs_held.map((h) => `${h.document} (needs ${h.fields.join(', ')})`).join('; ')}
                   </p>
                 )}
