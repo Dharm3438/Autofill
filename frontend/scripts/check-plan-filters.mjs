@@ -191,4 +191,18 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
   assert.doesNotMatch(planReportHtml(items, F({}), { showMoney: false, now: today }), /[Ss]ubsidy left/)
 }
 
+// A total row ends every group's table, adding up that group only.
+{
+  const m = (r, total, got) => Object.assign(r, { SOLAR_CAPACITY: 3.3, NO_OF_PANEL: 6, total_payment: total, received_payment: got,
+    remaining_payment: Math.max(0, total - got), payment_status: total ? 'due' : 'no_cost' })
+  const list = planItems([m(row('T1', { done: 1 }), 200000, 50000), m(row('T2', { done: 1 }), 150000, 0),
+    m(row('T3', { done: 1 }), 0, 5000), m(row('T4', { done: 0 }), 100000, 0)], today)
+  const totals = (opts) => (planReportHtml(list, F({}), { now: today, ...opts }).match(/<tr class="gtotal">[\s\S]*?<\/tr>/g) || [])
+    .map((t) => t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
+  assert.deepEqual(totals({ showMoney: true }), [
+    'Total · 3 customers 3 inverters · 18 panels 9.9 kW ₹3,50,000 1 cost not set ₹55,000 ₹1,56,000 ₹1,44,000',
+    'Total · 1 customer 1 inverter · 6 panels 3.3 kW ₹1,00,000 ₹0 ₹78,000 ₹22,000'])
+  assert.ok(totals({ showMoney: false }).every((t) => !t.includes('₹')))
+}
+
 console.log('45-day plan filters: ok')

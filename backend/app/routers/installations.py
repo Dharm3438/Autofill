@@ -238,10 +238,10 @@ def _summary_from_group(doc: dict | None) -> dict:
     }
 
 
-def _payment_fields(c: dict, user: dict, perm: str = P.PAYMENTS_MANAGE) -> dict:
+def _payment_fields(c: dict, user: dict, perm: str = P.PAYMENTS_LIST) -> dict:
     """payment_info for users allowed to see payments, nothing for anyone else.
 
-    List rows (₹ circle, payment line) need `payments:manage`; the Manage
+    List rows (₹ circle, payment line) need `payments:list`; the Manage
     window's Payment card needs only `payments:record`."""
     return payment_info(c) if has_perm(user, perm) else {}
 
@@ -250,7 +250,7 @@ def _subsidy_fields(c: dict, user: dict) -> dict:
     """The subsidy the customer gets (portal amount, else ₹0 for Commercial, else
     by kW) and where it came from, for payments users: the 45-day plan's Work
     plan view takes it off the total to get the customer's own share."""
-    if not has_perm(user, P.PAYMENTS_MANAGE):
+    if not has_perm(user, P.PAYMENTS_LIST):
         return {}
     amount, source = customer_subsidy_info(c)
     return {"subsidy": amount, "subsidy_source": source}
@@ -277,7 +277,8 @@ _DETAIL_READ = {
 
 def _sees_payment_card(user: dict) -> bool:
     """The Manage window's Payment card: staff who record payments, and
-    dealers (payments:view) who only look at their own customers'."""
+    view-only users (payments:view: dealers for their own customers,
+    documents staff for everyone)."""
     return has_perm(user, P.PAYMENTS_RECORD) or has_perm(user, P.PAYMENTS_VIEW)
 
 
@@ -412,8 +413,8 @@ async def installations_overview(
     """
     if fetch_all and not has_perm(user, P.INSTALLATIONS_PRINT):
         raise HTTPException(status_code=403, detail="You don't have access to this")
-    # Payment filters / the money sort reveal payment data: admins only.
-    if (payment or RETIRED_SORTS.get(sort, sort) == "money_received") and not has_perm(user, P.PAYMENTS_MANAGE):
+    # Payment filters / the money sort reveal payment data: only for users who see amounts on the list.
+    if (payment or RETIRED_SORTS.get(sort, sort) == "money_received") and not has_perm(user, P.PAYMENTS_LIST):
         raise HTTPException(status_code=403, detail="You don't have access to this")
     # The On Hold list is admin-only (everyone else just doesn't see them in New / Old).
     if category == "on_hold" and not has_perm(user, P.CUSTOMERS_HOLD):

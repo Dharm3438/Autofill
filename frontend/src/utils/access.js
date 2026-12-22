@@ -21,7 +21,8 @@ export const PERM = {
   SALES_VIEW: 'sales:view',
   PAYMENTS_MANAGE: 'payments:manage',
   PAYMENTS_RECORD: 'payments:record',     // Installations → Manage Payment card (admin + installation; no removing)
-  PAYMENTS_VIEW: 'payments:view',         // dealer: the Payment card, view only
+  PAYMENTS_VIEW: 'payments:view',         // dealer + documents: the Payment card, view only
+  PAYMENTS_LIST: 'payments:list',         // Installations list + prints: see amounts (admin + documents)
   CUSTOMERS_HOLD: 'customers:hold',
   TODAY_VIEW: 'today:view',
   QUOTATIONS_MANAGE: 'quotations:manage', // every role: make / edit / delete your own

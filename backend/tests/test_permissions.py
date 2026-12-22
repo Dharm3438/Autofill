@@ -272,18 +272,24 @@ class RoleMatrixTest(unittest.TestCase):
         self.assertIn(P.CUSTOMERS_READ_ALL, p)
         self.assertIn(P.CUSTOMERS_UPDATE, p)
         self.assertNotIn(P.CUSTOMERS_DELETE, p)
-        self.assertNotIn(P.INSTALLATIONS_READ, p)
         self.assertNotIn(P.USERS_MANAGE, p)
+        # Installations: see progress + amounts and print, change nothing.
+        for perm in (P.INSTALLATIONS_READ, P.INSTALLATIONS_PRINT, P.PAYMENTS_VIEW, P.PAYMENTS_LIST):
+            self.assertIn(perm, p)
+        for perm in (P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD, P.PAYMENTS_MANAGE, P.CUSTOMERS_HOLD, P.TODAY_VIEW):
+            self.assertNotIn(perm, p)
 
     def test_inventory_is_admin_only(self):
         for role in ("data_entry", "installation", "documents"):
             self.assertNotIn(P.INVENTORY_MANAGE, user_permissions(make_user(role)))
         self.assertIn(P.INVENTORY_MANAGE, user_permissions(make_user("admin")))
 
-    def test_installations_print_is_admin_only(self):
-        for role in ("data_entry", "installation", "documents"):
-            self.assertNotIn(P.INSTALLATIONS_PRINT, user_permissions(make_user(role)))
-        self.assertIn(P.INSTALLATIONS_PRINT, user_permissions(make_user("admin")))
+    def test_installations_print_and_amounts_are_admin_and_documents_only(self):
+        for perm in (P.INSTALLATIONS_PRINT, P.PAYMENTS_LIST):
+            for role in ("data_entry", "installation", "dealer"):
+                self.assertNotIn(perm, user_permissions(make_user(role)))
+            for role in ("admin", "documents"):
+                self.assertIn(perm, user_permissions(make_user(role)))
 
     def test_installer_cannot_fetch_every_row_for_print(self):
         from app.routers.installations import installations_overview
@@ -409,7 +415,7 @@ class CustomerScopeTest(unittest.TestCase):
         for f in ("doc_status", "signing_status", "uploads", "installation_steps", "signing_token"):
             self.assertNotIn(f, mine)
         self.assertIn("doc_status", self._list(self.docs)["data"][0])
-        self.assertNotIn("installation_steps", self._list(self.docs)["data"][0])
+        self.assertIn("installation_steps", self._list(self.docs)["data"][0])
         self.assertIn("installation_steps", self._list(self.admin)["data"][0])
 
     def test_created_by_is_set_from_session(self):

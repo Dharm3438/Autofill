@@ -357,6 +357,23 @@ export function tableHead(showMoney, showDealer = true, remarks = false, collect
   </tr>`
 }
 
+// The last row of a group's table: its totals under each column. A plain row,
+// not a <tfoot>: that would print again at the foot of every page.
+function totalRow(items, { showMoney, showDealer = true }) {
+  const m = itemsMoney(items)
+  const sum = (fn) => items.reduce((a, { row }) => a + (Number(fn(row)) || 0), 0)
+  const kw = Math.round(sum((r) => r.SOLAR_CAPACITY) * 100) / 100
+  const noTotal = items.filter(noCost).length
+  return `<tr class="gtotal">
+    <td colspan="2">Total · ${items.length} customer${items.length === 1 ? '' : 's'}</td>
+    <td>${items.length} inverter${items.length === 1 ? '' : 's'} · ${sum((r) => r.NO_OF_PANEL)} panels</td>
+    ${showDealer ? '<td></td>' : ''}<td class="c">${kw} kW</td><td></td><td></td>
+    ${showMoney ? `<td class="amt">${esc(fmtINR(m.total))}${noTotal ? `<div class="due">${noTotal} cost not set</div>` : ''}</td>
+    <td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt sub-amt">${esc(fmtINR(m.subsidy))}</td>
+    <td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}
+  </tr>`
+}
+
 function groupSection(g, startAt, { showMoney, showDealer = true, newPage = true }) {
   if (!g.items.length) {
     return `<h3>${g.id} · ${esc(g.title)} <span class="count">0</span> <span class="none">— none</span></h3>`
@@ -367,7 +384,8 @@ function groupSection(g, startAt, { showMoney, showDealer = true, newPage = true
       ${late ? `<span class="late-count">${late} past 45 days</span>` : ''}</h3>
     <p class="note">${esc(g.note)}</p>
     <table><thead>${tableHead(showMoney, showDealer)}</thead>
-      <tbody>${g.items.map((it, i) => rowHtml(it, startAt + i, { showMoney, showDealer })).join('')}</tbody></table>
+      <tbody>${g.items.map((it, i) => rowHtml(it, startAt + i, { showMoney, showDealer })).join('')}${
+  totalRow(g.items, { showMoney, showDealer })}</tbody></table>
   </section>`
 }
 
@@ -497,6 +515,9 @@ export const PLAN_CSS = `
   table.sum td, table.sum th { padding: 6px 8px; }
   table.sum th { font-size: 10.5px; }
   tfoot td { font-weight: 700; border-top: 2px solid #1a3a2a; }
+  tr.gtotal td { font-weight: 700; font-size: 11px; background: #eef4f0; border-top: 2px solid #1a3a2a; padding: 6px 4px;
+    white-space: nowrap; }
+  tr.gtotal { break-before: avoid; page-break-before: avoid; }
   section.group { break-before: page; page-break-before: always; }
   .toolbar { position: sticky; top: 0; z-index: 1; display: flex; justify-content: flex-end; align-items: center;
     gap: 12px; margin: -24px -24px 16px; padding: 10px 24px; background: #fff; border-bottom: 1px solid #e4ebe7; }
@@ -665,11 +686,12 @@ export function workPlan(items) {
 function itemsMoney(items) {
   return items.reduce((a, { row }) => {
     const left = moneyLeft(row)
+    if (row.payment_status !== 'no_cost') a.total += Number(row.total_payment || 0)
     a.subsidy += left.subsidy
     a.balance += left.balance
     a.received += Number(row.received_payment || 0)
     return a
-  }, { received: 0, subsidy: 0, balance: 0 })
+  }, { total: 0, received: 0, subsidy: 0, balance: 0 })
 }
 
 export const dealerOf = (row) => clean(row.DEALER_NAME) || NO_DEALER
@@ -790,7 +812,7 @@ function tableSection(title, items, startAt, { showMoney, showDealer, newPage, n
       ${held ? `<span class="late-count">${held} on hold</span>` : ''}</h3>
     ${note || noDate ? `<p class="note">${esc(note)}
       ${noDate ? `${noDate} without a portal date (no day count; oldest registered first).` : ''}</p>` : ''}
-    <table><thead>${tableHead(showMoney, showDealer)}</thead><tbody>${rows}</tbody></table>
+    <table><thead>${tableHead(showMoney, showDealer)}</thead><tbody>${rows}${totalRow(items, { showMoney, showDealer })}</tbody></table>
   </section>`
 }
 
@@ -894,7 +916,7 @@ function summary(main, extra, f, { printedText, showMoney, held = [] }) {
       <td class="c bad">${count(items, isOver)}</td><td class="c warn">${count(items, isSoon)}</td>
       <td class="c">${count(items, isOk)}</td>
       ${noDateCol ? `<td class="c muted">${count(items, noDate)}</td>` : ''}
-      ${showMoney ? `<td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt sub-amt">${esc(fmtINR(m.subsidy))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
+      ${showMoney ? `<td class="amt">${esc(fmtINR(m.total))}</td><td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt sub-amt">${esc(fmtINR(m.subsidy))}</td><td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}`
   }
   return `<section class="summary">
     <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
@@ -906,7 +928,7 @@ function summary(main, extra, f, { printedText, showMoney, held = [] }) {
       <thead><tr><th>Group</th><th class="c">Customers</th><th class="c">Past 45 days</th>
         <th class="c">39–45 days</th><th class="c">Under 39 days</th>
         ${noDateCol ? '<th class="c">No portal date</th>' : ''}
-        ${showMoney ? '<th class="amt">Received</th><th class="amt">Subsidy left</th><th class="amt">Balance</th>' : ''}</tr></thead>
+        ${showMoney ? '<th class="amt">Total</th><th class="amt">Received</th><th class="amt">Subsidy left</th><th class="amt">Balance</th>' : ''}</tr></thead>
       <tbody>${groups.map((g) => `<tr><td><b>${g.id} · ${esc(g.title)}</b></td>${cells(g.items)}</tr>`).join('')}
         ${extra.length ? `<tr class="extra"><td><b>Portal missing</b> <span class="muted">(own table)</span></td>${cells(extra)}</tr>` : ''}</tbody>
       <tfoot><tr><td>Total</td>${cells([...main, ...extra])}</tr>
