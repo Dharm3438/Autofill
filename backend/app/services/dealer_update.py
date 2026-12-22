@@ -71,7 +71,8 @@ def customer_row(c: dict, today: date):
     section = "panels" if work.reached(STRUCTURE_STEP) else "not_started"
     total = c.get("SYSTEM_COST") or 0
     received = payment_info(c)["received_payment"]
-    own_share = max(total - customer_subsidy(c), 0) if total > 0 else None
+    subsidy = customer_subsidy(c)  # still to come: nobody on the sheet has Subsidy Received
+    own_share = max(total - subsidy, 0) if total > 0 else None
     return section, {
         "id": str(c.get("_id", "")),
         "name": (c.get("CONSUMER_NAME") or "").strip() or "(no name)",
@@ -83,6 +84,7 @@ def customer_row(c: dict, today: date):
         "days": days_since(c.get("SUBSIDY_APP_DATE"), today),
         "on_portal": bool(c.get("portal_found")),
         "received": received,
+        "subsidy": subsidy,
         "own_share": own_share,
         "to_collect": max(own_share - received, 0) if own_share is not None else None,
         "bank_loan": c.get("BANK_LOAN"),
@@ -101,6 +103,7 @@ def section_totals(rows: list) -> dict:
         "count": len(rows),
         "to_collect": sum(r["to_collect"] or 0 for r in rows),
         "received": sum(r["received"] for r in rows),
+        "subsidy": sum(r["subsidy"] for r in rows),
         "late": sum(1 for r in rows if (r["days"] or 0) > LATE_DAYS),
         "no_cost": sum(1 for r in rows if r["own_share"] is None),
     }

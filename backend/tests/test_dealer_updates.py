@@ -59,10 +59,11 @@ class BuildTest(unittest.TestCase):
         self.assertEqual([r["name"] for r in d["sections"]["panels"]], ["B", "A"])
         self.assertEqual([r["name"] for r in d["sections"]["not_started"]], ["E", "C", "D"])
         a = d["sections"]["panels"][1]
-        self.assertEqual((a["own_share"], a["received"], a["to_collect"]), (107000, 50000, 57000))
+        self.assertEqual((a["own_share"], a["received"], a["subsidy"], a["to_collect"]), (107000, 50000, 78000, 57000))
         self.assertEqual(d["sections"]["panels"][0]["to_collect"], 0)
         self.assertTrue(d["sections"]["panels"][0]["inverter_done"])
         self.assertEqual(d["totals"]["panels"]["to_collect"], 57000)
+        self.assertEqual(d["totals"]["panels"]["subsidy"], 156000)
         self.assertEqual(d["late"], 3)  # A, B, E are past 30 days
 
     def test_left_out(self):

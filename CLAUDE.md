@@ -671,7 +671,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   not on hold (`NEW_NOT_ON_HOLD`) with a dealer, panels not reached and Subsidy Received not done, in two sections —
   **Panels pending** (structure reached, i.e. structure / wiring / later ticked) then **Not started** — each oldest
   portal date first (no portal date last). Columns: customer · village · mobile (tags Inverter done/pending, Bank loan,
-  Not on portal), system, days since the portal date (red > 30, amber 15-30), received, **to collect = own share
+  Not on portal), system, days since the portal date (red > 30, amber 15-30), received, subsidy pending
+  (`customer_subsidy`, like the 45-day plan's Subsidy left), **to collect = own share
   (SYSTEM_COST − `customer_subsidy`) − received** ("Cost not set" without a cost). The PDF (`dealer_update_pdf.py`,
   PyMuPDF Story, English, "Rs.", A4, more pages by itself) goes to R2 `whatsapp/dealer-updates/<day>/` and is sent as a
   7-day link. Template variables (`message_values`): dealer, DD-MM-YYYY, panels count, panels amount, not-started count,

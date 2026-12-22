@@ -49,7 +49,7 @@ tr.tot td {{ font-weight: bold; border-top: 1px solid #9ca3af; border-bottom: no
 
 
 def _rs(n) -> str:
-    return f"Rs. {fmt_inr(n)}"
+    return f"Rs.&#160;{fmt_inr(n)}"  # one line: "Rs." never wraps away from the amount
 
 
 def _days(row) -> str:
@@ -84,6 +84,7 @@ def _row(i: int, row: dict, section: str) -> str:
         + f"</td><td>{escape(row['system'] or '-')}</td>"
         f'<td class="r">{_days(row)}</td>'
         f'<td class="r">{_rs(row["received"])}</td>'
+        f'<td class="r">{_rs(row["subsidy"])}</td>'
         f'<td class="r">{_collect(row)}</td></tr>'
     )
 
@@ -94,12 +95,13 @@ def _section(title: str, note: str, rows: list, totals: dict, section: str) -> s
     body = "".join(_row(i, r, section) for i, r in enumerate(rows, 1))
     return (
         f"<h2>{escape(title)} ({totals['count']})</h2><p class=\"note\">{escape(note)}</p>"
-        '<table class="list" width="100%"><tr><th width="4%">#</th><th width="30%">Customer</th><th width="28%">System</th>'
-        '<th width="12%" align="right">Days</th><th width="12%" align="right">Received</th>'
-        '<th width="14%" align="right">To collect</th></tr>'
+        '<table class="list" width="100%"><tr><th width="4%">#</th><th width="27%">Customer</th><th width="23%">System</th>'
+        '<th width="10%" align="right">Days</th><th width="12%" align="right">Received</th>'
+        '<th width="12%" align="right">Subsidy pending</th><th width="12%" align="right">To collect</th></tr>'
         f"{body}"
         f'<tr class="tot"><td></td><td>Total</td><td></td><td></td>'
-        f'<td class="r">{_rs(totals["received"])}</td><td class="r">{_rs(totals["to_collect"])}</td></tr>'
+        f'<td class="r">{_rs(totals["received"])}</td><td class="r">{_rs(totals["subsidy"])}</td>'
+        f'<td class="r">{_rs(totals["to_collect"])}</td></tr>'
         "</table>"
     )
 
@@ -122,7 +124,8 @@ def dealer_html(update: dict, today: date) -> str:
         f'<div class="who">{escape(update["dealer"])}</div>'
         f'<div class="when">{today.strftime("%d-%m-%Y")} · Days = days since the portal date '
         f"(red over {LATE_DAYS}, amber {WARN_DAYS}-{LATE_DAYS}). "
-        "To collect = customer's own share (system cost - subsidy) - received.</div>"
+        "Subsidy pending = the government subsidy still to come. "
+        "To collect = system cost - received - subsidy pending: collect this from the customer.</div>"
         + tiles
         + _section("1. Panels pending", "Structure is up. Panels are ordered and installed once the "
                    "customer's own share is paid.", update["sections"]["panels"], t["panels"], "panels")
