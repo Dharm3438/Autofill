@@ -44,21 +44,19 @@ def sample_customers(today):
 
 
 def sample_agreement(today):
-    plan = [  # days since portal date, signed already, bank loan, name change
-        (52, False, None, False), (44, False, "Sample Bank", False), (36, False, None, True),
-        (27, False, None, False), (19, False, None, False), (11, False, "Sample Bank", False),
-        (4, False, None, False), (31, True, None, False),
+    plan = [  # days since portal date, bank loan, name change
+        (52, None, False), (44, "Sample Bank", False), (36, None, True), (31, None, False),
+        (27, None, False), (19, None, False), (11, "Sample Bank", False), (4, None, False),
     ]
     out = []
-    for i, (days, signed, loan, rename) in enumerate(plan):
+    for i, (days, loan, rename) in enumerate(plan):
         d = (today - timedelta(days=days)).isoformat()
         out.append({"_id": i, "CONSUMER_NAME": f"Sample Customer {chr(65 + i)}", "CONSUMER_PHONE": "90000000%02d" % i,
                     "INSTALLATION_CITY": "Sample Village", "DEALER_NAME": "Sample Dealer",
                     "CONSUMER_NO": "0000000000%02d" % i, "SUBSIDY_APP_NO": "NP-SAMPLE-000%02d" % i,
                     "SOLAR_CAPACITY": 3, "PANEL_COMPANY": "Brand", "PANEL_WATT": 550, "NO_OF_PANEL": 6,
                     "INVERTER_MAKE": "Brand", "INVERTER_CAPACITY": 3, "SUBSIDY_APP_DATE": d, "REGISTERED_DATE": d,
-                    "BANK_LOAN": loan, "NAME_CHANGE": rename, "portal_stage": "agreement",
-                    "signing_status": "signed" if signed else "none"})
+                    "BANK_LOAN": loan, "NAME_CHANGE": rename, "portal_stage": "agreement"})
     return out
 
 

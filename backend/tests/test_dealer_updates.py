@@ -231,10 +231,10 @@ class RunDailyTest(unittest.TestCase):
                 self.run_daily()
 
 
-def agr(name, dealer="Om Traders", days=10, stage="agreement", signing="none", **extra):
+def agr(name, dealer="Om Traders", days=10, stage="agreement", **extra):
     d = ago(days) if days is not None else None
     return {"_id": name, "CONSUMER_NAME": name, "DEALER_NAME": dealer, "SUBSIDY_APP_DATE": d,
-            "REGISTERED_DATE": d or TODAY.isoformat(), "portal_stage": stage, "signing_status": signing,
+            "REGISTERED_DATE": d or TODAY.isoformat(), "portal_stage": stage,
             "customer_category": "new", **extra}
 
 
@@ -242,17 +242,15 @@ class AgreementTest(unittest.TestCase):
     def build(self, customers):
         return build_agreement_updates(customers, DEALERS, TODAY)
 
-    def test_every_agreement_customer_oldest_first_signed_apart(self):
+    def test_every_agreement_customer_oldest_first(self):
         out = self.build([
             agr("New", days=1), agr("Old", days=40), agr("Mid", days=20),
-            agr("Signed", days=35, signing="signed"),
             agr("Installation", stage="installation"),           # agreement already with us
             agr("No dealer", dealer=None),
         ])
         d = out["dealers"][0]
-        self.assertEqual([r["name"] for r in d["sections"]["send"]], ["Old", "Mid", "New"])
-        self.assertEqual([r["name"] for r in d["sections"]["received"]], ["Signed"])
-        self.assertEqual((d["count"], d["received"], d["late"], d["oldest"]), (3, 1, 1, 40))
+        self.assertEqual([r["name"] for r in d["rows"]], ["Old", "Mid", "New"])
+        self.assertEqual((d["count"], d["late"], d["oldest"]), (3, 1, 40))
         self.assertEqual(out["no_dealer"], 1)
         self.assertEqual(agreement_values(d, TODAY), ["Om Traders", "23-12-2026", "3", "1"])
 
@@ -287,9 +285,8 @@ class AgreementRunTest(RunDailyTest):
         again = asyncio.run(dus.run_daily(self.db, TODAY, report="agreement"))
         self.assertEqual(again["already"], ["Om Traders"])
 
-    def test_dealer_with_only_received_gets_nothing(self):
-        self.db.sync.customers.delete_many({"portal_stage": "agreement"})
-        self.db.sync.customers.insert_one(agr("S", signing="signed") | {"_id": "s"})
+    def test_customer_past_agreement_leaves_the_list(self):
+        self.db.sync.customers.update_many({"portal_stage": "agreement"}, {"$set": {"portal_stage": "installation"}})
         out = asyncio.run(dus.run_daily(self.db, TODAY, automatic=False, report="agreement"))
         self.assertEqual((out["sent"], self.sent), ([], []))
 

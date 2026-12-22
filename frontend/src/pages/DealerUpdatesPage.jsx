@@ -226,7 +226,7 @@ export default function DealerUpdatesPage() {
           <Tile tone="plain" label="Not started" value={sum('not_started')} sub={`${rs(sum('not_started_to_collect'))} to collect`} />
         </> : <>
           <Tile tone="plain" label="Agreement pending" value={sum('count')} sub="Aadhaar + signature to collect" />
-          <Tile tone="plain" label="Already received" value={sum('received')} sub="office to upload" />
+          <Tile tone="plain" label="Oldest" value={Math.max(0, ...data.dealers.map((d) => d.oldest || 0))} sub="days since the portal date" />
         </>}
         <Tile tone="red" label="Over 30 days" value={sum('late')} sub="since the portal date" />
       </div>
@@ -266,7 +266,7 @@ export default function DealerUpdatesPage() {
                 <th className={`${th} text-right`}>Not started</th>
               </> : <>
                 <th className={`${th} text-right`}>Agreement pending</th>
-                <th className={`${th} text-right`}>Received</th>
+                <th className={`${th} text-right`}>Oldest (days)</th>
               </>}
               <th className={`${th} text-right`}>Over 30 days</th>
               <th className={th}>Last sent</th>
@@ -290,10 +290,8 @@ export default function DealerUpdatesPage() {
                     <b>{d.not_started}</b><div className={`text-[12px] ${muted}`}>{rs(d.not_started_to_collect)}</div>
                   </td>
                 </> : <>
-                  <td className={`${td} text-right tabular-nums`}>
-                    <b>{d.count}</b>{d.count > 0 && <div className={`text-[12px] ${muted}`}>oldest {d.oldest} days</div>}
-                  </td>
-                  <td className={`${td} text-right tabular-nums`}>{d.received}</td>
+                  <td className={`${td} text-right tabular-nums`}><b>{d.count}</b></td>
+                  <td className={`${td} text-right tabular-nums`}>{d.oldest}</td>
                 </>}
                 <td className={`${td} text-right tabular-nums ${d.late ? 'text-red-700 dark:text-red-300 font-bold' : ''}`}>{d.late}</td>
                 <td className={td}><StatusChip send={d.last} /></td>

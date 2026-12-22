@@ -692,12 +692,11 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `dealer_updates` / `dealer_updates_agreement`), daily key (`<day>:<dealer>` / `<day>:agreement:<dealer>`) and run
   record; send records carry `report` (missing = payment); `/daily` runs every report not paused. **Agreement pending**
   (`services/dealer_agreement.py`, pure; PDF `agreement_pdf`): new customers not on hold at `portal_stage` "agreement"
-  (the new portal rule removes applications whose agreement isn't uploaded in time), no minimum days; section 1
-  "Send us Aadhaar copy + signature" (not signed), section 2 "Already received" (`signing_status` signed: office
-  uploads), each most days since the portal date first (red > 30, amber 15-30); a red box tells the dealer what to do
-  (Aadhaar copy front + back, signature on white paper, send to the office, follow up until uploaded) and list 1 has an
-  empty "Sent on (date)" column. Template `dealer_agreement_pending`, 4 variables: dealer, date, customers pending,
-  of them over 30 days. A dealer with nobody in list 1 gets no message (`wanted`). Sample:
+  (the new portal rule removes applications whose agreement isn't uploaded in time), no minimum days, one list (what a
+  dealer already sent is not tracked: they confirm with the office; a customer leaves once the portal stage moves on),
+  most days since the portal date first (red > 30, amber 15-30); a red box tells the dealer what to do (Aadhaar copy
+  front + back, signature on white paper, send to the office, follow up until uploaded) and an empty "Sent on (date)" column. Template `dealer_agreement_pending`, 4 variables: dealer, date, customers pending,
+  of them over 30 days. A dealer with nobody on the list gets no message (`wanted`). Sample:
   `python scripts/dealer_update_sample.py --report agreement --out sample.pdf`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import

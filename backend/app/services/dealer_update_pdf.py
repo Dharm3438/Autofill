@@ -153,7 +153,7 @@ def _a_days(row) -> str:
     return f'<span class="{cls}">{d}</span><br/><span class="sm">{escape(fmt_date(row["portal_date"]))}</span>'
 
 
-def _a_row(i: int, row: dict, received: bool) -> str:
+def _a_row(i: int, row: dict) -> str:
     tags = []
     if row["name_change"]:
         tags.append("Name change")
@@ -161,44 +161,40 @@ def _a_row(i: int, row: dict, received: bool) -> str:
         tags.append(f"Bank loan: {row['bank_loan']}")
     place = " · ".join(x for x in (row["city"], row["phone"]) if x)
     nos = "<br/>".join(escape(x) for x in (row["consumer_no"], row["app_no"]) if x) or "-"
-    last = ('<span class="paid">Received</span><br/><span class="sm">office uploading</span>' if received
-            else '<span class="sm">&#160;</span>')
     return (
         f"<tr><td>{i}</td>"
         f'<td><span class="nm">{escape(row["name"])}</span><br/><span class="sm">{escape(place)}</span>'
         + (f'<br/><span class="sm">{escape(" · ".join(tags))}</span>' if tags else "")
         + f'</td><td><span class="sm">{nos}</span></td><td>{escape(row["system"] or "-")}</td>'
-        f'<td class="r">{_a_days(row)}</td><td class="box">{last}</td></tr>'
+        f'<td class="r">{_a_days(row)}</td><td class="box">&#160;</td></tr>'
     )
 
 
-def _a_section(title: str, note: str, rows: list, received: bool) -> str:
-    if not rows:
-        return ""
-    body = "".join(_a_row(i, r, received) for i, r in enumerate(rows, 1))
+def _a_list(rows: list) -> str:
+    body = "".join(_a_row(i, r) for i, r in enumerate(rows, 1))
     return (
-        f"<h2>{escape(title)} ({len(rows)})</h2><p class=\"note\">{escape(note)}</p>"
+        f"<h2>Upload agreement pending ({len(rows)})</h2>"
+        '<p class="note">Send us the Aadhaar copy + signature of each customer below.</p>'
         '<table class="list" width="100%"><tr><th width="4%">#</th><th width="30%">Customer</th>'
         '<th width="20%">Consumer no / Portal app no</th><th width="20%">System</th>'
         '<th width="10%" align="right">Days</th>'
-        f'<th width="16%">{"Status" if received else "Sent on (date)"}</th></tr>{body}</table>'
+        f'<th width="16%">Sent on (date)</th></tr>{body}</table>'
     )
 
 
 def agreement_html(update: dict, today: date) -> str:
-    s = update["sections"]
     tiles = (
         '<table class="tiles" width="100%"><tr>'
         f'<td><div class="tl">Upload agreement pending</div><div class="tv late">{update["count"]}</div>'
         '<div class="ta">send us Aadhaar + signature</div></td>'
         f'<td><div class="tl">Over {A_LATE} days since portal date</div><div class="tv late">{update["late"]}</div>'
         f'<div class="ta">oldest: {update["oldest"]} days</div></td>'
-        f'<td><div class="tl">Already received</div><div class="tv">{update["received"]}</div>'
-        '<div class="ta">office is uploading</div></td>'
+        '<td><div class="tl">After you send</div><div class="tv">Call us</div>'
+        f'<div class="ta">confirm it is uploaded: {OFFICE_PHONE}</div></td>'
         "</tr></table>"
     )
     steps = (
-        '<div class="todo"><b>Please do this for every customer in list 1:</b><br/>'
+        '<div class="todo"><b>Please do this for every customer in the list below:</b><br/>'
         "1. Take a clear copy (Xerox or photo) of the customer's Aadhaar card, front and back.<br/>"
         "2. Ask the customer to sign clearly on plain white paper with a blue or black pen "
         "(write the customer's name under the signature).<br/>"
@@ -214,10 +210,7 @@ def agreement_html(update: dict, today: date) -> str:
         f'<div class="when">{today.strftime("%d-%m-%Y")} · Days = days since the portal date '
         f"(red over {A_LATE}, amber {A_WARN}-{A_LATE}), oldest first.</div>"
         + tiles + steps
-        + _a_section("1. Send us Aadhaar copy + signature", "Upload agreement is pending on the portal for these customers.",
-                     s["send"], False)
-        + _a_section("2. Already received", "We have the signature and Aadhaar. The office uploads the agreement; "
-                     "check with us if it is done.", s["received"], True)
+        + _a_list(update["rows"])
         + f'<div class="foot">{COMPANY} · Questions: {OFFICE_PHONE}</div>'
     )
 
