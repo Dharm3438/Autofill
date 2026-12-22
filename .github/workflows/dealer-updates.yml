@@ -1,0 +1,42 @@
+# Sends each dealer their daily WhatsApp update (MSG91 template + PDF of their customers
+# whose panels are pending / not started). See routers/dealer_updates.py.
+#
+# Same setup as the daily digest: uses the DIGEST_KEY repository secret (and Render's
+# DIGEST_KEY). The backend does nothing while the Dealer WhatsApp page says "paused", and
+# each dealer gets at most one morning message a day, so a retry never sends twice.
+# Run it by hand from the Actions tab ("Run workflow") to test.
+name: Dealer WhatsApp updates
+
+on:
+  schedule:
+    # 03:45 UTC = 9:15 AM India time; GitHub often starts it some minutes late.
+    - cron: "45 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Ask the backend to send the dealer updates
+        env:
+          DIGEST_KEY: ${{ secrets.DIGEST_KEY }}
+          API_URL: ${{ vars.API_URL || 'https://autofill-blgf.onrender.com' }}
+        run: |
+          if [ -z "$DIGEST_KEY" ]; then
+            echo "::error::Add the DIGEST_KEY repository secret (see daily-digest.yml)."
+            exit 1
+          fi
+          # Up to 4 tries: the first can time out while Render wakes the backend.
+          for attempt in 1 2 3 4; do
+            code=$(curl -sS -o response.json -w '%{http_code}' --max-time 420 \
+              -X POST -H "X-Digest-Key: $DIGEST_KEY" "$API_URL/api/dealer-updates/daily" || echo 000)
+            echo "Attempt $attempt: HTTP $code"
+            cat response.json 2>/dev/null; echo
+            if [ "$code" = "200" ]; then exit 0; fi
+            if [ "$code" = "403" ] || [ "$code" = "503" ]; then exit 1; fi  # wrong key / not set up
+            sleep $((attempt * 30))
+          done
+          exit 1

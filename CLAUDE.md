@@ -665,6 +665,27 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   system, stage + since + subsidy (portal / by kW / commercial), payments by date, Total / Received / Balance / Due now,
   a blank Collected / remarks box and signature lines; the window's Show picker prints one dealer.
   Tests: `backend/tests/test_payment_due.py`.
+- **Dealer WhatsApp** (`/dealer-updates`, admin only — `dealer_updates:manage`; Money group; `pages/DealerUpdatesPage.jsx`,
+  `routers/dealer_updates.py`): every morning each dealer gets **one WhatsApp message** (MSG91 template, Marathi,
+  `services/whatsapp.py`) with a PDF of their customers. Who is on it (`services/dealer_update.py`, pure): new customers
+  not on hold (`NEW_NOT_ON_HOLD`) with a dealer, panels not reached and Subsidy Received not done, in two sections —
+  **Panels pending** (structure reached, i.e. structure / wiring / later ticked) then **Not started** — each oldest
+  portal date first (no portal date last). Columns: customer · village · mobile (tags Inverter done/pending, Bank loan,
+  Not on portal), system, days since the portal date (red > 30, amber 15-30), received, **to collect = own share
+  (SYSTEM_COST − `customer_subsidy`) − received** ("Cost not set" without a cost). The PDF (`dealer_update_pdf.py`,
+  PyMuPDF Story, English, "Rs.", A4, more pages by itself) goes to R2 `whatsapp/dealer-updates/<day>/` and is sent as a
+  7-day link. Template variables (`message_values`): dealer, DD-MM-YYYY, panels count, panels amount, not-started count,
+  not-started amount, count over 30 days. Settings in `app_meta` `dealer_updates` {paused (new setups start paused),
+  template (default `dealer_daily_update`), language `mr`}. **Once a day per dealer**: the morning send claims
+  `dealer_update_sends.daily_key` = "<day>:<dealer>" (unique) before sending; a failed one (or a "sending" older than
+  15 min) can be tried again; dealers without a 10-digit mobile in the Dealer list are skipped and listed. Morning timer:
+  `.github/workflows/dealer-updates.yml` (9:15 IST) → `POST /api/dealer-updates/daily` with `X-Digest-Key` (DIGEST_KEY;
+  does nothing while paused). The page: per dealer counts / amounts / last send + PDF (preview link), Test (to the
+  typed test number, remembered `dealerUpdates.testTo`), Send; Send to all now (= the morning run, ignores pause);
+  Pause / Start; template name; Delivery status (MSG91 report → sent / delivered / read / failed). Activity
+  `dealer_update_sent`, `dealer_updates_sent`, `dealer_update_settings`. Sample PDF for the template (made-up data):
+  `python scripts/dealer_update_sample.py --out sample.pdf`; MSG91 check / trial send: `scripts/whatsapp_test.py`.
+  Env `MSG91_AUTHKEY`, `MSG91_WHATSAPP_NUMBER`. Tests: `backend/tests/test_dealer_updates.py`, `test_whatsapp.py`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
   added as already installed (`TODAY_QUERY`: `import_batch` + net meter done by "Portal import") and without
@@ -1112,6 +1133,10 @@ submitted_at, ip_address
 
 ### Activity (admin only, `activity:view`)
 - `GET /api/activity?date=YYYY-MM-DD` — one day of everyone's activity: entries, tiles, people
+
+### Dealer WhatsApp (admin only, `dealer_updates:manage`)
+- `GET /api/dealer-updates` · `POST .../preview|test|send` `{dealer[, to]}` · `POST .../run` · `PUT .../settings`
+  `{paused?, template?, language?}` · `POST .../refresh` (delivery report) · `POST .../daily` (timer, `X-Digest-Key`)
 
 ### Sales (admin only, `sales:view`)
 - `GET /api/sales/summary?period=month|quarter|fy|last_fy|all|custom[&from&to][&dealer][&district]` — `routers/sales.py`.

@@ -30,6 +30,7 @@ export const PERM = {
   ACTIVITY_VIEW: 'activity:view',         // admin: Activity page (who did what on a day)
   INVOICES_MANAGE: 'invoices:manage',     // admin: tax invoices (Payment card → Invoice)
   SUBSIDY_CHECK: 'subsidy:check',         // admin: Subsidy check page (portal MIS → Subsidy Received)
+  DEALER_UPDATES: 'dealer_updates:manage', // admin: daily WhatsApp update to dealers
   SITE_REVIEW: 'site:review',             // admin: site links for workers + the Site work page
 }
 
