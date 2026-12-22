@@ -28,6 +28,10 @@ services:
         sync: false
       - key: DIGEST_KEY
         sync: false
+      - key: MSG91_AUTHKEY
+        sync: false
+      - key: MSG91_WHATSAPP_NUMBER
+        sync: false
       - key: R2_ACCOUNT_ID
         sync: false
       - key: R2_ACCESS_KEY_ID

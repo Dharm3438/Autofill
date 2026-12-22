@@ -16,6 +16,12 @@ class Settings(BaseSettings):
     FROM_EMAIL: str = ""
     FROM_NAME: str = "Rajlaxmi Agency"
 
+    # WhatsApp through MSG91 (services/whatsapp.py). Authkey: MSG91 > profile
+    # menu > Authkey. The number is the one connected in MSG91 > WhatsApp,
+    # with or without 91 in front. Empty = WhatsApp sending is off.
+    MSG91_AUTHKEY: str = ""
+    MSG91_WHATSAPP_NUMBER: str = ""
+
     FRONTEND_URL: str = "http://localhost:5173"
 
     # How many X-Forwarded-For entries, counted from the right, were added after
