@@ -197,7 +197,8 @@ export default function PaymentCard({ customer, initial, readOnly = false, onCha
   const dealerOptions = catalogValues('dealer', { keep: dealer || undefined })
   const dealerPhone = (catalogItems.dealer || []).find((i) => i.value === dealer)?.phone || ''
   // The server's customer edit needs customers:update (admin, documents, data entry).
-  const canEditBank = can(PERM.CUSTOMERS_UPDATE)
+  // Never in the view-only card: documents staff change it on the customer form.
+  const canEditBank = !readOnly && can(PERM.CUSTOMERS_UPDATE)
   const [bank, setBank] = useState(initial?.BANK_LOAN || '')
   const [editingBank, setEditingBank] = useState(false)
   const [bankInput, setBankInput] = useState('')

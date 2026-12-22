@@ -202,7 +202,10 @@ class ReceiptsTest(unittest.TestCase):
         installer = run(installations.get_installation(self.id, user=make_user("installation")))["data"]
         self.assertEqual(installer["receipt_customer"]["CONSUMER_PHONE"], "9000000001")
         documents = run(installations.get_installation(self.id, user=make_user("documents")))["data"]
-        self.assertNotIn("receipt_customer", documents)
+        self.assertEqual(documents["receipt_customer"]["CONSUMER_PHONE"], "9000000001")   # view only
+        entry = make_user("data_entry")
+        self.raw.customers.update_one({}, {"$set": {"created_by": str(entry["_id"])}})
+        self.assertNotIn("receipt_customer", run(installations.get_installation(self.id, user=entry))["data"])
 
     def test_installation_staff_add_and_edit_but_cannot_remove(self):
         installer = make_user("installation")

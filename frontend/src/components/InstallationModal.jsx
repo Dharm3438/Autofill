@@ -204,7 +204,7 @@ function SourceBadge({ step }) {
   )
 }
 
-// readOnly (dealers): the same window, nothing can be ticked, typed or saved.
+// readOnly (dealers, documents staff): the same window, nothing can be ticked, typed or saved.
 export default function InstallationModal({ customer, canPayments = false, canHold = false, readOnly = false, onClose, onChanged }) {
   const [steps, setSteps] = useState([])      // server truth (with labels)
   const [edits, setEdits] = useState({})      // step key -> { status, completed_date, performed_by }
@@ -979,7 +979,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
               </span>
             ) : (
               <span className="text-gray-400 dark:text-gray-500">
-                {readOnly ? 'View only. To change anything, contact the office.' : 'Tick a step, then press its Save. Each step saves on its own.'}
+                {readOnly ? 'View only. Nothing can be changed here.' : 'Tick a step, then press its Save. Each step saves on its own.'}
               </span>
             )}
           </p>
