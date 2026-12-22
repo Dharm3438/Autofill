@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {
   planItems, filterPlan, planChoices, planByDealer, planTitle, planReportHtml,
   PLAN_FILTER_DEFAULTS, LOAN_ANY, LOAN_NONE, NO_DEALER, typeOf, priorityByDealer,
-  collectByDealer, toCollect, workPlan, ownShare, needMore, subsidyOf, subsidyByKw, moneyLeft,
+  collectByDealer, toCollect, workPlan, ownShare, needMore, subsidyOf, subsidyByKw, moneyLeft, stageForPortal,
 } from '../src/utils/printFortyFiveDayPlan.js'
 
 const KEYS = ['structure', 'wiring', 'inverter', 'panels', 'document_upload', 'dcr_ready', 'rts_upload', 'net_meter']
@@ -32,7 +32,8 @@ const rows = [
 const today = new Date(2026, 11, 15)
 const items = planItems(rows, today)
 const names = (list) => list.map((i) => i.row.CONSUMER_NAME).sort().join('')
-const F = (o = {}) => ({ ...PLAN_FILTER_DEFAULTS, ...o })
+// Every stage unless a test picks one (the window itself starts on upload agreement + submit installation).
+const F = (o = {}) => ({ ...PLAN_FILTER_DEFAULTS, stage: '', ...o })
 
 assert.equal(names(items), 'ABCDEHKL')
 // Portal: on portal (default) / missing / on hold (on the portal or not) / all.
@@ -169,6 +170,16 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
   const c = planChoices(staged, F({ stage: 'inspection' }))
   assert.equal(c.stageTotal, 5)          // counted under the other filters, not the stage itself
   assert.equal(c.stageOurs, 3)
+  assert.equal(c.stageToSubmit, 2)
+  // The default: upload agreement + submit installation together.
+  const both = PLAN_FILTER_DEFAULTS.stage
+  assert.equal(both, 'agreement_installation')
+  assert.equal(names(filterPlan(staged, PLAN_FILTER_DEFAULTS)), 'AK')
+  assert.equal(planTitle(PLAN_FILTER_DEFAULTS), '45-day plan · Upload agreement + Submit installation')
+  assert.equal(stageForPortal(both, 'found', 'missing'), '')       // no stage off the portal: All
+  assert.equal(stageForPortal('', 'missing', 'found'), both)       // and back
+  assert.equal(stageForPortal('', 'found', 'found'), '')           // All, picked by hand
+  assert.equal(stageForPortal('inspection', 'found', 'all'), 'inspection')
   assert.deepEqual(c.stages.map(([k, , n]) => `${k}:${n}`),
     ['agreement:1', 'installation:1', 'inspection:1', 'subsidy_request:1', 'not_on_portal:1'])
   assert.equal(planTitle(F({ stage: 'ours' })), '45-day plan · Portal: our move')
