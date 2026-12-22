@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, Link2, Loader2, MapPin, ScanText, Trash2, Unlock, Wrench, X,
+  AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, FileUp, Link2, Loader2, MapPin, ScanText, Trash2, Unlock, Wrench, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, markPanelsLooked, rotateSitePhoto,
 } from '../../api/site'
 import InstallationModal from '../InstallationModal'
+import UploadsModal from '../UploadsModal'
+import { useAuth } from '../../context/AuthContext'
+import { PERM } from '../../utils/access'
 import PhotoViewer from './PhotoViewer'
 import ResetSiteModal from './ResetSiteModal'
 import { RESET_SCOPES } from '../../utils/siteReset'
@@ -93,6 +96,8 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
   const [inv, setInv] = useState('')
   const [busy, setBusy] = useState(false)
   const [manage, setManage] = useState(false)
+  const [uploadDcr, setUploadDcr] = useState(false)
+  const { can } = useAuth()
   const [viewer, setViewer] = useState(null)   // {items, index, kind: 'panels' | 'inverter' | null}
   const [resetScope, setResetScope] = useState(null)   // RESET_SCOPES key
   const [confirm, dialog] = useConfirm()
@@ -354,6 +359,9 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
               </div>
             )}
           </div>
+          {can(PERM.UPLOADS_MANAGE) && (
+            <button type="button" onClick={() => setUploadDcr(true)} className={btn}><FileUp className="w-4 h-4" /> Upload DCR</button>
+          )}
           {canManage && (
             <button type="button" onClick={() => setManage(true)} className={btn}><Wrench className="w-4 h-4" /> Open Manage</button>
           )}
@@ -566,6 +574,10 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
       {manage && (
         <InstallationModal customer={{ id: customerId, CONSUMER_NAME: c.name, CONSUMER_PHONE: c.phone, INSTALLATION_CITY: c.city }}
           onClose={() => setManage(false)} onChanged={() => { load(); onChanged() }} />
+      )}
+      {uploadDcr && (
+        <UploadsModal only={['dcr']} customer={{ id: customerId, CONSUMER_NAME: c.name }}
+          onClose={() => { setUploadDcr(false); load(); onChanged() }} />
       )}
       {dialog}
     </Drawer>

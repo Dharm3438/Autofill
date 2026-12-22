@@ -42,7 +42,9 @@ function fitsSlot(file, accept) {
 }
 const dragHasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files')
 
-export default function UploadsModal({ customer, onClose, onChanged }) {
+// `only` = show just those slots (e.g. ['dcr'] from the Site work review).
+export default function UploadsModal({ customer, onClose, onChanged, only }) {
+  const slots = only ? SLOTS.filter((s) => only.includes(s.kind)) : SLOTS
   const [status, setStatus] = useState({ installation: false, np_stamp: false, dcr: false })
   // False until the first status load succeeds — until then `status` is a
   // placeholder and must not be reported to the list.
@@ -214,7 +216,7 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
 
         {/* Slots */}
         <div className="p-6 space-y-4">
-          {SLOTS.map(({ kind, title, hint, accept, icon: Icon, required }) => {
+          {slots.map(({ kind, title, hint, accept, icon: Icon, required }) => {
             const uploaded = status[kind]
             const isUploading = !!busy[`${kind}:upload`]
             const isViewing = !!busy[`${kind}:view`]
@@ -322,13 +324,13 @@ export default function UploadsModal({ customer, onClose, onChanged }) {
 
         {/* Footer */}
         <div className="px-6 py-4 border-t border-gray-100 dark:border-white/10 flex items-center justify-between">
-          <p className={`text-sm font-medium ${canSend ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+          {only ? <span /> : <p className={`text-sm font-medium ${canSend ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
             {canSend
               ? (allDone
                   ? 'All documents uploaded — ready to send signing link.'
                   : 'Stamped NP page uploaded — ready to send signing link.')
               : 'Upload the Stamped NP first page before sending the link.'}
-          </p>
+          </p>}
           <button
             onClick={handleClose}
             className="px-4 py-2 text-sm font-medium rounded-xl border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 transition-colors"
