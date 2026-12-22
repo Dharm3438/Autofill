@@ -996,6 +996,7 @@ def _counts(entries: list) -> dict:
 @admin_router.get("/site-work")
 async def list_site_work(_user=Depends(require(P.SITE_REVIEW)), view: str = "back", search: str = "",
                          worker: str = "", job: str = "", look: bool = False, sort: str = "",
+                         dcr_pending: bool = False, rts_pending: bool = False,
                          page: int = 1, limit: int = 20):
     """One page of the Site work list (see the comment above). Counts per
     view follow the search, worker and job filters (not `look` / paging)."""
@@ -1021,9 +1022,15 @@ async def list_site_work(_user=Depends(require(P.SITE_REVIEW)), view: str = "bac
     if job:
         back = [e for e in back if any(p in e["sent"] for p in JOB_PARTS[job])]
         waiting = [r for r in waiting if r["job"] == job]
-    counts = {"back": len(back), "look": sum(1 for e in back if e["attention"]), "waiting": len(waiting)}
+    counts = {"back": len(back), "look": sum(1 for e in back if e["attention"]), "waiting": len(waiting),
+              "dcr_pending": sum(1 for e in back if not e["work"].is_done("dcr_ready")),
+              "rts_pending": sum(1 for e in back if not e["work"].is_done("rts_upload"))}
 
     if view == "back":
+        if dcr_pending:
+            back = [e for e in back if not e["work"].is_done("dcr_ready")]
+        if rts_pending:
+            back = [e for e in back if not e["work"].is_done("rts_upload")]
         rows = [_back_row(e) for e in back if e["attention"] or not look]
         key = (lambda r: (r["name"] or "").lower()) if sort == "name" else (lambda r: r["last_sent_at"] or "")
     else:

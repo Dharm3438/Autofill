@@ -64,6 +64,8 @@ export default function SiteWorkPage() {
   const [worker, setWorker] = useState('')
   const [job, setJob] = useState('')
   const [look, setLook] = useState(false)
+  const [dcrPending, setDcrPending] = useState(false)
+  const [rtsPending, setRtsPending] = useState(false)
   const [sort, setSort] = useState('')   // '' = the view's default
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(() => Number(stored('siteWork.limit', '20', (v) => PAGE_SIZES.includes(Number(v)))))
@@ -80,7 +82,7 @@ export default function SiteWorkPage() {
 
   // The list (Came back / Waiting). Team summary keeps the last counts.
   const listView = view === 'team' ? null : view
-  const request = listView && JSON.stringify([listView, debounced, worker, job, look, sort, page, limit, reloadKey])
+  const request = listView && JSON.stringify([listView, debounced, worker, job, look, dcrPending, rtsPending, sort, page, limit, reloadKey])
   // Loading = what is shown doesn't answer the current request yet (the old
   // page stays on screen, dimmed, until the new one arrives).
   const loading = !!request && data?.request !== request
@@ -88,7 +90,9 @@ export default function SiteWorkPage() {
     if (!listView) return
     const mine = ++seq.current
     listSiteWork({ view: listView, search: debounced || undefined, worker: worker || undefined, job: job || undefined,
-      look: listView === 'back' && look ? true : undefined, sort: sort || undefined, page, limit })
+      look: listView === 'back' && look ? true : undefined,
+      dcr_pending: listView === 'back' && dcrPending ? true : undefined,
+      rts_pending: listView === 'back' && rtsPending ? true : undefined, sort: sort || undefined, page, limit })
       .then(({ data: res }) => {
         if (mine !== seq.current) return
         setData({ ...res.data, request })
@@ -100,7 +104,7 @@ export default function SiteWorkPage() {
         toast.error(e.response?.data?.detail || 'Could not load site work')
         setData((d) => (d ? { ...d, request } : d))
       })
-  }, [listView, debounced, worker, job, look, sort, page, limit, reloadKey, request])
+  }, [listView, debounced, worker, job, look, dcrPending, rtsPending, sort, page, limit, reloadKey, request])
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), [])
   const pickView = (k) => {
@@ -192,6 +196,8 @@ export default function SiteWorkPage() {
 
         {view === 'back' && (
           <BackView data={data?.view === 'back' ? data : null} loading={loading} look={look} filtersOn={filtersOn}
+            dcrPending={dcrPending} rtsPending={rtsPending}
+            onDcr={() => { setDcrPending((v) => !v); setPage(1) }} onRts={() => { setRtsPending((v) => !v); setPage(1) }}
             onLook={() => { setLook((v) => !v); setPage(1) }} onOpen={setOpenId} />
         )}
         {view === 'waiting' && (
@@ -278,7 +284,7 @@ function LookBadge({ why }) {
 
 const kwText = (kw) => (kw ? `${kw} kW` : '')
 
-function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
+function BackView({ data, loading, look, filtersOn, dcrPending, rtsPending, onDcr, onRts, onLook, onOpen }) {
   const lookCount = data?.counts?.look ?? 0
   return (
     <>
@@ -289,6 +295,14 @@ function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
             : 'bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/10 dark:border-amber-500/40 dark:text-amber-200'}`}>
           Needs a look · {lookCount}
         </button>
+        {[['DCR pending', dcrPending, onDcr, data?.counts?.dcr_pending], ['RTS pending', rtsPending, onRts, data?.counts?.rts_pending]].map(([label, on, fn, n]) => (
+          <button key={label} type="button" onClick={fn} aria-pressed={on}
+            className={`h-7 px-3 rounded-full text-xs font-semibold border transition-colors ${on
+              ? 'bg-gray-800 border-gray-800 text-white dark:bg-gray-200 dark:border-gray-200 dark:text-gray-900'
+              : 'bg-gray-50 border-gray-300 text-gray-700 dark:bg-white/5 dark:border-white/15 dark:text-gray-300'}`}>
+            {label} · {n ?? 0}
+          </button>
+        ))}
         <span className="flex-1" />
         <div className="hidden md:flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
           {CHIP_LEGEND.map(([k, label]) => (
@@ -301,7 +315,7 @@ function BackView({ data, loading, look, filtersOn, onLook, onOpen }) {
 
       {!data ? <Loading /> : !data.rows.length ? (
         <Empty>
-          {look ? 'Nothing needs a look.' : filtersOn ? 'Nothing came back that matches.' : 'Nothing has come back from a site link yet.'}
+          {look ? 'Nothing needs a look.' : dcrPending || rtsPending ? 'Nothing is pending here.' : filtersOn ? 'Nothing came back that matches.' : 'Nothing has come back from a site link yet.'}
         </Empty>
       ) : (
         <div className={loading ? 'opacity-60 transition-opacity' : ''}>
