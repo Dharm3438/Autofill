@@ -70,9 +70,10 @@ WHERE = PAGE + (30, 30, -30, -36)
 def _cells(cells: list, widths: list, tag: str = "td") -> str:
     """One table row (<tr>). Every page's table starts with the header row, whose widths set the
     columns, so they line up on every page."""
-    tds = "".join(
-        f'<{tag} width="{w}%"{" class=\"" + cls + "\"" if cls else ""}>{html}</{tag}>'
-        for (html, cls), w in zip(cells, widths))
+    tds = ""
+    for (html, cls), w in zip(cells, widths):
+        css = f' class="{cls}"' if cls else ""   # outside the f-string below: Python 3.11 (the server)
+        tds += f'<{tag} width="{w}%"{css}>{html}</{tag}>'
     return f"<tr>{tds}</tr>"
 
 
