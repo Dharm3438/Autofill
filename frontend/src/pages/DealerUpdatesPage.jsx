@@ -31,7 +31,7 @@ const REPORTS = {
   agreement: {
     tab: 'Agreement pending',
     about: 'customers whose upload agreement is pending on the portal, oldest first: the dealer sends us an Aadhaar copy and a signature on white paper for each, then follows up with us.',
-    help: 'Document header and 4 variables: dealer, date, customers pending, of them over 30 days.',
+    help: 'Document header and 5 variables: dealer, date, customers pending, of them work started, work not started.',
     none: 'No dealer has a customer with upload agreement pending.',
   },
 }
@@ -135,7 +135,7 @@ export default function DealerUpdatesPage() {
       title: `Send to ${d.dealer} now?`,
       body: isPay
         ? <p>WhatsApp to {d.phone}: {plural(d.panels, 'customer')} with panels pending ({rs(d.panels_to_collect)}) and {plural(d.not_started, 'customer')} not started ({rs(d.not_started_to_collect)}), with the PDF.</p>
-        : <p>WhatsApp to {d.phone}: {plural(d.count, 'customer')} with upload agreement pending ({d.late} over 30 days), asking for their Aadhaar copy and signature, with the PDF.</p>,
+        : <p>WhatsApp to {d.phone}: {plural(d.count, 'customer')} with upload agreement pending ({d.started} with work started, {d.not_started} not started), asking for their Aadhaar copy and signature, with the PDF.</p>,
       confirmLabel: 'Send now',
     })
     if (ok) act(`send:${d.dealer}`, () => sendDealerUpdate(report, d.dealer), `Sent to ${d.dealer}`)
@@ -225,8 +225,8 @@ export default function DealerUpdatesPage() {
           <Tile tone="plain" label="Panels pending" value={sum('panels')} sub={`${rs(sum('panels_to_collect'))} to collect`} />
           <Tile tone="plain" label="Not started" value={sum('not_started')} sub={`${rs(sum('not_started_to_collect'))} to collect`} />
         </> : <>
-          <Tile tone="plain" label="Agreement pending" value={sum('count')} sub="Aadhaar + signature to collect" />
-          <Tile tone="plain" label="Oldest" value={Math.max(0, ...data.dealers.map((d) => d.oldest || 0))} sub="days since the portal date" />
+          <Tile tone="plain" label="Work started" value={sum('started')} sub="signatures needed first" />
+          <Tile tone="plain" label="Work not started" value={sum('not_started')} sub={`${sum('count')} agreements pending in all`} />
         </>}
         <Tile tone="red" label="Over 30 days" value={sum('late')} sub="since the portal date" />
       </div>
@@ -265,8 +265,8 @@ export default function DealerUpdatesPage() {
                 <th className={`${th} text-right`}>Panels pending</th>
                 <th className={`${th} text-right`}>Not started</th>
               </> : <>
-                <th className={`${th} text-right`}>Agreement pending</th>
-                <th className={`${th} text-right`}>Oldest (days)</th>
+                <th className={`${th} text-right`}>Work started</th>
+                <th className={`${th} text-right`}>Not started</th>
               </>}
               <th className={`${th} text-right`}>Over 30 days</th>
               <th className={th}>Last sent</th>
@@ -290,8 +290,8 @@ export default function DealerUpdatesPage() {
                     <b>{d.not_started}</b><div className={`text-[12px] ${muted}`}>{rs(d.not_started_to_collect)}</div>
                   </td>
                 </> : <>
-                  <td className={`${td} text-right tabular-nums`}><b>{d.count}</b></td>
-                  <td className={`${td} text-right tabular-nums`}>{d.oldest}</td>
+                  <td className={`${td} text-right tabular-nums`}><b>{d.started}</b></td>
+                  <td className={`${td} text-right tabular-nums`}>{d.not_started}<div className={`text-[12px] ${muted}`}>oldest {d.oldest} days</div></td>
                 </>}
                 <td className={`${td} text-right tabular-nums ${d.late ? 'text-red-700 dark:text-red-300 font-bold' : ''}`}>{d.late}</td>
                 <td className={td}><StatusChip send={d.last} /></td>
@@ -337,7 +337,7 @@ export default function DealerUpdatesPage() {
               <tr key={x.id}>
                 <td className={td}><b>{x.dealer}</b><div className={`text-[12px] ${muted}`}>to {x.to}{x.by ? ` · by ${x.by}` : ''}</div></td>
                 <td className={`${td} text-[12.5px] ${muted}`}>
-                  {isPay ? `Panels ${x.figures.panels} · Not started ${x.figures.not_started}` : `Agreement pending ${x.figures.count}`} · Over 30: {x.figures.late}
+                  {isPay ? `Panels ${x.figures.panels} · Not started ${x.figures.not_started}` : `Work started ${x.figures.started ?? '-'} · Not started ${x.figures.not_started ?? '-'}`} · Over 30: {x.figures.late}
                   {x.error && <div className="text-red-700 dark:text-red-300">{x.error}</div>}
                 </td>
                 <td className={td}><StatusChip send={x} /></td>

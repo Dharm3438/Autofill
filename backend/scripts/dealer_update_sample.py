@@ -44,19 +44,21 @@ def sample_customers(today):
 
 
 def sample_agreement(today):
-    plan = [  # days since portal date, bank loan, name change
-        (52, None, False), (44, "Sample Bank", False), (36, None, True), (31, None, False),
-        (27, None, False), (19, None, False), (11, "Sample Bank", False), (4, None, False),
+    plan = [  # days since portal date, bank loan, name change, site steps done
+        (52, None, False, ["structure", "wiring", "inverter"]), (44, "Sample Bank", False, ["structure"]),
+        (36, None, True, []), (31, None, False, ["structure", "panels"]),
+        (27, None, False, []), (19, None, False, ["structure"]), (11, "Sample Bank", False, []), (4, None, False, []),
     ]
     out = []
-    for i, (days, loan, rename) in enumerate(plan):
+    for i, (days, loan, rename, done) in enumerate(plan):
         d = (today - timedelta(days=days)).isoformat()
         out.append({"_id": i, "CONSUMER_NAME": f"Sample Customer {chr(65 + i)}", "CONSUMER_PHONE": "90000000%02d" % i,
                     "INSTALLATION_CITY": "Sample Village", "DEALER_NAME": "Sample Dealer",
                     "CONSUMER_NO": "0000000000%02d" % i, "SUBSIDY_APP_NO": "NP-SAMPLE-000%02d" % i,
                     "SOLAR_CAPACITY": 3, "PANEL_COMPANY": "Brand", "PANEL_WATT": 550, "NO_OF_PANEL": 6,
                     "INVERTER_MAKE": "Brand", "INVERTER_CAPACITY": 3, "SUBSIDY_APP_DATE": d, "REGISTERED_DATE": d,
-                    "BANK_LOAN": loan, "NAME_CHANGE": rename, "portal_stage": "agreement"})
+                    "BANK_LOAN": loan, "NAME_CHANGE": rename, "portal_stage": "agreement",
+                    "installation_steps": [{"key": k, "status": "done"} for k in done]})
     return out
 
 
@@ -73,7 +75,7 @@ def main():
         with open(out, "wb") as f:
             f.write(agreement_pdf(update, today))
         print(f"Wrote {out}")
-        print("Sample values for the template's variables {{1}}..{{4}}:", agreement_values(update, today))
+        print("Sample values for the template's variables {{1}}..{{5}}:", agreement_values(update, today))
         return
     args.out = args.out or "sample_dealer_update.pdf"
     update = build_dealer_updates(sample_customers(today), [{"value": "Sample Dealer", "phone": "9000000000"}],

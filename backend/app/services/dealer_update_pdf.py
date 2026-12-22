@@ -155,6 +155,8 @@ def _a_days(row) -> str:
 
 def _a_row(i: int, row: dict) -> str:
     tags = []
+    if row["work"]:
+        tags.append(f"Done: {row['work']}")
     if row["name_change"]:
         tags.append("Name change")
     if row["bank_loan"]:
@@ -170,11 +172,13 @@ def _a_row(i: int, row: dict) -> str:
     )
 
 
-def _a_list(rows: list) -> str:
+def _a_list(title: str, note: str, rows: list) -> str:
+    if not rows:
+        return f'<h2>{escape(title)} (0)</h2><p class="note">None.</p>'
     body = "".join(_a_row(i, r) for i, r in enumerate(rows, 1))
     return (
-        f"<h2>Upload agreement pending ({len(rows)})</h2>"
-        '<p class="note">Send us the Aadhaar copy + signature of each customer below.</p>'
+        f"<h2>{escape(title)} ({len(rows)})</h2>"
+        f'<p class="note">{note}</p>'
         '<table class="list" width="100%"><tr><th width="4%">#</th><th width="30%">Customer</th>'
         '<th width="20%">Consumer no / Portal app no</th><th width="20%">System</th>'
         '<th width="10%" align="right">Days</th>'
@@ -186,15 +190,15 @@ def agreement_html(update: dict, today: date) -> str:
     tiles = (
         '<table class="tiles" width="100%"><tr>'
         f'<td><div class="tl">Upload agreement pending</div><div class="tv late">{update["count"]}</div>'
-        '<div class="ta">send us Aadhaar + signature</div></td>'
-        f'<td><div class="tl">Over {A_LATE} days since portal date</div><div class="tv late">{update["late"]}</div>'
-        f'<div class="ta">oldest: {update["oldest"]} days</div></td>'
-        '<td><div class="tl">After you send</div><div class="tv">Call us</div>'
-        f'<div class="ta">confirm it is uploaded: {OFFICE_PHONE}</div></td>'
+        f'<div class="ta">{update["late"]} over {A_LATE} days · oldest {update["oldest"]} days</div></td>'
+        f'<td><div class="tl">1. Work started</div><div class="tv late">{update["started"]}</div>'
+        '<div class="ta"><b>send these signatures today</b></div></td>'
+        f'<td><div class="tl">2. Work not started</div><div class="tv">{update["not_started"]}</div>'
+        '<div class="ta">send next</div></td>'
         "</tr></table>"
     )
     steps = (
-        '<div class="todo"><b>Please do this for every customer in the list below:</b><br/>'
+        '<div class="todo"><b>Please do this for every customer below, list 1 first:</b><br/>'
         "1. Take a clear copy (Xerox or photo) of the customer's Aadhaar card, front and back.<br/>"
         "2. Ask the customer to sign clearly on plain white paper with a blue or black pen "
         "(write the customer's name under the signature).<br/>"
@@ -210,7 +214,10 @@ def agreement_html(update: dict, today: date) -> str:
         f'<div class="when">{today.strftime("%d-%m-%Y")} · Days = days since the portal date '
         f"(red over {A_LATE}, amber {A_WARN}-{A_LATE}), oldest first.</div>"
         + tiles + steps
-        + _a_list(update["rows"])
+        + _a_list("1. Work started: send signatures today", "<b>Work has started at these sites, but the agreement "
+                  "is not uploaded. We need these signatures first.</b>", update["sections"]["started"])
+        + _a_list("2. Work not started: send next", "Send these once list 1 is done.",
+                  update["sections"]["not_started"])
         + f'<div class="foot">{COMPANY} · Questions: {OFFICE_PHONE}</div>'
     )
 

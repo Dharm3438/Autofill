@@ -694,9 +694,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`services/dealer_agreement.py`, pure; PDF `agreement_pdf`): new customers not on hold at `portal_stage` "agreement"
   (the new portal rule removes applications whose agreement isn't uploaded in time), no minimum days, one list (what a
   dealer already sent is not tracked: they confirm with the office; a customer leaves once the portal stage moves on),
-  most days since the portal date first (red > 30, amber 15-30); a red box tells the dealer what to do (Aadhaar copy
-  front + back, signature on white paper, send to the office, follow up until uploaded) and an empty "Sent on (date)" column. Template `dealer_agreement_pending`, 4 variables: dealer, date, customers pending,
-  of them over 30 days. A dealer with nobody on the list gets no message (`wanted`). Sample:
+  in two sections — **1. Work started** (any site step done, or the structure proven by a later step; "Done: Structure,
+  Inverter" under the name: signatures needed today) then **2. Work not started** — each most days since the portal date first (red > 30, amber 15-30); a red box tells the dealer what to do (Aadhaar copy
+  front + back, signature on white paper, send to the office, follow up until uploaded) and an empty "Sent on (date)" column. Template `dealer_agreement_pending`, 5 variables: dealer, date, customers pending,
+  of them work started, work not started. A dealer with nobody on the list gets no message (`wanted`). Sample:
   `python scripts/dealer_update_sample.py --report agreement --out sample.pdf`.
 - **Today page** (`/today`, admin only — `today:view`; give it to another role in `permissions.py` to open it up; `pages/TodayPage.jsx`, `GET /api/today` in
   `routers/today.py`, pure logic in `build_today`). Every customer not on hold, not one the portal import
