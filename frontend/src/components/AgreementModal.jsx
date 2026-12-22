@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { X, FileSignature, Loader2, Check, ImagePlus, RotateCw, Printer, Download, Trash2, Upload, Eye, AlertTriangle } from 'lucide-react'
+import { X, FileSignature, Loader2, Check, ImagePlus, Printer, Download, Trash2, Upload, Eye, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getAgreement, saveAgreementSignature, removeAgreementSignature, makeAgreement } from '../api/agreement'
 import { updateCustomer } from '../api/customers'
 import { uploadDocument, getUploadLink, deleteUpload } from '../api/uploads'
 import { fetchPdfBlob, saveBlob } from '../utils/directDownload'
 import { FIELDS_BY_KEY } from '../utils/customerFields'
-import { cleanSignature, loadPicture, rotatePicture } from '../utils/signatureImage'
+import { loadPicture } from '../utils/signatureImage'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { fmtLocalDay } from '../utils/format'
 import { useConfirm } from '../utils/useConfirm'
 import CustomerFieldInput, { readFields } from './CustomerFieldInput'
+import SignaturePicker from './SignaturePicker'
 
 const errorText = (err, fallback) => {
   const detail = err.response?.data?.detail
@@ -59,90 +60,6 @@ function Section({ title, done, children }) {
       </h3>
       {children}
     </section>
-  )
-}
-
-// The chosen photo: drag a box around the signature when the photo shows more
-// than the signature, turn it if it is sideways, and see what will be printed.
-function SignaturePicker({ picture, onPicture, onUse, onCancel, saving }) {
-  const canvasRef = useRef(null)
-  const startRef = useRef(null)
-  const [box, setBox] = useState(null)      // in picture pixels
-  const [result, setResult] = useState(null)
-
-  useEffect(() => {
-    const el = canvasRef.current
-    el.width = picture.width
-    el.height = picture.height
-    el.getContext('2d').drawImage(picture, 0, 0)
-    setBox(null)
-    setResult(cleanSignature(picture))
-  }, [picture])
-
-  const at = (e) => {
-    const r = canvasRef.current.getBoundingClientRect()
-    const clamp = (v, max) => Math.min(max, Math.max(0, v))
-    return {
-      x: clamp(((e.clientX - r.left) / r.width) * picture.width, picture.width),
-      y: clamp(((e.clientY - r.top) / r.height) * picture.height, picture.height),
-    }
-  }
-  const boxTo = (e) => {
-    const a = startRef.current, b = at(e)
-    return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }
-  }
-  function finish(e) {
-    if (!startRef.current) return
-    const b = boxTo(e)
-    startRef.current = null
-    // A tap, not a drag: back to the whole picture.
-    const real = b.w > picture.width * 0.03 && b.h > picture.height * 0.03
-    setBox(real ? b : null)
-    setResult(cleanSignature(picture, real ? b : null))
-  }
-  const pct = (v, total) => `${(v / total) * 100}%`
-
-  return (
-    <div className="rounded-xl border border-gray-200 dark:border-white/10 p-3">
-      <p className="mb-2 text-xs text-gray-600 dark:text-gray-300">
-        If the photo shows more than the signature, drag a box around the signature.
-      </p>
-      <div className="flex justify-center rounded-lg bg-gray-100 dark:bg-black/30 p-2">
-        <div
-          className="relative cursor-crosshair touch-none select-none"
-          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); startRef.current = at(e); setBox(null) }}
-          onPointerMove={(e) => { if (startRef.current) setBox(boxTo(e)) }}
-          onPointerUp={finish}
-          onPointerCancel={() => { startRef.current = null }}
-        >
-          <canvas ref={canvasRef} aria-label="Signature photo" className="block max-w-full max-h-56" />
-          {box && (
-            <span
-              className="absolute border-2 border-emerald-500 bg-emerald-400/10 pointer-events-none"
-              style={{
-                left: pct(box.x, picture.width), top: pct(box.y, picture.height),
-                width: pct(box.w, picture.width), height: pct(box.h, picture.height),
-              }}
-            />
-          )}
-        </div>
-      </div>
-      <div className="mt-3 flex items-center gap-3">
-        <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">Will print as</span>
-        {result
-          ? <img src={result} alt="Signature as it will print" className="h-14 max-w-[220px] object-contain rounded border border-gray-200 bg-white px-2" />
-          : <span className="text-xs text-red-600 dark:text-red-300">No signature found here. Try a clearer photo or a closer box.</span>}
-      </div>
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
-        <button type="button" onClick={() => onPicture(rotatePicture(picture))} className={`${outlineBtn} mr-auto`}>
-          <RotateCw className="w-4 h-4" /> Rotate
-        </button>
-        <button type="button" onClick={onCancel} className={outlineBtn}>Cancel</button>
-        <button type="button" onClick={() => onUse(result)} disabled={!result || saving} className={solidBtn}>
-          {saving && <Loader2 className="w-4 h-4 animate-spin" />} Use this signature
-        </button>
-      </div>
-    </div>
   )
 }
 

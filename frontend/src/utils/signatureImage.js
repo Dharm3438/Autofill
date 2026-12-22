@@ -1,17 +1,19 @@
 // A photo of a signature → a clean picture for the documents: turned upright,
-// the blank paper around the ink cut off, near-white paper made white. The ink
-// itself is never changed. Same rules as the signing page's uploaded signature
-// (signatureAsUploaded in public/signing.html): change both.
+// the blank paper around the ink cut off, paper made pure white and the ink
+// ballpoint blue, so it sits naturally beside our own signed stamp. The blue
+// clean-up is the signing page's for drawn and camera signatures
+// (applyBWAndFindBounds, SIG_INK in public/signing.html): change both.
 
+const INK = [28, 30, 140]   // SIG_INK, ballpoint blue
 const MAX_W = 480   // ~430 dpi in the documents' 90 × 40 pt box
 const MAX_H = 240
-const PAPER_GAP = 30
-const WORK_MAX = 1600   // enough detail to find the ink; keeps phones quick
+const PICTURE_MAX = 4000   // a signature in a photo of a whole page keeps its detail
+const WORK_MAX = 1600      // enough detail to find the ink; keeps phones quick
 
 // A picture file → a canvas (upright, on white). Throws when it isn't a picture.
 export async function loadPicture(file) {
   const src = await createImageBitmap(file, { imageOrientation: 'from-image' })
-  const scale = Math.min(1, WORK_MAX / Math.max(src.width, src.height))
+  const scale = Math.min(1, PICTURE_MAX / Math.max(src.width, src.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(src.width * scale))
   canvas.height = Math.max(1, Math.round(src.height * scale))
@@ -83,7 +85,28 @@ function inkBounds({ data, width: W, height: H }) {
   const [x0, x1] = span(cols), [y0, y1] = span(rows)
   const pad = Math.round(0.04 * Math.max(x1 - x0 + 1, y1 - y0 + 1))
   const x = Math.max(0, x0 - pad), y = Math.max(0, y0 - pad)
-  return { x, y, w: Math.min(W, x1 + 1 + pad) - x, h: Math.min(H, y1 + 1 + pad) - y, paper }
+  return { x, y, w: Math.min(W, x1 + 1 + pad) - x, h: Math.min(H, y1 + 1 + pad) - y }
+}
+
+// Paper → white, ink → blue with soft edges: how blue a pixel gets follows how
+// dark it is, so the strokes keep their natural pen look.
+function inkBlue(ctx, W, H) {
+  const img = ctx.getImageData(0, 0, W, H), d = img.data
+  const gray = (i) => (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) | 0
+  const hist = new Array(256).fill(0)
+  for (let i = 0; i < d.length; i += 4) hist[gray(i)]++
+  const T = otsu(hist, W * H)
+  let inkSum = 0, inkN = 0, paperSum = 0, paperN = 0
+  for (let i = 0; i < 256; i++) {
+    if (i < T) { inkSum += i * hist[i]; inkN += hist[i] } else { paperSum += i * hist[i]; paperN += hist[i] }
+  }
+  const lo = Math.min(inkN ? inkSum / inkN : 0, T - 1)                             // at / below: full ink
+  const hi = Math.max(T + ((paperN ? paperSum / paperN : 255) - T) * 0.35, lo + 1)   // at / above: paper
+  for (let i = 0; i < d.length; i += 4) {
+    const k = Math.min(1, Math.max(0, (hi - gray(i)) / (hi - lo)))
+    for (let c = 0; c < 3; c++) d[i + c] = Math.round(255 + (INK[c] - 255) * k)
+  }
+  ctx.putImageData(img, 0, 0)
 }
 
 // The signature inside `box` ({x, y, w, h} in canvas pixels; none = the whole
@@ -93,7 +116,14 @@ export function cleanSignature(canvas, box = null) {
   const bx = Math.max(0, Math.round(b.x)), by = Math.max(0, Math.round(b.y))
   const bw = Math.min(canvas.width - bx, Math.round(b.w)), bh = Math.min(canvas.height - by, Math.round(b.h))
   if (bw < 5 || bh < 5) return null
-  const r = inkBounds(canvas.getContext('2d').getImageData(bx, by, bw, bh))
+  const k = Math.min(1, WORK_MAX / Math.max(bw, bh))
+  const part = document.createElement('canvas')
+  part.width = Math.max(1, Math.round(bw * k))
+  part.height = Math.max(1, Math.round(bh * k))
+  const pctx = part.getContext('2d', { willReadFrequently: true })
+  pctx.imageSmoothingQuality = 'high'
+  pctx.drawImage(canvas, bx, by, bw, bh, 0, 0, part.width, part.height)
+  const r = inkBounds(pctx.getImageData(0, 0, part.width, part.height))
   if (!r) return null
   const scale = Math.min(1, MAX_W / r.w, MAX_H / r.h)
   const out = document.createElement('canvas')
@@ -101,11 +131,7 @@ export function cleanSignature(canvas, box = null) {
   out.height = Math.max(1, Math.round(r.h * scale))
   const ctx = out.getContext('2d')
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(canvas, bx + r.x, by + r.y, r.w, r.h, 0, 0, out.width, out.height)
-  const img = ctx.getImageData(0, 0, out.width, out.height), d = img.data
-  for (let i = 0; i < d.length; i += 4) {
-    if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] >= r.paper - PAPER_GAP) d[i] = d[i + 1] = d[i + 2] = 255
-  }
-  ctx.putImageData(img, 0, 0)
+  ctx.drawImage(part, r.x, r.y, r.w, r.h, 0, 0, out.width, out.height)
+  inkBlue(ctx, out.width, out.height)
   return out.toDataURL('image/png')
 }

@@ -355,10 +355,10 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         <button
           title="Agreement: print page 1, add the stamped page and signature, download"
           onClick={() => setAgreementFor(c)}
-          className="inline-flex items-center gap-1 p-1.5 xl:h-7 xl:px-2 xl:mx-0.5 rounded-lg xl:border border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 transition-colors"
+          className="inline-flex items-center gap-1 p-1.5 min-[1440px]:h-7 min-[1440px]:px-2 min-[1440px]:mx-0.5 rounded-lg min-[1440px]:border border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 transition-colors"
         >
           <FileSignature className="w-4 h-4" />
-          <span className="text-[12px] font-semibold lg:hidden xl:inline">Agreement</span>
+          <span className="text-[12px] font-semibold lg:hidden min-[1440px]:inline">Agreement</span>
         </button>
         </>)}
 
@@ -490,7 +490,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   // never squeezes them onto two lines.
   const actionCount = 1 + (showDocs ? 3 : 0) + (canUpload ? 2 : 0) + (canSign ? 1 : 0) + (canEdit ? 1 : 0) + (canDelete ? 1 : 0)
   // + the admin's Manage button (~80px). The Agreement button's label (another
-  // 80px) shows from xl, so the column header adds that itself.
+  // 80px) shows from 1440px, so the column header adds that itself. Dealer shows
+  // from 1360px: on smaller screens the name needs the room.
   const actionsWidth = actionCount * 30 + (hasDocActions && (canEdit || canDelete) ? 12 : 0) + 24 + (onManage ? 80 : 0)
 
   const open = customers.find((c) => c.id === openId)
@@ -507,9 +508,9 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
             <th className={`${th} w-[125px]`}>Consumer no</th>
             <th className={`${th} w-[100px]`}>Portal date</th>
             <th className={`${th} w-[120px] hidden xl:table-cell`}>System</th>
-            <th className={`${th} w-[160px] hidden xl:table-cell`}>Dealer</th>
+            <th className={`${th} w-[160px] hidden min-[1360px]:table-cell`}>Dealer</th>
             {showDocs && <th className={`${th} w-[140px]`}>Documents</th>}
-            <th className={`${th} text-right pr-5 w-[var(--actions)] ${showDocs ? 'xl:w-[calc(var(--actions)+80px)]' : ''}`} style={{ '--actions': `${actionsWidth}px` }}>Actions</th>
+            <th className={`${th} text-right pr-5 w-[var(--actions)] ${showDocs ? 'min-[1440px]:w-[calc(var(--actions)+80px)]' : ''}`} style={{ '--actions': `${actionsWidth}px` }}>Actions</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100 dark:divide-white/[.06]">
@@ -546,7 +547,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
                     title={`Inverter serial no: ${c.INVERTER_SR_NO}`}>Inv SR: {c.INVERTER_SR_NO}</span>
                 )}
               </td>
-              <td className="px-3 py-[7px] hidden xl:table-cell">
+              <td className="px-3 py-[7px] hidden min-[1360px]:table-cell">
                 <span className="block text-[13px] text-gray-700 dark:text-gray-300 truncate" title={c.DEALER_NAME || ''}>{c.DEALER_NAME || '—'}</span>
               </td>
               {showDocs && (

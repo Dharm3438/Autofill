@@ -187,8 +187,8 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   activity (`GET /api/activity`, sign-ins left out). Only small aggregations: never fetch customer rows here.
 - **Customers page**: New / Old / On hold / All are tabs with counts (one `limit=1` list request per tab, again
   after an add or delete); search, portal dates and sort sit beside them; rows per page 10/20/50, 20 by default
-  (`localStorage` `customers.limit`). The table never scrolls sideways: `table-fixed`, System and Dealer drop out
-  below `xl`, phones/tablets (< `lg`) get cards. The inverter serial (`INVERTER_SR_NO`), when set, shows as "Inv SR: …"
+  (`localStorage` `customers.limit`). The table never scrolls sideways: `table-fixed`, System drops out
+  below `xl` and Dealer below 1360 px, phones/tablets (< `lg`) get cards. The inverter serial (`INVERTER_SR_NO`), when set, shows as "Inv SR: …"
   under System, on the cards and in the details panel. Clicking a row (or its name) opens the details panel on the
   right (every field + the same actions); Esc closes it. **Payment Receipt** (`payments:manage`) opens
   `components/PaymentReceiptModal.jsx` on the Dashboard: search + filters (All / Balance due / Receipt not
@@ -1206,7 +1206,8 @@ submitted_at, ip_address
   (`first_page_fields`: name, consumer no, application date, DISCOM office; never the cost); the stamped page comes back in
   the same window through the usual `POST /api/uploads/{id}/np-stamp` (PDF, or a photo made into a one-page PDF).
   **3 Signature** — `PUT|DELETE .../signature`, the photo the customer sent on WhatsApp (cropped / turned / cleaned in the
-  browser, `utils/signatureImage.js`, a copy of the signing page's rules: change both), stored as
+  browser, `utils/signatureImage.js`, the signing page's ballpoint-blue clean-up, `SIG_INK`: change both; `components/SignaturePicker.jsx`: a photo of a whole page is zoomed —
+  wheel, pinch, buttons, double tap — and moved under a frame whose edges pull in; what is inside the frame is used), stored as
   `uploads/agreement_signature.png` + `agreement_signature {at, by}`; a customer signed through the link uses that signature.
   Then **Download agreement** (`{part: "complete"}`): stamped page + the rest with the signature, made fresh each time;
   refused (400) until both are in. It never changes `signing_status`, and these files are never in the Download bundle.
