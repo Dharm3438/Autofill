@@ -335,15 +335,6 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         </button>
 
         {showDocs && (<>
-        <button
-          title="Documents: signature, Aadhaar, build and download"
-          onClick={() => setDocumentsFor(c)}
-          className="inline-flex items-center gap-1 p-1.5 2xl:h-7 2xl:px-2 2xl:mx-0.5 rounded-lg 2xl:border border-[#1a3a2a]/20 dark:border-emerald-500/30 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-400 transition-colors"
-        >
-          <FileText className="w-4 h-4" />
-          <span className="text-[12px] font-semibold lg:hidden 2xl:inline">Documents</span>
-        </button>
-
         {/* The agreement on its own: needs only its own details. */}
         <button
           title="Agreement: print page 1, add the stamped page and signature, download"
@@ -352,6 +343,15 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         >
           <FileSignature className="w-4 h-4" />
           <span className="text-[12px] font-semibold lg:hidden 2xl:inline">Agreement</span>
+        </button>
+
+        <button
+          title="Documents: signature, Aadhaar, build and download"
+          onClick={() => setDocumentsFor(c)}
+          className="inline-flex items-center gap-1 p-1.5 2xl:h-7 2xl:px-2 2xl:mx-0.5 rounded-lg 2xl:border border-[#1a3a2a]/20 dark:border-emerald-500/30 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-400 transition-colors"
+        >
+          <FileText className="w-4 h-4" />
+          <span className="text-[12px] font-semibold lg:hidden 2xl:inline">Documents</span>
         </button>
         </>)}
 
