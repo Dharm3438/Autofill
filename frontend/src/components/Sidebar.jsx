@@ -1,7 +1,7 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, ListChecks, Users, Wrench, FileText, HandCoins, TrendingUp, History, ShieldCheck, HardHat, BadgeCheck,
-  Sun, Moon, LogOut, PanelLeftClose, PanelLeftOpen, X,
+  MessageCircle, Sun, Moon, LogOut, PanelLeftClose, PanelLeftOpen, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
@@ -27,6 +27,7 @@ const GROUPS = [
     { path: '/payments', Icon: HandCoins, label: 'Request payments', perm: PERM.PAYMENTS_MANAGE },
     { path: '/sales', Icon: TrendingUp, label: 'Sales', perm: PERM.SALES_VIEW },
     { path: '/portal', Icon: BadgeCheck, label: 'Portal', perm: PERM.SUBSIDY_CHECK },
+    { path: '/dealer-updates', Icon: MessageCircle, label: 'Dealer WhatsApp', perm: PERM.DEALER_UPDATES },
   ] },
   { label: 'Admin', links: [
     { path: '/activity', Icon: History, label: 'Activity', perm: PERM.ACTIVITY_VIEW },

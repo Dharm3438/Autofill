@@ -32,6 +32,7 @@ const QuotationsPage = lazyPage(() => import('./pages/QuotationsPage'))
 const SitePage = lazyPage(() => import('./pages/SitePage'))
 const SiteWorkPage = lazyPage(() => import('./pages/SiteWorkPage'))
 const PortalPage = lazyPage(() => import('./pages/PortalPage'))
+const DealerUpdatesPage = lazyPage(() => import('./pages/DealerUpdatesPage'))
 
 function Page({ perm, children }) {
   return (
@@ -78,6 +79,7 @@ export default function App() {
               <Route path="/site-work" element={<Page perm={PERM.SITE_REVIEW}><SiteWorkPage /></Page>} />
               <Route path="/activity" element={<Page perm={PERM.ACTIVITY_VIEW}><ActivityPage /></Page>} />
               <Route path="/portal" element={<Page perm={PERM.SUBSIDY_CHECK}><PortalPage /></Page>} />
+              <Route path="/dealer-updates" element={<Page perm={PERM.DEALER_UPDATES}><DealerUpdatesPage /></Page>} />
               {/* The page's first address (Subsidy check), now the Portal page's Subsidy tab. */}
               <Route path="/subsidy-check" element={<Navigate to="/portal?tab=subsidy" replace />} />
               <Route path="/users" element={<Page perm={PERM.USERS_MANAGE}><UsersPage /></Page>} />
