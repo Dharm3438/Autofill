@@ -71,6 +71,9 @@ NP_STAMP_UPLOAD_KEY     = UPLOAD_PREFIX + "np_first_page_stamped.pdf"
 AGREEMENT_SIGNATURE_KEY = UPLOAD_PREFIX + "agreement_signature.png"
 AGREEMENT_SIGNED_KEY    = UPLOAD_PREFIX + "agreement_signed.pdf"
 AGREEMENT_PRINT_KEY     = UPLOAD_PREFIX + "agreement_print.pdf"
+# Aadhaar photos the office added (services/office_docs.py), until they are built in.
+OFFICE_AADHAR_FRONT_KEY = UPLOAD_PREFIX + "office_aadhar_front.jpg"
+OFFICE_AADHAR_BACK_KEY  = UPLOAD_PREFIX + "office_aadhar_back.jpg"
 
 # Filenames for the uploaded extras in the delivered bundle: the customer's
 # name first, like the generated ones ("Ramesh Patil_DCR.pdf"); the bare names
@@ -352,7 +355,7 @@ def held_message(held: dict[str, list[str]]) -> str:
         by_fields.setdefault(tuple(held[doc_type]), []).append(document_label(doc_type))
     parts = [f"{' + '.join(docs)} (needs {', '.join(field_label(k) for k in keys)})"
              for keys, docs in by_fields.items()]
-    return f"Not made yet: {'; '.join(parts)}. Fill these in, then Generate again."
+    return f"Not made yet: {'; '.join(parts)}. Fill these in, then build the documents again."
 
 
 def validate_customer_for_generation(customer: dict, allow_later: bool = False) -> dict | None:

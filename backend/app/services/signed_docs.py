@@ -35,7 +35,7 @@ SIGNED_STATES = ("finalizing", "signed", "incomplete")
 IMAGE_NAMES = {"signature": "signature", "aadhar_front": "Aadhaar front photo",
                "aadhar_back": "Aadhaar back photo"}
 
-INTERRUPTED = "Making the signed documents was cut off. Generate the documents again."
+INTERRUPTED = "Making the signed documents was cut off. Build the documents again."
 
 
 def effective_signing_status(customer: dict) -> str:
@@ -53,11 +53,19 @@ def signing_problem(customer: dict) -> str | None:
         return None
     if customer.get("signing_status") == "finalizing":
         return INTERRUPTED
-    return customer.get("signing_problem") or "The signed documents weren't made. Generate the documents again."
+    return customer.get("signing_problem") or "The signed documents weren't made. Build the documents again."
 
 
 def needs_signed_generation(customer: dict) -> bool:
     return (customer.get("signing_status") or "none") in SIGNED_STATES
+
+
+def link_signed(customer: dict) -> bool:
+    """The customer gave their signature and Aadhaar on the signing link: those
+    are used on every document, whatever the office added. `link_signed_at` is
+    missing for customers who signed before it was recorded."""
+    return bool(customer.get("link_signed_at")) or (
+        customer.get("signing_status") == "signed" and customer.get("signed_by") != "office")
 
 
 def _names(keys) -> str:
@@ -72,7 +80,7 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     Returns the customer's signing_status afterwards."""
     from .doc_generation import (DOCS_VERSION, SignedDocsNotMade, generate_for_customer,
                                  manifest_refresh, validate_customer_for_generation,
-                                 held_summary)
+                                 held_summary, required_fields_by_document)
     from .work_steps import auto_tick
     from . import activity
 
@@ -83,6 +91,8 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
 
     def problem(text: str, doc_status: str) -> dict:
         update = {"doc_status": doc_status}
+        if doc_status == "failed":
+            update["doc_failed_at"] = datetime.now(timezone.utc).isoformat()
         # A customer whose signed documents exist keeps "signed": the failed run
         # touched nothing in R2. Anyone else has no signed documents.
         if signed and before != "signed":
@@ -93,7 +103,7 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
         missing = validate_customer_for_generation(customer)
         if missing:
             labels = ", ".join(f["label"] for f in missing["missing_fields"])
-            update = problem(f"Missing details: {labels}. Fill them in, then Generate the documents again.",
+            update = problem(f"Missing details: {labels}. Fill them in, then build the documents again.",
                              "complete" if customer.get("r2_prefix") else "none")
             await db.customers.update_one({"_id": oid}, {"$set": update})
             print(f"Signed documents for {cid} not made: missing {labels}")
@@ -104,16 +114,19 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
         prefix = await generate_for_customer(customer, image_bytes, signed=signed, report=report)
     except SignedDocsNotMade as e:
         print(f"Signed documents for {cid} not made: {e}")
-        update = problem(f"The signed documents couldn't be made ({e}). Generate the documents again.", "failed")
+        update = problem(f"The signed documents couldn't be made ({e}). Build the documents again.", "failed")
         await db.customers.update_one({"_id": oid}, {"$set": update})
         return update.get("signing_status", before)
     except Exception as e:
         print(f"Doc generation failed for {cid}: {e!r}")
-        update = problem("The signed documents couldn't be made. Generate the documents again.", "failed")
+        update = problem("The signed documents couldn't be made. Build the documents again.", "failed")
         await db.customers.update_one({"_id": oid}, {"$set": update})
         return update.get("signing_status", before)
 
     update = {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION,
+              # What they were made with: a later change shows "build again".
+              "docs_values": {k: customer.get(k) for k in
+                              sorted(set().union(*required_fields_by_document().values()))},
               **await manifest_refresh(prefix, customer)}
     unset = {}
     # Documents left out until after-installation details are filled in; the
@@ -128,7 +141,7 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
         if absent:
             status = "incomplete"
             update.update(signing_status=status, signing_problem=(
-                f"No {_names(absent)} on file, so the documents aren't signed. Send the signing link again."))
+                f"No {_names(absent)} on file, so the documents aren't signed. Add them in Documents, or send the signing link again."))
         else:
             status = "signed"
             update.update(signing_status=status, signed_docs_at=datetime.now(timezone.utc).isoformat())
@@ -137,7 +150,8 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     print(f"Docs complete for {cid}" + (f" ({status})" if signed else ""))
 
     if status == "signed" and before != "signed":
-        await auto_tick(db, cid, "document_upload", source="signing", user={"name": "Automatic (customer signed)"})
+        await auto_tick(db, cid, "document_upload", source="signing", user={
+            "name": f"Automatic ({'documents built' if customer.get('signed_by') == 'office' else 'customer signed'})"})
     if signed and status != before and status == "incomplete":
         await activity.record("signing_incomplete", None, customer=customer,
                               detail={"problem": update.get("signing_problem")})

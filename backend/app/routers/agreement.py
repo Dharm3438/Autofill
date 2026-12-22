@@ -15,6 +15,7 @@ from ..services import activity, storage
 from ..services import agreement as ag
 from ..services import doc_generation as dg
 from ..services.pdf_work import run_pdf
+from ..services.signed_docs import SIGNED_STATES, link_signed
 
 router = APIRouter(prefix="/agreement", tags=["agreement"])
 
@@ -48,7 +49,8 @@ def _state(customer: dict) -> dict:
         "changed_since_print": ag.changed_since_print(customer),
         "signature": None if not key else {
             "url": storage.presigned_url(prefix + key, dg.DOWNLOAD_LINK_SECONDS),
-            "at": (customer.get("agreement_signature") or {}).get("at") or customer.get("signed_docs_at"),
+            "at": (customer.get("link_signed_at") or customer.get("signed_docs_at")) if key == dg.SIGNATURE_KEY
+            else customer["agreement_signature"].get("at"),
             # From the signing link: shown, but not removed from here.
             "from_link": key == dg.SIGNATURE_KEY,
         },
@@ -64,6 +66,9 @@ async def get_agreement(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE))
 async def save_signature(customer_id: str, body: SignatureBody, user=Depends(require(P.DOCUMENTS_MANAGE))):
     from .signing import _compress_signature, _decode_base64_image
     customer = await _customer(customer_id)
+    if link_signed(customer):
+        raise HTTPException(status_code=409, detail=(
+            "The customer signed on the signing link, so that signature is used. Send a new signing link to change it."))
     raw = _decode_base64_image(body.image)
     try:
         png = await asyncio.to_thread(_compress_signature, raw or b"")
@@ -80,6 +85,8 @@ async def save_signature(customer_id: str, body: SignatureBody, user=Depends(req
 @router.delete("/{customer_id}/signature")
 async def remove_signature(customer_id: str, user=Depends(require(P.DOCUMENTS_MANAGE))):
     customer = await _customer(customer_id)
+    if customer.get("signed_by") == "office" and customer.get("signing_status") in SIGNED_STATES:
+        raise HTTPException(status_code=409, detail="The documents are made with this signature. Replace it instead.")
     prefix = storage.customer_prefix(customer_id)
     await get_db().customers.update_one({"_id": customer["_id"]}, {"$unset": {"agreement_signature": ""}})
     await asyncio.to_thread(storage.delete_keys, [prefix + dg.AGREEMENT_SIGNATURE_KEY, prefix + dg.AGREEMENT_SIGNED_KEY])
@@ -98,6 +105,26 @@ async def _download(key: str) -> bytes | None:
         raise HTTPException(status_code=502, detail="Couldn't read the files from storage. Please try again.")
 
 
+async def store_signed_agreement(customer: dict) -> str:
+    """Make the complete signed agreement from the customer's current details,
+    keep it in R2 and return its key. 400 when the page or signature is missing."""
+    prefix = storage.customer_prefix(str(customer["_id"]))
+    key = ag.signature_key(customer)
+    stamped, signature = await asyncio.gather(
+        _download(prefix + dg.NP_STAMP_UPLOAD_KEY), _download(prefix + key) if key else _nothing())
+    if not stamped or not signature:
+        need = " and ".join(what for what, have in (("the stamped page 1", stamped),
+                                                    ("the customer's signature", signature)) if not have)
+        raise HTTPException(status_code=400, detail=f"Add {need} first.")
+    try:
+        pdf = await run_pdf(ag.build_agreement, customer, signature, stamped)
+    except ag.AgreementNotMade as e:
+        print(f"Agreement for {customer['_id']} not made: {e}")
+        raise HTTPException(status_code=500, detail="The signature could not be put on the agreement. Add it again.")
+    await asyncio.to_thread(storage.upload_bytes, pdf, prefix + dg.AGREEMENT_SIGNED_KEY, "application/pdf")
+    return prefix + dg.AGREEMENT_SIGNED_KEY
+
+
 @router.post("/{customer_id}/pdf")
 async def make_agreement(customer_id: str, body: PdfBody, user=Depends(require(P.DOCUMENTS_MANAGE))):
     """Made fresh from the customer's details every time, so it never prints an
@@ -112,30 +139,15 @@ async def make_agreement(customer_id: str, body: PdfBody, user=Depends(require(P
         raise HTTPException(status_code=422, detail={
             "message": f"Fill in {', '.join(f['label'] for f in missing)} first.", "missing_fields": missing})
 
-    prefix = storage.customer_prefix(customer_id)
     if first_only:
+        out_key, suffix = storage.customer_prefix(customer_id) + dg.AGREEMENT_PRINT_KEY, "_NP_Agreement_Page_1.pdf"
         pdf = await run_pdf(ag.build_first_page, customer)
-        out_key, suffix = prefix + dg.AGREEMENT_PRINT_KEY, "_NP_Agreement_Page_1.pdf"
-    else:
-        key = ag.signature_key(customer)
-        stamped, signature = await asyncio.gather(
-            _download(prefix + dg.NP_STAMP_UPLOAD_KEY), _download(prefix + key) if key else _nothing())
-        if not stamped or not signature:
-            need = " and ".join(what for what, have in (("the stamped page 1", stamped),
-                                                        ("the customer's signature", signature)) if not have)
-            raise HTTPException(status_code=400, detail=f"Add {need} first.")
-        try:
-            pdf = await run_pdf(ag.build_agreement, customer, signature, stamped)
-        except ag.AgreementNotMade as e:
-            print(f"Agreement for {customer_id} not made: {e}")
-            raise HTTPException(status_code=500, detail="The signature could not be put on the agreement. Add it again.")
-        out_key, suffix = prefix + dg.AGREEMENT_SIGNED_KEY, "_NP_Agreement_Signed.pdf"
-
-    await asyncio.to_thread(storage.upload_bytes, pdf, out_key, "application/pdf")
-    if first_only:
+        await asyncio.to_thread(storage.upload_bytes, pdf, out_key, "application/pdf")
         page = {"at": datetime.now(timezone.utc).isoformat(), "values": ag.first_page_values(customer)}
         await get_db().customers.update_one({"_id": customer["_id"]}, {"$set": {"agreement_page": page}})
         customer["agreement_page"] = page
+    else:
+        out_key, suffix = await store_signed_agreement(customer), "_NP_Agreement_Signed.pdf"
     await activity.record("agreement_made", user, customer=customer, detail={"part": body.part})
     return {"success": True, "message": "Agreement ready", "data": {
         "name": dg.sanitize(customer["CONSUMER_NAME"]) + suffix,

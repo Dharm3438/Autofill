@@ -10,7 +10,7 @@ from .core import rate_limit
 from .core.compression import JSONGZipMiddleware
 from .core.config import settings
 from .core.database import connect_db, close_db
-from .routers import activity, agreement, auth, bank_letter, catalog, customers, dealer_updates, digest, documents, signing, uploads, installations, invoices, inventory, payments, quotations, sales, site, subsidy_check, today, users
+from .routers import activity, agreement, auth, bank_letter, catalog, customers, dealer_updates, digest, documents, signing, uploads, installations, invoices, inventory, office_docs, payments, quotations, sales, site, subsidy_check, today, users
 from .models.customer import field_label
 
 
@@ -129,6 +129,7 @@ async def log_auth_rejections(request: Request, exc: StarletteHTTPException):
 
 app.include_router(activity.router, prefix="/api")
 app.include_router(agreement.router, prefix="/api")
+app.include_router(office_docs.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(bank_letter.router, prefix="/api")
 app.include_router(catalog.router, prefix="/api")

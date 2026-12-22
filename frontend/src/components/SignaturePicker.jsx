@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Loader2, Maximize, RotateCw, ZoomIn, ZoomOut } from 'lucide-react'
-import { cleanSignature, rotatePicture } from '../utils/signatureImage'
+import { cleanSignature, cropPhoto, rotatePicture } from '../utils/signatureImage'
 
 const outlineBtn =
   'inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
@@ -14,17 +14,30 @@ const HANDLES = [
   [1, 0, 'ew-resize'], [-1, 1, 'nesw-resize'], [0, 1, 'ns-resize'], [1, 1, 'nwse-resize'],
 ]
 
+// What is being picked: how the part inside the frame is used, and the wording.
+const SIGNATURE = {
+  crop: cleanSignature, alt: 'Signature', preview: 'Will print as', use: 'Use this signature',
+  empty: 'No signature found in the frame. Move the photo or try a clearer one.',
+  help: <>Whole page in the photo? <b>Double-click the signature</b> to zoom to it. Then drag the photo to move it, and pull the green frame close to the signature.</>,
+}
+export const AADHAAR = {
+  crop: cropPhoto, alt: 'Aadhaar', preview: 'Will be used', use: 'Use this photo',
+  empty: 'Nothing in the frame. Move the photo.',
+  help: <>Pull the green frame close to the card. <b>Double-click the card</b> to zoom in, drag the photo to move it, and turn it upright with Rotate.</>,
+}
+
 /**
  * The signature out of a photo that may show a whole page (Aadhaar copy, paper,
  * table): zoom and move the photo until the signature is in the frame, and pull
  * the frame's edges close to it. Everything inside the frame is used; "Will
  * print as" shows the result. A photo of only the signature needs nothing.
+ * `kind` = AADHAAR crops a card photo the same way.
  *
  * `view` = { s, x, y }: a photo pixel p is drawn at p * s + (x, y) in the box.
  * `frame` is in box pixels; null = untouched (the whole photo, or a wide frame
  * in the middle once zoomed in).
  */
-export default function SignaturePicker({ picture, onPicture, onUse, onCancel, saving }) {
+export default function SignaturePicker({ picture, onPicture, onUse, onCancel, saving, kind = SIGNATURE }) {
   const boxRef = useRef(null)
   const canvasRef = useRef(null)
   const pointers = useRef(new Map())
@@ -105,7 +118,7 @@ export default function SignaturePicker({ picture, onPicture, onUse, onCancel, s
   }
   useEffect(() => {
     if (!view) return undefined
-    const t = setTimeout(() => setResult(cleanSignature(picture, cropBox())), 120)
+    const t = setTimeout(() => setResult(kind.crop(picture, cropBox())), 120)
     return () => clearTimeout(t)
     // cropBox reads only these
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,7 +191,7 @@ export default function SignaturePicker({ picture, onPicture, onUse, onCancel, s
   return (
     <div className="rounded-xl border border-gray-200 dark:border-white/10 p-3">
       <p className="mb-2 text-xs text-gray-600 dark:text-gray-300">
-        Whole page in the photo? <b>Double-click the signature</b> to zoom to it. Then drag the photo to move it, and pull the green frame close to the signature.
+        {kind.help}
       </p>
       <div
         ref={boxRef}
@@ -186,7 +199,7 @@ export default function SignaturePicker({ picture, onPicture, onUse, onCancel, s
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       >
         <canvas
-          ref={canvasRef} aria-label="Signature photo" className="absolute left-0 top-0 max-w-none origin-top-left pointer-events-none"
+          ref={canvasRef} aria-label={`${kind.alt} photo`} className="absolute left-0 top-0 max-w-none origin-top-left pointer-events-none"
           style={view ? { transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` } : { visibility: 'hidden' }}
         />
         {shown && (
@@ -218,19 +231,19 @@ export default function SignaturePicker({ picture, onPicture, onUse, onCancel, s
         </button>
       </div>
       <div className="mt-3 flex items-center gap-3 min-h-14">
-        <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">Will print as</span>
+        <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">{kind.preview}</span>
         {result
-          ? <img src={result} alt="Signature as it will print" className="h-14 max-w-[220px] object-contain rounded border border-gray-200 bg-white px-2" />
-          : <span className="text-xs text-red-600 dark:text-red-300">No signature found in the frame. Move the photo or try a clearer one.</span>}
+          ? <img src={result} alt={`${kind.alt}: ${kind.preview.toLowerCase()}`} className="h-14 max-w-[220px] object-contain rounded border border-gray-200 bg-white px-2" />
+          : <span className="text-xs text-red-600 dark:text-red-300">{kind.empty}</span>}
       </div>
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" onClick={onCancel} className={outlineBtn}>Cancel</button>
         <button
-          type="button" onClick={() => { const now = cleanSignature(picture, cropBox()); setResult(now); if (now) onUse(now) }}
+          type="button" onClick={() => { const now = kind.crop(picture, cropBox()); setResult(now); if (now) onUse(now) }}
           disabled={!result || saving}
           className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
-          {saving && <Loader2 className="w-4 h-4 animate-spin" />} Use this signature
+          {saving && <Loader2 className="w-4 h-4 animate-spin" />} {kind.use}
         </button>
       </div>
     </div>

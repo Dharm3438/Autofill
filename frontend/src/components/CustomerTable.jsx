@@ -3,14 +3,14 @@ import PortalBadge from './PortalBadge'
 import { stageOf } from '../utils/portalStage'
 import PortalDays from './PortalDays'
 import { Pencil, Settings2, Trash2, FileText, Send, Download, FileSignature, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
-import { deleteCustomer, getCustomerDetailsSheet, updateCustomer } from '../api/customers'
+import { deleteCustomer, getCustomerDetailsSheet } from '../api/customers'
 import {
-  generateDocs, getDocStatus, downloadZip, getBundleLinks,
+  getDocStatus, downloadZip, getBundleLinks,
 } from '../api/documents'
 import { saveBlob, zipFromLinks } from '../utils/directDownload'
 import UploadsModal from './UploadsModal'
 import BankLetterModal from './BankLetterModal'
-import MissingFieldsModal from './MissingFieldsModal'
+import DocumentsModal from './DocumentsModal'
 import SigningLinkModal from './SigningLinkModal'
 import AgreementModal from './AgreementModal'
 import toast from 'react-hot-toast'
@@ -55,7 +55,7 @@ const SIGN_LABELS = {
   none:       'Not sent',
   sent:       'Link sent',
   finalizing: 'Finalizing…',
-  signed:     'Signed',
+  signed:     'Signed by customer',
   incomplete: 'Signing incomplete',
 }
 
@@ -103,12 +103,14 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   const [loadingId, setLoadingId] = useState(null)
   const [uploadsFor, setUploadsFor] = useState(null)
   const [bankLetterFor, setBankLetterFor] = useState(null)
-  // When generation is blocked by missing fields, hold { customer, report }.
-  const [missingFor, setMissingFor] = useState(null)
   // Customer whose signing link is being sent on WhatsApp.
   const [linkFor, setLinkFor] = useState(null)
   // Customer whose NP Agreement is being made on its own.
   const [agreementFor, setAgreementFor] = useState(null)
+  // Customer whose Documents window is open. A window opened from it (agreement,
+  // uploads) covers it: `back` brings it back, reloaded, when that one closes.
+  const [documentsFor, setDocumentsFor] = useState(null)
+  const [back, setBack] = useState(null)
   const pollingRef = useRef({})
 
   // What this user may do. Buttons they can't use aren't rendered at all; the
@@ -157,10 +159,10 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         inFlight = true
         try {
           const res = await getDocStatus(c.id)
-          const { doc_status: status, signing_status, signing_problem, docs_held } = res.data.data
+          const { doc_status: status, signing_status, signing_problem, docs_held, docs_changed, signed_by } = res.data.data
           if (status !== 'generating') {
             stop()
-            onRowPatchRef.current(c.id, { doc_status: status, signing_status, signing_problem, docs_held })
+            onRowPatchRef.current(c.id, { doc_status: status, signing_status, signing_problem, docs_held, docs_changed, signed_by })
             if (status === 'complete') toast.success(`Docs ready for ${c.CONSUMER_NAME}`)
             if (status === 'failed')   toast.error(`Doc generation failed for ${c.CONSUMER_NAME}`)
           }
@@ -177,11 +179,11 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   useEffect(() => {
     if (!openId) return undefined
     const onKey = (e) => {
-      if (e.key === 'Escape' && !uploadsFor && !bankLetterFor && !linkFor && !missingFor && !agreementFor) setOpenId(null)
+      if (e.key === 'Escape' && !uploadsFor && !bankLetterFor && !linkFor && !agreementFor && !documentsFor) setOpenId(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openId, uploadsFor, bankLetterFor, linkFor, missingFor, agreementFor])
+  }, [openId, uploadsFor, bankLetterFor, linkFor, agreementFor, documentsFor])
 
   useEffect(() => () => {
     Object.values(pollingRef.current).forEach(clearInterval)
@@ -199,30 +201,18 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
     }
   }
 
-  async function handleGenerateDocs(customer) {
-    setLoadingId(`gen-${customer.id}`)
-    try {
-      const res = await generateDocs(customer.id)
-      toast.success('Document generation started')
-      // Documents with a blank detail are left out for now; the signing link
-      // waits until they are made.
-      const heldMessage = res.data?.data?.held_message
-      if (heldMessage) toast(heldMessage, { icon: '⚠️', duration: 9000 })
-      // Show it as generating straight away; the poller above takes it from here.
-      onRowPatch(customer.id, { doc_status: 'generating' })
-    } catch (err) {
-      const detail = err.response?.data?.detail
-      // 422 carries a structured report of which required fields are missing —
-      // show the blocking popup instead of a generic toast.
-      if (err.response?.status === 422 && detail && typeof detail === 'object') {
-        setMissingFor({ customer, report: detail })
-      } else {
-        toast.error((typeof detail === 'string' && detail) || 'Failed to start generation')
-      }
-    } finally {
-      setLoadingId(null)
-    }
+  // The Documents window's own windows, and back to it with fresh values.
+  function openFromDocuments(open) {
+    setBack(documentsFor)
+    setDocumentsFor(null)
+    open(rowOf(documentsFor))
   }
+  function closeToDocuments(close) {
+    close(null)
+    if (back) setDocumentsFor(back)
+    setBack(null)
+  }
+  const rowOf = (c) => customers.find((x) => x.id === c.id) || c
 
   // The link goes out on WhatsApp (SigningLinkModal); the OTP still goes to
   // the customer's email, so both are needed.
@@ -242,11 +232,13 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   // zip is only the fallback (it costs Render bandwidth).
   async function handleDownload(customer) {
     setLoadingId(`dl-${customer.id}`)
-    const filename = `${customer.CONSUMER_NAME}_documents.zip`
+    let filename = `${customer.CONSUMER_NAME}_documents.zip`
     try {
       try {
         const res = await getBundleLinks(customer.id)
-        const { files, datasheet, quotation } = res.data.data
+        const { files, signed, datasheet, quotation } = res.data.data
+        // Copies without the customer's signature say so in their name.
+        if (!signed) filename = `${customer.CONSUMER_NAME}_documents_unsigned.zip`
         const zip = await zipFromLinks(files, datasheet, quotation, customer.CONSUMER_NAME)
         saveBlob(zip.blob, filename)
         // The quotation (drawn here from the customer's details, no date).
@@ -292,13 +284,14 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   function docBadge(c) {
     // Some documents still wait for their own details (docs_held).
     const partly = c.doc_status === 'complete' && c.docs_held?.length > 0
+    const stale = c.docs_changed?.length > 0
     return (
       <span
-        title={partly ? `Not made yet: ${c.docs_held.map((h) => `${h.document} (needs ${h.fields.join(', ')})`).join('; ')}` : undefined}
-        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${partly ? DOC_STATUS_STYLES.generating : DOC_STATUS_STYLES[c.doc_status] || DOC_STATUS_STYLES.none}`}
+        title={stale ? `Changed since: ${c.docs_changed.join(', ')}` : partly ? `Not made yet: ${c.docs_held.map((h) => `${h.document} (needs ${h.fields.join(', ')})`).join('; ')}` : undefined}
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${partly || stale ? DOC_STATUS_STYLES.generating : DOC_STATUS_STYLES[c.doc_status] || DOC_STATUS_STYLES.none}`}
       >
         {c.doc_status === 'generating' && <Loader2 className="w-3 h-3 animate-spin" />}
-        {partly ? 'Partly made' : STATUS_LABELS[c.doc_status] || 'Not generated'}
+        {stale ? 'Build again' : partly ? 'Partly made' : STATUS_LABELS[c.doc_status] || 'Not generated'}
       </span>
     )
   }
@@ -310,7 +303,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
           : c.signing_link_sent_at ? `Link sent ${fmtLocalDay(c.signing_link_sent_at)}${c.signing_link_sent_via === 'copy' ? ' (copied)' : ' on WhatsApp'}` : undefined}
         className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${SIGN_STATUS_STYLES[c.signing_status] || SIGN_STATUS_STYLES.none}`}
       >
-        {SIGN_LABELS[c.signing_status] || 'Not sent'}
+        {c.signing_status === 'signed' && c.signed_by === 'office' ? 'Signed by office' : SIGN_LABELS[c.signing_status] || 'Not sent'}
       </span>
     )
   }
@@ -343,22 +336,22 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
 
         {showDocs && (<>
         <button
-          title="Generate Documents"
-          onClick={() => handleGenerateDocs(c)}
-          disabled={loadingId === `gen-${c.id}` || c.doc_status === 'generating'}
-          className="p-1.5 rounded-lg hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          title="Documents: signature, Aadhaar, build and download"
+          onClick={() => setDocumentsFor(c)}
+          className="inline-flex items-center gap-1 p-1.5 2xl:h-7 2xl:px-2 2xl:mx-0.5 rounded-lg 2xl:border border-[#1a3a2a]/20 dark:border-emerald-500/30 hover:bg-[#1a3a2a]/10 dark:hover:bg-emerald-500/10 text-[#1a3a2a] dark:text-emerald-400 transition-colors"
         >
-          {loadingId === `gen-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+          <FileText className="w-4 h-4" />
+          <span className="text-[12px] font-semibold lg:hidden 2xl:inline">Documents</span>
         </button>
 
-        {/* The agreement on its own: needs only its own details, not Generate. */}
+        {/* The agreement on its own: needs only its own details. */}
         <button
           title="Agreement: print page 1, add the stamped page and signature, download"
           onClick={() => setAgreementFor(c)}
-          className="inline-flex items-center gap-1 p-1.5 min-[1440px]:h-7 min-[1440px]:px-2 min-[1440px]:mx-0.5 rounded-lg min-[1440px]:border border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 transition-colors"
+          className="inline-flex items-center gap-1 p-1.5 2xl:h-7 2xl:px-2 2xl:mx-0.5 rounded-lg 2xl:border border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 transition-colors"
         >
           <FileSignature className="w-4 h-4" />
-          <span className="text-[12px] font-semibold lg:hidden min-[1440px]:inline">Agreement</span>
+          <span className="text-[12px] font-semibold lg:hidden 2xl:inline">Agreement</span>
         </button>
         </>)}
 
@@ -391,7 +384,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         <button
           title={canSendLink(c) ? 'Send Signing Link on WhatsApp' : 'Upload the Stamped NP first page before sending'}
           onClick={() => handleSendLink(c)}
-          disabled={c.doc_status !== 'complete' || !canSendLink(c)}
+          disabled={c.doc_status === 'generating' || !canSendLink(c)}
           className="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-500/10 text-blue-600 dark:text-blue-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           <Send className="w-4 h-4" />
@@ -489,8 +482,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   // Room for the action buttons this user gets (each ~30px), so the column
   // never squeezes them onto two lines.
   const actionCount = 1 + (showDocs ? 3 : 0) + (canUpload ? 2 : 0) + (canSign ? 1 : 0) + (canEdit ? 1 : 0) + (canDelete ? 1 : 0)
-  // + the admin's Manage button (~80px). The Agreement button's label (another
-  // 80px) shows from 1440px, so the column header adds that itself. Dealer shows
+  // + the admin's Manage button (~80px). The labels of Documents and Agreement
+  // (another 170px) show from 2xl (1536px), so the column header adds that itself. Dealer shows
   // from 1360px: on smaller screens the name needs the room.
   const actionsWidth = actionCount * 30 + (hasDocActions && (canEdit || canDelete) ? 12 : 0) + 24 + (onManage ? 80 : 0)
 
@@ -510,7 +503,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
             <th className={`${th} w-[120px] hidden xl:table-cell`}>System</th>
             <th className={`${th} w-[160px] hidden min-[1360px]:table-cell`}>Dealer</th>
             {showDocs && <th className={`${th} w-[140px]`}>Documents</th>}
-            <th className={`${th} text-right pr-5 w-[var(--actions)] ${showDocs ? 'min-[1440px]:w-[calc(var(--actions)+80px)]' : ''}`} style={{ '--actions': `${actionsWidth}px` }}>Actions</th>
+            <th className={`${th} text-right pr-5 w-[var(--actions)] ${showDocs ? '2xl:w-[calc(var(--actions)+170px)]' : ''}`} style={{ '--actions': `${actionsWidth}px` }}>Actions</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100 dark:divide-white/[.06]">
@@ -662,7 +655,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
       {uploadsFor && (
         <UploadsModal
           customer={uploadsFor}
-          onClose={() => setUploadsFor(null)}
+          onClose={() => closeToDocuments(setUploadsFor)}
           onChanged={(uploads) => onRowPatch(uploadsFor.id, { uploads })}
         />
       )}
@@ -690,30 +683,22 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
           canEdit={canEdit}
           onSaved={onRowReplace}
           onPatch={(patch) => onRowPatch(agreementFor.id, patch)}
-          onClose={() => setAgreementFor(null)}
+          onClose={() => closeToDocuments(setAgreementFor)}
         />
       )}
 
-      {missingFor && (
-        <MissingFieldsModal
-          customerName={missingFor.customer.CONSUMER_NAME}
-          report={missingFor.report}
-          onClose={() => setMissingFor(null)}
-          onSaveAndGenerate={async (data) => {
-            const c = missingFor.customer
-            try {
-              const res = await updateCustomer(c.id, data)
-              setMissingFor(null)
-              // Show the saved values in the row without refetching the list.
-              if (res.data?.data) onRowReplace(res.data.data)
-              // Retry generation. If other fields are still missing this
-              // reopens the popup listing only what's left.
-              await handleGenerateDocs(res.data?.data || c)
-            } catch (err) {
-              const detail = err.response?.data?.detail
-              toast.error((typeof detail === 'string' && detail) || 'Failed to save')
-            }
-          }}
+      {documentsFor && (
+        <DocumentsModal
+          key={documentsFor.id}
+          customer={rowOf(documentsFor)}
+          canEdit={canEdit} canSign={canSign} canUpload={canUpload}
+          onSaved={onRowReplace}
+          onPatch={(patch) => onRowPatch(documentsFor.id, patch)}
+          onDownload={() => handleDownload(rowOf(documentsFor))}
+          onAgreement={() => openFromDocuments(setAgreementFor)}
+          onUploads={() => openFromDocuments(setUploadsFor)}
+          onSendLink={() => { handleSendLink(rowOf(documentsFor)); setDocumentsFor(null) }}
+          onClose={() => setDocumentsFor(null)}
         />
       )}
     </>
