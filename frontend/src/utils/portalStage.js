@@ -32,6 +32,7 @@ export const stageOf = (row) => STAGE[row?.portal_stage] || STAGE.not_on_portal
 // The Installations filter (server: portal_stage_filter in routers/installations.py).
 // The page starts on the combined choice: both uploads we still owe the portal.
 export const DEFAULT_STAGE_FILTER = 'agreement_installation'
+export const TO_SUBMIT_STAGES = ['agreement', 'installation'] // the stages it covers (the 45-day plan filters in the browser)
 export const STAGE_FILTER_LABEL = {
   ours: 'Our move on the portal (any)',
   agreement_installation: 'Upload agreement + Submit installation',

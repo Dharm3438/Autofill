@@ -8,8 +8,12 @@
 //   Dealer     All dealers / one dealer
 //   Bank loan  All / Bank loan (any bank) / No bank loan / one bank
 //   Type       All / Residential / Commercial (blank = Residential)
-//   Portal stage  All / Our move on the portal (any) / one stage (portal_stage,
-//              utils/portalStage.js; set by the Portal page's MIS upload)
+//   Portal stage  Upload agreement + Submit installation (default) / All / Our
+//              move on the portal (any) / one stage (portal_stage,
+//              utils/portalStage.js; set by the Portal page's MIS upload).
+//              The default goes with Portal = On portal only: picking another
+//              Portal choice switches it to All (`stageForPortal`), since
+//              portal-missing customers have no stage.
 //   View       Groups (default) / List (one table, most days first) /
 //              Priority (only customers more than 30 days past the portal
 //              date, no groups: one list per dealer, the dealer with the most
@@ -68,7 +72,7 @@
 // category=on_hold for admins). Opened like the other prints:
 // the page opens the window inside the click (openPrintWindow) and fills it here.
 
-import { STAGES, stageOf } from './portalStage.js'
+import { STAGES, stageOf, DEFAULT_STAGE_FILTER, STAGE_FILTER_LABEL, TO_SUBMIT_STAGES } from './portalStage.js'
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays.js'
 
 // Priority view: customers more than this many days past the portal date.
@@ -587,16 +591,28 @@ export const MONEY_VIEWS = ['collect', 'work']
 export const LOAN_ANY = '*any'
 export const LOAN_NONE = '*none'
 export const TYPE_CHOICES = ['Residential', 'Commercial']
-export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', type: '', stage: '', view: 'groups', byDealer: false, priorityDays: PORTAL_WARN_DAYS }
-// The Portal stage picker: '' = all, 'ours' = every stage whose next move is ours, else one stage key.
+export const PLAN_FILTER_DEFAULTS = { portal: 'found', dealer: '', loan: '', type: '', stage: DEFAULT_STAGE_FILTER, view: 'groups', byDealer: false, priorityDays: PORTAL_WARN_DAYS }
+// The Portal stage picker: '' = all, the default = upload agreement + submit installation,
+// 'ours' = every stage whose next move is ours, else one stage key.
 export const STAGE_OURS = 'ours'
-const stageChoice = (v) => v === STAGE_OURS || STAGES.some((s) => s.key === v)
+const stageChoice = (v) => v === '' || v === DEFAULT_STAGE_FILTER || v === STAGE_OURS || STAGES.some((s) => s.key === v)
 function stageMatch(row, stage) {
   if (!stage) return true
   const s = stageOf(row)
+  if (stage === DEFAULT_STAGE_FILTER) return TO_SUBMIT_STAGES.includes(s.key)
   return stage === STAGE_OURS ? s.owner === 'ours' : s.key === stage
 }
+/**
+ * The stage filter after the Portal picker moves `from` → `to`: the default
+ * only fits customers on the portal, so it gives way to All elsewhere and
+ * comes back with On portal. A stage picked by hand stays. Pure.
+ */
+export function stageForPortal(stage, from, to) {
+  if (to !== 'found') return stage === DEFAULT_STAGE_FILTER ? '' : stage
+  return from !== 'found' && !stage ? DEFAULT_STAGE_FILTER : stage
+}
 const stageLabel = (stage) => (stage === STAGE_OURS ? 'Portal: our move'
+  : stage === DEFAULT_STAGE_FILTER ? STAGE_FILTER_LABEL[stage]
   : stage ? `Portal: ${(STAGES.find((s) => s.key === stage) || {}).label || stage}` : '')
 const PREFS_KEY = 'plan45.filters'
 
@@ -759,6 +775,7 @@ export function planChoices(items, f) {
     typeTotal: typeBase.length,
     types: TYPE_CHOICES.map((t) => [t, typeBase.filter((it) => typeOf(it.row) === t).length]),
     stageTotal: stageBase.length,
+    stageToSubmit: stageBase.filter((it) => stageMatch(it.row, DEFAULT_STAGE_FILTER)).length,
     stageOurs: stageBase.filter((it) => stageMatch(it.row, STAGE_OURS)).length,
     // Every stage someone is at, plus the chosen one (even at 0).
     stages: STAGES.map((s) => [s.key, s.label, stageBase.filter((it) => stageOf(it.row).key === s.key).length])
@@ -1302,7 +1319,8 @@ function readPrefs(storage) {
       view: VIEW_CHOICES.some(([k]) => k === p.view) ? p.view : PLAN_FILTER_DEFAULTS.view,
       loan: typeof p.loan === 'string' ? p.loan : '',
       type: TYPE_CHOICES.includes(p.type) ? p.type : '',
-      stage: stageChoice(p.stage) ? p.stage : '',
+      // Saved as `portalStage`: the older `stage` is ignored, so everyone starts on the default once.
+      stage: stageChoice(p.portalStage) ? p.portalStage : PLAN_FILTER_DEFAULTS.stage,
       byDealer: p.byDealer === true,
       priorityDays: cleanPriorityDays(p.priorityDays),
     }
@@ -1326,6 +1344,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
   const showMoney = opts.showMoney !== false
   const storage = (() => { try { return window.localStorage } catch { return null } })()
   const f = { ...PLAN_FILTER_DEFAULTS, ...readPrefs(storage), dealer: opts.dealer || '' }
+  f.stage = stageForPortal(f.stage, f.portal, f.portal)
   const views = VIEW_CHOICES.filter(([k]) => showMoney || !MONEY_VIEWS.includes(k))
   if (!views.some(([k]) => k === f.view)) f.view = PLAN_FILTER_DEFAULTS.view
 
@@ -1365,6 +1384,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     $('f-type').innerHTML = opt('', `All (${c.typeTotal})`, !f.type)
       + c.types.map(([t, n]) => opt(t, `${t} (${n})`, t === f.type)).join('')
     $('f-stage').innerHTML = opt('', `All (${c.stageTotal})`, !f.stage)
+      + opt(DEFAULT_STAGE_FILTER, `${STAGE_FILTER_LABEL[DEFAULT_STAGE_FILTER]} (${c.stageToSubmit})`, f.stage === DEFAULT_STAGE_FILTER)
       + opt(STAGE_OURS, `Our move on the portal (${c.stageOurs})`, f.stage === STAGE_OURS)
       + `<optgroup label="One stage">${c.stages.map(([k, l, n]) => opt(k, `${l} (${n})`, k === f.stage)).join('')}</optgroup>`
   }
@@ -1379,14 +1399,18 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     doc.title = planTitle(f)
     $('report').innerHTML = planReportHtml(items, f, { showMoney, now, dealerPhones: opts.dealerPhones || {} })
     try {
-      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, stage: f.stage, byDealer: f.byDealer, priorityDays: f.priorityDays }))
+      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, portalStage: f.stage, byDealer: f.byDealer, priorityDays: f.priorityDays }))
     } catch { /* private mode: not remembered */ }
   }
   const on = (id, key, read = (el) => el.value) => $(id).addEventListener('change', (e) => {
     f[key] = read(e.target)
     render()
   })
-  on('f-portal', 'portal')
+  $('f-portal').addEventListener('change', (e) => {
+    f.stage = stageForPortal(f.stage, f.portal, e.target.value)
+    f.portal = e.target.value
+    render()
+  })
   on('f-dealer', 'dealer')
   on('f-loan', 'loan')
   on('f-type', 'type')
