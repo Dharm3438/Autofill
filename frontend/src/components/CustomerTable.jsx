@@ -379,6 +379,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
           <Landmark className="w-4 h-4" />
         </button>
         )}
+        {/* No bank loan: keep the icon's place, so the buttons line up down the table. */}
+        {canUpload && !c.BANK_LOAN && <span aria-hidden="true" className="hidden lg:block w-7 flex-shrink-0" />}
 
         {canSign && (
         <button
@@ -502,7 +504,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
             <th className={`${th} w-[100px]`}>Portal date</th>
             <th className={`${th} w-[120px] hidden xl:table-cell`}>System</th>
             <th className={`${th} w-[160px] hidden min-[1360px]:table-cell`}>Dealer</th>
-            {showDocs && <th className={`${th} w-[140px]`}>Documents</th>}
+            {showDocs && <th className={`${th} w-[140px] xl:w-[165px] 2xl:w-[140px]`}>Documents</th>}
             <th className={`${th} text-right pr-5 w-[var(--actions)] ${showDocs ? '2xl:w-[calc(var(--actions)+170px)]' : ''}`} style={{ '--actions': `${actionsWidth}px` }}>Actions</th>
           </tr>
         </thead>
