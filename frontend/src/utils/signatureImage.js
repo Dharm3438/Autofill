@@ -135,3 +135,18 @@ export function cleanSignature(canvas, box = null) {
   inkBlue(ctx, out.width, out.height)
   return out.toDataURL('image/png')
 }
+
+// The part of a photo inside `box` as it is (an Aadhaar card), as a JPEG data
+// URL. The server makes it 1000 px (AADHAAR_PHOTO_MAX_PX).
+const PHOTO_OUT = 1400
+export function cropPhoto(canvas, box) {
+  if (box.w < 20 || box.h < 20) return null
+  const k = Math.min(1, PHOTO_OUT / Math.max(box.w, box.h))
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round(box.w * k))
+  out.height = Math.max(1, Math.round(box.h * k))
+  const ctx = out.getContext('2d')
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(canvas, box.x, box.y, box.w, box.h, 0, 0, out.width, out.height)
+  return out.toDataURL('image/jpeg', 0.88)
+}

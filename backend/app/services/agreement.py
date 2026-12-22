@@ -6,9 +6,10 @@ from the Customers page: no signing link, no Aadhaar photos, and nothing the
 other documents need. Only the agreement's own fields count; a blank one is
 filled in by the user, never guessed.
 
-The signature given here goes on the agreement only. It never touches
-`signing_status`: "Signed" still means every document carries the signature
-and both Aadhaar photos (services/signed_docs.py).
+The signature given here never touches `signing_status`: "Signed" still means
+every document carries the signature and both Aadhaar photos
+(services/signed_docs.py). The Documents window (services/office_docs.py) uses
+the same signature for the whole set.
 """
 import tempfile
 from pathlib import Path
@@ -17,6 +18,7 @@ from ..models.customer import field_label
 from . import doc_generation as dg
 from .compress import fit_pdf_under
 from .formatting import document_value_with_unit
+from .signed_docs import link_signed
 
 FIRST_PAGE, REST = "NP_Agreement_First_Page", "NP_Agreement"
 
@@ -69,13 +71,11 @@ def field_values(customer: dict) -> list[dict]:
 
 
 def signature_key(customer: dict) -> str | None:
-    """R2 name of the signature to use: the one given for the agreement, else
-    the one from the signing link once the customer has signed there."""
-    if customer.get("agreement_signature"):
-        return dg.AGREEMENT_SIGNATURE_KEY
-    if customer.get("signing_status") == "signed":
+    """R2 name of the signature to use: the one from the signing link once the
+    customer has signed there, else the one the office added."""
+    if link_signed(customer):
         return dg.SIGNATURE_KEY
-    return None
+    return dg.AGREEMENT_SIGNATURE_KEY if customer.get("agreement_signature") else None
 
 
 def build_first_page(customer: dict) -> bytes:

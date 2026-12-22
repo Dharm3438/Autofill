@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { X, FileSignature, Loader2, Check, ImagePlus, Printer, Download, Trash2, Upload, Eye, AlertTriangle } from 'lucide-react'
+import { X, FileSignature, Loader2, ImagePlus, Printer, Download, Trash2, Upload, Eye, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getAgreement, saveAgreementSignature, removeAgreementSignature, makeAgreement } from '../api/agreement'
-import { updateCustomer } from '../api/customers'
 import { uploadDocument, getUploadLink, deleteUpload } from '../api/uploads'
 import { fetchPdfBlob, saveBlob } from '../utils/directDownload'
 import { FIELDS_BY_KEY } from '../utils/customerFields'
@@ -10,58 +9,11 @@ import { loadPicture } from '../utils/signatureImage'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { fmtLocalDay } from '../utils/format'
 import { useConfirm } from '../utils/useConfirm'
-import CustomerFieldInput, { readFields } from './CustomerFieldInput'
+import { DropBox, MissingDetailsForm, Section, errorText, outlineBtn, solidBtn } from './DocumentWindow'
 import SignaturePicker from './SignaturePicker'
-
-const errorText = (err, fallback) => {
-  const detail = err.response?.data?.detail
-  return (typeof detail === 'string' && detail) || detail?.message || fallback
-}
-
-const outlineBtn =
-  'inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
-const solidBtn =
-  'inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
 
 // Big enough for the print on the stamp paper to stay readable.
 const STAMP_PHOTO_PX = 2000
-
-// Tap to choose a file, or drop one here.
-function DropBox({ icon: Icon, title, hint, busy, onClick, onFile }) {
-  const [over, setOver] = useState(false)
-  return (
-    <button
-      type="button" onClick={onClick} disabled={busy}
-      onDragOver={(e) => { e.preventDefault(); setOver(true) }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => { e.preventDefault(); setOver(false); if (!busy) onFile(e.dataTransfer.files[0]) }}
-      className={`w-full flex flex-col items-center gap-1 rounded-xl border-2 border-dashed px-4 py-4 text-center transition-colors ${over
-        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/10'
-        : 'border-gray-300 dark:border-white/15 hover:border-[#1a3a2a]/50 hover:bg-gray-50 dark:hover:bg-white/5'}`}
-    >
-      {busy ? <Loader2 className="w-5 h-5 animate-spin text-[#1a3a2a] dark:text-emerald-300" />
-        : <Icon className="w-5 h-5 text-[#1a3a2a] dark:text-emerald-300" />}
-      <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">{title}</span>
-      <span className="text-xs text-gray-500 dark:text-gray-400">{hint}</span>
-    </button>
-  )
-}
-
-function Section({ title, done, children }) {
-  return (
-    <section>
-      <h3 className="flex items-center gap-2 mb-2.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
-        {title}
-        {done && (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-            <Check className="w-3.5 h-3.5" /> {done}
-          </span>
-        )}
-      </h3>
-      {children}
-    </section>
-  )
-}
 
 /**
  * The NP Agreement on its own: fill what is missing, print page 1 on stamp
@@ -73,10 +25,8 @@ function Section({ title, done, children }) {
 export default function AgreementModal({ customer, canEdit, onClose, onSaved, onPatch }) {
   const [state, setState] = useState(null)
   const [failed, setFailed] = useState(false)
-  const [values, setValues] = useState({})
-  const [errors, setErrors] = useState({})
   const [picture, setPicture] = useState(null)
-  const [busy, setBusy] = useState(null)   // save | signature | remove | print | stamp | view | unstamp | complete
+  const [busy, setBusy] = useState(null)   // signature | remove | print | stamp | view | unstamp | complete
   const fileRef = useRef(null)
   const stampRef = useRef(null)
   const [confirm, dialog] = useConfirm()
@@ -102,15 +52,18 @@ export default function AgreementModal({ customer, canEdit, onClose, onSaved, on
     }
   }, [])
 
+  // A signature given on the signing link stays: only a new link changes it.
+  const fromLink = Boolean(state?.signature?.from_link)
+
   // Copy the photo in WhatsApp Web, then Ctrl+V here.
   useEffect(() => {
     const onPaste = (e) => {
       const file = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'))
-      if (file) { e.preventDefault(); pick(file) }
+      if (file && !fromLink) { e.preventDefault(); pick(file) }
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [pick])
+  }, [pick, fromLink])
 
   const missing = (state?.missing_fields || []).map((f) => FIELDS_BY_KEY[f.key]).filter(Boolean)
   const ready = state && missing.length === 0
@@ -118,33 +71,6 @@ export default function AgreementModal({ customer, canEdit, onClose, onSaved, on
   // Page 1 needs only its own details (not the agreement cost, for one).
   const pageMissing = missing.filter((f) => state.first_page_fields.includes(f.key))
   const changed = state?.changed_since_print || []
-
-  async function saveDetails(e) {
-    e.preventDefault()
-    // Save what is known now (page 1 doesn't need the cost); the rest can wait.
-    const { data, errors: errs } = readFields(missing, values, () => false)
-    setErrors(errs)
-    if (Object.keys(errs).length) return
-    if (!Object.keys(data).length) return toast.error('Fill in at least one detail')
-    setBusy('save')
-    try {
-      // `base`: these were blank when shown, so a value someone else typed
-      // meanwhile is never overwritten.
-      const base = Object.fromEntries(Object.keys(data).map((k) => [k, null]))
-      const res = await updateCustomer(customer.id, { ...data, base })
-      onSaved?.(res.data.data)
-      setValues({})
-      await load()
-      toast.success('Details saved')
-    } catch (err) {
-      if (err.response?.status === 409) {
-        toast.error('Someone else just filled in these details. Check them and try again.')
-        await load()
-      } else toast.error(errorText(err, 'Failed to save'))
-    } finally {
-      setBusy(null)
-    }
-  }
 
   async function saveSignature(image) {
     setBusy('signature')
@@ -287,31 +213,7 @@ export default function AgreementModal({ customer, canEdit, onClose, onSaved, on
 
           {state && (<>
             <Section title="1. Details" done={ready && 'All filled in'}>
-              {missing.length > 0 && (
-                <form onSubmit={saveDetails} noValidate className="mb-4 rounded-xl border border-amber-300 bg-amber-50/60 dark:border-amber-500/30 dark:bg-amber-500/10 p-4">
-                  <p className="mb-3 text-sm font-medium text-amber-900 dark:text-amber-200">
-                    {missing.length === 1 ? '1 detail is missing' : `${missing.length} details are missing`}
-                  </p>
-                  <div className="grid sm:grid-cols-2 gap-3">
-                    {missing.map((field) => (
-                      <div key={field.key}>
-                        <label htmlFor={`agr-${field.key}`} className="block mb-1 text-xs font-semibold text-gray-700 dark:text-gray-200">{field.label}</label>
-                        <CustomerFieldInput
-                          id={`agr-${field.key}`} field={field} values={values} error={errors[field.key]}
-                          value={values[field.key] ?? ''}
-                          onChange={(v) => { setValues((p) => ({ ...p, [field.key]: v })); setErrors((p) => ({ ...p, [field.key]: '' })) }}
-                        />
-                        {errors[field.key] && <p className="mt-1 text-xs text-red-600 dark:text-red-300">{errors[field.key]}</p>}
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-3 flex justify-end">
-                    {canEdit
-                      ? <button type="submit" disabled={busy === 'save'} className={solidBtn}>{busy === 'save' && <Loader2 className="w-4 h-4 animate-spin" />} Save details</button>
-                      : <p className="text-xs text-gray-600 dark:text-gray-300">Ask someone who can edit customers to fill these in.</p>}
-                  </div>
-                </form>
-              )}
+              <MissingDetailsForm customerId={customer.id} fields={missing} canEdit={canEdit} onSaved={onSaved} reload={load} />
               <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5">
                 {state.fields.filter((f) => f.value).map((f) => (
                   <div key={f.key} className="min-w-0">
@@ -371,7 +273,7 @@ export default function AgreementModal({ customer, canEdit, onClose, onSaved, on
                   <img src={signature.url} alt="Customer's signature" className="h-16 max-w-[220px] object-contain rounded bg-white border border-gray-200 px-2" />
                   {signature.from_link && <span className="text-xs text-gray-500 dark:text-gray-400">From the signing link</span>}
                   <span className="ml-auto flex gap-2">
-                    <button type="button" onClick={() => fileRef.current.click()} className={outlineBtn}>Replace</button>
+                    {!signature.from_link && <button type="button" onClick={() => fileRef.current.click()} className={outlineBtn}>Replace</button>}
                     {!signature.from_link && (
                       <button type="button" onClick={removeSignature} disabled={busy === 'remove'} aria-label="Remove signature" className={outlineBtn}>
                         <Trash2 className="w-4 h-4" />

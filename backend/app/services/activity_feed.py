@@ -66,6 +66,9 @@ ACTION_CATEGORY = {
     "agreement_made": "doc",
     "agreement_signature_saved": "doc",
     "agreement_signature_removed": "doc",
+    "aadhaar_photo_saved": "doc",
+    "office_signature_agreed": "doc",
+    "office_documents_built": "doc",
     "file_uploaded": "doc",
     "file_deleted": "doc",
     "signing_link_sent": "doc",
@@ -113,6 +116,9 @@ VERBS = {
     "agreement_made": "made the agreement for",
     "agreement_signature_saved": "added the agreement signature for",
     "agreement_signature_removed": "removed the agreement signature for",
+    "aadhaar_photo_saved": "added an Aadhaar photo for",
+    "office_signature_agreed": "confirmed the customer agreed to the signature on all documents:",
+    "office_documents_built": "built the signed documents for",
     "file_uploaded": "uploaded a file for",
     "file_deleted": "removed an uploaded file for",
     "signing_link_sent": "sent a signing link to",
@@ -374,6 +380,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
             note = (note + " · " if note else "") + "on WhatsApp"
     elif action in ("file_uploaded", "file_deleted"):
         note = UPLOAD_KINDS.get(d.get("kind"), d.get("kind") or "File")
+    elif action == "aadhaar_photo_saved":
+        note = (d.get("side") or "").capitalize()
     elif action == "agreement_made":
         note = "Page 1, for the stamp paper" if d.get("part") == "first_page" else "Complete, signed"
     elif action == "signing_link_sent":

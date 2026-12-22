@@ -108,31 +108,29 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
     })
     if generation_running(customer):
         raise refreshing
-    # Some documents were left out of the last generation (they wait for the
-    # inverter serial / installation date): the customer signs the whole set or
-    # nothing. Once those details are filled in, the documents are remade here.
-    held_before = bool(customer.get("docs_held"))
-    if held_before:
-        from ..services.doc_generation import documents_on_hold, held_message
-        held = documents_on_hold(customer)
-        if held:
+    # Made now when they were never made (or the last run failed), some were left
+    # out, a detail changed since, or the layout is older: the customer reviews
+    # the whole set as it stands, or the link waits for the missing details.
+    from ..services.office_docs import details_changed
+    unmade = not customer.get("r2_prefix") or customer.get("doc_status") == "failed"
+    incomplete = unmade or bool(customer.get("docs_held"))
+    if incomplete or details_changed(customer) or customer.get("docs_version") != DOCS_VERSION:
+        missing = validate_customer_for_generation(customer)
+        if missing and incomplete:
+            from ..services.doc_generation import documents_on_hold, held_message
             raise HTTPException(status_code=400, detail=(
-                f"{held_message(held)} The signing link can be sent once every document is made."))
-        if validate_customer_for_generation(customer):
-            raise HTTPException(status_code=400, detail=(
-                "Some documents aren't made yet. Generate the documents, then send the link."))
-    if (customer.get("r2_prefix") and (held_before or customer.get("docs_version") != DOCS_VERSION)
-            and not validate_customer_for_generation(customer)):
-        # Claimed in one step: the window retries every 3 s, so only one remake starts.
-        if not await claim_generation(db, oid):
+                f"{held_message(documents_on_hold(customer))} The signing link can be sent once every document is made."))
+        if not missing:
+            # The window asks again every 3 s: a run that just failed is told, not repeated.
+            just_now = (datetime.now(timezone.utc) - timedelta(seconds=20)).isoformat()
+            if customer.get("doc_status") == "failed" and (customer.get("doc_failed_at") or "") > just_now:
+                raise HTTPException(status_code=400, detail="The documents couldn't be made. Please try again in a minute.")
+            # Claimed in one step, so only one remake starts.
+            if not await claim_generation(db, oid):
+                raise refreshing
+            from .documents import _generate_task
+            _start_background(_generate_task(customer_id, customer))
             raise refreshing
-        from .documents import _generate_task
-        _start_background(_generate_task(customer_id, customer))
-        raise HTTPException(status_code=409, detail={
-            "message": ("Making the remaining documents. The link will be ready in a moment…" if held_before
-                        else "Updating the documents to the latest layout. The link will be ready in a moment…"),
-            "refreshing": True,
-        })
 
     from ..services.signing import create_signing_token, signing_url
     from ..services.doc_generation import build_signing_manifest
@@ -480,6 +478,9 @@ async def _submit(db, token: str, submission: dict, body: "SubmitBody", backgrou
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
 
+    if customer.get("signed_by") == "office" and generation_running(customer):
+        raise HTTPException(status_code=409, detail="Your documents are being prepared. Please try again in a minute.")
+
     # Save signature + Aadhaar card (front & back) to R2 under the customer's
     # prefix. Aadhaar images stay full-colour JPEGs (no black/white filter).
     # Decoding and resizing the images is CPU work: done on the event loop it
@@ -527,7 +528,10 @@ async def _submit(db, token: str, submission: dict, body: "SubmitBody", backgrou
     await db.customers.update_one(
         {"_id": parse_object_id(customer_id)},
         # "signed" only once the documents carry the signature (_regen_after_signing).
-        {"$set": {"signing_status": "finalizing", **generating_set()}, "$unset": {"signing_problem": ""}}
+        # This signature and Aadhaar now go on every document (signed_docs.link_signed).
+        {"$set": {"signing_status": "finalizing", "signed_by": "customer", "link_signed_at": now.isoformat(),
+                  **generating_set()},
+         "$unset": {"signing_problem": "", "office_signing": ""}}
     )
 
     # Regenerate docs so they embed the freshly-saved signature & Aadhaar. The

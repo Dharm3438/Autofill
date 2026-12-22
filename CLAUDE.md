@@ -1079,7 +1079,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   whose generation stopped reads as `incomplete` (`effective_signing_status`, used by customer answers, the status
   poll and the customer's signed download, which needs `signed`). **Every generation goes through `make_documents`**
   (Generate, send-link refresh, signing submit), so a later Generate for a signed customer keeps the signature.
-  Customers page badge: Not sent / Link sent / Finalizing… / Signed / Signing incomplete (reason on hover and in
+  Customers page badge: Not sent / Link sent / Finalizing… / Signed by customer / Signed by office / Signing incomplete (reason on hover and in
   the details panel). Activity `signing_incomplete`. Existing data: `python scripts/check_signed_docs.py list|fix`
   (fix: asks FIX, db_backup first, remakes each one). Tests: `backend/tests/test_signed_docs.py`.
 - **Office steps ticked by the app** (`work_steps.auto_tick`, source `signing` / `dcr`): going `signed` ticks
@@ -1196,8 +1196,24 @@ submitted_at, ip_address
   document can be made (`generation_blocked`; any of its boxes may stay blank) or, for a signed customer (whole set or
   nothing), when anything but the `AFTER_INSTALLATION_FIELDS` is missing. The answer's `held_message` is shown as a toast;
   the run stores `docs_held` [{document, fields}] (cleared by a full run; badge "Partly made", listed in the details panel).
-  `send-link` refuses (400) while `docs_held` and the details are still blank, and remakes the documents first
+  `send-link` makes the documents itself when they were never made, failed, or a detail changed (409 `refreshing`), and refuses (400) while `docs_held` and the details are still blank, and remakes the documents first
   (409 `refreshing`) once they are filled in. Tests: `backend/tests/test_docs_held.py`.
+- **Documents window** (Customers row → **Documents**, which replaced the Generate button; `components/DocumentsModal.jsx`,
+  `routers/office_docs.py`, `services/office_docs.py`; `documents:manage`): the full signed set made in the office, beside the
+  signing link. 1 Details (blank ones with the documents that need them; nothing filled in by itself), 2 Signature (the same
+  `agreement_signature` the Agreement window saves), 3 Aadhaar front / back (`PUT /api/office-docs/{id}/aadhaar/{side}`, cropped
+  in `SignaturePicker` with `kind={AADHAAR}`, `uploads/office_aadhar_<side>.jpg` + `office_aadhaar`), 4 Agreement (opens its
+  window). **Build and download** (`POST .../build {agreed}`) needs every detail, the stamped page, the signature, both Aadhaar
+  photos and, once per signature, the tick "The customer has agreed to use this signature on all documents"
+  (`office_signing` {at, by, agreed…, images}); it goes through `make_documents`, sets `signed` + `signed_by: "office"` and ticks
+  Documents Ready. **Unsigned copy** = the ordinary generation; its zip is `<Name>_documents_unsigned.zip` (`/links` answers
+  `signed`) and never carries the Aadhaar photos. **The signing link wins**: a submit sets `signed_by: "customer"` +
+  `link_signed_at`, its signature / Aadhaar are used on every document including the agreement (`link_signed`), and the office
+  can't change them (409; send a new link). Every download carries the signed agreement once its stamped page and signature are
+  in, even when the rest is unsigned (`store_signed_agreement`). `docs_values` (internal) = the details printed;
+  `docs_changed` in customer answers lists what changed since (badge "Build again"; none for documents made before this).
+  An office build and a link submit never overlap (409). Shared window pieces: `components/DocumentWindow.jsx`. Tests:
+  `backend/tests/test_office_docs.py`.
 - **Agreement on its own** (Customers row → **Agreement**; `components/AgreementModal.jsx`, `routers/agreement.py`,
   `services/agreement.py`; `documents:manage`): the NP Agreement without Generate, the signing link or Aadhaar photos.
   Three steps: **1 Details** — `GET /api/agreement/{id}` lists `AGREEMENT_FIELDS` and the blank ones; **the user fills those

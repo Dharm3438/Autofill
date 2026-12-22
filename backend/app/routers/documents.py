@@ -22,13 +22,17 @@ from ..services.doc_generation import (
     held_summary,
     held_message,
     optional_fields_report,
+    required_fields_by_document,
     NP_FIRST_PAGE_SUFFIX as _NP_FIRST_PAGE_SUFFIX,
     NP_AGREEMENT_SUFFIX as _NP_AGREEMENT_SUFFIX,
     UPLOAD_PREFIX as _UPLOAD_PREFIX,
     merge_pdf_front,
+    sanitize,
 )
 from ..services.pdf_work import run_pdf
-from ..services.signed_docs import needs_signed_generation
+from ..services.office_docs import docs_changed, wants_signed_agreement
+from ..services.agreement import AGREEMENT_FIELDS
+from ..services.signed_docs import effective_signing_status, needs_signed_generation
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -87,23 +91,27 @@ async def _generate_task(customer_id: str, customer: dict):
     await make_documents(get_db(), customer)
 
 
+# docs_changed compares every detail the documents print, so those are read too.
+_STATUS_FIELDS = {f: 1 for f in ("doc_status", "doc_started_at", "r2_prefix", "signing_status", "signing_problem",
+                                 "docs_held", "docs_values", "signed_by", "office_signing", "office_aadhaar",
+                                 "agreement_signature", *sorted(set().union(*required_fields_by_document().values())))}
+
+
 @router.get("/status/{customer_id}")
 async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE))):
     db = get_db()
-    customer = await db.customers.find_one(
-        {"_id": parse_object_id(customer_id)},
-        {"doc_status": 1, "doc_started_at": 1, "r2_prefix": 1, "signing_status": 1, "signing_problem": 1,
-         "docs_held": 1}
-    )
+    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _STATUS_FIELDS)
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
-    from ..services.signed_docs import effective_signing_status, signing_problem
+    from ..services.signed_docs import signing_problem
     return {"success": True, "data": {
         "doc_status": effective_doc_status(customer),
         "r2_prefix": customer.get("r2_prefix"),
         "signing_status": effective_signing_status(customer),
         "signing_problem": signing_problem(customer),
         "docs_held": customer.get("docs_held") or [],
+        "docs_changed": docs_changed(customer),
+        "signed_by": customer.get("signed_by"),
     }}
 
 
@@ -220,13 +228,31 @@ async def download_links(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     files = await bundle_links(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not files:
         raise HTTPException(status_code=404, detail="No documents found")
+    agreement = await _signed_agreement(customer)
+    if agreement:
+        name, key = agreement
+        files = [f for f in files if f["name"] != name]
+        files.append({"name": name, "url": storage.presigned_url(key, DOWNLOAD_LINK_SECONDS)})
     # The quotation (bank loans) is drawn in the browser from these values and
     # added to the zip; {missing} when the customer lacks what it needs.
-    return {"success": True, "data": {"files": files, "datasheet": datasheet_links(customer),
+    return {"success": True, "data": {"files": files,
+                                      "signed": effective_signing_status(customer) == "signed",
+                                      "datasheet": datasheet_links(customer),
                                       "quotation": customer_quotation(customer)}}
 
 
-_LINKS_FIELDS = {"r2_prefix": 1, **{f: 1 for f in CUSTOMER_QUOTATION_FIELDS}}
+_LINKS_FIELDS = {f: 1 for f in ("r2_prefix", "uploads", "agreement_signature", "signing_status", "signed_by",
+                                "link_signed_at", "doc_status", "doc_started_at", "TOTAL_PANEL_CAPACITY",
+                                *AGREEMENT_FIELDS, *CUSTOMER_QUOTATION_FIELDS)}
+
+
+async def _signed_agreement(customer: dict) -> tuple[str, str] | None:
+    """(name in the bundle, R2 key) of the signed agreement when it is ready but
+    the generated one isn't signed: every download gives the signed one."""
+    if not wants_signed_agreement(customer):
+        return None
+    from .agreement import store_signed_agreement
+    return sanitize(customer["CONSUMER_NAME"]) + _NP_AGREEMENT_SUFFIX, await store_signed_agreement(customer)
 
 
 def datasheet_links(customer: dict) -> dict:
@@ -277,6 +303,11 @@ async def download_zip(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)))
     bundle = await build_customer_bundle(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not bundle:
         raise HTTPException(status_code=404, detail="No documents found")
+    agreement = await _signed_agreement(customer)
+    if agreement:
+        name, key = agreement
+        bundle = [b for b in bundle if b[0] != name]
+        bundle.append((name, await asyncio.to_thread(storage.download_bytes, key)))
     sheet = await datasheet_file(customer)
     if sheet:
         bundle.append(sheet)
