@@ -6,8 +6,8 @@ Each dealer gets two sections, oldest first (days since the portal date):
   • panels      — the structure is up, the panels are not in: the work waits on the customer's
                   own share, so these come first.
   • not_started — no site work yet: review and collect so the work can start.
-Customers left out: on hold and "old" ones (the caller reads NEW_NOT_ON_HOLD, like Request
-payments), panels already in (the office finishes the rest), subsidy received, no dealer.
+Customers left out: on hold, "old" and not on the portal (the caller reads `LISTED` in
+dealer_update_send.py), panels already in (the office finishes the rest), subsidy received, no dealer.
 
 "To collect" = own share − received, never below 0. Own share = SYSTEM_COST − subsidy
 (`customer_subsidy`: the portal's amount, else by kW, ₹0 for Commercial) — the same amount the
@@ -29,7 +29,7 @@ FIELDS = {
     "SOLAR_CAPACITY": 1, "PANEL_COMPANY": 1, "PANEL_WATT": 1, "NO_OF_PANEL": 1,
     "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1, "SYSTEM_COST": 1, "INSTALLATION_TYPE": 1,
     "received_payments.amount": 1, "portal.subsidy_amount": 1, "SUBSIDY_APP_DATE": 1,
-    "REGISTERED_DATE": 1, "BANK_LOAN": 1, "portal_found": 1, "installation_steps": 1,
+    "REGISTERED_DATE": 1, "BANK_LOAN": 1, "installation_steps": 1,
 }
 
 
@@ -82,7 +82,6 @@ def customer_row(c: dict, today: date):
         "portal_date": c.get("SUBSIDY_APP_DATE"),
         "registered": c.get("REGISTERED_DATE"),
         "days": days_since(c.get("SUBSIDY_APP_DATE"), today),
-        "on_portal": bool(c.get("portal_found")),
         "received": received,
         "subsidy": subsidy,
         "own_share": own_share,
@@ -110,7 +109,7 @@ def section_totals(rows: list) -> dict:
 
 
 def build_dealer_updates(customers, dealers: list, today: date) -> dict:
-    """`customers`: NEW_NOT_ON_HOLD customers (FIELDS). `dealers`: catalog dealer items
+    """`customers`: LISTED customers (FIELDS). `dealers`: catalog dealer items
     ({value, phone, active}). Answers {"dealers": [...], "no_dealer": n}, dealers with someone
     on the sheet, most to collect first. Each: {dealer, phone, sections: {panels, not_started},
     totals: {panels, not_started}, late}."""
