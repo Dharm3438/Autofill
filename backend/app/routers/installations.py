@@ -57,7 +57,7 @@ def _summarize(steps: list) -> dict:
 # the sort small even with thousands of customers.
 _OVERVIEW_FIELDS = (
     "CONSUMER_NAME", "DEALER_NAME", "CONSUMER_NO", "CONSUMER_PHONE",
-    "INSTALLATION_CITY", "INVERTER_MAKE", "INVERTER_CAPACITY",
+    "INSTALLATION_CITY", "DISCOM_REGISTERED_OFFICE", "INVERTER_MAKE", "INVERTER_CAPACITY",
     "PANEL_COMPANY", "PANEL_WATT", "NO_OF_PANEL",
     "installation_steps", "SYSTEM_COST", "received_payments", "SUBSIDY_APP_DATE",
     "CONSUMER_APP_DATE", "REGISTERED_DATE", "on_hold", "customer_category",
@@ -329,6 +329,8 @@ def _overview_row(c: dict, user: dict) -> dict:
         "CONSUMER_NO": c.get("CONSUMER_NO"),
         "CONSUMER_PHONE": c.get("CONSUMER_PHONE"),
         "INSTALLATION_CITY": c.get("INSTALLATION_CITY"),
+        # Printed beside the city on the 45-day plan.
+        "DISCOM_REGISTERED_OFFICE": c.get("DISCOM_REGISTERED_OFFICE"),
         "INVERTER_MAKE": c.get("INVERTER_MAKE"),
         "INVERTER_CAPACITY": c.get("INVERTER_CAPACITY"),
         "PANEL_COMPANY": c.get("PANEL_COMPANY"),

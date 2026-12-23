@@ -309,6 +309,8 @@ function rowHtml(it, n, { showMoney, showDealer = true, remarks = false, markMis
   const noCost = row.payment_status === 'no_cost'
   const { subsidy, balance } = moneyLeft(row)
   const sub = [row.CONSUMER_PHONE, row.CONSUMER_NO, row.SUBSIDY_APP_NO].filter(Boolean).map(esc).join(' · ')
+  // "Chalisgaon - Chalisgaon R2": the city, then the DISCOM office.
+  const place = [row.INSTALLATION_CITY, row.DISCOM_REGISTERED_OFFICE].map(clean).filter(Boolean).map(esc).join(' - ')
   const t = tone(days)
   const daysCell = days == null
     ? '<td class="days none">—<div class="due">No portal date</div></td>'
@@ -331,7 +333,7 @@ function rowHtml(it, n, { showMoney, showDealer = true, remarks = false, markMis
   badges ? badges(it) : ''}</div>
       ${holdLine(row)}
       <div class="sub">${sub || '—'}</div>
-      ${row.INSTALLATION_CITY ? `<div class="sub">${esc(row.INSTALLATION_CITY)}</div>` : ''}
+      ${place ? `<div class="sub">${place}</div>` : ''}
       ${row.BANK_LOAN ? `<div class="loan">Bank loan: <b>${esc(row.BANK_LOAN)}</b></div>` : ''}
       ${stepChips(row)}
       <div class="left">Left: ${esc(left.join(', '))}</div>
