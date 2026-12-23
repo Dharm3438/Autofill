@@ -5,7 +5,7 @@
 // read from the DCR. The page is laid out once (layoutBankLetter) and replayed
 // into the PDF and onto the preview / print canvas (utils/pdfOps.js).
 
-import { A4, getMeasureFonts, loadImage, newPdfDoc, replayToCanvas, replayToPdf, textTools } from './pdfOps'
+import { A4, getMeasureFonts, loadImage, newPdfDoc, replayToCanvas, replayToPdf, serialGrid, textTools } from './pdfOps'
 import stampUrl from '../assets/vendor_stamp.png'
 import { printCanvases } from './print'
 
@@ -195,15 +195,17 @@ function layoutBankLetter(d, opts, reg, bold) {
   const serials = d.serials || []
   t.text(`Solar panel serial numbers (${serials.length} nos.)`, L, y, { font: 'bold', size: 10.5, color: DARK })
   y -= 10
-  // Up to 3 columns; rows shrink a little when there are many panels so the
-  // letter always stays on one page.
-  const cols = serials.length > 4 ? 3 : Math.max(1, serials.length)
-  const perCol = Math.ceil(serials.length / cols) || 1
   // Room left above the sign-off block (fixed height, stamp included); rows
   // tighten to fit — up to MAX_SERIALS (20) panels always fit on the page.
   const space = y - 10 - 30 - SIGN_OFF_H - 22
-  const rowH = Math.max(11, Math.min(19, space / perCol))
-  const fs = Math.min(10, rowH - 3)
+  const rowHeight = (rows) => Math.max(11, Math.min(19, space / rows))
+  // Columns follow the serials' width (22 = the number before it, 10 = left, 8 = right).
+  const { cols, rows: perCol, size: fs } = serialGrid(t, serials, {
+    room: (c) => CW / c - 10 - 22 - 8,
+    sizeFor: (rows) => Math.min(10, rowHeight(rows) - 3),
+    maxRows: Math.max(1, Math.floor(space / 11)),
+  })
+  const rowH = rowHeight(perCol)
   const colW = CW / cols
   const boxH = perCol * rowH + 10
   rect(L, y - boxH, CW, boxH, BAND, { stroke: LINE })

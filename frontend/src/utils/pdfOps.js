@@ -144,6 +144,27 @@ export function textTools(ops, reg, bold) {
   return { clean, widthOf, text, centered, right, fitSize, wrapRuns, paragraph }
 }
 
+// How a list of serial numbers is set out so that none runs into the next one:
+// {cols, rows, size}. Makers' serials differ a lot in length (12 to 20+
+// letters), so the widest one is measured: up to 3 columns, fewer when they
+// don't fit at full size, and a smaller font only when fewer columns would need
+// more than `maxRows` rows. `room(cols)` = the width a serial has in its column;
+// `sizeFor(rows)` = the font size wanted with that many rows.
+export function serialGrid(t, serials, { room, sizeFor, maxRows }) {
+  const n = serials.length
+  if (!n) return { cols: 1, rows: 1, size: sizeFor(1) }
+  const order = n === 4 ? [2, 3, 1] : [3, 2, 1].filter((c) => c <= n)
+  const options = order.map((cols) => {
+    const rows = Math.ceil(n / cols)
+    const wanted = sizeFor(rows)
+    const widest = Math.max(...serials.map((s) => t.widthOf(s, 'bold', wanted)))
+    return { cols, rows, size: Math.min(wanted, (wanted * room(cols)) / widest) }
+  })
+  const fitting = options.filter((o) => o.rows <= maxRows)
+  // The biggest font wins; the same size keeps the first (preferred) one.
+  return (fitting.length ? fitting : options.slice(0, 1)).reduce((best, o) => (o.size > best.size + 0.01 ? o : best))
+}
+
 // An image file (a bundled asset URL) as bytes for pdf-lib and as an <img>
 // for the canvas, each loaded once.
 const imageCache = new Map()
