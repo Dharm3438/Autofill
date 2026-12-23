@@ -59,9 +59,18 @@ const DERIVED_HELP = {
   INSTALLATION_DATE: 'is set when the Inverter and Solar Panel steps are ticked in Manage.',
 }
 
+// What a blank agreement cost starts as: the system cost for a bank loan (the
+// bank sees the real price), else the usual amount. Only a suggestion.
+const DEFAULT_AGREEMENT_COST = 160000
+function suggestedCost(customer) {
+  if (!customer.BANK_LOAN) return { value: String(DEFAULT_AGREEMENT_COST), note: 'The usual amount. Check it, then save.' }
+  return customer.SYSTEM_COST > 0
+    ? { value: String(customer.SYSTEM_COST), note: 'Bank loan: same as the system cost. Check it, then save.' } : null
+}
+
 /**
  * The blank details, each with its own box; any may wait. Only the agreement
- * cost starts filled in, with the system cost: nothing is saved until the user
+ * cost starts filled in (`suggestedCost`): nothing is saved until the user
  * presses Save, and they can change or clear it first. `fields` = customer form fields (utils/customerFields.js);
  * `notes` = {key, label} that can't be typed here; `usedIn` = key -> document names.
  */
@@ -71,9 +80,8 @@ export function MissingDetailsForm({ customer, fields, notes = [], usedIn = {}, 
   const [saving, setSaving] = useState(false)
   if (!fields.length && !notes.length) return null
   const count = fields.length + notes.length
-  const suggested = fields.some((f) => f.key === 'AGREEMENT_SYSTEM_COST') && customer.SYSTEM_COST > 0
-    ? { AGREEMENT_SYSTEM_COST: String(customer.SYSTEM_COST) } : {}
-  const values = { ...suggested, ...typed }   // a cleared box ('') stays blank
+  const cost = fields.some((f) => f.key === 'AGREEMENT_SYSTEM_COST') ? suggestedCost(customer) : null
+  const values = { ...(cost && { AGREEMENT_SYSTEM_COST: cost.value }), ...typed }   // a cleared box ('') stays blank
 
   async function save(e) {
     e.preventDefault()
@@ -117,8 +125,8 @@ export function MissingDetailsForm({ customer, fields, notes = [], usedIn = {}, 
               onChange={(v) => { setTyped((p) => ({ ...p, [field.key]: v })); setErrors((p) => ({ ...p, [field.key]: '' })) }}
             />
             {errors[field.key] && <p className="mt-1 text-xs text-red-600 dark:text-red-300">{errors[field.key]}</p>}
-            {suggested[field.key] && values[field.key] === suggested[field.key] && (
-              <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">Same as the system cost. Check it, then save.</p>
+            {cost && field.key === 'AGREEMENT_SYSTEM_COST' && values[field.key] === cost.value && (
+              <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">{cost.note}</p>
             )}
             {usedIn[field.key]?.length > 0 && <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">For {usedIn[field.key].join(', ')}</p>}
           </div>

@@ -21,7 +21,7 @@ const STAMP_PHOTO_PX = 2000
  * download the complete agreement. The stamped page and the signature can come
  * in either order. Nothing else (application no, Aadhaar, serials…) is needed,
  * and a blank detail stays an empty box, except the agreement cost, which
- * starts as the system cost for the user to check and save.
+ * starts as a suggested amount for the user to check and save.
  */
 export default function AgreementModal({ customer, canEdit, onClose, onSaved, onPatch }) {
   const [state, setState] = useState(null)
