@@ -11,6 +11,9 @@ Two reports (`REPORTS`), each with its own template, pause switch and daily send
                                   day each. Called by POST /api/dealer-updates/daily (the GitHub
                                   Actions timer) or by an admin's "Send to all now".
 
+Both reports list only customers found on the government portal (`portal_found`, set by the
+Portal page's upload), new and not on hold (`LISTED`).
+
 Every send is a `dealer_update_sends` record {report (missing = payment), day, dealer, dealer_key, to, kind daily|manual|test,
 status sending|sent|failed|delivered|read, request_id, error, figures, at, by}. A daily send carries
 `daily_key` = "<day>:<dealer key>" (payment) / "<day>:agreement:<dealer key>" (unique index): claiming it before sending means a retried or
@@ -27,7 +30,7 @@ from datetime import date, datetime, timedelta, timezone
 from pymongo.errors import DuplicateKeyError
 
 from ..core.config import settings
-from ..models.customer import NEW_NOT_ON_HOLD
+from ..models.customer import NEW_NOT_ON_HOLD, PORTAL_QUERIES
 from . import activity, storage
 from . import whatsapp as wa
 from . import dealer_agreement as agr
@@ -39,6 +42,10 @@ SETTINGS_ID = "dealer_updates"
 DEFAULTS = {"paused": True, "template": "dealer_daily_update", "language": "mr"}
 LINK_SECONDS = 7 * 24 * 3600          # WhatsApp fetches the PDF when it sends; a week is plenty
 SENDING_STALE = timedelta(minutes=15)  # a "sending" claim older than this was cut off midway
+
+
+# Who can be on any report: new, not on hold, and on the government portal's application list.
+LISTED = {**NEW_NOT_ON_HOLD, **PORTAL_QUERIES["found"]}
 
 
 def _payment_figures(update: dict) -> dict:
@@ -98,7 +105,7 @@ async def save_settings(db, changes: dict, report: str = "payment") -> dict:
 
 async def load_updates(db, today: date, report: str = "payment") -> dict:
     r = report_conf(report)
-    customers = [c async for c in db.customers.find({**NEW_NOT_ON_HOLD, **r["query"]}, r["fields"])]
+    customers = [c async for c in db.customers.find({**LISTED, **r["query"]}, r["fields"])]
     dealers = [d async for d in db.catalog_items.find({"type": "dealer"}, {"value": 1, "phone": 1, "active": 1})]
     return r["build"](customers, dealers, today)
 

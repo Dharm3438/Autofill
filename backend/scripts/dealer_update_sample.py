@@ -38,7 +38,7 @@ def sample_customers(today):
                     "PANEL_COMPANY": "Brand", "PANEL_WATT": 550, "NO_OF_PANEL": 6, "INVERTER_MAKE": "Brand",
                     "INVERTER_CAPACITY": 3, "SYSTEM_COST": 185000,
                     "received_payments": [{"amount": paid}] if paid else [], "SUBSIDY_APP_DATE": d,
-                    "REGISTERED_DATE": d or today.isoformat(), "BANK_LOAN": loan, "portal_found": d is not None,
+                    "REGISTERED_DATE": d or today.isoformat(), "BANK_LOAN": loan,
                     "installation_steps": steps})
     return out
 

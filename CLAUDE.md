@@ -668,10 +668,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - **Dealer WhatsApp** (`/dealer-updates`, admin only — `dealer_updates:manage`; Money group; `pages/DealerUpdatesPage.jsx`,
   `routers/dealer_updates.py`): every morning each dealer gets **one WhatsApp message** (MSG91 template, Marathi,
   `services/whatsapp.py`) with a PDF of their customers. Who is on it (`services/dealer_update.py`, pure): new customers
-  not on hold (`NEW_NOT_ON_HOLD`) with a dealer, panels not reached and Subsidy Received not done, in two sections —
+  not on hold **and on the portal** (`portal_found`; `LISTED` in `dealer_update_send.py`, both reports) with a dealer, panels not reached and Subsidy Received not done, in two sections —
   **Panels pending** (structure reached, i.e. structure / wiring / later ticked) then **Not started** — each oldest
-  portal date first (no portal date last). Columns: customer · village · mobile (tags Inverter done/pending, Bank loan,
-  Not on portal), system, days since the portal date (red > 30, amber 15-30), received, subsidy pending
+  portal date first (no portal date last). Columns: customer · village · mobile (tags Inverter done/pending, Bank loan), system, days since the portal date (red > 30, amber 15-30), received, subsidy pending
   (`customer_subsidy`, like the 45-day plan's Subsidy left), **to collect = own share
   (SYSTEM_COST − `customer_subsidy`) − received** ("Cost not set" without a cost). The PDF (`dealer_update_pdf.py`,
   PyMuPDF Story, English, "Rs.", A4; pages are packed by `_pages`, not by Story, which cut rows in half: each list

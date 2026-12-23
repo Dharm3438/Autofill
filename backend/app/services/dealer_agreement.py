@@ -5,7 +5,7 @@ from each customer, sends them to the office, and follows up with us until it is
 
 Pure logic (no database, no PDF): `build_agreement_updates(customers, dealers, today)`.
 
-Who is on it: every customer at Upload Agreement (the caller reads NEW_NOT_ON_HOLD +
+Who is on it: every customer at Upload Agreement (the caller reads `LISTED` +
 portal_stage "agreement"). What the dealer already sent us is not tracked in the app, so the
 dealer checks with the office; a customer leaves the list once the portal stage moves on.
 Two sections, each oldest first:

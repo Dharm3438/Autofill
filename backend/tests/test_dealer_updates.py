@@ -231,6 +231,20 @@ class RunDailyTest(unittest.TestCase):
         self.assertEqual((again["sent"], again["already"]), ([], ["Om Traders"]))
         self.assertEqual(len(self.sent), 1)
 
+    def test_only_customers_on_the_portal(self):
+        self.db.sync.customers.insert_many([
+            cust("Missing", portal_found=False) | {"_id": "m", "customer_category": "new"},
+            cust("Only missing", dealer="New Dealer", portal_found=False) | {"_id": "o", "customer_category": "new"},
+        ])
+        unmarked = cust("Unmarked") | {"_id": "u", "customer_category": "new"}
+        del unmarked["portal_found"]
+        self.db.sync.customers.insert_one(unmarked)
+        out = asyncio.run(dus.load_updates(self.db, TODAY))
+        names = {r["name"] for d in out["dealers"] for rows in d["sections"].values() for r in rows}
+        self.assertLessEqual({"A", "B"}, names)
+        self.assertFalse(names & {"Missing", "Only missing", "Unmarked"})
+        self.assertNotIn("New Dealer", [d["dealer"] for d in out["dealers"]])
+
     def test_failed_send_is_tried_again(self):
         self.unpause()
         self.fail_next = True
@@ -253,7 +267,7 @@ class RunDailyTest(unittest.TestCase):
 def agr(name, dealer="Om Traders", days=10, stage="agreement", **extra):
     d = ago(days) if days is not None else None
     return {"_id": name, "CONSUMER_NAME": name, "DEALER_NAME": dealer, "SUBSIDY_APP_DATE": d,
-            "REGISTERED_DATE": d or TODAY.isoformat(), "portal_stage": stage,
+            "REGISTERED_DATE": d or TODAY.isoformat(), "portal_stage": stage, "portal_found": True,
             "customer_category": "new", **extra}
 
 
@@ -309,6 +323,11 @@ class AgreementRunTest(RunDailyTest):
         self.assertEqual(self.run_daily()["sent"], ["Om Traders"])
         again = asyncio.run(dus.run_daily(self.db, TODAY, report="agreement"))
         self.assertEqual(again["already"], ["Om Traders"])
+
+    def test_agreement_only_customers_on_the_portal(self):
+        self.db.sync.customers.insert_one(agr("Missing", portal_found=False) | {"_id": "am"})
+        out = asyncio.run(dus.load_updates(self.db, TODAY, "agreement"))
+        self.assertEqual({d["dealer"]: d["count"] for d in out["dealers"]}, {"Om Traders": 1, "Sai Solar": 1})
 
     def test_customer_past_agreement_leaves_the_list(self):
         self.db.sync.customers.update_many({"portal_stage": "agreement"}, {"$set": {"portal_stage": "installation"}})

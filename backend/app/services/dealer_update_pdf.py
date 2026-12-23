@@ -229,8 +229,6 @@ def _row(i: int, row: dict, section: str) -> str:
         tags.append("Inverter done" if row["inverter_done"] else "Inverter pending")
     if row["bank_loan"]:
         tags.append(f"Bank loan: {row['bank_loan']}")
-    if not row["on_portal"]:
-        tags.append("Not on portal")
     return _cells([(str(i), ""), (_who(row, tags), ""), (escape(row["system"] or "-"), ""), (_days(row), "r"),
                    (_rs(row["received"]), "r"), (_rs(row["subsidy"]), "r"), (_collect(row), "r")], PAY_WIDTHS)
 

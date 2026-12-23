@@ -24,7 +24,7 @@ const REPORT_KEY = 'dealerUpdates.report'
 const REPORTS = {
   payment: {
     tab: 'Payment to collect',
-    about: 'customers whose panels are pending, then those not started, oldest first, with the money to collect (own share − received).',
+    about: 'customers on the portal whose panels are pending, then those not started, oldest first, with the money to collect (own share − received).',
     help: 'Document header and 7 variables: dealer, date, panels pending count + amount, not started count + amount, customers over 30 days.',
     none: 'No dealer has a customer with panels pending or not started.',
   },
