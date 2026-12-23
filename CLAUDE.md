@@ -1070,7 +1070,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   /api/bank-letter/{id}/serials` types/corrects them (`edited_at`; kept if the DCR is removed, replaced by
   a new DCR upload). `dcr` is document-only
   (`_DOCUMENT_FIELDS`). Letterhead (Pachora address) is `LETTERHEAD` in `bankLetterPdf.js`; the signed stamp is `frontend/src/assets/vendor_stamp.png` (a copy of `backend/DOCS/vendor_stamp.png`: change both); the customer's
-  own PIN_CODE prints in the site address. Laid out for up to `MAX_SERIALS` = 20 serials (the grid tightens); the stamp is always `STAMP_PT` = 80 pt. Tests: `backend/tests/test_dcr_extract.py`, `test_panel_serials.py`.
+  own PIN_CODE prints in the site address. Laid out for up to `MAX_SERIALS` = 20 serials: `serialGrid` (`utils/pdfOps.js`, both documents)
+  measures the widest serial and takes 3, 2 or 1 columns so none runs into the next, with a smaller font only when the page is
+  short of rows (`node frontend/scripts/check-serial-grid.mjs`); the stamp is always `STAMP_PT` = 80 pt. Tests: `backend/tests/test_dcr_extract.py`, `test_panel_serials.py`.
 - **Signed status** (`services/signed_docs.py`): "Signed" means the stored documents carry the customer's
   signature **and** both Aadhaar photos — never only "the page was submitted". The submit refuses (422) a request
   without all three readable images (a blank signature counts as missing) and sets `finalizing`; `make_documents`

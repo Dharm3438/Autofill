@@ -10,7 +10,7 @@ import {
   BAND, DARK, LETTERHEAD, LINE, MUTED, STAMP_PT, WHITE,
   buildLetterPdf, drawFooter, drawLetterhead, drawLetterPreview, fmtDay, num, printLetter,
 } from './bankLetterPdf'
-import { A4, textTools } from './pdfOps'
+import { A4, serialGrid, textTools } from './pdfOps'
 
 // Who answers warranty claims, and who signs. Same as the certificate the
 // office has used.
@@ -99,10 +99,13 @@ function layoutGuarantee(d, opts, reg, bold) {
   // A details cell is a list of blocks:
   //   {text, font}            wrapped text (bold unless font: 'reg')
   //   {label, value}          "Label: value" on one line (label grey, value bold)
-  //   {label, serials}        the label, then the panel serial numbers numbered
-  //                           in 3 columns (up to MAX_SERIALS = 20 → 7 rows)
-  const SERIAL_COLS = 3
+  //   {label, serials}        the label, then the panel serial numbers numbered,
+  //                           in as many columns as their width allows (serialGrid)
   const serialH = 11.5
+  // 7 rows = MAX_SERIALS (20) in 3 columns, the most the page has room for.
+  const gridOf = (serials) => serialGrid(t, serials, {
+    room: (c) => detailW / c - 15 - 4, sizeFor: () => 8.5, maxRows: 7,
+  })
   function blockRuns(b) {
     if (b.label) return [{ s: `${b.label}:`, font: 'reg', muted: true }, { s: b.value || '-', font: 'bold' }]
     return [{ s: b.text || '-', font: b.font || 'bold' }]
@@ -117,7 +120,7 @@ function layoutGuarantee(d, opts, reg, bold) {
     return lines
   }
   function blockHeight(b) {
-    if (b.serials) return lh + Math.max(1, Math.ceil(b.serials.length / SERIAL_COLS)) * serialH
+    if (b.serials) return lh + gridOf(b.serials).rows * serialH
     return wrapBlock(b).length * lh
   }
   function drawBlock(b, x, top) {
@@ -125,13 +128,13 @@ function layoutGuarantee(d, opts, reg, bold) {
     if (b.serials) {
       t.text(`${b.label}:`, x, yy, { size, color: MUTED })
       yy -= lh
-      const rowsN = Math.max(1, Math.ceil(b.serials.length / SERIAL_COLS))
-      const colW = detailW / SERIAL_COLS
+      const { cols: serialCols, rows: rowsN, size: serialSize } = gridOf(b.serials)
+      const colW = detailW / serialCols
       b.serials.forEach((s, i) => {
         const cx = x + Math.floor(i / rowsN) * colW
         const cy = yy - (i % rowsN) * serialH
-        t.right(`${i + 1}.`, cx + 12, cy, { size: 8.5, color: MUTED })
-        t.text(s, cx + 15, cy, { font: 'bold', size: 8.5 })
+        t.right(`${i + 1}.`, cx + 12, cy, { size: serialSize, color: MUTED })
+        t.text(s, cx + 15, cy, { font: 'bold', size: serialSize })
       })
       if (!b.serials.length) t.text('-', x, yy, { size, color: MUTED })
       return yy - rowsN * serialH + serialH - lh
