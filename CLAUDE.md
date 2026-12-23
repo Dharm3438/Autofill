@@ -1199,7 +1199,8 @@ submitted_at, ip_address
   (409 `refreshing`) once they are filled in. Tests: `backend/tests/test_docs_held.py`.
 - **Documents window** (Customers row → **Documents**, which replaced the Generate button; `components/DocumentsModal.jsx`,
   `routers/office_docs.py`, `services/office_docs.py`; `documents:manage`): the full signed set made in the office, beside the
-  signing link. 1 Details (blank ones with the documents that need them; nothing filled in by itself), 2 Signature (the same
+  signing link. 1 Details (blank ones with the documents that need them; nothing filled in by itself but the agreement cost, offered as
+  the system cost until saved), 2 Signature (the same
   `agreement_signature` the Agreement window saves), 3 Aadhaar front / back (`PUT /api/office-docs/{id}/aadhaar/{side}`, cropped
   in `SignaturePicker` with `kind={AADHAAR}`, `uploads/office_aadhar_<side>.jpg` + `office_aadhaar`), 4 Agreement (opens its
   window). **Build and download** (`POST .../build {agreed}`) needs every detail, the stamped page, the signature, both Aadhaar
@@ -1216,7 +1217,8 @@ submitted_at, ip_address
 - **Agreement on its own** (Customers row → **Agreement**; `components/AgreementModal.jsx`, `routers/agreement.py`,
   `services/agreement.py`; `documents:manage`): the NP Agreement without Generate, the signing link or Aadhaar photos.
   Three steps: **1 Details** — `GET /api/agreement/{id}` lists `AGREEMENT_FIELDS` and the blank ones; **the user fills those
-  in, nothing is ever suggested or filled automatically** (`PUT /api/customers/{id}`; some may be saved now, the rest later).
+  in; the only suggestion is a blank AGREEMENT_SYSTEM_COST, whose box starts as SYSTEM_COST (`MissingDetailsForm`, Documents
+  window too) and is saved only by Save details** (`PUT /api/customers/{id}`; some may be saved now, the rest later).
   **2 Page 1 on stamp paper** — `POST .../pdf {part: "first_page"}` prints page 1 only and waits only for its own details
   (`first_page_fields`: name, consumer no, application date, DISCOM office; never the cost); the stamped page comes back in
   the same window through the usual `POST /api/uploads/{id}/np-stamp` (PDF, or a photo made into a one-page PDF).

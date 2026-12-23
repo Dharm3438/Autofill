@@ -4,7 +4,8 @@ Customers send their signature to the office on WhatsApp (services/
 dealer_agreement.py asks for it), so the office can make the signed agreement
 from the Customers page: no signing link, no Aadhaar photos, and nothing the
 other documents need. Only the agreement's own fields count; a blank one is
-filled in by the user, never guessed.
+filled in by the user, never guessed (the window offers the system cost as the
+agreement cost; it counts only once saved).
 
 The signature given here never touches `signing_status`: "Signed" still means
 every document carries the signature and both Aadhaar photos

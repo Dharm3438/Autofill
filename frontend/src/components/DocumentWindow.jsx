@@ -60,16 +60,20 @@ const DERIVED_HELP = {
 }
 
 /**
- * The blank details, each with its own box; nothing is filled in by itself and
- * any may wait. `fields` = customer form fields (utils/customerFields.js);
+ * The blank details, each with its own box; any may wait. Only the agreement
+ * cost starts filled in, with the system cost: nothing is saved until the user
+ * presses Save, and they can change or clear it first. `fields` = customer form fields (utils/customerFields.js);
  * `notes` = {key, label} that can't be typed here; `usedIn` = key -> document names.
  */
-export function MissingDetailsForm({ customerId, fields, notes = [], usedIn = {}, canEdit, onSaved, reload }) {
-  const [values, setValues] = useState({})
+export function MissingDetailsForm({ customer, fields, notes = [], usedIn = {}, canEdit, onSaved, reload }) {
+  const [typed, setTyped] = useState({})
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
   if (!fields.length && !notes.length) return null
   const count = fields.length + notes.length
+  const suggested = fields.some((f) => f.key === 'AGREEMENT_SYSTEM_COST') && customer.SYSTEM_COST > 0
+    ? { AGREEMENT_SYSTEM_COST: String(customer.SYSTEM_COST) } : {}
+  const values = { ...suggested, ...typed }   // a cleared box ('') stays blank
 
   async function save(e) {
     e.preventDefault()
@@ -83,9 +87,9 @@ export function MissingDetailsForm({ customerId, fields, notes = [], usedIn = {}
       // `base`: these were blank when shown, so a value someone else typed
       // meanwhile is never overwritten.
       const base = Object.fromEntries(Object.keys(data).map((k) => [k, null]))
-      const res = await updateCustomer(customerId, { ...data, base })
+      const res = await updateCustomer(customer.id, { ...data, base })
       onSaved?.(res.data.data)
-      setValues({})
+      setTyped({})
       await reload()
       toast.success('Details saved')
     } catch (err) {
@@ -110,9 +114,12 @@ export function MissingDetailsForm({ customerId, fields, notes = [], usedIn = {}
             <CustomerFieldInput
               id={`doc-${field.key}`} field={field} values={values} error={errors[field.key]}
               value={values[field.key] ?? ''}
-              onChange={(v) => { setValues((p) => ({ ...p, [field.key]: v })); setErrors((p) => ({ ...p, [field.key]: '' })) }}
+              onChange={(v) => { setTyped((p) => ({ ...p, [field.key]: v })); setErrors((p) => ({ ...p, [field.key]: '' })) }}
             />
             {errors[field.key] && <p className="mt-1 text-xs text-red-600 dark:text-red-300">{errors[field.key]}</p>}
+            {suggested[field.key] && values[field.key] === suggested[field.key] && (
+              <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">Same as the system cost. Check it, then save.</p>
+            )}
             {usedIn[field.key]?.length > 0 && <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">For {usedIn[field.key].join(', ')}</p>}
           </div>
         ))}
