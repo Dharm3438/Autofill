@@ -182,13 +182,16 @@ class SaveTest(unittest.TestCase):
         d = self.save(_body(base_updated_at="t0"))
         self.assertEqual(d["invoice"]["invoice_no"], "RA-112")
 
-    def test_draft_serials_come_from_the_site_link_then_the_dcr(self):
-        self.raw.customers.update_one({"_id": ObjectId(self.id)}, {"$set": {"dcr": {"serials": ["D1", "D2"]}}})
-        d = run(invoices.get_invoice(self.id, _=self.admin))["data"]
-        self.assertEqual(d["draft"]["lines"][0]["serials"], ["D1", "D2"])
-        self.raw.customers.update_one({"_id": ObjectId(self.id)}, {"$set": {"site_panel_serials": ["S1"]}})
-        d = run(invoices.get_invoice(self.id, _=self.admin))["data"]
-        self.assertEqual(d["draft"]["lines"][0]["serials"], ["S1"])
+    def test_draft_serials_follow_the_bank_documents_order(self):
+        def draft(**fields):
+            self.raw.customers.update_one({"_id": ObjectId(self.id)}, {"$set": {"NO_OF_PANEL": 2, **fields}})
+            return run(invoices.get_invoice(self.id, _=self.admin))["data"]["draft"]["lines"][0]["serials"]
+        self.assertEqual(draft(site_panel_serials=["S1", "S2"]), ["S1", "S2"])
+        # A label photo still to be read: the site list isn't complete.
+        slots = [{"value": "S1"}, {"value": None}]
+        self.assertEqual(draft(site_panel_serials=["S1"], site={"panels": {"serials": slots}},
+                               dcr={"serials": ["D1"]}), ["D1"])
+        self.assertEqual(draft(site_panel_serials=["S1", "S2"], dcr={"serials": ["D1", "D2"]}), ["D1", "D2"])
 
     def test_a_stale_form_is_refused(self):
         self.save(_body())

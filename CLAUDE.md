@@ -988,8 +988,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   550 W x 6 Nos", "30 Years performance warranty" (`kit_details`: any part the customer lacks is simply left out; every row
   prints at one size, a row ending in "warranty" in grey) — and `serials` = the panel serial numbers, printed last as plain
   comma-separated text with no label. Everything about an item wraps inside the description
-  column; the numbers sit on its first row only (`panel_serials`: the site link's
-  `site_panel_serials`, else the DCR's / portal's via `letter_serials`; **none is fine** — the table and the details just don't
+  column; the numbers sit on its first row only (picked by `pick_panel_serials`, the bank
+  documents' own rule, see Bank documents; **none is fine** — the table and the details just don't
   print; editable in the form, max 40; the form shows the kit as five boxes, `kitRows`); **Solar Panel Installation** (30%, HSN 995461, 18%). HSN and GST % stay editable.
   Invoices saved before this (other lines / keys) still open and print: amounts editable, no auto split (`isStandard`).
   **Each line's amount includes its GST**;
@@ -1062,11 +1062,15 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   uploading the DCR reads them (`services/dcr_extract.py`, PyMuPDF text, every page, each serial once) into
   the customer's server-owned `dcr` {serials, certificate_no, app_no, quantity, kw, panel_wp,
   cell_technology, module_maker, …}; the upload answer and the window show warnings (count vs DCR quantity /
-  NO_OF_PANEL, odd lengths, DCR application no ≠ SUBSIDY_APP_NO, watt mismatch). `PUT
+  NO_OF_PANEL, odd lengths, DCR application no ≠ SUBSIDY_APP_NO, watt mismatch). **Which list prints** (bank documents
+  and tax invoice alike: `pick_panel_serials` in `services/panel_serials.py`, the only place that decides): typed by hand →
+  DCR with every panel → site link with every panel read → DCR with some missing → portal import → a half-read site list.
+  So with two full lists the DCR wins, and the window warns which serials differ (`serial_warnings`). Inverter: the saved
+  INVERTER_SR_NO always prints; `inverter_note` says why it is blank or that the site sent another. `PUT
   /api/bank-letter/{id}/serials` types/corrects them (`edited_at`; kept if the DCR is removed, replaced by
-  a new DCR upload); without either, `portal.panel_serials` (MIS import) is used. `dcr` is document-only
+  a new DCR upload). `dcr` is document-only
   (`_DOCUMENT_FIELDS`). Letterhead (Pachora address) is `LETTERHEAD` in `bankLetterPdf.js`; the signed stamp is `frontend/src/assets/vendor_stamp.png` (a copy of `backend/DOCS/vendor_stamp.png`: change both); the customer's
-  own PIN_CODE prints in the site address. Laid out for up to `MAX_SERIALS` = 20 serials (the grid tightens); the stamp is always `STAMP_PT` = 80 pt. Tests: `backend/tests/test_dcr_extract.py`.
+  own PIN_CODE prints in the site address. Laid out for up to `MAX_SERIALS` = 20 serials (the grid tightens); the stamp is always `STAMP_PT` = 80 pt. Tests: `backend/tests/test_dcr_extract.py`, `test_panel_serials.py`.
 - **Signed status** (`services/signed_docs.py`): "Signed" means the stored documents carry the customer's
   signature **and** both Aadhaar photos — never only "the page was submitted". The submit refuses (422) a request
   without all three readable images (a blank signature counts as missing) and sets `finalizing`; `make_documents`

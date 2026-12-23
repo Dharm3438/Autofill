@@ -24,7 +24,7 @@ from ..models.invoice import (
 from ..services import activity
 from ..services.formatting import fmt_inr
 from ..services.invoice_no import next_invoice_no, peek_invoice_no
-from .bank_letter import letter_serials
+from ..services.panel_serials import pick_panel_serials
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -37,13 +37,7 @@ CUSTOMER_FIELDS = (
     "INVERTER_MAKE", "INVERTER_CAPACITY", "INVERTER_SR_NO", "INVERTER_GUARANTEE",
 )
 _READ = {**{f: 1 for f in CUSTOMER_FIELDS}, "invoice": 1, "received_payments": 1,
-         "site_panel_serials": 1, "dcr": 1, "portal.panel_serials": 1}
-
-
-def panel_serials(c: dict) -> list:
-    """Panel serials on record, if any: the site link's, else the DCR's / portal's."""
-    site = [s for s in c.get("site_panel_serials") or [] if isinstance(s, str) and s.strip()]
-    return site or letter_serials(c)[0]
+         "site_panel_serials": 1, "site.panels.serials": 1, "dcr": 1, "portal.panel_serials": 1}
 
 
 async def number_taken(db, invoice_no: str, customer_id) -> bool:
@@ -70,7 +64,7 @@ async def _answer(db, c: dict) -> dict:
             "total_source": ("agreement" if c.get("AGREEMENT_SYSTEM_COST") else
                              "system" if c.get("SYSTEM_COST") else None),
             "customer_gstin": None,
-            "lines": default_lines(c, suggested, panel_serials(c)),
+            "lines": default_lines(c, suggested, pick_panel_serials(c)[0]),
         },
         "gst_rates": list(GST_RATES),
     }

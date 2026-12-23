@@ -98,8 +98,9 @@ def _digits(v) -> str:
     return re.sub(r"\D", "", str(v or ""))
 
 
-def dcr_warnings(info: dict, customer: dict) -> list[str]:
-    """Plain-language problems to show the admin next to the serials found."""
+def dcr_warnings(info: dict, customer: dict, listed: str = "the DCR lists") -> list[str]:
+    """Plain-language problems to show the admin next to the serials found.
+    `listed` = how to name the list when the serials are not the DCR's own."""
     out = []
     serials = info.get("serials") or []
     if not serials:
@@ -109,7 +110,7 @@ def dcr_warnings(info: dict, customer: dict) -> list[str]:
         out.append(f"The DCR says {qty} panels but {len(serials)} serial numbers were found.")
     panels = customer.get("NO_OF_PANEL")
     if panels and serials and int(panels) != len(serials):
-        out.append(f"The customer has {panels} panels but the DCR lists {len(serials)} serial numbers.")
+        out.append(f"The customer has {panels} panels but {listed} {len(serials)} serial numbers.")
     lengths = {len(s) for s in serials}
     if len(lengths) > 1:
         out.append("Some serial numbers are a different length from the others — check them.")

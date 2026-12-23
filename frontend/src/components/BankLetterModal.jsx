@@ -18,7 +18,14 @@ function localToday() {
 const SOURCE_LABEL = {
   dcr: 'Read from the uploaded DCR',
   manual: 'Typed in by hand',
+  site: 'From the site link',
   portal: 'From the portal import',
+}
+
+// "6 of 6 panels from site · Ravi · 12-12-2026"
+function siteLine({ worker, day, read, sent }) {
+  return [`Site link: ${read} of ${sent} panel serials`, worker, day && day.split('-').reverse().join('-')]
+    .filter(Boolean).join(' · ')
 }
 
 // The two bank documents, same window: Bajaj Finance gets the work completion
@@ -41,7 +48,7 @@ const KINDS = {
 }
 
 // A bank document for the customer's loan bank: check
-// the panel serial numbers read from the DCR, then download or print.
+// the panel serial numbers (DCR, site link, or typed), then download or print.
 export default function BankLetterModal({ customer, kind = 'bajaj', onClose, onEditCustomer }) {
   const doc = KINDS[kind]
   const [data, setData] = useState(null)
@@ -193,7 +200,7 @@ export default function BankLetterModal({ customer, kind = 'bajaj', onClose, onE
                   <p className="text-xs text-gray-500 dark:text-gray-400 mb-1.5">
                     {data.dcr_uploaded
                       ? 'No serial numbers could be read from the DCR. Type them below, one per line.'
-                      : 'Upload the DCR (Upload Documents) and the serial numbers are read from it — or type them below, one per line.'}
+                      : 'They come from the DCR (Upload Documents) or the site link — or type them below, one per line.'}
                   </p>
                 )}
                 <textarea
@@ -204,6 +211,9 @@ export default function BankLetterModal({ customer, kind = 'bajaj', onClose, onE
                   className="w-full rounded-lg border border-gray-200 dark:border-white/10 dark:bg-white/5 px-3 py-2 text-sm font-mono uppercase"
                   placeholder="WS09269076851608"
                 />
+                {data.site_panels && (
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">{siteLine(data.site_panels)}</p>
+                )}
                 {typed.length > MAX_SERIALS && (
                   <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">The letter has room for {MAX_SERIALS} serial numbers; more will be cramped.</p>
                 )}
@@ -222,13 +232,22 @@ export default function BankLetterModal({ customer, kind = 'bajaj', onClose, onE
                 )}
               </div>
 
+              {data.inverter_note && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-500/10 dark:border-amber-500/20 p-3">
+                  <p className="text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5" /> Inverter serial number
+                  </p>
+                  <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">{data.inverter_note}</p>
+                </div>
+              )}
+
               {data.warnings?.length > 0 && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-500/10 dark:border-amber-500/20 p-3 space-y-1">
                   <p className="text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5" /> Please check
                   </p>
                   {data.warnings.map((w) => (
-                    <p key={w} className="text-xs text-amber-800 dark:text-amber-300">{w}</p>
+                    <p key={w} className="text-xs break-words text-amber-800 dark:text-amber-300">{w}</p>
                   ))}
                 </div>
               )}

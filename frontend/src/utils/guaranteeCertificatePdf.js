@@ -3,7 +3,7 @@
 // signed stamp. Drawn in the browser like the Bajaj work completion letter
 // (utils/bankLetterPdf.js, which it shares the letterhead, stamp and PDF /
 // preview / print plumbing with), from the same GET /api/bank-letter/{id}
-// values: customer details + panel serial numbers read from the DCR, and the
+// values: customer details + panel serial numbers, and the
 // panel warranty years the DCR states.
 
 import {
