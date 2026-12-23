@@ -505,7 +505,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   first, "Registered <date>". Page 1 (not split): counts per group (+ a No portal date column unless On portal;
   money for `payments:list`) and panels / inverters still to install per make + size over what is shown
   (`stillToInstall`: structure up vs all listed). Rows: name, name change, On hold (who / when / why), inspection,
-  phone · consumer no · NP application no (`SUBSIDY_APP_NO`), city, "Bank loan: <bank>", one box per step, "Left:" line;
+  phone · consumer no · NP application no (`SUBSIDY_APP_NO`), city - DISCOM office, "Bank loan: <bank>", one box per step, "Left:" line;
   inverter "UTL 3 kW" / panels "Waaree 550×6" each To install / ✓ Installed; dealer, kW + R/C (`INSTALLATION_TYPE`),
   portal date + due date, days, Total / Received / Subsidy left / Balance (`payments:list`;
   `moneyLeft`: Balance = total − received − subsidy, in rows, tiles and summaries). The plan's subsidy (`subsidyOf`, Work plan
