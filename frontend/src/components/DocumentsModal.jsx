@@ -236,7 +236,7 @@ export default function DocumentsModal({ customer, canEdit, canSign, canUpload, 
             )}
 
             <Section title="1. Details" done={!missing.length && 'All filled in'}>
-              <MissingDetailsForm customerId={customer.id} fields={fields} notes={notes} usedIn={usedIn} canEdit={canEdit} onSaved={onSaved} reload={load} />
+              <MissingDetailsForm customer={customer} fields={fields} notes={notes} usedIn={usedIn} canEdit={canEdit} onSaved={onSaved} reload={load} />
               {!missing.length && <p className="text-xs text-gray-500 dark:text-gray-400">Every detail the documents print is in.</p>}
             </Section>
 

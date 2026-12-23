@@ -20,7 +20,8 @@ const STAMP_PHOTO_PX = 2000
  * paper and add it back, add the signature the customer sent on WhatsApp, then
  * download the complete agreement. The stamped page and the signature can come
  * in either order. Nothing else (application no, Aadhaar, serials…) is needed,
- * and nothing is filled in by itself: a blank detail stays an empty box.
+ * and a blank detail stays an empty box, except the agreement cost, which
+ * starts as the system cost for the user to check and save.
  */
 export default function AgreementModal({ customer, canEdit, onClose, onSaved, onPatch }) {
   const [state, setState] = useState(null)
@@ -213,7 +214,7 @@ export default function AgreementModal({ customer, canEdit, onClose, onSaved, on
 
           {state && (<>
             <Section title="1. Details" done={ready && 'All filled in'}>
-              <MissingDetailsForm customerId={customer.id} fields={missing} canEdit={canEdit} onSaved={onSaved} reload={load} />
+              <MissingDetailsForm customer={customer} fields={missing} canEdit={canEdit} onSaved={onSaved} reload={load} />
               <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5">
                 {state.fields.filter((f) => f.value).map((f) => (
                   <div key={f.key} className="min-w-0">
