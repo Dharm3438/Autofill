@@ -112,7 +112,7 @@ class MatchTests(unittest.TestCase):
 class PickTests(unittest.TestCase):
     def test_both_found_inverter_first(self):
         picked = ds.pick(CUSTOMER, INDEX)
-        self.assertEqual(picked["name"], "Ramesh Patel_Datasheet.pdf")
+        self.assertEqual(picked["name"], "5_Ramesh Patel_Datasheet.pdf")
         self.assertEqual(picked["keys"], ["datasheets/inverter_utl_1.5-3.6.pdf",
                                           "datasheets/panel_adani_520-555.pdf"])
 
@@ -128,7 +128,7 @@ class PickTests(unittest.TestCase):
                                             "panel make and size not set.")
 
     def test_without_a_name_the_file_is_just_datasheet(self):
-        self.assertEqual(ds.pick({**CUSTOMER, "CONSUMER_NAME": None}, INDEX)["name"], "Datasheet.pdf")
+        self.assertEqual(ds.pick({**CUSTOMER, "CONSUMER_NAME": None}, INDEX)["name"], "5_Datasheet.pdf")
 
     def test_no_index_means_no_datasheet(self):
         self.assertIn("missing", ds.pick(CUSTOMER, ()))
@@ -147,7 +147,7 @@ class EndpointTests(unittest.TestCase):
         with FakeStorage(FULL_FOLDER), mock.patch.object(documents, "get_db", lambda: self.db):
             data = run(documents.download_links(str(self.cid), None))["data"]
         sheet = data["datasheet"]
-        self.assertEqual(sheet["name"], "Ramesh Patel_Datasheet.pdf")
+        self.assertEqual(sheet["name"], "5_Ramesh Patel_Datasheet.pdf")
         self.assertEqual(len(sheet["urls"]), 2)
         self.assertIn("inverter_utl", sheet["urls"][0])
         self.assertIn("panel_adani", sheet["urls"][1])
@@ -173,8 +173,8 @@ class EndpointTests(unittest.TestCase):
         blobs["datasheets/inverter_utl_1.5-3.6.pdf"] = _pdf(1, "inverter sheet")
         blobs["datasheets/panel_adani_520-555.pdf"] = _pdf(1, "panel sheet")
         z, names = self._zip_names(blobs)
-        self.assertIn("Ramesh Patel_Datasheet.pdf", names)
-        pdf = fitz.open(stream=z.read("Ramesh Patel_Datasheet.pdf"), filetype="pdf")
+        self.assertIn("5_Ramesh Patel_Datasheet.pdf", names)
+        pdf = fitz.open(stream=z.read("5_Ramesh Patel_Datasheet.pdf"), filetype="pdf")
         self.assertEqual([p.get_text().strip() for p in pdf], ["inverter sheet 1", "panel sheet 1"])
 
     def test_server_zip_still_goes_out_when_r2_lacks_a_sheet(self):

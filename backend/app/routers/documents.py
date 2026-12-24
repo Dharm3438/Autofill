@@ -25,6 +25,7 @@ from ..services.doc_generation import (
     required_fields_by_document,
     NP_FIRST_PAGE_SUFFIX as _NP_FIRST_PAGE_SUFFIX,
     NP_AGREEMENT_SUFFIX as _NP_AGREEMENT_SUFFIX,
+    zip_name,
     UPLOAD_PREFIX as _UPLOAD_PREFIX,
     merge_pdf_front,
     sanitize,
@@ -252,7 +253,8 @@ async def _signed_agreement(customer: dict) -> tuple[str, str] | None:
     if not wants_signed_agreement(customer):
         return None
     from .agreement import store_signed_agreement
-    return sanitize(customer["CONSUMER_NAME"]) + _NP_AGREEMENT_SUFFIX, await store_signed_agreement(customer)
+    name = zip_name("NP_Agreement", sanitize(customer["CONSUMER_NAME"]) + _NP_AGREEMENT_SUFFIX)
+    return name, await store_signed_agreement(customer)
 
 
 def datasheet_links(customer: dict) -> dict:
@@ -311,6 +313,7 @@ async def download_zip(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)))
     sheet = await datasheet_file(customer)
     if sheet:
         bundle.append(sheet)
+    bundle.sort(key=lambda item: item[0])   # the number in front leads (ZIP_ORDER)
 
     # PDFs are already compressed, so zip with ZIP_STORED (no wasted DEFLATE CPU)
     # and build it off the event loop so the sync zip work never blocks others.
