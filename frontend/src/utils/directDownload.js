@@ -65,6 +65,14 @@ export function quotationZipName(customerName) {
   return name ? `8_${name}_Quotation.pdf` : '8_Quotation.pdf'
 }
 
+// The quotation on its own, before the customer has signed (nothing else can be
+// downloaded then).
+export async function saveQuotation(quotation, customerName) {
+  const { buildQuotationPdf } = await import('./quotationPdf')
+  const bytes = await buildQuotationPdf(quotation)
+  saveBlob(new Blob([bytes], { type: 'application/pdf' }), quotationZipName(customerName).slice(2))
+}
+
 // files: [{ name, url, stamp_url? }] from a /links endpoint (+ its datasheet and
 // quotation) → { blob: the zip, datasheet / quotation: true when it went in }.
 export async function zipFromLinks(files, datasheet = null, quotation = null, customerName = '') {

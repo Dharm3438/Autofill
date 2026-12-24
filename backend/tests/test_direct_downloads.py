@@ -11,6 +11,7 @@ and that the signing page gets the NP Agreement as two parts to join.
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -162,13 +163,34 @@ class DocumentLinkEndpointTests(unittest.TestCase):
     def setUp(self):
         self.db = FakeDB()
         self.cid = ObjectId()
-        run(self.db.customers.insert_one({"_id": self.cid, "r2_prefix": PREFIX}))
+        run(self.db.customers.insert_one({"_id": self.cid, "r2_prefix": PREFIX, "signing_status": "signed"}))
 
     def test_bundle_links_endpoint(self):
         with FakeStorage(FULL_FOLDER), mock.patch.object(documents, "get_db", lambda: self.db):
             res = run(documents.download_links(str(self.cid), None))
         self.assertTrue(res["success"])
         self.assertEqual(len(res["data"]["files"]), 5)
+
+    def test_nothing_unsigned_can_be_downloaded(self):
+        routes = (documents.download_links, documents.download_zip,
+                  documents.np_agreement_links, documents.download_np_agreement)
+        for fields in ({"signing_status": None}, {"signing_status": "sent"}, {"signing_status": "finalizing"},
+                       {"signing_status": "incomplete", "signing_problem": "no Aadhaar photo"},
+                       {"signing_status": "signed", "doc_status": "generating",
+                        "doc_started_at": datetime.now(timezone.utc).isoformat()}):
+            run(self.db.customers.update_one({"_id": self.cid}, {"$set": fields}))
+            for route in routes:
+                with self.subTest(fields=fields, route=route.__name__), FakeStorage(FULL_FOLDER), \
+                        mock.patch.object(documents, "get_db", lambda: self.db):
+                    with self.assertRaises(HTTPException) as e:
+                        run(route(str(self.cid), None))
+                    self.assertEqual(e.exception.status_code, 409)
+
+    def test_the_quotation_needs_no_signature(self):
+        run(self.db.customers.update_one({"_id": self.cid}, {"$set": {"signing_status": None}}))
+        with mock.patch.object(documents, "get_db", lambda: self.db):
+            data = run(documents.get_quotation(str(self.cid), None))["data"]
+        self.assertIn("missing", data)          # answered (this customer has no details), not refused
 
     def test_np_first_page_link_opens_inline_as_pdf(self):
         with FakeStorage(FULL_FOLDER), mock.patch.object(documents, "get_db", lambda: self.db):

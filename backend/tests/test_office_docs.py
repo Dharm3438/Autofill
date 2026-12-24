@@ -243,24 +243,16 @@ class OfficeDocsTest(unittest.TestCase):
         err = self.refused(office_docs.build_documents(cid, office_docs.BuildBody(agreed=True), BackgroundTasks(), self.user))
         self.assertIn("signing on the link", err.detail)
 
-    def test_unsigned_copies_carry_the_signed_agreement_once_it_is_ready(self):
+    def test_unsigned_documents_are_never_downloaded(self):
         cid = self.add()
         self.aadhaar(cid, "front")
         self.generate(cid)
-        data, np = self.agreement_file(cid)
-        self.assertFalse(data["signed"])
-        self.assertIn("url", np[0])
-        self.assertNotIn("agreement_signed", np[0]["url"])
         self.assertEqual(self.images(cid, "_WCR_Aadhar.pdf"), 2)     # our stamps only: no Aadhaar on unsigned copies
+        self.assertEqual(self.refused(documents.download_links(cid, self.user)).status_code, 409)
         self.stamp(cid)
-        self.sign(cid)
-        data, np = self.agreement_file(cid)
-        self.assertFalse(data["signed"])
-        self.assertEqual(len(np), 1)
-        self.assertTrue(np[0]["url"].endswith(dg.AGREEMENT_SIGNED_KEY))
-        self.assertNotIn("stamp_url", np[0])                         # the stamped page is in it already
-        self.assertEqual(len(fitz.open(stream=self.files[np[0]["url"]], filetype="pdf")), 6)
-        self.assertNotEqual(self.get(cid).get("signing_status"), "signed")
+        self.sign(cid)                                               # the agreement alone is ready: still not the set
+        self.assertEqual(self.refused(documents.download_links(cid, self.user)).status_code, 409)
+        self.assertEqual(self.refused(documents.download_zip(cid, self.user)).status_code, 409)
 
     def test_signature_of_built_documents_is_replaced_not_removed(self):
         cid = self.add()

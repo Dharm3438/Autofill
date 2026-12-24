@@ -16,7 +16,7 @@ builds the whole set, without the signing link. One signature per customer:
 from ..models.customer import field_label
 from . import agreement as ag
 from . import doc_generation as dg
-from .signed_docs import SIGNED_STATES, effective_signing_status, link_signed
+from .signed_docs import SIGNED_STATES, link_signed
 
 SIDES = {"front": (dg.OFFICE_AADHAR_FRONT_KEY, dg.AADHAR_FRONT_KEY),
          "back": (dg.OFFICE_AADHAR_BACK_KEY, dg.AADHAR_BACK_KEY)}
@@ -76,10 +76,3 @@ def missing_for_build(customer: dict) -> list[str]:
     if not ag.signature_key(customer):
         out.append("Signature")
     return out + [SIDE_LABELS[s] for s in SIDES if not aadhaar_key(customer, s)]
-
-
-def wants_signed_agreement(customer: dict) -> bool:
-    """The signed agreement is ready but the generated documents are unsigned:
-    downloads take the signed one instead."""
-    return (effective_signing_status(customer) != "signed" and bool(ag.signature_key(customer))
-            and bool((customer.get("uploads") or {}).get("np_stamp")) and not ag.missing_fields(customer))

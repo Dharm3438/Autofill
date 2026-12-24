@@ -13,6 +13,10 @@ export const listDocs = (customerId) =>
 export const getBundleLinks = (customerId) =>
   api.get(`/documents/download/${customerId}/links`)
 
+// The customer's quotation values, before signing too.
+export const getQuotationValues = (customerId) =>
+  api.get(`/documents/quotation/${customerId}`)
+
 // Server-built version: the fallback if the direct R2 route fails.
 export const downloadZip = (customerId) =>
   api.get(`/documents/download/${customerId}/zip`, { responseType: 'blob' })

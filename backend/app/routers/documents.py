@@ -25,15 +25,12 @@ from ..services.doc_generation import (
     required_fields_by_document,
     NP_FIRST_PAGE_SUFFIX as _NP_FIRST_PAGE_SUFFIX,
     NP_AGREEMENT_SUFFIX as _NP_AGREEMENT_SUFFIX,
-    zip_name,
     UPLOAD_PREFIX as _UPLOAD_PREFIX,
     merge_pdf_front,
-    sanitize,
 )
 from ..services.pdf_work import run_pdf
-from ..services.office_docs import docs_changed, wants_signed_agreement
-from ..services.agreement import AGREEMENT_FIELDS
-from ..services.signed_docs import effective_signing_status, needs_signed_generation
+from ..services.office_docs import docs_changed
+from ..services.signed_docs import effective_signing_status, needs_signed_generation, signing_problem
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -104,7 +101,6 @@ async def get_doc_status(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _STATUS_FIELDS)
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
-    from ..services.signed_docs import signing_problem
     return {"success": True, "data": {
         "doc_status": effective_doc_status(customer),
         "r2_prefix": customer.get("r2_prefix"),
@@ -167,14 +163,31 @@ async def np_first_page_link(customer_id: str, _=Depends(require(P.DOCUMENTS_MAN
     return {"success": True, "data": {"url": url}}
 
 
+def require_signed(customer: dict) -> None:
+    """Only signed documents leave the app: 409 until the stored files carry the
+    customer's signature and Aadhaar photos (services/signed_docs.py). Once
+    unzipped, an unsigned copy looks just like the signed one."""
+    if generation_running(customer):
+        raise HTTPException(status_code=409, detail="The documents are being made. Try again in a minute.")
+    if effective_signing_status(customer) != "signed":
+        why = signing_problem(customer)
+        raise HTTPException(status_code=409, detail=(
+            f"Not signed yet: {why}" if why else
+            "Not signed yet. Send the signing link, or add the signature and Aadhaar photos in Documents."))
+
+
+_SIGNED_FIELDS = {f: 1 for f in ("r2_prefix", "signing_status", "signing_problem", "doc_status", "doc_started_at")}
+
+
 async def _np_agreement_parts(customer_id: str) -> tuple[dict, dict | None]:
     """The generated NP Agreement (pages 2+) and its generated first page
     (None for documents made before the first page existed). Never the
     stamped upload: this is the copy printed onto stamp paper."""
     db = get_db()
-    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, {"r2_prefix": 1})
+    customer = await db.customers.find_one({"_id": parse_object_id(customer_id)}, _SIGNED_FIELDS)
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
+    require_signed(customer)
     prefix = customer["r2_prefix"]
     objects = [o for o in await asyncio.to_thread(storage.list_objects, prefix)
                if not o["key"].startswith(prefix + _UPLOAD_PREFIX)]
@@ -187,7 +200,7 @@ async def _np_agreement_parts(customer_id: str) -> tuple[dict, dict | None]:
 
 @router.get("/download/{customer_id}/np-agreement/links")
 async def np_agreement_links(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE))):
-    """The whole filled (unsigned) NP Agreement for printing, as direct R2
+    """The whole NP Agreement (signed customers only) for printing, as direct R2
     links: the browser puts the first page in front of the rest and opens it,
     so the PDF doesn't pass through this server."""
     agreement, first = await _np_agreement_parts(customer_id)
@@ -226,35 +239,29 @@ async def download_links(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
 
+    require_signed(customer)
     files = await bundle_links(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not files:
         raise HTTPException(status_code=404, detail="No documents found")
-    agreement = await _signed_agreement(customer)
-    if agreement:
-        name, key = agreement
-        files = [f for f in files if f["name"] != name]
-        files.append({"name": name, "url": storage.presigned_url(key, DOWNLOAD_LINK_SECONDS)})
     # The quotation (bank loans) is drawn in the browser from these values and
     # added to the zip; {missing} when the customer lacks what it needs.
     return {"success": True, "data": {"files": files,
-                                      "signed": effective_signing_status(customer) == "signed",
+                                      "signed": True,
                                       "datasheet": datasheet_links(customer),
                                       "quotation": customer_quotation(customer)}}
 
 
-_LINKS_FIELDS = {f: 1 for f in ("r2_prefix", "uploads", "agreement_signature", "signing_status", "signed_by",
-                                "link_signed_at", "doc_status", "doc_started_at", "TOTAL_PANEL_CAPACITY",
-                                *AGREEMENT_FIELDS, *CUSTOMER_QUOTATION_FIELDS)}
+_LINKS_FIELDS = {**_SIGNED_FIELDS, **{f: 1 for f in CUSTOMER_QUOTATION_FIELDS}}
 
 
-async def _signed_agreement(customer: dict) -> tuple[str, str] | None:
-    """(name in the bundle, R2 key) of the signed agreement when it is ready but
-    the generated one isn't signed: every download gives the signed one."""
-    if not wants_signed_agreement(customer):
-        return None
-    from .agreement import store_signed_agreement
-    name = zip_name("NP_Agreement", sanitize(customer["CONSUMER_NAME"]) + _NP_AGREEMENT_SUFFIX)
-    return name, await store_signed_agreement(customer)
+@router.get("/quotation/{customer_id}")
+async def get_quotation(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE))):
+    """The customer's quotation on its own (bank loans): needs no signature, so
+    it can be downloaded before signing. Drawn in the browser from these values."""
+    customer = await get_db().customers.find_one({"_id": parse_object_id(customer_id)}, _LINKS_FIELDS)
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return {"success": True, "data": customer_quotation(customer)}
 
 
 def datasheet_links(customer: dict) -> dict:
@@ -302,14 +309,10 @@ async def download_zip(customer_id: str, _=Depends(require(P.DOCUMENTS_MANAGE)))
     if not customer or not customer.get("r2_prefix"):
         raise HTTPException(status_code=404, detail="No documents found")
 
+    require_signed(customer)
     bundle = await build_customer_bundle(customer["r2_prefix"], customer.get("CONSUMER_NAME"))
     if not bundle:
         raise HTTPException(status_code=404, detail="No documents found")
-    agreement = await _signed_agreement(customer)
-    if agreement:
-        name, key = agreement
-        bundle = [b for b in bundle if b[0] != name]
-        bundle.append((name, await asyncio.to_thread(storage.download_bytes, key)))
     sheet = await datasheet_file(customer)
     if sheet:
         bundle.append(sheet)
