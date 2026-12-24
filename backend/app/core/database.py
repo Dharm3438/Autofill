@@ -62,6 +62,9 @@ INDEXES = [
     # the page lists the latest sends.
     ("dealer_update_sends", "daily_key", {"unique": True, **_PARTIAL_STR("daily_key")}),
     ("dealer_update_sends", [("day", -1), ("at", -1)], {}),
+    # Worker payments: one entry per form (a repeated send), a worker's entries.
+    ("worker_payments", "client_key", {"unique": True, **_PARTIAL_STR("client_key")}),
+    ("worker_payments", [("worker_id", 1), ("date", -1)], {}),
     ("quotations", "created_at", {}),                      # admin: everyone's, newest first
     ("quotations", [("created_by", 1), ("created_at", -1)], {}),  # your own, newest first
     # Activity log, kept for good (no expiry): the Activity page and the digest

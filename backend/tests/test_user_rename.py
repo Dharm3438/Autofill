@@ -70,7 +70,7 @@ class RenameUserTest(unittest.TestCase):
     def setUp(self):
         self.raw = mongomock.MongoClient().db
         self.db = type("DB", (), {n: _Coll(getattr(self.raw, n))
-                                  for n in ("users", "activity_log", "customers", "quotations")})()
+                                  for n in ("users", "activity_log", "customers", "quotations", "worker_payments")})()
         # Two people called "Indresh": the one being renamed and an admin.
         self.me = self.raw.users.insert_one({"name": "Indresh", "username": "asus", "email": "a@x.com"}).inserted_id
         self.other = self.raw.users.insert_one({"name": "Indresh", "username": "ind", "email": "b@x.com"}).inserted_id

@@ -27,8 +27,8 @@ so ids, dates, ints and floats come back with exactly the same types. Each
 collection's indexes and a checksum of each file go in manifest.json.
 
 What restore puts back by default: the customer data — customers,
-signing_submissions, catalog_items (the dropdown lists an import adds to) and
-quotations (older backups lack it, so they leave it alone). Each of those collections is replaced with the snapshot's copy, so
+signing_submissions, catalog_items (the dropdown lists an import adds to),
+quotations and worker_payments (older backups lack them, so they leave them alone). Each of those collections is replaced with the snapshot's copy, so
 anything added after the snapshot is removed. Users are left alone (restoring
 them would undo password changes and role edits) unless you pass
 --include-users. Files in Cloudflare R2 are not saved or touched.
@@ -53,7 +53,7 @@ FORMAT = "solar-docs-db-backup/1"
 # Short-lived auth data: worthless in a backup and wrong to bring back.
 SKIPPED = {"auth_codes", "auth_attempts"}
 # What `restore` replaces unless told otherwise.
-CUSTOMER_DATA = ("customers", "signing_submissions", "catalog_items", "quotations")
+CUSTOMER_DATA = ("customers", "signing_submissions", "catalog_items", "quotations", "worker_payments")
 # Index options that describe the server, not the index.
 _INDEX_META = {"key", "v", "ns"}
 

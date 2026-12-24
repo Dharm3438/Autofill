@@ -1,13 +1,14 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, ListChecks, Users, Wrench, FileText, HandCoins, TrendingUp, History, ShieldCheck, HardHat, BadgeCheck,
-  MessageCircle, Sun, Moon, LogOut, PanelLeftClose, PanelLeftOpen, X,
+  MessageCircle, Sun, Moon, LogOut, PanelLeftClose, PanelLeftOpen, Wallet, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 import { logout } from '../api/auth'
 import { PERM, CUSTOMERS_VIEW, ROLE_NAMES } from '../utils/access'
+import { useWorkerPay } from '../utils/useWorkerPay'
 import { useSiteWorkLook } from '../utils/siteWorkBadge'
 
 // Every page in the app, grouped. A link shows only for someone who can open
@@ -25,6 +26,8 @@ const GROUPS = [
   ] },
   { label: 'Money', links: [
     { path: '/payments', Icon: HandCoins, label: 'Request payments', perm: PERM.PAYMENTS_MANAGE },
+    // Not a page: opens the Worker payments window over the page you are on.
+    { window: 'workerPay', Icon: Wallet, label: 'Worker payments', perm: PERM.WORKER_PAYMENTS_RECORD },
     { path: '/sales', Icon: TrendingUp, label: 'Sales', perm: PERM.SALES_VIEW },
     { path: '/portal', Icon: BadgeCheck, label: 'Portal', perm: PERM.SUBSIDY_CHECK },
     { path: '/dealer-updates', Icon: MessageCircle, label: 'Dealer WhatsApp', perm: PERM.DEALER_UPDATES },
@@ -43,6 +46,7 @@ export default function Sidebar({ expanded, onToggle, mobileOpen, onMobileClose 
   const { user, setUser, can } = useAuth()
   const { isDark, toggleTheme } = useTheme()
   const navigate = useNavigate()
+  const openWorkerPay = useWorkerPay()
   // Site work: how many customers need a look (amber count beside the link).
   const siteWorkLook = useSiteWorkLook(can(PERM.SITE_REVIEW))
   const badges = { siteWork: siteWorkLook ? { n: siteWorkLook, title: `${siteWorkLook} need a look` } : null }
@@ -102,7 +106,19 @@ export default function Sidebar({ expanded, onToggle, mobileOpen, onMobileClose 
             {/* Collapsed: a thin line stands in for the group title. */}
             {!expanded && i > 0 && <div className="hidden md:block h-px bg-white/10 mx-2 -mt-2 mb-2" />}
             <div className="space-y-0.5">
-              {g.links.map((link) => (
+              {g.links.map((link) => (link.window ? (
+                <button
+                  key={link.window}
+                  type="button"
+                  onClick={() => { onMobileClose?.(); openWorkerPay() }}
+                  title={expanded ? undefined : link.label}
+                  aria-label={link.label}
+                  className={`w-full flex items-center gap-3 h-10 px-3 rounded-lg text-sm font-medium text-white/70 hover:bg-white/[.06] hover:text-white transition-colors ${iconOnly}`}
+                >
+                  <link.Icon className="w-[18px] h-[18px] flex-shrink-0" />
+                  <span className={`truncate flex-1 text-left ${label}`}>{link.label}</span>
+                </button>
+              ) : (
                 <NavLink
                   key={link.path}
                   to={link.path}
@@ -134,7 +150,7 @@ export default function Sidebar({ expanded, onToggle, mobileOpen, onMobileClose 
                     )
                   }}
                 </NavLink>
-              ))}
+              )))}
             </div>
           </div>
         ))}

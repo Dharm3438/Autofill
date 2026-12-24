@@ -260,7 +260,8 @@ class RoleMatrixTest(unittest.TestCase):
 
     def test_installation(self):
         p = user_permissions(make_user("installation"))
-        self.assertEqual(p, {P.INSTALLATIONS_READ, P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD, P.QUOTATIONS_MANAGE})
+        self.assertEqual(p, {P.INSTALLATIONS_READ, P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD,
+                             P.WORKER_PAYMENTS_RECORD, P.QUOTATIONS_MANAGE})
 
     def test_dealer_views_own_customers_and_adds_new(self):
         self.assertEqual(user_permissions(make_user("dealer")), {

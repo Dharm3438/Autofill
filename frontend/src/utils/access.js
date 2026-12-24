@@ -31,6 +31,8 @@ export const PERM = {
   INVOICES_MANAGE: 'invoices:manage',     // admin: tax invoices (Payment card → Invoice)
   SUBSIDY_CHECK: 'subsidy:check',         // admin: Subsidy check page (portal MIS → Subsidy Received)
   DEALER_UPDATES: 'dealer_updates:manage', // admin: daily WhatsApp update to dealers
+  WORKER_PAYMENTS_RECORD: 'worker_payments:record', // admin + installation: worker accounts, enter / correct payments
+  WORKER_PAYMENTS_MANAGE: 'worker_payments:manage', // admin: delete them, rates, opening balances, totals
   SITE_REVIEW: 'site:review',             // admin: site links for workers + the Site work page
 }
 

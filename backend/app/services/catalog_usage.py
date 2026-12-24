@@ -90,6 +90,9 @@ async def usage(db, item: dict) -> dict:
     cities = 0
     if item["type"] == "district":
         cities = await db.catalog_items.count_documents({"type": "city", "parent": text_match(item["value"])})
+    payments = 0
+    if item["type"] == "worker":
+        payments = await db.worker_payments.count_documents({"worker_id": str(item["_id"])})
     in_list = await db.catalog_items.count_documents({"type": item["type"]})
 
     delete_reason = None
@@ -98,6 +101,8 @@ async def usage(db, item: dict) -> dict:
         who = "worked on or been assigned to" if item["type"] == "worker" else "used by"
         delete_reason = (f"{'Has' if item['type'] == 'worker' else 'Is'} {who} "
                          f"{customers} customer{'s' if customers != 1 else ''}")
+    elif payments:
+        delete_reason = f"Has {payments} worker payment{'s' if payments != 1 else ''} saved"
     elif cities:
         delete_reason = f"{cities} cit{'ies are' if cities != 1 else 'y is'} filed under it"
     elif in_list <= 1:
