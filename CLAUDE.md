@@ -117,7 +117,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   updates every copy **by the person's id** (never by the old name: two people can share a name): `activity_log.user_name`
   (+ `detail.target` / deleted-customer `detail.record`), `customers.created_by_name`, `customer_saved.by_name`,
   `payments_saved.by_name`, `on_hold.by_name`, `today_assign.<job>.by_name`, `invoice.created_by_name /
-  updated_by_name`, `quotations.created_by_name`. It is idempotent (run it again to repair a record written mid-rename)
+  updated_by_name`, `quotations.created_by_name`, `worker_payments.created_by_name / updated_by_name`. It is idempotent (run it again to repair a record written mid-rename)
   and has a `dry_run` that only counts.
 - Three entry points, one function: admin Users page → Edit → Name (`PUT /api/users/{id}` `{name}`, confirm popup),
   Account page → Name (`PUT /api/auth/me/name`), and the server script
@@ -974,6 +974,26 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   follows (WhatsApp keeps only the text there otherwise). The message is also copied; a fetch or share failure shows
   its reason in red (never falls back to a message-only share).
   Tests: `backend/tests/test_site_capture.py`.
+- **Worker payments** (`models/worker_pay.py`, `services/worker_pay.py`, `routers/worker_payments.py`, `components/workerPay/`):
+  what each worker earned, was given and is owed. **Not a page**: one self-contained `WorkerPayPanel` shown in the window the side
+  menu's Money → Worker payments opens over any page (`WorkerPayProvider` in `Layout`; from any component
+  `useWorkerPay()({workerId, pay})`), as Site work's **Payments** tab, and reached from the **Worker cost** card in Manage
+  (`SiteWorkerPay`: who did what on that site, its amount, the gattu count). To put it elsewhere, render the panel or call the hook.
+  **The account is worked out, never stored** (`account_data`): opening + earned − given; below zero = an advance. Earned = every
+  job a worker is "Done by" on (name matched to the Workers list, case ignored) dated on or after the start date
+  (`DEFAULT_START` 2027-01-01, admin can change it; a tick without a date = India's day it was ticked), old and on-hold customers too; a deleted
+  customer's work leaves the account. Rates (`DEFAULT_RATES`, same for everyone; `job_pay`, JS copy `sitePay` in `RatesForm.jsx`
+  for "Try a site" only): structure ₹1,000 × SOLAR_CAPACITY, colour ₹800 per 3 kW by kW, gattu (cement grouting) ₹550 × the
+  customer's `gattu_count` (4 when unset), wiring ₹3,000 per site once the whole wiring group is done, to the Solar Wiring worker
+  (the inverter pays nothing extra), panels ₹1,000 up to 6 + ₹150 each above; net meter and office steps nothing. Rates are
+  versions with a from-date in `app_meta` `worker_pay` {start, versions[], opening{worker id: ₹}}, so a new rate leaves earlier
+  work alone. Work nobody can be paid for (no name, not on the Workers list, no kW / panels) is listed on top (`problems`).
+  Payments are the `worker_payments` collection (worker, whole ₹, date, cash / online / cheque, note), **never split between sites**
+  and never mixed with customers' `received_payments`; one dated before the start is shown, not counted. Same worker + amount +
+  date asks first (409 `conflict: "duplicate"`), `client_key` stops a double send, edits carry `base` (`updated_at`).
+  **Admin only for now** (first version). `worker_payments:record` sees accounts, enters and edits, sets gattu; `worker_payments:manage`
+  deletes, sets rates, start date and opening balances, sees the totals. A worker with payments can only be hidden.
+  Tests: `backend/tests/test_worker_payments.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `services/invoice_no.py`, `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
   {invoice_no, date, total, customer_gstin, lines[{key, description, details[], serials[], note, hsn, qty, unit, amount, gst_rate}],
@@ -1173,6 +1193,11 @@ submitted_at, ip_address
 - `GET /api/invoices/{customer_id}`       — customer details, received total, the saved invoice (+ `totals`) or a pre-filled `draft`
 - `PUT /api/invoices/{customer_id}`       — save `{date, total, customer_gstin?, lines[], base_updated_at}`; a new invoice is numbered here (`INV/<FY>/5000…`)
 - `PUT /api/invoices/{customer_id}/mark`  — `{what: sent|printed}`
+
+### Worker payments (admin only for now; `worker_payments:record`, the last three `worker_payments:manage`)
+- `GET /api/worker-payments` · `GET .../worker/{id}` · `GET .../customer/{id}` · `PUT .../customer/{id}/gattu` `{count, base}`
+- `POST /api/worker-payments` · `PUT .../{id}` — `{worker_id, amount, date, mode, note, client_key?, confirm_duplicate?, base?}`
+- `DELETE .../{id}` · `PUT .../settings` `{start, rates_from, rates, base}` · `PUT .../opening/{worker_id}` `{amount, base}`
 
 ### Users (admin only)
 - `GET /api/users`                   — list users + available roles
@@ -1436,7 +1461,7 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
   converts old free-text values to the typed format.
 - Before any bulk change (import, migration) take an exact snapshot with `backend/scripts/db_backup.py`
   (`backup`, `verify --backup DIR [--db NAME]`, `restore --backup DIR [--target-db NAME_test]`,
-  `drop-test-db`). Restore replaces customers, signing_submissions, catalog_items and quotations
+  `drop-test-db`). Restore replaces customers, signing_submissions, catalog_items, quotations and worker_payments
   (users only with `--include-users`), snapshots the live state first, and asks for RESTORE.
   No R2 files. Tests: `backend/tests/test_db_backup.py`.
 - **LibreOffice is not in the Docker image.** The old DOCX pipeline (`libreoffice --headless --convert-to pdf`) is still in

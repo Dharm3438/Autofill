@@ -49,6 +49,8 @@ class P:
     ACTIVITY_VIEW = "activity:view"            # Activity page: what everyone did on a day, old → new values (admin only)
     SUBSIDY_CHECK = "subsidy:check"            # Subsidy check: upload the portal MIS, tick Subsidy Received (admin only)
     DEALER_UPDATES = "dealer_updates:manage"  # Dealer updates: daily WhatsApp to dealers, preview / test / send (admin only)
+    WORKER_PAYMENTS_RECORD = "worker_payments:record"  # Worker payments: see accounts, enter / correct payments (admin only for now; add it to a role below to open it up)
+    WORKER_PAYMENTS_MANAGE = "worker_payments:manage"  # Worker payments: delete, rates, opening balances, totals (admin only)
     SITE_REVIEW = "site:review"                # Site work: send workers the site link, review / correct what they sent (admin only)
 
 

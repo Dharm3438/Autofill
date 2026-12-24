@@ -4,6 +4,7 @@ import SimilarBadge from '../components/SimilarBadge'
 import toast from 'react-hot-toast'
 import { cancelSiteLink, listSiteWork, siteWorkTeam } from '../api/site'
 import SiteReviewPanel from '../components/site/SiteReviewPanel'
+import WorkerPayPanel from '../components/workerPay/WorkerPayPanel'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { useConfirm } from '../utils/useConfirm'
@@ -13,16 +14,18 @@ import {
 } from '../utils/siteWork'
 
 // Site work (admin, `site:review`): what the workers sent back from their
-// site links (made by Send on the Today page). Three views:
+// site links (made by Send on the Today page). Four views:
 //   Came back    — one row per customer something came back from;
 //   Waiting      — one row per job out on a link, nothing back yet (copy /
 //                  cancel the link here);
 //   Team summary — per worker, what came back in a period (panels and
-//                  inverters in units).
+//                  inverters in units);
+//   Payments     — what each worker earned, was given and is owed
+//                  (components/workerPay, the same panel as the side menu's window).
 // The list is paged on the server (GET /api/site-work): only one page comes
 // to the browser. A row opens the review panel (components/site/SiteReviewPanel).
 
-const VIEWS = [['back', 'Came back'], ['waiting', 'Waiting'], ['team', 'Team summary']]
+const VIEWS = [['back', 'Came back'], ['waiting', 'Waiting'], ['team', 'Team summary'], ['pay', 'Payments']]
 const PAGE_SIZES = [10, 20, 50]
 const SORTS = { back: [['latest', 'Latest first'], ['oldest', 'Oldest first'], ['name', 'Name A–Z']],
   waiting: [['oldest', 'Waiting longest'], ['latest', 'Sent latest'], ['name', 'Name A–Z']] }
@@ -81,7 +84,7 @@ export default function SiteWorkPage() {
   }, [search, debounced])
 
   // The list (Came back / Waiting). Team summary keeps the last counts.
-  const listView = view === 'team' ? null : view
+  const listView = view === 'team' || view === 'pay' ? null : view
   const request = listView && JSON.stringify([listView, debounced, worker, job, look, dcrPending, rtsPending, sort, page, limit, reloadKey])
   // Loading = what is shown doesn't answer the current request yet (the old
   // page stays on screen, dimmed, until the new one arrives).
@@ -154,7 +157,7 @@ export default function SiteWorkPage() {
             })}
           </div>
 
-          {view !== 'team' && (
+          {listView && (
             <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:flex-1 lg:justify-end py-2">
               <label className="relative w-full sm:w-auto sm:flex-1 min-w-[200px] lg:max-w-sm">
                 <span className="sr-only">Search</span>
@@ -206,7 +209,9 @@ export default function SiteWorkPage() {
         )}
         {view === 'team' && <TeamView onWorker={(w) => { setWorker(w); setJob(''); setSearch(''); setDebounced(''); setPage(1); pickView('back') }} />}
 
-        {view !== 'team' && data && data.view === view && data.total > 0 && (
+        {view === 'pay' && <WorkerPayPanel />}
+
+        {listView && data && data.view === view && data.total > 0 && (
           <Pager data={data} page={page} setPage={setPage} limit={limit}
             setLimit={(n) => { setLimit(n); remember('siteWork.limit', n); setPage(1) }}
             noun={view === 'back' ? 'customer' : 'job'} />

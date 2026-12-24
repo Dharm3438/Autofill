@@ -4,6 +4,7 @@ import { Menu, Sun } from 'lucide-react'
 import Sidebar from './Sidebar'
 import { VerifyEmailBanner } from './AccountNotices'
 import ErrorBoundary from './ErrorBoundary'
+import WorkerPayProvider from './workerPay/WorkerPayProvider'
 
 // Icons-only side menu by default; opening it is remembered on this device.
 // Storage can be unavailable (private window).
@@ -28,6 +29,7 @@ export default function Layout({ children }) {
   }
 
   return (
+    <WorkerPayProvider>
     <div className="min-h-screen">
       <Sidebar
         expanded={expanded}
@@ -58,5 +60,6 @@ export default function Layout({ children }) {
         <main className="flex-1 min-w-0"><ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary></main>
       </div>
     </div>
+    </WorkerPayProvider>
   )
 }

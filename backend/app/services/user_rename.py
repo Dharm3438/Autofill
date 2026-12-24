@@ -15,6 +15,7 @@ goes through `rename_user`, which fixes them all in one place:
     customers.today_assign.<job>.by_name      (.by)
     customers.invoice.created_by_name / updated_by_name  (.created_by / .updated_by)
     quotations.created_by_name                (created_by)
+    worker_payments.created_by_name / updated_by_name  (created_by / updated_by)
 
 Records are matched by the person's id, never by the old name, so another
 person with the same name is never touched. Invoices written before they
@@ -120,6 +121,8 @@ async def rename_user(db, user_id, new_name: str, dry_run: bool = False) -> dict
         for job in JOB_WORKER_STEP
     ])
     counts["quotations"] = await _set(db.quotations, {"created_by": uid}, "created_by_name", new_name, dry_run)
+    counts["worker_payments"] = sum([
+        await _set(db.worker_payments, {who: uid}, f"{who}_name", new_name, dry_run) for who in ("created_by", "updated_by")])
     counts["invoices"], unresolved = await _rename_invoices(db, uid, user["_id"], old_names, new_name, dry_run)
     counts["invoices_unresolved"] = unresolved
 

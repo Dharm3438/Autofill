@@ -56,6 +56,12 @@ ACTION_CATEGORY = {
     "payments_import_undone": "pay",
     "receipt_sent": "pay",
     "receipt_printed": "pay",
+    "worker_payment_added": "pay",
+    "worker_payment_updated": "pay",
+    "worker_payment_deleted": "pay",
+    "worker_rates_changed": "pay",
+    "worker_opening_changed": "pay",
+    "gattu_changed": "step",
     "invoice_saved": "pay",
     "invoice_sent": "pay",
     "dealer_update_sent": "pay",
@@ -106,6 +112,12 @@ VERBS = {
     "payments_import_undone": "undid the Tally payment import for",
     "receipt_sent": "sent a payment receipt to",
     "receipt_printed": "printed a payment receipt for",
+    "worker_payment_added": "entered a payment to worker",
+    "worker_payment_updated": "edited a payment to worker",
+    "worker_payment_deleted": "deleted a payment to worker",
+    "worker_rates_changed": "changed the worker rates",
+    "worker_opening_changed": "changed the opening balance of worker",
+    "gattu_changed": "changed the gattu count of",
     "invoice_saved": "saved the tax invoice for",
     "dealer_update_sent": "sent a dealer their WhatsApp update",
     "dealer_updates_sent": "sent the dealers their daily WhatsApp update",
@@ -139,7 +151,8 @@ DERIVED_FIELDS = frozenset({
     "TOTAL_PANEL_CAPACITY", "INVERTER_GUARANTEE", "PANEL_GUARANTEE", "INSTALLATION_DATE",
     "REGISTERED_DATE", "customer_category",
 })
-MONEY_FIELDS = frozenset({"SYSTEM_COST", "AGREEMENT_SYSTEM_COST", "total", "total_pay", "subsidy"})
+MONEY_FIELDS = frozenset({"SYSTEM_COST", "AGREEMENT_SYSTEM_COST", "total", "total_pay", "subsidy", "amount",
+                          "structure_per_kw", "colour_per_3kw", "gattu_each", "wiring_site", "panel_base", "panel_extra"})
 KW_FIELDS = frozenset({"SOLAR_CAPACITY", "SANCTIONED_CAPACITY", "INVERTER_CAPACITY", "kw", "system_kw"})
 UPLOAD_KINDS = {"installation": "Installation photo", "np_stamp": "Stamped NP page", "dcr": "DCR",
                 "aadhar": "Aadhaar photo"}
@@ -152,6 +165,10 @@ OTHER_LABELS = {"roles": "Roles", "is_active": "Active", "dealer_name": "Dealer"
                 "name": "Name", "kw": "System kW", "total": "Total pay", "warranty": "Warranty",
                 "active": "Shown in lists", "parent": "District", "phone": "Mobile", "tasks": "Does",
                 "customer_name": "Customer name", "customer_phone": "Customer mobile",
+                "worker_name": "Worker", "amount": "Amount", "date": "Date", "mode": "Mode", "note": "Note",
+                "structure_per_kw": "Structure per kW", "colour_per_3kw": "Colour per 3 kW", "gattu_each": "Gattu, each",
+                "wiring_site": "Wiring per site", "panel_base": "Panels, up to 6", "panel_extra": "Each extra panel",
+                "start": "Count work from",
                 "system_kw": "System kW", "total_pay": "Total pay", "subsidy": "Subsidy"}
 
 DASH = "—"
@@ -199,7 +216,9 @@ def show_value(field: str, v) -> str:
             return fmt_number(v) + " kW"
         if field == "PANEL_WATT":
             return fmt_number(v) + " W"
-        if field.endswith("_DATE") or field == "date":
+        if field == "mode":
+            return PAYMENT_MODES.get(v, str(v))
+        if field.endswith("_DATE") or field in ("date", "start"):
             return fmt_date(v)
     except (TypeError, ValueError):
         pass
@@ -366,6 +385,19 @@ def describe(a: dict, created: dict | None = None) -> dict:
                 note = f"{d['removed_count']} payment(s) removed · ₹{fmt_inr(d.get('removed_amount') or 0)}"
             else:
                 note = "Payment details edited"
+    elif action in ("worker_payment_added", "worker_payment_updated", "worker_payment_deleted"):
+        subject = d.get("worker") or "a worker"
+        note = " · ".join(x for x in (_payment_text(d), d.get("note")) if x)
+        changes = _field_rows(d.get("changes"))
+    elif action == "worker_rates_changed":
+        changes = _field_rows(d.get("changes"))
+        note = f"For work done from {show_value('date', d.get('from_day'))}" if set(d.get("changes") or {}) - {"start"} else ""
+    elif action == "worker_opening_changed":
+        subject = d.get("worker") or "a worker"
+        changes = [{"label": "Opening balance", "from": show_value("amount", d.get("from")),
+                    "to": show_value("amount", d.get("to"))}]
+    elif action == "gattu_changed":
+        changes = [{"label": "Gattu", "from": show_value("gattu", d.get("from")), "to": show_value("gattu", d.get("to"))}]
     elif action in ("receipt_sent", "receipt_printed"):
         note = f"Receipt {d['receipt_no']}" if d.get("receipt_no") else ""
         if action == "receipt_sent":
@@ -527,6 +559,7 @@ _SUMMARY = [
     ("receipt_sent", "receipt sent", "receipts sent"),
     ("receipt_printed", "receipt printed", "receipts printed"),
     ("invoice_saved", "invoice", "invoices"),
+    ("worker_payment_added", "worker payment", "worker payments"),
     ("documents_generated", "document set", "document sets"),
     ("file_uploaded", "upload", "uploads"),
     ("signing_link_sent", "signing link", "signing links"),

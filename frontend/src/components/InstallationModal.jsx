@@ -18,6 +18,9 @@ import {
 import { fmtDate } from '../utils/format'
 import HoldSection from './HoldSection'
 import PaymentCard from './PaymentCard'
+import SiteWorkerPay from './workerPay/SiteWorkerPay'
+import { useAuth } from '../context/AuthContext'
+import { PERM } from '../utils/access'
 import { useConfirm } from '../utils/useConfirm'
 import { EARLIEST_WORK_DAY, localToday, workDayProblem } from '../utils/workDay'
 import { adoptSteps as adoptStepsPlan, groupShared, toItems } from '../utils/stepEdits'
@@ -206,6 +209,7 @@ function SourceBadge({ step }) {
 
 // readOnly (dealers, documents staff): the same window, nothing can be ticked, typed or saved.
 export default function InstallationModal({ customer, canPayments = false, canHold = false, readOnly = false, onClose, onChanged }) {
+  const { can } = useAuth()
   const [steps, setSteps] = useState([])      // server truth (with labels)
   const [edits, setEdits] = useState({})      // step key -> { status, completed_date, performed_by }
   const [groupEdits, setGroupEdits] = useState({})  // group key -> { completed_date, performed_by } (shared)
@@ -953,6 +957,13 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                       readOnly={readOnly}
                       onChange={() => { changedRef.current = true }}
                       onDirtyChange={setPayDirty}
+                    />
+                  )}
+                  {/* What the workers earned here (admin only for now) */}
+                  {canPayments && !readOnly && can(PERM.WORKER_PAYMENTS_RECORD) && (
+                    <SiteWorkerPay
+                      customerId={customer.id}
+                      version={steps.map((s) => (s.status === 'done' ? `${s.completed_date}${s.performed_by}` : '')).join('|')}
                     />
                   )}
                   {/* On hold — admin only, last so it isn't clicked by mistake */}

@@ -23,7 +23,7 @@ from fastapi.routing import APIRoute  # noqa: E402
 
 from app.main import app  # noqa: E402
 from app.core import database  # noqa: E402
-from app.core.permissions import P, require, user_permissions  # noqa: E402
+from app.core.permissions import ROLE_PERMISSIONS, P, require, user_permissions  # noqa: E402
 from app.models.customer import CustomerCreate, CustomerUpdate  # noqa: E402
 from app.models.user import UserAccessUpdate  # noqa: E402
 from app.routers import customers, users  # noqa: E402
@@ -260,7 +260,13 @@ class RoleMatrixTest(unittest.TestCase):
 
     def test_installation(self):
         p = user_permissions(make_user("installation"))
-        self.assertEqual(p, {P.INSTALLATIONS_READ, P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD, P.QUOTATIONS_MANAGE})
+        self.assertEqual(p, {P.INSTALLATIONS_READ, P.INSTALLATIONS_WRITE, P.PAYMENTS_RECORD,
+                             P.QUOTATIONS_MANAGE})
+
+    def test_worker_payments_are_admin_only_for_now(self):
+        for perm in (P.WORKER_PAYMENTS_RECORD, P.WORKER_PAYMENTS_MANAGE):
+            holders = {r for r in ROLE_PERMISSIONS if perm in user_permissions(make_user(r))}
+            self.assertEqual(holders, {"admin"})
 
     def test_dealer_views_own_customers_and_adds_new(self):
         self.assertEqual(user_permissions(make_user("dealer")), {
