@@ -138,7 +138,7 @@ class EndpointTests(unittest.TestCase):
     def setUp(self):
         self.db = FakeDB()
         self.cid = ObjectId()
-        run(self.db.customers.insert_one({"_id": self.cid, "r2_prefix": PREFIX, **CUSTOMER}))
+        run(self.db.customers.insert_one({"_id": self.cid, "r2_prefix": PREFIX, "signing_status": "signed", **CUSTOMER}))
         self._index = mock.patch.object(ds, "load_index", lambda: INDEX)
         self._index.start()
         self.addCleanup(self._index.stop)

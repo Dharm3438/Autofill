@@ -3,7 +3,8 @@ import { X, FileText, Loader2, ImagePlus, Download, Send, FileSignature, AlertTr
 import toast from 'react-hot-toast'
 import { saveAgreementSignature } from '../api/agreement'
 import { getOfficeDocs, saveAadhaar, buildOfficeDocs } from '../api/officeDocs'
-import { generateDocs } from '../api/documents'
+import { getQuotationValues } from '../api/documents'
+import { saveQuotation } from '../utils/directDownload'
 import { FIELDS_BY_KEY } from '../utils/customerFields'
 import { loadPicture } from '../utils/signatureImage'
 import { fmtLocalDay } from '../utils/format'
@@ -20,7 +21,8 @@ const listed = (items) => items.join(', ').replace(/, ([^,]*)$/, ' and $1')
  * signature (the agreement's, when there is one), both Aadhaar photos and the
  * agreement, then Build and download. The signing link does the same job from
  * the customer's phone, and what they give there is used instead of this
- * (backend: services/office_docs.py). Unsigned copies can be downloaded any time.
+ * (backend: services/office_docs.py). Nothing unsigned can be
+ * downloaded; only a bank loan customer's quotation, which carries no signature.
  */
 export default function DocumentsModal({ customer, canEdit, canSign, canUpload, onClose, onSaved, onPatch, onDownload, onAgreement, onUploads, onSendLink }) {
   const [state, setState] = useState(null)
@@ -151,15 +153,23 @@ export default function DocumentsModal({ customer, canEdit, canSign, canUpload, 
   const fields = missing.map((f) => typable(f.key)).filter(Boolean)
   const notes = missing.filter((f) => !typable(f.key) && !(f.key === 'TOTAL_PANEL_CAPACITY' && fields.some((x) => x.key === 'PANEL_WATT' || x.key === 'NO_OF_PANEL')))
   const usedIn = Object.fromEntries(missing.map((f) => [f.key, f.documents]))
-  // Documents left out last time whose details are in now: make them too.
-  const canMakeMore = (row?.docs_held || []).some((h) => !h.fields.some((l) => missing.some((m) => m.label === l)))
   const upToDate = signed && current
   const askAgreed = state && !state.agreed && !needs.length
 
   const build = () => makeAndDownload('build',
     upToDate ? null : () => buildOfficeDocs(customer.id, agreed), (r) => r.doc_status === 'complete' && r.signing_status === 'signed')
-  const unsigned = () => makeAndDownload('unsigned',
-    current && !canMakeMore ? null : () => generateDocs(customer.id), (r) => r.doc_status === 'complete')
+  async function quotation() {
+    setBusy('quotation')
+    try {
+      const { data } = (await getQuotationValues(customer.id)).data
+      if (data.missing) toast(data.missing, { icon: '⚠️', duration: 8000 })
+      else await saveQuotation(data, customer.CONSUMER_NAME)
+    } catch (err) {
+      toast.error(errorText(err, 'Failed to make the quotation'))
+    } finally {
+      if (live.current) setBusy('')
+    }
+  }
 
   function photoCard(what, title, image) {
     if (picking?.what === what) {
@@ -255,7 +265,7 @@ export default function DocumentsModal({ customer, canEdit, canSign, canUpload, 
                 <span className="flex-1 min-w-0 text-xs text-gray-600 dark:text-gray-300">
                   {agreementNeeds.length > 0 ? `Still needs ${listed(agreementNeeds)}.`
                     : agreement.changed.length > 0 ? `${listed(agreement.changed)} changed after page 1 was printed. Print it again on a new stamp paper.`
-                      : 'The stamped page and the signature are in. The signed agreement goes in every download.'}
+                      : 'The stamped page and the signature are in. Download the signed agreement from its window.'}
                 </span>
                 <button type="button" onClick={onAgreement} disabled={locked} className={outlineBtn}><FileSignature className="w-4 h-4" /> Open agreement</button>
               </div>
@@ -285,9 +295,9 @@ export default function DocumentsModal({ customer, canEdit, canSign, canUpload, 
                 <Send className="w-4 h-4" /> Send signing link
               </button>
             )}
-            {!signed && (
-              <button type="button" onClick={unsigned} disabled={!state || locked} className={outlineBtn}>
-                {busy === 'unsigned' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Unsigned copy
+            {!signed && customer.BANK_LOAN && (
+              <button type="button" onClick={quotation} disabled={!state || locked} className={outlineBtn}>
+                {busy === 'quotation' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Quotation
               </button>
             )}
             <button type="button" onClick={build} disabled={!state || locked || (!upToDate && (needs.length > 0 || (askAgreed && !agreed)))} className={solidBtn}>

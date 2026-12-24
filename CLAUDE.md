@@ -1212,11 +1212,12 @@ submitted_at, ip_address
   window). **Build and download** (`POST .../build {agreed}`) needs every detail, the stamped page, the signature, both Aadhaar
   photos and, once per signature, the tick "The customer has agreed to use this signature on all documents"
   (`office_signing` {at, by, agreed…, images}); it goes through `make_documents`, sets `signed` + `signed_by: "office"` and ticks
-  Documents Ready. **Unsigned copy** = the ordinary generation; its zip is `<Name>_documents_unsigned.zip` (`/links` answers
-  `signed`) and never carries the Aadhaar photos. **The signing link wins**: a submit sets `signed_by: "customer"` +
+  Documents Ready. **Only signed documents can be downloaded** (`require_signed` in `routers/documents.py`: `/links`, `/zip` and
+  the old `np-agreement` routes answer 409 with the reason until `effective_signing_status` is `signed`, and while documents are
+  being made; the row's Download is greyed out). Before signing only a BANK_LOAN customer's **Quotation** can be downloaded (its button in
+  this window; `GET /api/documents/quotation/{id}`), page 1 for the stamp paper and the signed agreement (Agreement window). **The signing link wins**: a submit sets `signed_by: "customer"` +
   `link_signed_at`, its signature / Aadhaar are used on every document including the agreement (`link_signed`), and the office
-  can't change them (409; send a new link). Every download carries the signed agreement once its stamped page and signature are
-  in, even when the rest is unsigned (`store_signed_agreement`). `docs_values` (internal) = the details printed;
+  can't change them (409; send a new link). `docs_values` (internal) = the details printed;
   `docs_changed` in customer answers lists what changed since (badge "Build again"; none for documents made before this).
   An office build and a link submit never overlap (409). Shared window pieces: `components/DocumentWindow.jsx`. Tests:
   `backend/tests/test_office_docs.py`.
@@ -1250,12 +1251,12 @@ submitted_at, ip_address
   `utils/directDownload.js`); not saved in `quotations`, not in the signing bundle or the server `/zip` fallback.
   Tests: `backend/tests/test_customer_quotation.py`.
 - `GET  /api/documents/status/{customer_id}`    — check status
-- `GET  /api/documents/download/{customer_id}`  — zip download all docs
+- `GET  /api/documents/download/{customer_id}/zip`  — zip download all docs (signed customers only, 409 otherwise)
 - `GET  /api/documents/download/{customer_id}/links` — the same bundle as short-lived R2 links
   (`{name, url, stamp_url?}`); the browser downloads them, puts the first page in front of the NP
   Agreement (pdf-lib) and zips them (fflate) — `utils/directDownload.js`. The first page is the
   stamped upload, or the generated (unstamped) first page until one is uploaded (`bundle_plan`), so
-  Download right after Generate gives the whole agreement (bank / loan papers). Never both. The server-built `/zip`
+  the agreement is always whole. Never both. The server-built `/zip`
   is only the fallback. **Every file is a PDF named number + customer name + document**, numbered in the order of the DISCOM portal's
   upload list (`ZIP_ORDER` / `zip_name` in `doc_generation.py`; fixed numbers, a missing document leaves a gap; R2 file names
   carry no number): `1_<Name>_WCR_Aadhar.pdf`, `2_…_Annexure_1`, `3_…_DCR`, `4_…_Annexure_3`, `5_…_Datasheet`,

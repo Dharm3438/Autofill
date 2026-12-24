@@ -229,16 +229,15 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   }
 
   // Files come straight from R2 (free) and are zipped here; the server-built
-  // zip is only the fallback (it costs Render bandwidth).
+  // zip is only the fallback (it costs Render bandwidth). Signed documents only:
+  // the server refuses the rest (409) and says why.
   async function handleDownload(customer) {
     setLoadingId(`dl-${customer.id}`)
-    let filename = `${customer.CONSUMER_NAME}_documents.zip`
+    const filename = `${customer.CONSUMER_NAME}_documents.zip`
     try {
       try {
         const res = await getBundleLinks(customer.id)
-        const { files, signed, datasheet, quotation } = res.data.data
-        // Copies without the customer's signature say so in their name.
-        if (!signed) filename = `${customer.CONSUMER_NAME}_documents_unsigned.zip`
+        const { files, datasheet, quotation } = res.data.data
         const zip = await zipFromLinks(files, datasheet, quotation, customer.CONSUMER_NAME)
         saveBlob(zip.blob, filename)
         // The quotation (drawn here from the customer's details, no date).
@@ -252,12 +251,14 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
           toast('The datasheet could not be added this time. Download again.', { icon: '⚠️' })
         }
       } catch (err) {
+        if (err.response?.status === 409) throw err
         console.warn('Direct download failed; using the server zip instead.', err)
         const res = await downloadZip(customer.id)
         saveBlob(res.data, filename)
       }
-    } catch {
-      toast.error('Failed to download documents')
+    } catch (err) {
+      const detail = err.response?.status === 409 && err.response.data?.detail
+      toast.error(typeof detail === 'string' ? detail : 'Failed to download documents')
     } finally {
       setLoadingId(null)
     }
@@ -395,9 +396,9 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
 
         {showDocs && (
         <button
-          title="Download All Documents (full NP Agreement included — for bank / loan papers)"
+          title={c.signing_status === 'signed' ? 'Download All Documents (signed)' : 'Not signed yet: documents can be downloaded once signed'}
           onClick={() => handleDownload(c)}
-          disabled={loadingId === `dl-${c.id}` || c.doc_status !== 'complete'}
+          disabled={loadingId === `dl-${c.id}` || c.doc_status !== 'complete' || c.signing_status !== 'signed'}
           className="p-1.5 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           {loadingId === `dl-${c.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}

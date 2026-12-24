@@ -103,7 +103,7 @@ async def save_aadhaar(customer_id: str, side: Literal["front", "back"], body: P
 async def build_documents(customer_id: str, body: BuildBody, background_tasks: BackgroundTasks,
                           user=Depends(require(P.DOCUMENTS_MANAGE))):
     """The whole set with the signature and Aadhaar photos; "signed" once it is
-    made. Unsigned copies come from POST /documents/generate."""
+    made."""
     db = get_db()
     customer = await _customer(customer_id)
     missing = od.missing_for_build(customer)
