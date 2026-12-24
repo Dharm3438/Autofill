@@ -58,11 +58,11 @@ async function quotationEntry(quotation, name) {
   }
 }
 
-// "<Name>_Quotation.pdf", named like the generated documents (sanitize() in
-// services/doc_generation.py).
+// "8_<Name>_Quotation.pdf", named and numbered like the other files in the zip
+// (sanitize() and ZIP_ORDER in services/doc_generation.py: change both).
 export function quotationZipName(customerName) {
   const name = String(customerName || '').replace(/[\\/*?:"<>|]/g, '_').trim()
-  return name ? `${name}_Quotation.pdf` : 'Quotation.pdf'
+  return name ? `8_${name}_Quotation.pdf` : '8_Quotation.pdf'
 }
 
 // files: [{ name, url, stamp_url? }] from a /links endpoint (+ its datasheet and
@@ -85,6 +85,7 @@ export async function zipFromLinks(files, datasheet = null, quotation = null, cu
   ])
   if (sheet) entries.push(sheet)
   if (quote) entries.push(quote)
+  entries.sort(([a], [b]) => (a < b ? -1 : 1)) // the number in front leads
   // PDFs are already compressed: store them as they are, like the server zip.
   const blob = new Blob([zipSync(Object.fromEntries(entries), { level: 0 })], { type: 'application/zip' })
   return { blob, datasheet: Boolean(sheet), quotation: Boolean(quote) }

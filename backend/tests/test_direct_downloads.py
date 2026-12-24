@@ -97,21 +97,27 @@ class BundleLinksTests(unittest.TestCase):
             unnamed = run(dg.bundle_links(PREFIX))
 
         self.assertEqual([f["name"] for f in links], [name for name, _ in bundle])
-        # Every file: the customer's name, then the document; all PDFs.
+        # Every file: its place in the DISCOM portal's upload list, the customer's name, the document.
         self.assertEqual([f["name"] for f in links], [
-            f"{NAME}_Annexure_1.pdf", f"{NAME}_NP_Agreement.pdf", f"{NAME}_WCR_Aadhar.pdf",
-            f"{NAME}_Installation_Photo.pdf", f"{NAME}_DCR.pdf",
+            f"1_{NAME}_WCR_Aadhar.pdf", f"2_{NAME}_Annexure_1.pdf", f"3_{NAME}_DCR.pdf",
+            f"6_{NAME}_Installation_Photo.pdf", f"7_{NAME}_NP_Agreement.pdf",
         ])
-        self.assertEqual([f["name"] for f in unnamed][-2:], [dg.INSTALLATION_OUT_NAME, dg.DCR_OUT_NAME])
-        # The admin's document list names them the same way.
+        self.assertEqual([f["name"] for f in unnamed][2:4], ["3_" + dg.DCR_OUT_NAME, "6_" + dg.INSTALLATION_OUT_NAME])
+        # The admin's document list names them the same way, without the number.
         self.assertEqual(sorted(d["name"] for d in dg.list_customer_documents(PREFIX, FULL_FOLDER, NAME)),
-                         sorted(f["name"] for f in links))
+                         sorted(f["name"][2:] for f in links))
         stamped = [f for f in links if "stamp_url" in f]
-        self.assertEqual([f["name"] for f in stamped], [f"{NAME}_NP_Agreement.pdf"])
+        self.assertEqual([f["name"] for f in stamped], [f"7_{NAME}_NP_Agreement.pdf"])
         self.assertEqual(stamped[0]["stamp_url"], fake_link(PREFIX + dg.NP_STAMP_UPLOAD_KEY, dg.DOWNLOAD_LINK_SECONDS))
         # The server zip's agreement = stamp page + 3 agreement pages.
-        agreement = dict(bundle)[f"{NAME}_NP_Agreement.pdf"]
+        agreement = dict(bundle)[f"7_{NAME}_NP_Agreement.pdf"]
         self.assertEqual(fitz.open(stream=agreement, filetype="pdf").page_count, 4)
+
+    def test_all_the_portal_documents_in_upload_order(self):
+        folder = FULL_FOLDER + [_obj(f"{NAME}_Annexure_3.pdf"), _obj("Other.pdf")]
+        names = [name for name, _, _ in dg.bundle_plan(PREFIX, folder, NAME)[0]]
+        self.assertEqual(names[3], f"4_{NAME}_Annexure_3.pdf")
+        self.assertEqual(names[-1], "Other.pdf")
 
     def test_before_the_stamp_upload_the_generated_first_page_goes_in_front(self):
         """Download right after Generate (bank loan papers) = the whole agreement."""
@@ -125,11 +131,11 @@ class BundleLinksTests(unittest.TestCase):
 
         # Still delivered once, inside the agreement, never as its own file.
         self.assertEqual([f["name"] for f in links], [name for name, _ in bundle])
-        self.assertNotIn(f"{NAME}_NP_Agreement_First_Page.pdf", [f["name"] for f in links])
+        self.assertFalse(any("First_Page" in f["name"] for f in links))
         merged = [f for f in links if "stamp_url" in f]
-        self.assertEqual([f["name"] for f in merged], [f"{NAME}_NP_Agreement.pdf"])
+        self.assertEqual([f["name"] for f in merged], [f"7_{NAME}_NP_Agreement.pdf"])
         self.assertEqual(merged[0]["stamp_url"], fake_link(first_key, dg.DOWNLOAD_LINK_SECONDS))
-        agreement = fitz.open(stream=dict(bundle)[f"{NAME}_NP_Agreement.pdf"], filetype="pdf")
+        agreement = fitz.open(stream=dict(bundle)[f"7_{NAME}_NP_Agreement.pdf"], filetype="pdf")
         self.assertEqual(agreement.page_count, 4)
         self.assertIn("NP_Agreement_First_Page", agreement[0].get_text())
 
@@ -139,7 +145,7 @@ class BundleLinksTests(unittest.TestCase):
         blobs[PREFIX + f"{NAME}_NP_Agreement.pdf"] = _pdf(3, "agreement")
         with FakeStorage(FULL_FOLDER, blobs):
             bundle = run(dg.build_customer_bundle(PREFIX))
-        agreement = fitz.open(stream=dict(bundle)[f"{NAME}_NP_Agreement.pdf"], filetype="pdf")
+        agreement = fitz.open(stream=dict(bundle)[f"7_{NAME}_NP_Agreement.pdf"], filetype="pdf")
         self.assertEqual(agreement.page_count, 4)          # one first page, not two
         self.assertIn("stamp", agreement[0].get_text())
 

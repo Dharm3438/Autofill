@@ -18,7 +18,7 @@ Rules:
     (half a datasheet could be uploaded by mistake) and `missing` says why.
 
 The inverter sheet comes first, then the panel sheet, joined into one PDF
-"<Name>_Datasheet.pdf" — by the browser from the R2 links (free), or by the
+"5_<Name>_Datasheet.pdf" — by the browser from the R2 links (free), or by the
 server only for the fallback zip. Never part of the signing page's download.
 """
 import json
@@ -108,6 +108,6 @@ def pick(customer: dict, index=None) -> dict:
 
 
 def out_name(customer_name=None) -> str:
-    from .doc_generation import sanitize
+    from .doc_generation import sanitize, zip_name
     name = sanitize(customer_name or "")
-    return (name + OUT_SUFFIX) if name else OUT_SUFFIX.lstrip("_")
+    return zip_name("Datasheet", (name + OUT_SUFFIX) if name else OUT_SUFFIX.lstrip("_"))

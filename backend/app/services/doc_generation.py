@@ -96,6 +96,30 @@ def upload_out_names(customer_name=None) -> tuple[str, str]:
 # templates, then merged into one file before upload so every downstream view
 # (signing-page review, admin doc list, delivered bundle) shows just one document.
 COMBINED_WCR_AADHAR_TYPE = "WCR_Aadhar"
+
+# The number in front of each file in the download zip ("1_Ramesh Patil_WCR_Aadhar.pdf"),
+# so the unzipped folder lists them in the order of the DISCOM portal's
+# "List of Documents To Upload" (1-6), then the papers it doesn't ask for. Fixed
+# per document: a missing one leaves its number out. The quotation's number is
+# also in frontend/src/utils/directDownload.js. Files in R2 have no number.
+ZIP_ORDER = {
+    COMBINED_WCR_AADHAR_TYPE: 1,   # Work Completion Report
+    "Annexure_1": 2,               # Installation Report
+    "DCR": 3,
+    "Annexure_3": 4,               # Net Agreement Bond
+    "Datasheet": 5,
+    "Installation_Photo": 6,
+    "NP_Agreement": 7,
+    "Quotation": 8,
+}
+
+
+def zip_name(doc_type: str | None, name: str) -> str:
+    """`name` with its document's number in front; unnumbered when unknown."""
+    number = ZIP_ORDER.get(doc_type)
+    return f"{number}_{name}" if number else name
+
+
 WCR_DOC_TYPE = "WCR"
 AADHAR_DOC_TYPE = "Aadhar"
 
@@ -1200,8 +1224,7 @@ def bundle_plan(prefix: str, objects: list[dict],
     """
     What the delivered bundle holds, without downloading anything:
     ([(output name, R2 key, needs the first page in front)], first-page key
-    or None). Generated deliverables first (sorted by name), then the admin's
-    installation photo and DCR. Shared by the server-side zip and the
+    or None). Output names are numbered and in ZIP_ORDER. Shared by the server-side zip and the
     direct-from-R2 download links so both deliver exactly the same files.
 
     The NP Agreement PDF holds pages 2+. Its first page is the admin's stamped
@@ -1213,12 +1236,15 @@ def bundle_plan(prefix: str, objects: list[dict],
     for o in sorted(objects, key=lambda o: o["name"]):
         if not _is_deliverable(prefix, o):
             continue
-        plan.append((o["name"], o["key"], o["name"].endswith(NP_AGREEMENT_SUFFIX)))
+        plan.append((zip_name(doc_type_of(o["name"]), o["name"]), o["key"],
+                     o["name"].endswith(NP_AGREEMENT_SUFFIX)))
     install_name, dcr_name = upload_out_names(customer_name)
-    for upload_key, out_name in ((prefix + INSTALLATION_UPLOAD_KEY, install_name),
-                                 (prefix + DCR_UPLOAD_KEY, dcr_name)):
+    for upload_key, doc_type, out_name in (
+            (prefix + INSTALLATION_UPLOAD_KEY, "Installation_Photo", install_name),
+            (prefix + DCR_UPLOAD_KEY, "DCR", dcr_name)):
         if upload_key in keys:
-            plan.append((out_name, upload_key, False))
+            plan.append((zip_name(doc_type, out_name), upload_key, False))
+    plan.sort(key=lambda item: item[0])   # the number leads; unknown files last
     stamp_key = prefix + NP_STAMP_UPLOAD_KEY
     if stamp_key in keys:
         return plan, stamp_key

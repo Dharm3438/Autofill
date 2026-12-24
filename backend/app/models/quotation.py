@@ -228,7 +228,7 @@ def quotation_out(doc: dict, user_id: Optional[str] = None) -> dict:
 # Made for every customer from their record, never typed and never saved in
 # `quotations` (the Quotations page lists only prospects). The browser draws it
 # with the same layout as the Quotations page (utils/quotationPdf.js) and puts
-# it in the document Download as <Name>_Quotation.pdf. No date is printed.
+# it in the document Download as 8_<Name>_Quotation.pdf. No date is printed.
 UNITS_PER_KW = 120                      # "Up to X units per month" = kW × 120
 CUSTOMER_QUOTATION_FIELDS = (
     "CONSUMER_NAME", "CONSUMER_ADDRESS", "PIN_CODE", "CONSUMER_PHONE", "SOLAR_CAPACITY",

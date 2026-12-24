@@ -1246,7 +1246,7 @@ submitted_at, ip_address
   (the one place the real price prints; documents templates still never carry it), subsidy = `customer_subsidy`,
   panel type `DEFAULT_PANEL_TYPE`, units = kW × `UNITS_PER_KW` (120), our header, cable by kW, **no date** (the PDF
   leaves the date line out when `date` is null) — or `{missing}` (shown as a toast). The browser draws it with
-  `buildQuotationPdf` and adds `<Name>_Quotation.pdf` to the Download zip (`quotationEntry` in
+  `buildQuotationPdf` and adds `8_<Name>_Quotation.pdf` to the Download zip (`quotationEntry` in
   `utils/directDownload.js`); not saved in `quotations`, not in the signing bundle or the server `/zip` fallback.
   Tests: `backend/tests/test_customer_quotation.py`.
 - `GET  /api/documents/status/{customer_id}`    — check status
@@ -1256,12 +1256,13 @@ submitted_at, ip_address
   Agreement (pdf-lib) and zips them (fflate) — `utils/directDownload.js`. The first page is the
   stamped upload, or the generated (unstamped) first page until one is uploaded (`bundle_plan`), so
   Download right after Generate gives the whole agreement (bank / loan papers). Never both. The server-built `/zip`
-  is only the fallback. **Every file is a PDF named customer name + document**: `<Name>_Annexure_1.pdf`,
-  `<Name>_Annexure_3.pdf`, `<Name>_NP_Agreement.pdf`, `<Name>_WCR_Aadhar.pdf`, and when uploaded
-  `<Name>_Installation_Photo.pdf`, `<Name>_DCR.pdf` (`upload_out_names`; `bundle_plan` takes the name); the zip is
+  is only the fallback. **Every file is a PDF named number + customer name + document**, numbered in the order of the DISCOM portal's
+  upload list (`ZIP_ORDER` / `zip_name` in `doc_generation.py`; fixed numbers, a missing document leaves a gap; R2 file names
+  carry no number): `1_<Name>_WCR_Aadhar.pdf`, `2_…_Annexure_1`, `3_…_DCR`, `4_…_Annexure_3`, `5_…_Datasheet`,
+  `6_…_Installation_Photo`, then `7_…_NP_Agreement`, `8_…_Quotation` (its number is also in `directDownload.js`); the zip is
   `<Name>_documents.zip`. The signing page's download (after "Signed") is the same bundle (`bundle_plan`). Upload previews (`/uploads/{id}/{kind}/link`) open R2 links too.
   **Datasheet** (`services/datasheets.py`; admin download only, never in `bundle_plan` / the signing page): `/links` also
-  answers `datasheet` = `{name: <Name>_Datasheet.pdf, urls: [inverter sheet, panel sheet]}` or `{missing: "Datasheet not
+  answers `datasheet` = `{name: 5_<Name>_Datasheet.pdf, urls: [inverter sheet, panel sheet]}` or `{missing: "Datasheet not
   added: …"}` (shown as a toast). Picked fresh on each download (nothing stored on the customer) from INVERTER_MAKE +
   INVERTER_CAPACITY and PANEL_COMPANY + PANEL_WATT: make matched with case/spaces ignored ("Vikram Solar" takes a
   "Vikram" sheet), size inside the sheet's range, the **higher range wins** where two overlap, and **both sheets or
