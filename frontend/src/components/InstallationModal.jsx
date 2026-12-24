@@ -959,7 +959,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
                       onDirtyChange={setPayDirty}
                     />
                   )}
-                  {/* What the workers earned here (admin + installation staff) */}
+                  {/* What the workers earned here (admin only for now) */}
                   {canPayments && !readOnly && can(PERM.WORKER_PAYMENTS_RECORD) && (
                     <SiteWorkerPay
                       customerId={customer.id}

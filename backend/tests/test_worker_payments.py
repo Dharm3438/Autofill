@@ -69,6 +69,7 @@ class AccountsTest(unittest.TestCase):
         self.db = type("DB", (), {n: _Async(self.raw[n]) for n in
                                   ("customers", "catalog_items", "activity_log", "app_meta", "worker_payments")})()
         database.db = self.db
+        # staff: someone without worker_payments:manage (no role has only :record for now)
         self.admin, self.staff = make_user("admin"), make_user("installation")
         self.ramesh, self.suresh = self.worker("Ramesh"), self.worker("Suresh")
         for name in ("app.models.installation.local_today",):

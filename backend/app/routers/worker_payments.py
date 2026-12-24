@@ -13,7 +13,7 @@ a tab on Site work and from the card in Installations -> Manage
   PUT    /worker-payments/settings             rates + start date (admin only)
   PUT    /worker-payments/opening/{worker_id}  opening balance (admin only)
 
-`worker_payments:record` (admin, installation) enters and corrects;
+`worker_payments:record` (admin only for now) enters and corrects;
 `worker_payments:manage` (admin) also deletes, sets rates and sees the totals.
 """
 from datetime import datetime, timezone

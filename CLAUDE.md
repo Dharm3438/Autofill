@@ -991,8 +991,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Payments are the `worker_payments` collection (worker, whole ₹, date, cash / online / cheque, note), **never split between sites**
   and never mixed with customers' `received_payments`; one dated before the start is shown, not counted. Same worker + amount +
   date asks first (409 `conflict: "duplicate"`), `client_key` stops a double send, edits carry `base` (`updated_at`).
-  `worker_payments:record` (admin, installation) sees accounts, enters and edits, sets gattu; `worker_payments:manage` (admin) deletes,
-  sets rates, start date and opening balances, sees the totals. A worker with payments can only be hidden.
+  **Admin only for now** (first version). `worker_payments:record` sees accounts, enters and edits, sets gattu; `worker_payments:manage`
+  deletes, sets rates, start date and opening balances, sees the totals. A worker with payments can only be hidden.
   Tests: `backend/tests/test_worker_payments.py`.
 - **Tax invoices** (admin only — `invoices:manage`; `models/invoice.py`, `routers/invoices.py`,
   `services/invoice_no.py`, `components/InvoiceModal.jsx`, `utils/invoicePdf.js`): one per customer, stored on the customer as `invoice`
@@ -1194,7 +1194,7 @@ submitted_at, ip_address
 - `PUT /api/invoices/{customer_id}`       — save `{date, total, customer_gstin?, lines[], base_updated_at}`; a new invoice is numbered here (`INV/<FY>/5000…`)
 - `PUT /api/invoices/{customer_id}/mark`  — `{what: sent|printed}`
 
-### Worker payments (`worker_payments:record`; the last three `worker_payments:manage`)
+### Worker payments (admin only for now; `worker_payments:record`, the last three `worker_payments:manage`)
 - `GET /api/worker-payments` · `GET .../worker/{id}` · `GET .../customer/{id}` · `PUT .../customer/{id}/gattu` `{count, base}`
 - `POST /api/worker-payments` · `PUT .../{id}` — `{worker_id, amount, date, mode, note, client_key?, confirm_duplicate?, base?}`
 - `DELETE .../{id}` · `PUT .../settings` `{start, rates_from, rates, base}` · `PUT .../opening/{worker_id}` `{amount, base}`
