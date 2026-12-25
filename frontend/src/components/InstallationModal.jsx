@@ -12,7 +12,7 @@ import toast from 'react-hot-toast'
 import { openWhatsApp, openWhatsAppWhenReady } from '../utils/share'
 import WhatsAppIcon from './WhatsAppIcon'
 import {
-  TONE, customerLines, dateLine, JOB_NAME, linkStatus, shortDay, SITE_LINK_JOBS, jobAllSent,
+  TONE, customerLines, dateLine, JOB_NAME, linkStatus, shortDay, SITE_LINK_JOBS, jobAllSent, noLinkText,
 } from './today/shared'
 
 import { fmtDate } from '../utils/format'
@@ -585,6 +585,18 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     }
   }
 
+  // The checklist and assignments as they are now; unsaved edits stay.
+  async function refreshSteps() {
+    try {
+      const data = (await getInstallation(customer.id)).data.data
+      changedRef.current = true
+      sayDropped(adoptSteps(data.steps, []))
+      setAssign(data.assign || null)
+    } catch {
+      // The toast already said what happened; the window just stays as it was.
+    }
+  }
+
   // Same message as the Today page's Send, for this one customer. Site jobs
   // make (or renew) the worker's own link now, on this tap.
   async function onSend(job, worker) {
@@ -603,10 +615,16 @@ export default function InstallationModal({ customer, canPayments = false, canHo
     let link = null
     try {
       await openWhatsAppWhenReady(phone, async () => {
-        link = (await sendSiteLinks(worker, [customer.id])).data.data.links?.[customer.id] || null
-        return text(link?.url)
+        link = (await sendSiteLinks(worker, [customer.id], job)).data.data.links?.[customer.id] || null
+        if (!link) throw new Error('no link')   // closes the blank WhatsApp tab
+        return text(link.url)
       })
     } catch (err) {
+      if (err?.message === 'no link') {
+        toast.error(noLinkText(job, worker), { duration: 7000 })
+        refreshSteps()
+        return
+      }
       toast.error(err?.response?.data?.detail || "Couldn't make the link. Try again.")
       return
     }

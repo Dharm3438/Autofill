@@ -52,7 +52,9 @@ export const CHIP_LEGEND = [
 // One job's state in words, with a text colour (review panel, box tooltips).
 export function jobStateText(j) {
   if (j.status === 'sent') return [`Photos back ${day(j.sent?.sent_at)}${sentText(j.part, j.sent) ? ` · ${sentText(j.part, j.sent)}` : ''}`, 'text-emerald-700 dark:text-emerald-400']
-  if (j.step) return [`Ticked in Manage ${ddmm(j.step.date)}${j.step.by ? ` by ${j.step.by}` : ''}${!j.step.all ? ' (part)' : ''}`, 'text-emerald-700 dark:text-emerald-400']
+  // Ticked, but the job is still out on a link: only the photos are missing.
+  const out = j.status === 'opened' ? ' · link opened, photos not in' : j.status === 'link_sent' ? ' · link sent, photos not in' : ''
+  if (j.step) return [`Ticked in Manage ${ddmm(j.step.date)}${j.step.by ? ` by ${j.step.by}` : ''}${!j.step.all ? ' (part)' : ''}${out}`, 'text-emerald-700 dark:text-emerald-400']
   if (j.status === 'opened') return [`Link opened ${day(j.opened_at)}`, 'text-amber-700 dark:text-amber-400']
   if (j.status === 'link_sent') return [`Link sent ${day(j.link_sent_at)}, not opened`, 'text-amber-700 dark:text-amber-400']
   if (j.status === 'assigned') return ['Assigned, link not sent', 'text-gray-500 dark:text-gray-400']

@@ -71,6 +71,9 @@ const PART_NAME = { wiring: 'Wiring', inverter: 'Inverter' }
 export const jobParts = (job) => JOB_PARTS[job] || [job]
 // Every part of the job sent from the site (by anyone): nothing left for a link.
 export const jobAllSent = (p, job) => jobParts(job).every((part) => p.site_sent?.[part])
+// Send made no link: the page is older than a tick or a reassignment.
+export const noLinkText = (job, worker) =>
+  `No link sent: ${JOB_NAME[job]} is already ticked, or no longer assigned to ${worker}.`
 export const shortDay = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '')
 // A row's site-link status for its job's worker: photos sent / link sent
 // (opened or not) / not sent yet. Null when the list has no site link.
