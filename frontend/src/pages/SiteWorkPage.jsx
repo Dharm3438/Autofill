@@ -403,6 +403,10 @@ function OpenedPill({ at }) {
     : <span className="inline-flex h-5 items-center px-2 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300">Not opened</span>
 }
 
+function TickedPill() {
+  return <span title="The step is done in Manage. The link still takes the photos." className="inline-flex h-5 items-center px-2 rounded-full text-[11px] font-semibold whitespace-nowrap bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">Ticked in Manage</span>
+}
+
 function Days({ n }) {
   if (n == null) return <span className="text-gray-400">—</span>
   const tone = n > 7 ? 'text-red-700 dark:text-red-400' : n > 3 ? 'text-amber-700 dark:text-amber-400' : 'text-gray-700 dark:text-gray-300'
@@ -459,7 +463,7 @@ function WaitingView({ data, loading, filtersOn, onOpen, onChanged }) {
   return (
     <>
       <div className="px-3 sm:px-4 py-2.5 border-b border-gray-100 dark:border-white/5 text-xs text-gray-600 dark:text-gray-400">
-        One line per job out on a link that hasn&apos;t come back yet. Copy or cancel the link here; new links go out from Send on the Today page.
+        One line per job out on a link that hasn&apos;t come back yet. &ldquo;Ticked in Manage&rdquo; = the step is done, only the photos are missing. Copy or cancel the link here; new links go out from Send on the Today page.
       </div>
       {!data ? <Loading /> : !data.rows.length ? (
         <Empty>{filtersOn ? 'No link out matches.' : 'No link is waiting: everything sent out has come back.'}</Empty>
@@ -487,7 +491,7 @@ function WaitingView({ data, loading, filtersOn, onOpen, onChanged }) {
                     {r.similar && <div><SimilarBadge similar shape="tag" /></div>}
                     <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{[r.consumer_no, r.city].filter(Boolean).join(' · ')}</div>
                   </td>
-                  <td className={`${td} font-medium text-gray-800 dark:text-gray-200`}>{r.job_label}</td>
+                  <td className={`${td} font-medium text-gray-800 dark:text-gray-200`}>{r.job_label}{r.ticked && <div className="mt-0.5"><TickedPill /></div>}</td>
                   <td className={`${td} truncate text-gray-700 dark:text-gray-300`}>{r.worker}</td>
                   <td className={`${td} hidden xl:table-cell truncate text-gray-700 dark:text-gray-300`}>{r.dealer || '—'}</td>
                   <td className={`${td} text-gray-700 dark:text-gray-300`}>{day(r.sent_at)}</td>
@@ -507,7 +511,7 @@ function WaitingView({ data, loading, filtersOn, onOpen, onChanged }) {
                   <div className="text-xs text-gray-500 dark:text-gray-400">{[r.consumer_no, r.city, r.dealer].filter(Boolean).join(' · ')}</div>
                   <div className="text-[13px] mt-1 text-gray-800 dark:text-gray-200"><b className="font-semibold">{r.job_label}</b> · {r.worker}</div>
                   <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500">
-                    Sent {day(r.sent_at)} <OpenedPill at={r.opened_at} /> <Days n={r.days} />
+                    Sent {day(r.sent_at)} <OpenedPill at={r.opened_at} /> {r.ticked && <TickedPill />} <Days n={r.days} />
                   </div>
                 </button>
                 {actions(r)}

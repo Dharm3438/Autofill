@@ -401,6 +401,65 @@ class TodayLinkTest(_SiteBase):
         self.assertEqual(self.stored()["site"]["painting"]["ticked"], ["painting"])
         self.assertEqual(self.locked(token), {})                      # his own send: he may still correct it
 
+    def tick_in_manage(self, key, by=None):
+        run(work_steps.set_step(self.db, self.id, key, status="done", completed_date="2026-12-01",
+                                performed_by=by, user=self.admin))
+
+    def waiting(self):
+        rows = run(site.list_site_work(self.admin, view="waiting"))["data"]["rows"]
+        return [(r["job"], r["worker"], r["ticked"]) for r in rows]
+
+    def test_a_job_ticked_after_its_link_went_out_stays_waiting(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("painting", "Ramesh")
+        token = self.token_of(self.send_links("Ramesh")[self.id])
+        self.assertEqual(self.waiting(), [("painting", "Ramesh", False)])
+        self.tick_in_manage("painting")
+        self.assertEqual(self.waiting(), [("painting", "Ramesh", True)])
+        line = next(j for j in site._review_jobs(self.stored()) if j["part"] == "painting")
+        self.assertEqual((line["worker"], line["status"], line["step"]["all"]), ("Ramesh", "link_sent", True))
+        self.assign("painting", "Sunil")                               # given to someone else: off Ramesh's
+        self.assertEqual(self.waiting(), [])
+        self.assign("painting", None)
+        self.send_photos(token, "painting", ["photo_1"])               # photos in: came back
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(len(run(site.list_site_work(self.admin))["data"]["rows"]), 1)
+
+    def test_a_ticked_job_leaves_waiting_when_its_link_is_cancelled(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("painting", "Ramesh")
+        self.send_links("Ramesh")
+        self.tick_in_manage("painting")
+        run(site.cancel_site_link(self.id, worker="Ramesh", user=self.admin))
+        self.assertEqual(self.waiting(), [])
+
+    def test_a_ticked_job_waits_only_under_a_link_sent_for_it(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.assign("panels", "Ramesh")                                # his link shows wiring & inverter too
+        self.send_links("Ramesh")
+        self.tick_in_manage("panels")
+        self.assertEqual(self.waiting(), [("panels", "Ramesh", True)])
+
+    def test_two_links_sent_for_a_ticked_job_wait_under_the_one_who_did_it(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        for who in ("Sunil", "Ramesh"):
+            self.assign("painting", who)
+            self.send_links(who)
+        self.tick_in_manage("painting", by="Sunil")
+        self.assertEqual(self.waiting(), [("painting", "Sunil", True)])
+
+    def test_no_link_is_sent_for_a_ticked_job(self):
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
+        self.tick_in_manage("painting")
+        self.assign("painting", "Ramesh")                              # from a page opened before the tick
+        self.assertIsNone(self.send_links("Ramesh")[self.id])
+        self.assign("structure", "Ramesh")                             # other work of his is no reason either
+        body = site.SiteLinksIn(worker="Ramesh", customer_ids=[self.id], job="painting")
+        self.assertIsNone(run(site.send_site_links(body, user=self.admin))["data"]["links"][self.id])
+        body.job = "structure"
+        link = run(site.send_site_links(body, user=self.admin))["data"]["links"][self.id]
+        self.assertEqual(link["jobs"], ["structure"])
+
     def test_part_ticked_in_manage_and_given_to_someone_else_leaves_the_link(self):
         from app.services import work_steps
         self.assign("painting", "Ramesh")

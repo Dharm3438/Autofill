@@ -24,7 +24,7 @@ import CustomerModal from '../components/CustomerModal'
 import InventoryOrdersTab from '../components/today/InventoryOrdersTab'
 import {
   card, muted, chip, TONE, ACTION_LABEL, btnPrimary, btnPlain,
-  dateLine, copyText, customerLines, SITE_LINK_JOBS, JOB_NAME, jobAllSent, shortDay, linkStatus,
+  dateLine, copyText, customerLines, SITE_LINK_JOBS, JOB_NAME, jobAllSent, noLinkText, shortDay, linkStatus,
 } from '../components/today/shared'
 
 // Today page: the server (GET /api/today) decides which list each customer is
@@ -572,12 +572,27 @@ export default function TodayPage() {
     let made = {}
     try {
       await openWhatsAppWhenReady(phone, async () => {
-        made = (await sendSiteLinks(worker, ids)).data.data.links
+        made = (await sendSiteLinks(worker, ids, team.id)).data.data.links
+        const linked = ids.filter((id) => made[id])
+        if (!linked.length) throw new Error('no link')   // closes the blank WhatsApp tab
         const urls = Object.fromEntries(Object.entries(made).filter(([, l]) => l).map(([id, l]) => [id, l.url]))
-        return workerText(team, worker, ids, people, data.today, urls)
+        return workerText(team, worker, linked, people, data.today, urls)
       })
     } catch (err) {
+      if (err?.message === 'no link') {
+        toast.error(noLinkText(team.id, worker), { duration: 7000 })
+        load()
+        return
+      }
       toast.error(err?.response?.data?.detail || "Couldn't make the link. Try again.")
+      return
+    }
+    // Customers without a link were left out of the message: say who.
+    const left = ids.filter((id) => !made[id])
+    if (left.length) {
+      toast.error(`Left out of the message (already ticked, or no longer assigned to ${worker}): ${left.map((id) => people[id]?.name).filter(Boolean).join(', ')}`,
+        { duration: 9000 })
+      load()
       return
     }
     // Show "Link sent" on the rows at once.

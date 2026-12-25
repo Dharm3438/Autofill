@@ -50,7 +50,7 @@ from ..core.database import get_db
 from ..core.permissions import P, parse_object_id, require
 from ..core.localtime import BUSINESS_TZ, local_today
 from ..models.installation import compute_installation_date, merge_steps
-from ..models.work_rules import Work
+from ..models.work_rules import JOB_STEPS, Work
 from ..services import activity, storage, work_steps
 from ..services import site_capture as sc
 from ..services.doc_generation import INSTALLATION_UPLOAD_KEY
@@ -703,7 +703,7 @@ def live_links(c: dict) -> list:
     return [link_out(x) for x in (c.get("site") or {}).get("links") or [] if _live(x)]
 
 
-_LINK_READ = {"CONSUMER_NAME": 1, "site.links": 1, "today_assign": 1}
+_LINK_READ = {"CONSUMER_NAME": 1, "site.links": 1, "today_assign": 1, "installation_steps": 1}
 
 
 async def _link_target(db, customer_id: str) -> dict:
@@ -713,16 +713,20 @@ async def _link_target(db, customer_id: str) -> dict:
     return c
 
 
-async def issue_link(db, customer_id: str, worker: str, user: dict) -> Optional[dict]:
+async def issue_link(db, customer_id: str, worker: str, user: dict, job: Optional[str] = None) -> Optional[dict]:
     """The worker's link for this customer, at the moment the admin sends it:
     their open link (renewed for SITE_LINK_DAYS), or a new one. None when no
     site job of this customer is assigned to them (nothing for a link to
-    show). Remembers the jobs it was sent for (`jobs`, see link_view). A
+    show), or `job` (the one Send was tapped on) isn't. A job whose steps are
+    all ticked doesn't count: links aren't sent for ticked work (a page opened
+    before the tick may still offer it). Remembers the jobs it was sent for (`jobs`, see link_view). A
     link of theirs made before links came from the Today page is cancelled."""
     for _ in range(3):
         c = await _link_target(db, customer_id)
-        jobs = [j for j in LINK_JOBS if _assigned_job(c, j) == worker]
-        if not jobs:
+        work = Work(merge_steps(c.get("installation_steps")))
+        jobs = [j for j in LINK_JOBS if _assigned_job(c, j) == worker
+                and not all(work.is_done(k) for k in JOB_STEPS[j])]
+        if not jobs or (job and job not in jobs):
             return None
         stored = (c.get("site") or {}).get("links")
         links = list(stored or [])
@@ -754,13 +758,17 @@ async def issue_link(db, customer_id: str, worker: str, user: dict) -> Optional[
 class SiteLinksIn(BaseModel):
     worker: str = Field(min_length=1, max_length=80)
     customer_ids: list[str] = Field(min_length=1, max_length=100)
+    job: Optional[str] = Field(default=None, max_length=20)   # the job Send was tapped on
 
 
 @admin_router.post("/site-links")
 async def send_site_links(body: SiteLinksIn, user=Depends(require(P.SITE_REVIEW))):
     """The Today page's Send: the worker's link for each customer (made or
     renewed now — never before Send). `links` = {customer id: link, or null
-    when nothing of that customer is assigned to them as site work}."""
+    when nothing of that customer (or not `job`) is pending and assigned to
+    them as site work}."""
+    if body.job and body.job not in LINK_JOBS:
+        raise HTTPException(status_code=422, detail="Unknown job")
     db = get_db()
     worker = body.worker.strip()
     phones = await _worker_phones(db)
@@ -768,7 +776,7 @@ async def send_site_links(body: SiteLinksIn, user=Depends(require(P.SITE_REVIEW)
         raise HTTPException(status_code=422, detail=f"{worker} is not in the Workers list")
     out = {}
     for cid in dict.fromkeys(body.customer_ids):
-        link = await issue_link(db, cid, worker, user)
+        link = await issue_link(db, cid, worker, user, body.job)
         out[cid] = link_out(link) if link else None
     return {"success": True, "data": {"links": out, "worker_phone": phones.get(worker)}}
 
@@ -813,6 +821,24 @@ def _part_summary(part: str, doc: dict | None) -> Optional[dict]:
     return out
 
 
+def _ticked_link_worker(c: dict, part: str, work: Work, links: dict) -> Optional[str]:
+    """Who still has an open link for a finished job nothing came back for.
+    Ticking a job in Manage clears its assignment, but the link it was sent
+    on still takes the photos (`held` in link_view), so Site work keeps
+    showing it. Several such links: the step's "Done by", else the last sent."""
+    job = PART_JOB[part]
+    if not work.job_finished(job):
+        return None
+    out = []
+    for worker, link in links.items():
+        if job in link_jobs(link):
+            scope, locked = link_view(c, link, work)
+            if part in scope and part not in locked:
+                out.append(worker)
+    by = {(work.by_key.get(k) or {}).get("performed_by") for k in PART_STEPS[part]}
+    return max(out, key=lambda w: (w in by, links[w].get("sent_at") or ""), default=None)
+
+
 def _job_line(c: dict, part: str, work: Work, links: dict) -> dict:
     """One job of a customer on the Site work list: who, how far (sent /
     link opened / link sent / assigned / nothing), what was sent, the step."""
@@ -820,6 +846,8 @@ def _job_line(c: dict, part: str, work: Work, links: dict) -> dict:
     doc = site.get(part)
     assigned = _assigned(c, part)
     worker = (doc or {}).get("worker") or assigned
+    if not worker and not doc:
+        worker = _ticked_link_worker(c, part, work, links)
     link = links.get(worker) if worker else None
     if link is not None and part not in link_scope(c, link, work):
         link = None
@@ -838,7 +866,8 @@ def _job_line(c: dict, part: str, work: Work, links: dict) -> dict:
 # Two views, paged on the server (only one page goes to the browser):
 #   back    = one row per customer something came back from (a part was sent);
 #   waiting = one row per job given out on a link that is still open and has
-#             not come back (link sent / opened). Jobs assigned with no link
+#             not come back (link sent / opened), also once its step is
+#             ticked in Manage (`ticked`: only the photos are missing). Jobs assigned with no link
 #             sent are on neither: the Today page is where links go out.
 # Plus /site-work/summary (the counts, for the side menu's badge) and
 # /site-work/team (per worker: what came back in a period).
@@ -969,6 +998,8 @@ def _waiting_rows(e: dict) -> list:
             "consumer_no": brief["consumer_no"], "dealer": brief["dealer"],
             "job": job, "job_label": JOB_LABELS[job] if len(js) > 1 or job != "wiring" else sc.PART_LABELS[js[0]["part"]],
             "worker": worker, "sent_at": sent_at, "opened_at": link.get("opened_at"),
+            # Ticked in Manage already; only the photos are missing.
+            "ticked": all((j["step"] or {}).get("all") for j in js),
             "days": _days_since(sent_at), "url": site_url(link["token"]) if link.get("token") else None,
         })
     return rows
