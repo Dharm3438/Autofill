@@ -116,6 +116,9 @@ class _Checks(_Coll):
     async def insert_one(self, doc):
         return self.c.insert_one(doc)
 
+    async def update_many(self, q, u):
+        return self.c.update_many(q, u)
+
     async def bulk_write(self, ops, ordered=True):
         # mongomock's bulk_write doesn't take today's pymongo UpdateOne: apply one by one.
         for op in ops:

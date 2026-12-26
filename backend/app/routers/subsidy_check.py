@@ -33,6 +33,7 @@ from ..core.database import get_db
 from ..core.permissions import P, parse_object_id, require
 from ..models.installation import SUBSIDY_STEP
 from ..services import activity, portal_status, work_steps
+from ..services.zones import fill_zones
 from ..services.subsidy_check import (
     CUSTOMER_FIELDS, PORTAL_MIS_BY, NotMisFile, combine, compare, read_portal_file,
 )
@@ -268,6 +269,7 @@ async def apply_status(check_id: str, body: ApplyIn, user=Depends(require(P.SUBS
 
     await db.customers.bulk_write([UpdateOne({"_id": ObjectId(cid)}, {"$set": fields[cid]}) for cid in ids],
                                   ordered=False)
+    await fill_zones(db, [ObjectId(cid) for cid in ids])
     await db.subsidy_checks.update_one({"_id": doc["_id"]}, {"$addToSet": {"applied": {"$each": ids}}})
 
     status = doc.get("status") or {}

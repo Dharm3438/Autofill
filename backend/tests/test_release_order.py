@@ -1,0 +1,142 @@
+"""
+Release order (Customers page) and the zones filled from the portal's
+subdivision. Run from backend/:
+
+    python -m unittest tests.test_release_order -v
+"""
+import io
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("MONGODB_URI", "mongodb://test")
+os.environ.setdefault("JWT_SECRET", "test")
+
+import mongomock  # noqa: E402
+from bson import ObjectId  # noqa: E402
+from fastapi import HTTPException, UploadFile  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from app.core.permissions import P, ROLE_PERMISSIONS  # noqa: E402
+from app.routers import release_order as router  # noqa: E402
+from app.routers.customers import customer_to_out  # noqa: E402
+from app.services import activity, storage  # noqa: E402
+from app.services import release_order as ro  # noqa: E402
+from app.services.zones import fill_zones, subdivision_text  # noqa: E402
+
+from test_permissions import make_user, run  # noqa: E402
+from test_receipts import _Coll as _Base  # noqa: E402
+
+CUSTOMER = {
+    "CONSUMER_NAME": "TEST CUSTOMER", "CONSUMER_NO": "111122223333", "CONSUMER_ADDRESS": "HIRAPUR ROAD, CHALISGAON -424101",
+    "CONSUMER_APP_NO": "87654321", "SOLAR_CAPACITY": 3.6, "INSTALLATION_CITY": "Chalisgaon", "ZONE": "U2",
+    "portal": {"sub_division": "Chalisgaon U"},
+}
+
+
+class _Coll(_Base):
+    async def update_many(self, q, u):
+        return self.c.update_many(q, u)
+
+
+class MessageTest(unittest.TestCase):
+    def test_lines(self):
+        self.assertEqual(ro.message(CUSTOMER).split("\n"), [
+            "111122223333", "Chalisgaon-U", "TEST CUSTOMER", "HIRAPUR ROAD, CHALISGAON", "87654321", "3KW"])
+        self.assertEqual(ro.missing(CUSTOMER), [])
+
+    def test_blank_values_are_left_out_and_named(self):
+        c = {**CUSTOMER, "CONSUMER_APP_NO": None}
+        self.assertNotIn("None", ro.message(c))
+        self.assertEqual(ro.missing(c), ["Application No"])
+
+    def test_capacity_is_never_rounded_up(self):
+        for kw, text in ((3, "3KW"), (3.99, "3KW"), (10.0, "10KW"), (0.5, "0.5KW")):
+            self.assertEqual(ro.message({"SOLAR_CAPACITY": kw}), text)
+
+    def test_only_a_pin_at_the_end_is_dropped(self):
+        for address, text in (("MAIN ROAD PIN CODE: 424 101.", "MAIN ROAD"), ("GAT NO 123456 PACHORA", "GAT NO 123456 PACHORA"),
+                              ("PLOT 12", "PLOT 12")):
+            self.assertEqual(ro.message({"CONSUMER_ADDRESS": address}), text)
+
+    def test_subdivision(self):
+        for customer, text in (
+            ({"portal": {"sub_division": "Chalisgaon R-III"}, "INSTALLATION_CITY": "Bhadgaon"}, "Chalisgaon-R3"),
+            ({"portal": {"sub_division": "Bhadgaon"}, "INSTALLATION_CITY": "Chalisgaon"}, "Bhadgaon"),
+            ({"INSTALLATION_CITY": "Chalisgaon", "ZONE": "R1"}, "Chalisgaon-R1"),
+            ({"INSTALLATION_CITY": "Parola", "portal": None}, "Parola"),
+        ):
+            self.assertEqual(subdivision_text(customer), text)
+
+
+class RouteTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = mongomock.MongoClient().db.customers
+        self.db = type("DB", (), {"customers": _Coll(self.raw)})()
+        self.user = make_user("admin")
+        self.files, self.log = {}, []
+
+        async def record(action, *_a, **_k):
+            self.log.append(action)
+        for p in (mock.patch.object(router, "get_db", lambda: self.db),
+                  mock.patch.object(activity, "record", record),
+                  mock.patch.object(storage, "upload_bytes", lambda data, key, ct=None: self.files.update({key: data})),
+                  mock.patch.object(storage, "presigned_url", lambda key, *_a, **_k: "https://r2/" + key)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def add(self, **fields):
+        return str(self.raw.insert_one({**CUSTOMER, **fields}).inserted_id)
+
+    def get(self, cid):
+        return run(router.get_release_order(cid, self.user))["data"]
+
+    def test_photo_none_then_site_then_upload(self):
+        cid = self.add()
+        self.assertIsNone(self.get(cid)["photo"])
+        self.assertEqual(self.get(cid)["phone"], "9975701977")
+        self.raw.update_one({"_id": ObjectId(cid)}, {"$set": {"site.wiring.photos.gen_meter": {"bytes": 9}}})
+        self.assertEqual(self.get(cid)["photo"]["source"], "site")
+        out = io.BytesIO()
+        Image.new("RGB", (3000, 2000), "grey").save(out, "PNG")
+        out.seek(0)
+        data = run(router.upload_photo(cid, UploadFile(file=out, filename="m.png"), self.user))["data"]
+        self.assertEqual(data["photo"]["source"], "upload")
+        stored = self.files[f"customers/{cid}/{router.PHOTO_KEY}"]
+        self.assertEqual(max(Image.open(io.BytesIO(stored)).size), 1600)
+
+    def test_not_a_photo(self):
+        cid = self.add()
+        with self.assertRaises(HTTPException) as e:
+            run(router.upload_photo(cid, UploadFile(file=io.BytesIO(b"hello"), filename="m.jpg"), self.user))
+        self.assertEqual(e.exception.status_code, 400)
+        self.assertEqual(self.files, {})
+
+    def test_sent_without_a_photo(self):
+        cid = self.add()
+        run(router.mark_sent(cid, router.SentIn(what="message"), self.user))
+        saved = self.raw.find_one({"_id": ObjectId(cid)})["release_order"]
+        self.assertEqual(saved["sent_by"], str(self.user["_id"]))
+        self.assertNotIn("photo_sent_at", saved)
+        self.assertEqual(self.log, ["release_order_sent"])
+
+    def test_admin_only(self):
+        self.assertEqual([r for r, p in ROLE_PERMISSIONS.items() if P.RELEASE_ORDER_SEND in p], ["admin"])
+        c = {**CUSTOMER, "_id": ObjectId(), "release_order": {"sent_at": "x"}}
+        self.assertIn("release_order", customer_to_out(c, self.user))
+        self.assertNotIn("release_order", customer_to_out(c, make_user("documents")))
+
+    def test_fill_zones_only_where_blank(self):
+        typed = self.add()
+        blank = self.add(ZONE=None, portal={"sub_division": "Chalisgaon R-II"})
+        other = self.add(ZONE=None, portal={"sub_division": "Bhadgaon"})
+        self.assertEqual(run(fill_zones(self.db, [ObjectId(typed)])), 0)
+        self.assertEqual(run(fill_zones(self.db)), 1)
+        zone = lambda cid: self.raw.find_one({"_id": ObjectId(cid)})["ZONE"]  # noqa: E731
+        self.assertEqual([zone(typed), zone(blank), zone(other)], ["U2", "R2", None])
+
+
+if __name__ == "__main__":
+    unittest.main()

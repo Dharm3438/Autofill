@@ -70,6 +70,8 @@ ACTION_CATEGORY = {
     "invoice_printed": "pay",
     "documents_generated": "doc",
     "agreement_made": "doc",
+    "release_order_photo": "doc",
+    "release_order_sent": "doc",
     "agreement_signature_saved": "doc",
     "agreement_signature_removed": "doc",
     "aadhaar_photo_saved": "doc",
@@ -126,6 +128,8 @@ VERBS = {
     "invoice_printed": "printed the tax invoice for",
     "documents_generated": "generated documents for",
     "agreement_made": "made the agreement for",
+    "release_order_photo": "added a generation meter photo for the release order of",
+    "release_order_sent": "sent the release order of",
     "agreement_signature_saved": "added the agreement signature for",
     "agreement_signature_removed": "removed the agreement signature for",
     "aadhaar_photo_saved": "added an Aadhaar photo for",
@@ -414,6 +418,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
         note = UPLOAD_KINDS.get(d.get("kind"), d.get("kind") or "File")
     elif action == "aadhaar_photo_saved":
         note = (d.get("side") or "").capitalize()
+    elif action == "release_order_sent":
+        note = "Meter photo" if d.get("what") == "photo" else "Message on WhatsApp"
     elif action == "agreement_made":
         note = "Page 1, for the stamp paper" if d.get("part") == "first_page" else "Complete, signed"
     elif action == "signing_link_sent":
