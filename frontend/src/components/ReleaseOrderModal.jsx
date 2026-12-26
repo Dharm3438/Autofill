@@ -11,17 +11,30 @@ import FullScreenCamera from './FullScreenCamera'
 
 const waBtn = 'w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold bg-[#25D366] text-white hover:bg-[#1ebe5b] disabled:opacity-50 transition-colors'
 
-// The release order for one customer, sent by hand to our fixed number as one
+// A pasted "+91 98765 43210" becomes its 10 digits.
+const tenDigits = (v) => {
+  const d = v.replace(/\D/g, '')
+  return (d.length > 10 ? d.replace(/^(91|0)/, '') : d).slice(0, 10)
+}
+
+const inputCls = 'w-full rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1d2923] px-3 py-2 text-sm text-gray-800 dark:text-gray-100'
+
+// The release order for one customer, sent by hand as one
 // WhatsApp message: the generation meter photo (the site link's, or one added
 // here) with the text under it. A wa.me link can't carry a photo, so:
 //   Android   the share menu takes both; the admin picks the chat
 //   computer  the photo is copied and the chat opened with the text typed:
 //             Ctrl+V there adds the photo, the text becoming its caption
 //   iPhone    WhatsApp keeps only one of the two: photo first, then the text
-// The photo may be left out.
+// The photo may be left out. It goes to a dealer from the list (mobiles from
+// the Dealer list) or a typed number.
+const OTHER = 'other'
+const TO_KEY = 'releaseOrder.to'   // last pick, remembered on this device
 export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
   const [order, setOrder] = useState(null)
   const [message, setMessage] = useState('')
+  const [to, setTo] = useState(() => localStorage.getItem(TO_KEY) || '')
+  const [typed, setTyped] = useState('')
   const [error, setError] = useState('')
   // The photo itself, fetched ahead: the share menu must open right on the tap.
   const [file, setFile] = useState(null)
@@ -32,6 +45,11 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
   const [done, setDone] = useState({})
   const [pasteHint, setPasteHint] = useState('')
   const input = useRef(null)
+  const picked = order?.recipients.find((r) => r.name === to)
+  const typing = to === OTHER || Boolean(picked && !picked.phone)
+  const phone = typing ? typed : picked?.phone || ''
+  const phoneOk = /^[6-9]\d{9}$/.test(phone)
+  const chat = picked ? `${picked.name} (${phone})` : phone
   const touch = isTouchDevice()
   const ios = isIOS()
 
@@ -89,7 +107,7 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
   async function record(what) {
     setDone((d) => ({ ...d, [what]: true }))
     try {
-      const res = await markReleaseSent(customer.id, what)
+      const res = await markReleaseSent(customer.id, what, phone)
       onPatch?.(res.data.data)
     } catch {
       toast.error("Couldn't mark it as sent")
@@ -97,7 +115,7 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
   }
 
   function sendMessage() {
-    openWhatsApp(order.phone, message)
+    openWhatsApp(phone, message)
     record('message')
   }
 
@@ -105,7 +123,7 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
   async function openChatWithPhoto() {
     const copied = Boolean(png) && await copyImage(png)
     if (!copied) downloadFile(file)
-    openWhatsApp(order.phone, message)
+    openWhatsApp(phone, message)
     setPasteHint(copied
       ? 'Photo copied. In the WhatsApp chat press Ctrl+V: the photo opens with the message under it. Then press Send.'
       : 'This browser could not copy the photo, so it was downloaded. Drag it into the WhatsApp chat, then press Send.')
@@ -134,8 +152,8 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
           <div className="min-w-0">
             <p className="text-sm font-semibold text-gray-900 dark:text-white">Send release order</p>
             <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-              {customer.CONSUMER_NAME}{order && <> · to {order.phone}</>}
-              {sentAt && <> · <span className="text-green-700 dark:text-green-400">last sent {fmtLocalDay(sentAt)}</span></>}
+              {customer.CONSUMER_NAME}
+              {sentAt && <> · <span className="text-green-700 dark:text-green-400">last sent {fmtLocalDay(sentAt)}{customer.release_order.sent_to && ` to ${customer.release_order.sent_to}`}</span></>}
             </p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10" title="Close">
@@ -151,9 +169,33 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
           ) : (
             <>
               <div>
-                <label htmlFor="release-message" className="block mb-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200">Message</label>
+                <label htmlFor="release-to" className="block mb-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200">Send to</label>
+                <select
+                  id="release-to" value={picked || to === OTHER ? to : ''} className={inputCls}
+                  onChange={(e) => { setTo(e.target.value); localStorage.setItem(TO_KEY, e.target.value); setTyped(''); setDone({}); setPasteHint('') }}
+                >
+                  <option value="" disabled>Choose…</option>
+                  {order.recipients.map((r) => (
+                    <option key={r.name} value={r.name}>{r.name} · {r.phone || 'no mobile saved'}</option>
+                  ))}
+                  <option value={OTHER}>Type a number…</option>
+                </select>
+                {typing && (
+                  <>
+                    <input
+                      aria-label="Mobile number" inputMode="numeric" placeholder="10-digit mobile number"
+                      value={typed} onChange={(e) => { setTyped(tenDigits(e.target.value)); setDone({}); setPasteHint('') }}
+                      className={`${inputCls} mt-2`}
+                    />
+                    {typed.length === 10 && !phoneOk && <p className="mt-1 text-xs text-red-600 dark:text-red-400">Not a valid mobile number</p>}
+                    {picked && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{picked.name} has no mobile in the Dealer list. Add it in Dropdown lists and it shows here next time.</p>}
+                  </>
+                )}
+              </div>
+              <div>
+                <label htmlFor="release-message" className="block mb-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200">Message <span className="font-normal text-gray-500 dark:text-gray-400">· text between * * is bold in WhatsApp</span></label>
                 <textarea
-                  id="release-message" rows={7} value={message} onChange={(e) => setMessage(e.target.value)}
+                  id="release-message" rows={9} value={message} onChange={(e) => setMessage(e.target.value)}
                   className="w-full rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 p-3 text-sm text-gray-800 dark:text-gray-100"
                 />
                 {order.missing.length > 0 && (
@@ -190,19 +232,19 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
         {order && (
           <div className="px-5 py-4 border-t border-gray-100 dark:border-white/5 space-y-2">
             {photo && (
-              <button className={waBtn} onClick={sendPhoto} disabled={busy || !file || !message.trim()}>
+              <button className={waBtn} onClick={sendPhoto} disabled={busy || !phoneOk || !file || !message.trim()}>
                 {done.both || done.photo ? <Check className="w-4 h-4" /> : <MessageCircle className="w-4 h-4" />}
                 {ios ? '1 · Send photo' : 'Send photo with message'}
               </button>
             )}
-            <button className={photo && !ios ? `${outlineBtn} w-full` : waBtn} onClick={sendMessage} disabled={busy || !message.trim()}>
+            <button className={photo && !ios ? `${outlineBtn} w-full` : waBtn} onClick={sendMessage} disabled={busy || !phoneOk || !message.trim()}>
               {done.message && <Check className="w-4 h-4" />}
               {!photo ? 'Send without photo' : ios ? '2 · Send message' : 'Send message only'}
             </button>
             <p className={`text-xs ${pasteHint ? 'font-semibold text-green-700 dark:text-green-400' : 'text-gray-500 dark:text-gray-400'}`}>
-              {pasteHint || (!photo ? 'Opens the WhatsApp chat with the message typed. Press Send there.'
-                : ios ? `iPhone sends them one after the other. Pick WhatsApp and the chat ${order.phone} for the photo.`
-                  : touch ? `Pick WhatsApp, then the chat ${order.phone}. The message goes under the photo.`
+              {pasteHint || (!phoneOk ? 'Choose who to send it to first.' : !photo ? 'Opens the WhatsApp chat with the message typed. Press Send there.'
+                : ios ? `iPhone sends them one after the other. Pick WhatsApp and the chat with ${chat} for the photo.`
+                  : touch ? `Pick WhatsApp, then the chat with ${chat}. The message goes under the photo.`
                     : 'Opens the chat with the message typed and copies the photo: press Ctrl+V there, then Send.')}
             </p>
           </div>

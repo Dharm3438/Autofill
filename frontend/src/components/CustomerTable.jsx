@@ -412,7 +412,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         {canRelease && (
         <button
           title={c.release_order?.sent_at
-            ? `Release order: sent ${fmtLocalDay(c.release_order.sent_at)}`
+            ? `Release order: sent ${fmtLocalDay(c.release_order.sent_at)}${c.release_order.sent_to ? ` to ${c.release_order.sent_to}` : ''}`
             : 'Send release order on WhatsApp'}
           onClick={() => setReleaseFor(c)}
           className="relative p-1.5 rounded-lg hover:bg-green-50 dark:hover:bg-green-500/10 text-green-700 dark:text-green-400 transition-colors"

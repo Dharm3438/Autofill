@@ -10,4 +10,4 @@ export const uploadReleasePhoto = (customerId, file) => {
 }
 
 // what: 'message' | 'photo' | 'both' (one message, the photo with its text)
-export const markReleaseSent = (customerId, what) => api.put(`/release-order/${customerId}/sent`, { what })
+export const markReleaseSent = (customerId, what, phone) => api.put(`/release-order/${customerId}/sent`, { what, phone })
