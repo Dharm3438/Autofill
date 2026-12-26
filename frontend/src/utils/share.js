@@ -57,7 +57,8 @@ let sharing = false
 export function isTouchDevice() {
   return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches
 }
-export async function shareOrDownload(file) {
+// `text` goes along as the photo's caption (Android; iPhone's WhatsApp keeps only one of the two).
+export async function shareOrDownload(file, text) {
   if (sharing) return 'busy'
   if (!isTouchDevice() || !canShareFile(file)) {
     downloadFile(file)
@@ -65,10 +66,32 @@ export async function shareOrDownload(file) {
   }
   sharing = true
   try {
-    await navigator.share({ files: [file] })
+    await navigator.share(text ? { files: [file], text } : { files: [file] })
     return 'shared'
   } finally {
     sharing = false
+  }
+}
+
+// A photo as the PNG the clipboard needs (browsers copy no JPEGs).
+export async function toPng(file) {
+  const bitmap = await createImageBitmap(file)
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width
+  canvas.height = bitmap.height
+  canvas.getContext('2d').drawImage(bitmap, 0, 0)
+  bitmap.close?.()
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+}
+
+// Copy a picture so it can be pasted (Ctrl+V) into WhatsApp. False when this
+// browser can't.
+export async function copyImage(png) {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+    return true
+  } catch {
+    return false
   }
 }
 

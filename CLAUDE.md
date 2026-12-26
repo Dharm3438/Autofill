@@ -1079,7 +1079,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`RELEASE_ORDER_PHONE`). The message is one value per line, no labels: consumer no, subdivision, name, address (pin code
   at the end dropped), CONSUMER_APP_NO, whole kW rounded down ("3KW"); editable before sending, blank values are left out and
   named. Photo = one uploaded in the window (`uploads/release_order_meter.jpg`), else the site link's wiring `gen_meter`;
-  without one, "Send without photo". Two taps like quotations: message, then photo (share menu; computers download it).
+  without one, "Send without photo". It goes as **one message, the text as the photo's caption**: Android = the share menu with
+  both (the admin picks the chat); computer = the photo is copied and the chat opened with the text typed, Ctrl+V adds it
+  (`copyImage`; no clipboard = download); iPhone = photo, then message (WhatsApp keeps only one of the two there).
   Saved as `release_order` {photo_at, sent_at, sent_by (id), photo_sent_at}, sent only to admins; the icon has a green dot
   once sent. Activity `release_order_photo`, `release_order_sent`. Tests: `backend/tests/test_release_order.py`.
 - **Zone from the portal** (`services/zones.py`): `fill_zones` sets a **blank** ZONE from `portal.sub_division` ("Chalisgaon
