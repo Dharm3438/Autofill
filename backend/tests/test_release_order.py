@@ -73,8 +73,9 @@ class MessageTest(unittest.TestCase):
 
 class RouteTest(unittest.TestCase):
     def setUp(self):
-        self.raw = mongomock.MongoClient().db.customers
-        self.db = type("DB", (), {"customers": _Coll(self.raw)})()
+        db = mongomock.MongoClient().db
+        self.raw, self.catalog = db.customers, db.catalog_items
+        self.db = type("DB", (), {"customers": _Coll(self.raw), "catalog_items": _Coll(self.catalog)})()
         self.user = make_user("admin")
         self.files, self.log = {}, []
 
@@ -96,7 +97,6 @@ class RouteTest(unittest.TestCase):
     def test_photo_none_then_site_then_upload(self):
         cid = self.add()
         self.assertIsNone(self.get(cid)["photo"])
-        self.assertEqual(self.get(cid)["phone"], "9975701977")
         self.raw.update_one({"_id": ObjectId(cid)}, {"$set": {"site.wiring.photos.gen_meter": {"bytes": 9}}})
         self.assertEqual(self.get(cid)["photo"]["source"], "site")
         out = io.BytesIO()
@@ -106,6 +106,22 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(data["photo"]["source"], "upload")
         stored = self.files[f"customers/{cid}/{router.PHOTO_KEY}"]
         self.assertEqual(max(Image.open(io.BytesIO(stored)).size), 1600)
+
+    def test_recipients_take_their_mobile_from_the_dealer_list(self):
+        self.catalog.insert_many([
+            {"type": "dealer", "key": "santosh gadia", "phone": "9000000001"},
+            {"type": "worker", "key": "somnath chaudhary", "phone": "9000000002"}])
+        self.assertEqual(self.get(self.add())["recipients"], [
+            {"name": "Santosh Gadia", "phone": "9000000001"}, {"name": "Somnath Chaudhary", "phone": None},
+            {"name": "Office", "phone": "9975701977"}])
+
+    def test_sent_keeps_the_number(self):
+        cid = self.add()
+        run(router.mark_sent(cid, router.SentIn(what="both", phone="9000000001"), self.user))
+        self.assertEqual(self.raw.find_one({"_id": ObjectId(cid)})["release_order"]["sent_to"], "9000000001")
+        for bad in ("12345", "1234567890", "90000000011"):
+            with self.assertRaises(ValueError):
+                router.SentIn(what="both", phone=bad)
 
     def test_not_a_photo(self):
         cid = self.add()

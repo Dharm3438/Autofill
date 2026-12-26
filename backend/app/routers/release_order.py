@@ -1,5 +1,5 @@
 """Release order (Customers page, admin): the customer's details and
-generation meter photo, sent by hand on WhatsApp to one fixed number
+generation meter photo, sent by hand on WhatsApp to a chosen number
 (services/release_order.py). The server sends nothing itself.
 
 The photo is the one uploaded here, else the wiring part's generation meter
@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..core.database import get_db
 from ..core.permissions import P, parse_object_id, require
@@ -27,6 +27,7 @@ PHOTO_MAX_PX = 1600
 
 class SentIn(BaseModel):
     what: Literal["message", "photo", "both"]   # both = one message, the photo with its text
+    phone: str | None = Field(default=None, pattern=r"^[6-9]\d{9}$")   # who it went to
 
 
 async def _customer(customer_id: str) -> dict:
@@ -52,14 +53,14 @@ def _photo(customer: dict) -> dict | None:
             "name": f"{sanitize(customer.get('CONSUMER_NAME') or 'Customer')}_Generation_Meter.jpg"}
 
 
-def _state(customer: dict) -> dict:
-    return {"phone": ro.RELEASE_ORDER_PHONE, "message": ro.message(customer), "missing": ro.missing(customer),
+async def _state(customer: dict) -> dict:
+    return {"recipients": await ro.recipients(get_db()), "message": ro.message(customer), "missing": ro.missing(customer),
             "photo": _photo(customer), "release_order": customer.get("release_order")}
 
 
 @router.get("/{customer_id}")
 async def get_release_order(customer_id: str, _=Depends(require(P.RELEASE_ORDER_SEND))):
-    return {"success": True, "data": _state(await _customer(customer_id))}
+    return {"success": True, "data": await _state(await _customer(customer_id))}
 
 
 def _jpeg(raw: bytes) -> bytes:
@@ -78,7 +79,7 @@ async def upload_photo(customer_id: str, file: UploadFile = File(...), user=Depe
     await get_db().customers.update_one({"_id": customer["_id"]}, {"$set": {
         "release_order.photo_at": datetime.now(timezone.utc).isoformat()}})
     await activity.record("release_order_photo", user, customer=customer)
-    return {"success": True, "message": "Photo saved", "data": _state(await _customer(customer_id))}
+    return {"success": True, "message": "Photo saved", "data": await _state(await _customer(customer_id))}
 
 
 @router.put("/{customer_id}/sent")
@@ -91,7 +92,9 @@ async def mark_sent(customer_id: str, body: SentIn, user=Depends(require(P.RELEA
         fields.update({"release_order.sent_at": now, "release_order.sent_by": str(user["_id"])})
     if body.what != "message":
         fields["release_order.photo_sent_at"] = now
+    if body.phone:
+        fields["release_order.sent_to"] = body.phone
     await get_db().customers.update_one({"_id": customer["_id"]}, {"$set": fields})
-    await activity.record("release_order_sent", user, customer=customer, detail={"what": body.what})
+    await activity.record("release_order_sent", user, customer=customer, detail={"what": body.what, "to": body.phone})
     return {"success": True, "message": "Marked as sent",
             "data": {"release_order": (await _customer(customer_id)).get("release_order")}}

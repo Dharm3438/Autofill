@@ -420,6 +420,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
         note = (d.get("side") or "").capitalize()
     elif action == "release_order_sent":
         note = {"photo": "Meter photo", "both": "Photo with the message"}.get(d.get("what"), "Message on WhatsApp")
+        if d.get("to"):
+            note += f" · to {d['to']}"
     elif action == "agreement_made":
         note = "Page 1, for the stamp paper" if d.get("part") == "first_page" else "Complete, signed"
     elif action == "signing_link_sent":
