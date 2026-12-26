@@ -419,7 +419,7 @@ def describe(a: dict, created: dict | None = None) -> dict:
     elif action == "aadhaar_photo_saved":
         note = (d.get("side") or "").capitalize()
     elif action == "release_order_sent":
-        note = "Meter photo" if d.get("what") == "photo" else "Message on WhatsApp"
+        note = {"photo": "Meter photo", "both": "Photo with the message"}.get(d.get("what"), "Message on WhatsApp")
     elif action == "agreement_made":
         note = "Page 1, for the stamp paper" if d.get("part") == "first_page" else "Complete, signed"
     elif action == "signing_link_sent":

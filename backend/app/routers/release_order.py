@@ -26,7 +26,7 @@ PHOTO_MAX_PX = 1600
 
 
 class SentIn(BaseModel):
-    what: Literal["message", "photo"]
+    what: Literal["message", "photo", "both"]   # both = one message, the photo with its text
 
 
 async def _customer(customer_id: str) -> dict:
@@ -86,8 +86,11 @@ async def mark_sent(customer_id: str, body: SentIn, user=Depends(require(P.RELEA
     """The admin tapped Send: WhatsApp doesn't tell us more than that."""
     customer = await _customer(customer_id)
     now = datetime.now(timezone.utc).isoformat()
-    fields = {"release_order.photo_sent_at": now} if body.what == "photo" else {
-        "release_order.sent_at": now, "release_order.sent_by": str(user["_id"])}
+    fields = {}
+    if body.what != "photo":
+        fields.update({"release_order.sent_at": now, "release_order.sent_by": str(user["_id"])})
+    if body.what != "message":
+        fields["release_order.photo_sent_at"] = now
     await get_db().customers.update_one({"_id": customer["_id"]}, {"$set": fields})
     await activity.record("release_order_sent", user, customer=customer, detail={"what": body.what})
     return {"success": True, "message": "Marked as sent",

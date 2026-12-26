@@ -9,5 +9,5 @@ export const uploadReleasePhoto = (customerId, file) => {
   return api.put(`/release-order/${customerId}/photo`, form)
 }
 
-// what: 'message' | 'photo'
+// what: 'message' | 'photo' | 'both' (one message, the photo with its text)
 export const markReleaseSent = (customerId, what) => api.put(`/release-order/${customerId}/sent`, { what })

@@ -1,30 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
-import { X, Camera, Check, Download, ImagePlus, Loader2, MessageCircle, Share2 } from 'lucide-react'
+import { X, Camera, Check, ImagePlus, Loader2, MessageCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getReleaseOrder, markReleaseSent, uploadReleasePhoto } from '../api/releaseOrder'
 import { fmtLocalDay } from '../utils/format'
-import { isTouchDevice, openWhatsApp, shareOrDownload } from '../utils/share'
+import { canShareFile, copyImage, downloadFile, isTouchDevice, openWhatsApp, shareOrDownload, toPng } from '../utils/share'
+import { isIOS } from '../utils/siteShare'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { DropBox, errorText, outlineBtn } from './DocumentWindow'
 import FullScreenCamera from './FullScreenCamera'
 
 const waBtn = 'w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold bg-[#25D366] text-white hover:bg-[#1ebe5b] disabled:opacity-50 transition-colors'
 
-// The release order for one customer, sent by hand to our fixed number: the
-// message first (a wa.me link can't carry a photo), then the generation meter
-// photo (the site link's, or one added here). The photo may be left out.
+// The release order for one customer, sent by hand to our fixed number as one
+// WhatsApp message: the generation meter photo (the site link's, or one added
+// here) with the text under it. A wa.me link can't carry a photo, so:
+//   Android   the share menu takes both; the admin picks the chat
+//   computer  the photo is copied and the chat opened with the text typed:
+//             Ctrl+V there adds the photo, the text becoming its caption
+//   iPhone    WhatsApp keeps only one of the two: photo first, then the text
+// The photo may be left out.
 export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
   const [order, setOrder] = useState(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   // The photo itself, fetched ahead: the share menu must open right on the tap.
   const [file, setFile] = useState(null)
+  const [png, setPng] = useState(null)   // the same photo for the clipboard (computers)
   const [photoError, setPhotoError] = useState(false)
   const [busy, setBusy] = useState(false)
   const [camera, setCamera] = useState(false)
   const [done, setDone] = useState({})
+  const [pasteHint, setPasteHint] = useState('')
   const input = useRef(null)
   const touch = isTouchDevice()
+  const ios = isIOS()
 
   useEffect(() => {
     let live = true
@@ -39,14 +48,20 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
     if (!photo) return undefined
     let live = true
     setFile(null)
+    setPng(null)
+    setPasteHint('')
     setPhotoError(false)
     // no-store: the copy <img> cached has no CORS header (see utils/siteShare.js).
     fetch(photo.url, { cache: 'no-store' })
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.blob() })
-      .then((blob) => { if (live) setFile(new File([blob], photo.name, { type: 'image/jpeg' })) })
+      .then(async (blob) => {
+        const jpeg = new File([blob], photo.name, { type: 'image/jpeg' })
+        const copy = touch ? null : await toPng(jpeg).catch(() => null)
+        if (live) { setPng(copy); setFile(jpeg) }
+      })
       .catch(() => { if (live) setPhotoError(true) })
     return () => { live = false }
-  }, [photo])
+  }, [photo, touch])
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape' && !camera) onClose() }
@@ -61,7 +76,7 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
       const res = await uploadReleasePhoto(customer.id, await shrinkPhoto(picked, 1600))
       // Only the photo: the message may have been edited here.
       setOrder(res.data.data)
-      setDone((d) => ({ ...d, photo: false }))
+      setDone({})
       onPatch?.({ release_order: res.data.data.release_order })
       toast.success('Photo saved')
     } catch (err) {
@@ -86,12 +101,23 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
     record('message')
   }
 
+  // Computers: the photo waits on the clipboard, the text in the chat.
+  async function openChatWithPhoto() {
+    const copied = Boolean(png) && await copyImage(png)
+    if (!copied) downloadFile(file)
+    openWhatsApp(order.phone, message)
+    setPasteHint(copied
+      ? 'Photo copied. In the WhatsApp chat press Ctrl+V: the photo opens with the message under it. Then press Send.'
+      : 'This browser could not copy the photo, so it was downloaded. Drag it into the WhatsApp chat, then press Send.')
+    record('both')
+  }
+
   async function sendPhoto() {
+    if (!touch || !canShareFile(file)) { openChatWithPhoto(); return }
     try {
-      const result = await shareOrDownload(file)
+      const result = await shareOrDownload(file, ios ? '' : message)
       if (result === 'busy') return
-      if (result === 'downloaded') toast.success('Photo downloaded. Attach it in the WhatsApp chat.')
-      record('photo')
+      record(ios ? 'photo' : 'both')
     } catch (err) {
       if (err?.name !== 'AbortError') toast.error("Couldn't share the photo")   // AbortError: menu closed
     }
@@ -163,20 +189,21 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
 
         {order && (
           <div className="px-5 py-4 border-t border-gray-100 dark:border-white/5 space-y-2">
-            <button className={waBtn} onClick={sendMessage} disabled={busy || !message.trim()}>
-              {done.message ? <Check className="w-4 h-4" /> : <MessageCircle className="w-4 h-4" />}
-              {photo ? '1 · Send message' : 'Send without photo'}
-            </button>
             {photo && (
-              <button className={waBtn} onClick={sendPhoto} disabled={busy || !file}>
-                {done.photo ? <Check className="w-4 h-4" /> : touch ? <Share2 className="w-4 h-4" /> : <Download className="w-4 h-4" />}
-                {touch ? '2 · Send photo' : '2 · Download photo'}
+              <button className={waBtn} onClick={sendPhoto} disabled={busy || !file || !message.trim()}>
+                {done.both || done.photo ? <Check className="w-4 h-4" /> : <MessageCircle className="w-4 h-4" />}
+                {ios ? '1 · Send photo' : 'Send photo with message'}
               </button>
             )}
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {!photo ? 'Opens the WhatsApp chat with the message typed. Press Send there.'
-                : touch ? 'Send the message first, then pick the same chat for the photo.'
-                  : 'Send the message first, then attach the downloaded photo in the same chat.'}
+            <button className={photo && !ios ? `${outlineBtn} w-full` : waBtn} onClick={sendMessage} disabled={busy || !message.trim()}>
+              {done.message && <Check className="w-4 h-4" />}
+              {!photo ? 'Send without photo' : ios ? '2 · Send message' : 'Send message only'}
+            </button>
+            <p className={`text-xs ${pasteHint ? 'font-semibold text-green-700 dark:text-green-400' : 'text-gray-500 dark:text-gray-400'}`}>
+              {pasteHint || (!photo ? 'Opens the WhatsApp chat with the message typed. Press Send there.'
+                : ios ? `iPhone sends them one after the other. Pick WhatsApp and the chat ${order.phone} for the photo.`
+                  : touch ? `Pick WhatsApp, then the chat ${order.phone}. The message goes under the photo.`
+                    : 'Opens the chat with the message typed and copies the photo: press Ctrl+V there, then Send.')}
             </p>
           </div>
         )}

@@ -122,6 +122,12 @@ class RouteTest(unittest.TestCase):
         self.assertNotIn("photo_sent_at", saved)
         self.assertEqual(self.log, ["release_order_sent"])
 
+    def test_photo_and_message_together(self):
+        cid = self.add()
+        run(router.mark_sent(cid, router.SentIn(what="both"), self.user))
+        saved = self.raw.find_one({"_id": ObjectId(cid)})["release_order"]
+        self.assertEqual(saved["photo_sent_at"], saved["sent_at"])
+
     def test_admin_only(self):
         self.assertEqual([r for r, p in ROLE_PERMISSIONS.items() if P.RELEASE_ORDER_SEND in p], ["admin"])
         c = {**CUSTOMER, "_id": ObjectId(), "release_order": {"sent_at": "x"}}
