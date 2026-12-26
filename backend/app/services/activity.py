@@ -43,6 +43,8 @@ ACTIONS = {
     "portal_status_applied": "Approved portal status changes",
     "documents_generated": "Generated documents",
     "agreement_made": "Made an agreement",
+    "release_order_photo": "Added a meter photo for the release order",
+    "release_order_sent": "Sent a release order",
     "agreement_signature_saved": "Added a signature for the agreement",
     "agreement_signature_removed": "Removed the agreement signature",
     "aadhaar_photo_saved": "Added an Aadhaar photo",

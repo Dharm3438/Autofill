@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import PortalBadge from './PortalBadge'
 import { stageOf } from '../utils/portalStage'
 import PortalDays from './PortalDays'
-import { Pencil, Settings2, Trash2, FileText, Send, Download, FileSignature, ClipboardList, Loader2, UploadCloud, Landmark, X } from 'lucide-react'
+import { Pencil, Settings2, Trash2, FileText, Send, Download, FileSignature, ClipboardList, Loader2, UploadCloud, Landmark, Gauge, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet } from '../api/customers'
 import {
   getDocStatus, downloadZip, getBundleLinks,
@@ -13,6 +13,7 @@ import BankLetterModal from './BankLetterModal'
 import DocumentsModal from './DocumentsModal'
 import SigningLinkModal from './SigningLinkModal'
 import AgreementModal from './AgreementModal'
+import ReleaseOrderModal from './ReleaseOrderModal'
 import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
@@ -107,6 +108,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   const [linkFor, setLinkFor] = useState(null)
   // Customer whose NP Agreement is being made on its own.
   const [agreementFor, setAgreementFor] = useState(null)
+  // Customer whose release order is being sent on WhatsApp.
+  const [releaseFor, setReleaseFor] = useState(null)
   // Customer whose Documents window is open. A window opened from it (agreement,
   // uploads) covers it: `back` brings it back, reloaded, when that one closes.
   const [documentsFor, setDocumentsFor] = useState(null)
@@ -120,6 +123,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   const canUpload = can(PERM.UPLOADS_MANAGE)
   const canSign   = can(PERM.SIGNING_SEND)
   const canEdit   = can(PERM.CUSTOMERS_UPDATE)
+  const canRelease = can(PERM.RELEASE_ORDER_SEND)
   const canDelete = can(PERM.CUSTOMERS_DELETE)
   const hasDocActions = showDocs || canUpload || canSign
 
@@ -179,11 +183,11 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
   useEffect(() => {
     if (!openId) return undefined
     const onKey = (e) => {
-      if (e.key === 'Escape' && !uploadsFor && !bankLetterFor && !linkFor && !agreementFor && !documentsFor) setOpenId(null)
+      if (e.key === 'Escape' && !uploadsFor && !bankLetterFor && !linkFor && !agreementFor && !releaseFor && !documentsFor) setOpenId(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openId, uploadsFor, bankLetterFor, linkFor, agreementFor, documentsFor])
+  }, [openId, uploadsFor, bankLetterFor, linkFor, agreementFor, releaseFor, documentsFor])
 
   useEffect(() => () => {
     Object.values(pollingRef.current).forEach(clearInterval)
@@ -405,6 +409,19 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
         </button>
         )}
 
+        {canRelease && (
+        <button
+          title={c.release_order?.sent_at
+            ? `Release order: sent ${fmtLocalDay(c.release_order.sent_at)}`
+            : 'Send release order on WhatsApp'}
+          onClick={() => setReleaseFor(c)}
+          className="relative p-1.5 rounded-lg hover:bg-green-50 dark:hover:bg-green-500/10 text-green-700 dark:text-green-400 transition-colors"
+        >
+          <Gauge className="w-4 h-4" />
+          {c.release_order?.sent_at && <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-green-500" />}
+        </button>
+        )}
+
         {hasDocActions && (canEdit || canDelete) && (
           <div className="w-px h-4 bg-gray-200 dark:bg-white/10 mx-1.5" />
         )}
@@ -475,6 +492,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
       ['System Cost', fmtINR(c.SYSTEM_COST)],
       // Only returned by the API to document users.
       ['Agreement System Cost', fmtINR(c.AGREEMENT_SYSTEM_COST)],
+      ['Release order sent', c.release_order?.sent_at ? fmtLocalDay(c.release_order.sent_at) : null],
       ['Notes', c.NOTES],
     ].filter(([, val]) => val)
   }
@@ -484,7 +502,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
 
   // Room for the action buttons this user gets (each ~30px), so the column
   // never squeezes them onto two lines.
-  const actionCount = 1 + (showDocs ? 3 : 0) + (canUpload ? 2 : 0) + (canSign ? 1 : 0) + (canEdit ? 1 : 0) + (canDelete ? 1 : 0)
+  const actionCount = 1 + (showDocs ? 3 : 0) + (canUpload ? 2 : 0) + (canSign ? 1 : 0) + (canRelease ? 1 : 0) + (canEdit ? 1 : 0) + (canDelete ? 1 : 0)
   // + the admin's Manage button (~80px). The labels of Documents and Agreement
   // (another 170px) show from 2xl (1536px), so the column header adds that itself. Dealer shows
   // from 1360px: on smaller screens the name needs the room.
@@ -677,6 +695,14 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
           customer={linkFor}
           onSent={(patch) => onRowPatch(linkFor.id, patch)}
           onClose={() => setLinkFor(null)}
+        />
+      )}
+
+      {releaseFor && (
+        <ReleaseOrderModal
+          customer={releaseFor}
+          onPatch={(patch) => onRowPatch(releaseFor.id, patch)}
+          onClose={() => setReleaseFor(null)}
         />
       )}
 

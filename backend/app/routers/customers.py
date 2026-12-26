@@ -97,6 +97,8 @@ def customer_to_out(c: dict, user: dict) -> dict:
             out["signing_status"] = effective_signing_status(c)
             out["signing_problem"] = signing_problem(c)
     out.pop("doc_started_at", None)
+    if P.RELEASE_ORDER_SEND not in perms:
+        out.pop("release_order", None)
     # Everyone sees whether a customer is on hold; who / when / why only admins
     # (same as the installations answers).
     hold = out.pop("on_hold", None)

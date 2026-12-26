@@ -33,6 +33,7 @@ export const PERM = {
   DEALER_UPDATES: 'dealer_updates:manage', // admin: daily WhatsApp update to dealers
   WORKER_PAYMENTS_RECORD: 'worker_payments:record', // admin only for now: worker accounts, enter / correct payments
   WORKER_PAYMENTS_MANAGE: 'worker_payments:manage', // admin: delete them, rates, opening balances, totals
+  RELEASE_ORDER_SEND: 'release_orders:send', // admin: Customers → Release order on WhatsApp
   SITE_REVIEW: 'site:review',             // admin: site links for workers + the Site work page
 }
 
