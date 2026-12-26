@@ -67,6 +67,7 @@ export default function SiteWorkPage() {
   const [worker, setWorker] = useState('')
   const [job, setJob] = useState('')
   const [look, setLook] = useState(false)
+  const [unopened, setUnopened] = useState(false)
   const [dcrPending, setDcrPending] = useState(false)
   const [rtsPending, setRtsPending] = useState(false)
   const [sort, setSort] = useState('')   // '' = the view's default
@@ -85,7 +86,7 @@ export default function SiteWorkPage() {
 
   // The list (Came back / Waiting). Team summary keeps the last counts.
   const listView = view === 'team' || view === 'pay' ? null : view
-  const request = listView && JSON.stringify([listView, debounced, worker, job, look, dcrPending, rtsPending, sort, page, limit, reloadKey])
+  const request = listView && JSON.stringify([listView, debounced, worker, job, look, unopened, dcrPending, rtsPending, sort, page, limit, reloadKey])
   // Loading = what is shown doesn't answer the current request yet (the old
   // page stays on screen, dimmed, until the new one arrives).
   const loading = !!request && data?.request !== request
@@ -94,6 +95,7 @@ export default function SiteWorkPage() {
     const mine = ++seq.current
     listSiteWork({ view: listView, search: debounced || undefined, worker: worker || undefined, job: job || undefined,
       look: listView === 'back' && look ? true : undefined,
+      unopened: listView === 'back' && unopened ? true : undefined,
       dcr_pending: listView === 'back' && dcrPending ? true : undefined,
       rts_pending: listView === 'back' && rtsPending ? true : undefined, sort: sort || undefined, page, limit })
       .then(({ data: res }) => {
@@ -107,7 +109,7 @@ export default function SiteWorkPage() {
         toast.error(e.response?.data?.detail || 'Could not load site work')
         setData((d) => (d ? { ...d, request } : d))
       })
-  }, [listView, debounced, worker, job, look, dcrPending, rtsPending, sort, page, limit, reloadKey, request])
+  }, [listView, debounced, worker, job, look, unopened, dcrPending, rtsPending, sort, page, limit, reloadKey, request])
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), [])
   const pickView = (k) => {
@@ -199,6 +201,7 @@ export default function SiteWorkPage() {
 
         {view === 'back' && (
           <BackView data={data?.view === 'back' ? data : null} loading={loading} look={look} filtersOn={filtersOn}
+            unopened={unopened} onUnopened={() => { setUnopened((v) => !v); setPage(1) }}
             dcrPending={dcrPending} rtsPending={rtsPending}
             onDcr={() => { setDcrPending((v) => !v); setPage(1) }} onRts={() => { setRtsPending((v) => !v); setPage(1) }}
             onLook={() => { setLook((v) => !v); setPage(1) }} onOpen={setOpenId} />
@@ -287,13 +290,37 @@ function LookBadge({ why }) {
   )
 }
 
+// Did I open this customer's photos? New = never; "New: Wiring" = something
+// came in since; else the day I opened it. The mark is each user's own.
+function OpenedMark({ opened }) {
+  if (!opened) return null   // an older server's answer
+  if (opened.state === 'opened') {
+    return <span className="text-[11px] text-gray-500 dark:text-gray-400 whitespace-nowrap">✓ You opened {day(opened.at)}</span>
+  }
+  const parts = opened.parts.map((p) => PART_LABELS[p]).join(', ')
+  return (
+    <span title={opened.state === 'updated' ? `Came in after you opened it on ${day(opened.at)}` : "You haven't opened this yet"}
+      className="inline-flex items-center gap-1 h-5 px-2 rounded-full text-[11px] font-semibold bg-blue-600 text-white dark:bg-blue-500">
+      New{parts ? `: ${parts}` : ''}
+    </span>
+  )
+}
+
+const nameCls = (r) => (r.opened?.state === 'opened' ? 'font-normal text-gray-600 dark:text-gray-400' : 'font-bold text-gray-900 dark:text-gray-100')
+
 const kwText = (kw) => (kw ? `${kw} kW` : '')
 
-function BackView({ data, loading, look, filtersOn, dcrPending, rtsPending, onDcr, onRts, onLook, onOpen }) {
+function BackView({ data, loading, look, filtersOn, unopened, onUnopened, dcrPending, rtsPending, onDcr, onRts, onLook, onOpen }) {
   const lookCount = data?.counts?.look ?? 0
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 sm:px-4 py-2.5 border-b border-gray-100 dark:border-white/5">
+        <button type="button" onClick={onUnopened} aria-pressed={unopened}
+          className={`h-7 px-3 rounded-full text-xs font-semibold border transition-colors ${unopened
+            ? 'bg-blue-600 border-blue-600 text-white dark:bg-blue-500 dark:border-blue-500'
+            : 'bg-blue-50 border-blue-300 text-blue-800 dark:bg-blue-500/10 dark:border-blue-500/40 dark:text-blue-200'}`}>
+          Not opened · {data?.counts?.unopened ?? 0}
+        </button>
         <button type="button" onClick={onLook} aria-pressed={look}
           className={`h-7 px-3 rounded-full text-xs font-semibold border transition-colors ${look
             ? 'bg-amber-500 border-amber-500 text-[#1f1300]'
@@ -320,7 +347,7 @@ function BackView({ data, loading, look, filtersOn, dcrPending, rtsPending, onDc
 
       {!data ? <Loading /> : !data.rows.length ? (
         <Empty>
-          {look ? 'Nothing needs a look.' : dcrPending || rtsPending ? 'Nothing is pending here.' : filtersOn ? 'Nothing came back that matches.' : 'Nothing has come back from a site link yet.'}
+          {unopened ? 'Nothing new: you have opened everything here.' : look ? 'Nothing needs a look.' : dcrPending || rtsPending ? 'Nothing is pending here.' : filtersOn ? 'Nothing came back that matches.' : 'Nothing has come back from a site link yet.'}
         </Empty>
       ) : (
         <div className={loading ? 'opacity-60 transition-opacity' : ''}>
@@ -343,7 +370,8 @@ function BackView({ data, loading, look, filtersOn, dcrPending, rtsPending, onDc
                   <td className={td}>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id) }}
-                        className="font-semibold text-gray-900 dark:text-gray-100 text-left hover:underline underline-offset-2">{r.name}</button>
+                        className={`${nameCls(r)} text-left hover:underline underline-offset-2`}>{r.name}</button>
+                      <OpenedMark opened={r.opened} />
                       {r.attention.length > 0 && <LookBadge why={r.attention} />}
                       <SimilarBadge customer={r} shape="tag" />
                     </div>
@@ -377,7 +405,8 @@ function BackView({ data, loading, look, filtersOn, dcrPending, rtsPending, onDc
               <li key={r.id}>
                 <button type="button" onClick={() => onOpen(r.id)} className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/[.03]">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-gray-900 dark:text-gray-100">{r.name}</span>
+                    <span className={nameCls(r)}>{r.name}</span>
+                    <OpenedMark opened={r.opened} />
                     {r.attention.length > 0 && <LookBadge why={r.attention} />}
                     <SimilarBadge customer={r} shape="tag" />
                   </div>

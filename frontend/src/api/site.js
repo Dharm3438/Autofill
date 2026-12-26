@@ -29,6 +29,9 @@ export const siteWorkSummary = () => api.get('/site-work/summary')
 // Per worker, what came back between two India days (YYYY-MM-DD).
 export const siteWorkTeam = (dateFrom, dateTo) => api.get('/site-work/team', { params: { date_from: dateFrom, date_to: dateTo } })
 export const getSiteWork = (customerId) => api.get(`/site-work/${customerId}`)
+// This user's own "opened" mark. seen = {part: the sent_at shown on screen}.
+export const markSiteOpened = (customerId, seen) => api.put(`/site-work/${customerId}/opened`, { seen })
+export const markSiteNotOpened = (customerId) => api.delete(`/site-work/${customerId}/opened`)
 export const editSitePanels = (customerId, serials, base) =>
   api.put(`/site-work/${customerId}/panels`, { serials, base })
 export const editSiteInverter = (customerId, value, base) =>

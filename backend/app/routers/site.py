@@ -939,7 +939,23 @@ def _days_since(iso: Optional[str]) -> Optional[int]:
         return None
 
 
-def _entry(c: dict) -> Optional[dict]:
+def _opened_key(user: dict) -> str:
+    return f"site.opened.{user['_id']}"
+
+
+def _opened_state(site: dict, user: Optional[dict]) -> dict:
+    """Has this person opened the review since everything on it came in?
+    `site.opened.<user id>` = {at, seen: {part: the sent_at they saw}}, so a
+    part sent (again) later is new to them. state: new | updated | opened."""
+    mark = (site.get("opened") or {}).get(str(user["_id"])) if user else None
+    if not mark:
+        return {"state": "new", "at": None, "parts": []}
+    seen = mark.get("seen") or {}
+    fresh = [p for p in sc.PARTS if site.get(p) and site[p].get("sent_at") != seen.get(p)]
+    return {"state": "updated" if fresh else "opened", "at": mark.get("at"), "parts": fresh}
+
+
+def _entry(c: dict, user: Optional[dict] = None) -> Optional[dict]:
     """Everything the list needs about one customer, worked out once."""
     site = c.get("site") or {}
     live = [x for x in site.get("links") or [] if _live(x)]
@@ -952,6 +968,7 @@ def _entry(c: dict) -> Optional[dict]:
     work = Work(merge_steps(c.get("installation_steps")))
     jobs = [_job_line(c, p, work, links) for p in sc.PARTS]
     return {"c": c, "site": site, "links": links, "jobs": jobs, "sent": sent, "work": work,
+            "opened": _opened_state(site, user),
             "attention": sc.needs_attention(site, c) if sent else []}
 
 
@@ -973,6 +990,7 @@ def _back_row(e: dict) -> dict:
         "waiting": [j["part"] for j in jobs if j["status"] in ("link_sent", "opened")],
         "workers": sorted({j["worker"] for j in jobs if j["worker"]} | set(e["links"])),
         "attention": e["attention"],
+        "opened": e["opened"],
         "dcr": _office_line(e["work"], "dcr_ready"),
         "rts": _office_line(e["work"], "rts_upload"),
         "last": {"part": last, "worker": doc.get("worker"), "sent_at": doc.get("sent_at"),
@@ -1005,14 +1023,15 @@ def _waiting_rows(e: dict) -> list:
     return rows
 
 
-async def _site_entries(db, extra: Optional[dict] = None) -> list:
+async def _site_entries(db, extra: Optional[dict] = None, user: Optional[dict] = None) -> list:
     query = _site_work_query()
     if extra:
         query = {"$and": [query, extra]}
-    cursor = db.customers.find(query, _LIST_READ).sort([("site.last_sent_at", -1)]).limit(SITE_WORK_MAX)
+    read = {**_LIST_READ, _opened_key(user): 1} if user else _LIST_READ
+    cursor = db.customers.find(query, read).sort([("site.last_sent_at", -1)]).limit(SITE_WORK_MAX)
     out = []
     async for c in cursor:
-        e = _entry(c)
+        e = _entry(c, user)
         if e:
             out.append(e)
     return out
@@ -1025,9 +1044,9 @@ def _counts(entries: list) -> dict:
 
 
 @admin_router.get("/site-work")
-async def list_site_work(_user=Depends(require(P.SITE_REVIEW)), view: str = "back", search: str = "",
+async def list_site_work(user=Depends(require(P.SITE_REVIEW)), view: str = "back", search: str = "",
                          worker: str = "", job: str = "", look: bool = False, sort: str = "",
-                         dcr_pending: bool = False, rts_pending: bool = False,
+                         dcr_pending: bool = False, rts_pending: bool = False, unopened: bool = False,
                          page: int = 1, limit: int = 20):
     """One page of the Site work list (see the comment above). Counts per
     view follow the search, worker and job filters (not `look` / paging)."""
@@ -1041,7 +1060,7 @@ async def list_site_work(_user=Depends(require(P.SITE_REVIEW)), view: str = "bac
     db = get_db()
     plan = await search_plan(db.customers, (search or "").strip()[:100], scope=_site_work_query())
     found = plan.filter
-    entries = await _site_entries(db, found or None)
+    entries = await _site_entries(db, found or None, user)
     workers = sorted({w for e in entries for w in
                       [j["worker"] for j in e["jobs"] if j["worker"]] + list(e["links"]) if w})
 
@@ -1054,6 +1073,7 @@ async def list_site_work(_user=Depends(require(P.SITE_REVIEW)), view: str = "bac
         back = [e for e in back if any(p in e["sent"] for p in JOB_PARTS[job])]
         waiting = [r for r in waiting if r["job"] == job]
     counts = {"back": len(back), "look": sum(1 for e in back if e["attention"]), "waiting": len(waiting),
+              "unopened": sum(1 for e in back if e["opened"]["state"] != "opened"),
               "dcr_pending": sum(1 for e in back if not e["work"].is_done("dcr_ready")),
               "rts_pending": sum(1 for e in back if not e["work"].is_done("rts_upload"))}
 
@@ -1062,6 +1082,8 @@ async def list_site_work(_user=Depends(require(P.SITE_REVIEW)), view: str = "bac
             back = [e for e in back if not e["work"].is_done("dcr_ready")]
         if rts_pending:
             back = [e for e in back if not e["work"].is_done("rts_upload")]
+        if unopened:
+            back = [e for e in back if e["opened"]["state"] != "opened"]
         rows = [_back_row(e) for e in back if e["attention"] or not look]
         key = (lambda r: (r["name"] or "").lower()) if sort == "name" else (lambda r: r["last_sent_at"] or "")
     else:
@@ -1206,6 +1228,33 @@ async def _review_customer(db, customer_id: str) -> dict:
 async def get_site_work(customer_id: str, _user=Depends(require(P.SITE_REVIEW))):
     db = get_db()
     return {"success": True, "data": await _review(db, await _review_customer(db, customer_id))}
+
+
+class OpenedIn(BaseModel):
+    seen: dict[str, Optional[str]] = Field(max_length=len(sc.PARTS))   # part -> the sent_at on screen
+
+
+@admin_router.put("/site-work/{customer_id}/opened")
+async def mark_opened(customer_id: str, body: OpenedIn, user=Depends(require(P.SITE_REVIEW))):
+    """Remember what this person has seen of a customer's site work (their own
+    mark: nobody else's list changes). The page says what was on its screen,
+    so a part that comes in meanwhile still counts as new. Not in the activity
+    log: it changes nothing but this person's list."""
+    if any(p not in sc.PARTS for p in body.seen):
+        raise HTTPException(status_code=422, detail="Unknown part")
+    res = await get_db().customers.update_one(
+        {"_id": parse_object_id(customer_id), "site": {"$exists": True}},
+        {"$set": {_opened_key(user): {"at": _iso(_now()), "seen": body.seen}}})
+    if res.matched_count != 1:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return {"success": True, "message": "Marked as opened"}
+
+
+@admin_router.delete("/site-work/{customer_id}/opened")
+async def mark_not_opened(customer_id: str, user=Depends(require(P.SITE_REVIEW))):
+    """Put a customer back under "Not opened" for this person."""
+    await get_db().customers.update_one({"_id": parse_object_id(customer_id)}, {"$unset": {_opened_key(user): ""}})
+    return {"success": True, "message": "Marked as not opened"}
 
 
 class PanelSerialsEdit(BaseModel):

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, FileUp, Link2, Loader2, MapPin, ScanText, Trash2, Unlock, Wrench, X,
+  AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, EyeOff, FileUp, Link2, Loader2, MapPin, ScanText, Trash2, Unlock, Wrench, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
-  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, markPanelsLooked, rotateSitePhoto,
+  applySitePhoto, cancelSiteLink, clearSiteOwner, editSiteInverter, editSitePanels, getSiteWork, markPanelsLooked,
+  markSiteNotOpened, markSiteOpened, rotateSitePhoto,
 } from '../../api/site'
 import InstallationModal from '../InstallationModal'
 import UploadsModal from '../UploadsModal'
@@ -127,6 +128,25 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
       onClose()
     }), [customerId, show, onClose])
   useEffect(() => { load() }, [load])
+
+  // Remember that this user opened it, and which sends were on screen: a part
+  // sent (again) later shows the customer as new on the list.
+  const seen = d && JSON.stringify(Object.fromEntries(
+    Object.entries(d.parts).filter(([, p]) => p).map(([part, p]) => [part, p.sent_at])))
+  useEffect(() => {
+    if (!seen || seen === '{}') return
+    markSiteOpened(customerId, JSON.parse(seen)).then(onChanged).catch(() => { /* stays "not opened" */ })
+  }, [customerId, seen, onChanged])
+
+  async function notOpened() {
+    try {
+      await markSiteNotOpened(customerId)
+      onChanged()
+      onClose()
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Could not save')
+    }
+  }
 
   // Opening the installation photo / the panel labels counts as looking at
   // them: the photo and serial notes under "Needs a look" go away (a new photo
@@ -341,8 +361,8 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
     <Drawer onClose={onClose}>
       {/* Header: the customer's basics */}
       <div className="px-5 pt-4 pb-3 border-b border-gray-200 dark:border-white/10">
-        <div className="flex items-start gap-3">
-          <div className="flex-1 min-w-0">
+        <div className="flex items-start gap-3 flex-wrap sm:flex-nowrap relative">
+          <div className="flex-1 min-w-0 basis-full pr-10 sm:basis-0 sm:pr-0">
             <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 truncate">{c.name}</h2>
             <div className="text-[13px] text-gray-500 dark:text-gray-400">
               {c.city}{c.city && c.phone ? ' · ' : ''}
@@ -359,13 +379,18 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
               </div>
             )}
           </div>
+          {seen !== '{}' && (
+            <button type="button" onClick={notOpened} title="Mark not opened: close it and keep it under Not opened, to come back to"
+              aria-label="Mark not opened"
+              className={btn}><EyeOff className="w-4 h-4" /></button>
+          )}
           {can(PERM.UPLOADS_MANAGE) && (
             <button type="button" onClick={() => setUploadDcr(true)} className={btn}><FileUp className="w-4 h-4" /> Upload DCR</button>
           )}
           {canManage && (
             <button type="button" onClick={() => setManage(true)} className={btn}><Wrench className="w-4 h-4" /> Open Manage</button>
           )}
-          <button type="button" onClick={onClose} aria-label="Close" className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={onClose} aria-label="Close" className="absolute top-0 right-0 sm:static shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 dark:border-white/10 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"><X className="w-4 h-4" /></button>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 mt-3">
           <Fact label="Consumer no">{c.consumer_no}</Fact>

@@ -37,7 +37,8 @@ class SiteWorkListTest(_SiteBase):
         self.assign("panels", "Sunil")                       # assigned, link never sent: on neither view
         self.send_links("Ramesh")
         back, waiting = self.page(), self.page(view="waiting")
-        self.assertEqual((back["total"], back["counts"]), (0, {"back": 0, "look": 0, "waiting": 1}))
+        self.assertEqual((back["total"], back["counts"]), (0, {"back": 0, "look": 0, "waiting": 1, "unopened": 0,
+                                                                "dcr_pending": 0, "rts_pending": 0}))
         self.assertEqual(len(waiting["rows"]), 1)
         row = waiting["rows"][0]
         self.assertEqual((row["job"], row["worker"], row["consumer_no"], row["dealer"], row["days"]),

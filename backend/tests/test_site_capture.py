@@ -936,6 +936,36 @@ class SiteLinkTest(_SiteBase):
                 device_key=PHONE_B, part="panels", slots=["installation"])))
         self.assertEqual(e.exception.status_code, 403)
 
+    def test_opened_is_per_person_and_new_again_after_a_send(self):
+        def row(user, **kw):
+            data = run(site.list_site_work(user, **kw))["data"]
+            return (data["rows"] or [None])[0], data["counts"]["unopened"]
+
+        def open_it(user):
+            parts = run(site.get_site_work(self.id, user))["data"]["parts"]
+            seen = {p: x["sent_at"] for p, x in parts.items() if x}
+            run(site.mark_opened(self.id, site.OpenedIn(seen=seen), user=user))
+
+        other = make_user("admin")
+        self.assertNotEqual(other["_id"], self.admin["_id"])
+        self.send_panels()
+        self.assertEqual((row(self.admin)[0]["opened"]["state"], row(self.admin)[1]), ("new", 1))
+        open_it(self.admin)
+        self.assertEqual((row(self.admin)[0]["opened"]["state"], row(self.admin)[1]), ("opened", 0))
+        self.assertIsNone(row(self.admin, unopened=True)[0])
+        self.assertEqual(row(other)[0]["opened"]["state"], "new")        # their own mark only
+        self.send_inverter()                                            # something else came in
+        r, n = row(self.admin, unopened=True)
+        self.assertEqual((r["opened"]["state"], r["opened"]["parts"], n), ("updated", ["inverter"], 1))
+        open_it(self.admin)
+        self.send_panels()                                              # the same part sent again
+        self.assertEqual(row(self.admin)[0]["opened"]["parts"], ["panels"])
+        open_it(self.admin)
+        run(site.mark_not_opened(self.id, user=self.admin))
+        self.assertEqual(row(self.admin)[0]["opened"]["state"], "new")
+        with self.assertRaises(HTTPException):
+            run(site.mark_opened(self.id, site.OpenedIn(seen={"roof": "x"}), user=self.admin))
+
     def test_review_list_and_learned_warning(self):
         for i, v in enumerate(("WS10269079601510", "WS10269079621342", "WS10269079590316")):
             self.raw.customers.insert_one({"CONSUMER_NAME": f"Old {i}", "PANEL_COMPANY": "Waaree",
