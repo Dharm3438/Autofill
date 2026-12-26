@@ -24,10 +24,10 @@ _PIN_AT_END = re.compile(r"[\s,.\-–(]*(?:pin\s*(?:code)?[\s:.\-]*)?\b\d{3}\s?\
 
 
 def _capacity(kw) -> str:
-    """3.6 -> "3KW": whole kW, never rounded up (below 1 kW as it is)."""
+    """3.6 -> "3 KW": whole kW, never rounded up (below 1 kW as it is)."""
     if not kw:
         return ""
-    return f"{math.floor(kw) if kw >= 1 else f'{kw:g}'}KW"
+    return f"{math.floor(kw) if kw >= 1 else f'{kw:g}'} KW"
 
 
 def _lines(customer: dict) -> list[tuple]:
@@ -43,8 +43,9 @@ def _lines(customer: dict) -> list[tuple]:
 
 
 def message(customer: dict) -> str:
-    """One value per line, no labels; a blank one is left out."""
-    return "\n".join(value for _label, value in _lines(customer) if value)
+    """A heading, then "Label: value" lines (*…* is bold in WhatsApp); a blank
+    value's line is left out."""
+    return "\n".join(["*RELEASE ORDER*", "", *(f"*{label}:* {value}" for label, value in _lines(customer) if value)])
 
 
 def missing(customer: dict) -> list[str]:

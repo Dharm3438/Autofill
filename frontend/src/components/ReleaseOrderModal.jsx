@@ -193,9 +193,9 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
                 )}
               </div>
               <div>
-                <label htmlFor="release-message" className="block mb-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200">Message</label>
+                <label htmlFor="release-message" className="block mb-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200">Message <span className="font-normal text-gray-500 dark:text-gray-400">· text between * * is bold in WhatsApp</span></label>
                 <textarea
-                  id="release-message" rows={7} value={message} onChange={(e) => setMessage(e.target.value)}
+                  id="release-message" rows={9} value={message} onChange={(e) => setMessage(e.target.value)}
                   className="w-full rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 p-3 text-sm text-gray-800 dark:text-gray-100"
                 />
                 {order.missing.length > 0 && (

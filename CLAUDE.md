@@ -1077,8 +1077,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - **Release order** (Customers row, gauge icon; admin only — `release_orders:send`; `components/ReleaseOrderModal.jsx`,
   `routers/release_order.py`, `services/release_order.py`): sent by hand from the admin's WhatsApp to a number picked
   under **Send to**: the dealers in `RELEASE_ORDER_DEALERS` (mobiles from the Dealer list; none saved = type it), the office
-  number, or a typed one (last pick remembered, `localStorage` `releaseOrder.to`). The message is one value per line, no labels: consumer no, subdivision, name, address (pin code
-  at the end dropped), CONSUMER_APP_NO, whole kW rounded down ("3KW"); editable before sending, blank values are left out and
+  number, or a typed one (last pick remembered, `localStorage` `releaseOrder.to`). The message is a *RELEASE ORDER* heading and "*Label:* value" lines: consumer no, subdivision, name, address (pin code
+  at the end dropped), CONSUMER_APP_NO, whole kW rounded down ("3 KW"); editable before sending, blank values are left out and
   named. Photo = one uploaded in the window (`uploads/release_order_meter.jpg`), else the site link's wiring `gen_meter`;
   without one, "Send without photo". It goes as **one message, the text as the photo's caption**: Android = the share menu with
   both (the admin picks the chat); computer = the photo is copied and the chat opened with the text typed, Ctrl+V adds it

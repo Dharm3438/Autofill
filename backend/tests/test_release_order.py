@@ -44,7 +44,8 @@ class _Coll(_Base):
 class MessageTest(unittest.TestCase):
     def test_lines(self):
         self.assertEqual(ro.message(CUSTOMER).split("\n"), [
-            "111122223333", "Chalisgaon-U", "TEST CUSTOMER", "HIRAPUR ROAD, CHALISGAON", "87654321", "3KW"])
+            "*RELEASE ORDER*", "", "*Consumer No:* 111122223333", "*Subdivision:* Chalisgaon-U", "*Name:* TEST CUSTOMER",
+            "*Address:* HIRAPUR ROAD, CHALISGAON", "*Application No:* 87654321", "*Solar Capacity:* 3 KW"])
         self.assertEqual(ro.missing(CUSTOMER), [])
 
     def test_blank_values_are_left_out_and_named(self):
@@ -53,13 +54,13 @@ class MessageTest(unittest.TestCase):
         self.assertEqual(ro.missing(c), ["Application No"])
 
     def test_capacity_is_never_rounded_up(self):
-        for kw, text in ((3, "3KW"), (3.99, "3KW"), (10.0, "10KW"), (0.5, "0.5KW")):
-            self.assertEqual(ro.message({"SOLAR_CAPACITY": kw}), text)
+        for kw, text in ((3, "3 KW"), (3.99, "3 KW"), (10.0, "10 KW"), (0.5, "0.5 KW")):
+            self.assertEqual(ro.message({"SOLAR_CAPACITY": kw}).split("\n")[-1], f"*Solar Capacity:* {text}")
 
     def test_only_a_pin_at_the_end_is_dropped(self):
         for address, text in (("MAIN ROAD PIN CODE: 424 101.", "MAIN ROAD"), ("GAT NO 123456 PACHORA", "GAT NO 123456 PACHORA"),
                               ("PLOT 12", "PLOT 12")):
-            self.assertEqual(ro.message({"CONSUMER_ADDRESS": address}), text)
+            self.assertEqual(ro.message({"CONSUMER_ADDRESS": address}).split("\n")[-1], f"*Address:* {text}")
 
     def test_subdivision(self):
         for customer, text in (
