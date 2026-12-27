@@ -17,6 +17,7 @@ from ..services import activity, compress, storage
 from ..services import release_order as ro
 from ..services import site_capture as sc
 from ..services.doc_generation import DOWNLOAD_LINK_SECONDS, sanitize
+from ..services.work_steps import auto_tick
 from .uploads import _read_limited
 
 router = APIRouter(prefix="/release-order", tags=["release-order"])
@@ -96,5 +97,8 @@ async def mark_sent(customer_id: str, body: SentIn, user=Depends(require(P.RELEA
         fields["release_order.sent_to"] = body.phone
     await get_db().customers.update_one({"_id": customer["_id"]}, {"$set": fields})
     await activity.record("release_order_sent", user, customer=customer, detail={"what": body.what, "to": body.phone})
-    return {"success": True, "message": "Marked as sent",
-            "data": {"release_order": (await _customer(customer_id)).get("release_order")}}
+    # The release order goes out once the RTS is done: tick RTS Upload, with a
+    # photo or without. The photo alone (iPhone's first tap) isn't the order yet.
+    rts = body.what != "photo" and await auto_tick(get_db(), customer_id, "rts_upload", source="release_order", user=user)
+    return {"success": True, "message": "Marked as sent" + (" — RTS Upload ticked" if rts else ""),
+            "data": {"release_order": (await _customer(customer_id)).get("release_order"), "rts_ticked": rts}}

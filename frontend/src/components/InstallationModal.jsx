@@ -188,6 +188,7 @@ function equipmentLine(c) {
 // payments), so nobody unticks them by mistake; unticking asks first.
 const AUTO_SOURCES = {
   site: { label: 'From site link', why: 'photos sent from the worker\'s site link' },
+  release_order: { label: 'From release order', why: 'the release order being sent' },
   signing: { label: 'From signing', why: 'the customer signing the documents' },
   dcr: { label: 'From DCR upload', why: 'the DCR being uploaded' },
   portal: { label: 'From portal MIS', why: 'the portal\'s MIS file showing the subsidy disbursed (Subsidy check)' },

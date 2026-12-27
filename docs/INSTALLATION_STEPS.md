@@ -59,7 +59,7 @@ own idea of dates, "Done by" and "already done".
 |---|---|
 | `key`, `status` (`pending`/`done`), `completed_date`, `performed_by` | the tick, exactly as Manage shows it |
 | `tick_id` | random id of the save that last changed this step |
-| `source` | `manage` · `today` · `site` · `signing` · `dcr` · `system` |
+| `source` | `manage` · `today` · `site` · `signing` · `dcr` · `release_order` · `portal` · `system` |
 | `ticked_at`, `ticked_by` | when, and which user or link |
 
 There is no second copy anywhere: no "progress" field, and no Today-only
@@ -76,6 +76,7 @@ flags. `INSTALLATION_DATE` is derived from the steps in the same write.
 | Site reset (admin) | `untick(keys, source="site")` |
 | Customer signed → Documents Ready | `auto_tick("document_upload", source="signing")` |
 | DCR uploaded → DCR Ready | `auto_tick("dcr_ready", source="dcr")` |
+| Release order message sent → RTS Upload | `auto_tick("rts_upload", source="release_order")` |
 | Subsidy check (portal MIS) → Subsidy Received | `tick(["subsidy_received"], source="portal", completed_date=<portal date>, fixed_by="Portal MIS")` |
 | **Anything new** | `tick` / `auto_tick` with a new `source` added to `SOURCES` |
 
@@ -190,7 +191,7 @@ undo a tick.
   colour, wiring, inverter, panels). They already go through
   `work_steps.site_tick`. Keep it that way.
 - **Documents Ready** and **DCR Ready** are ticked automatically
-  (`source="signing"` / `"dcr"`).
+  (`source="signing"` / `"dcr"`), and **RTS Upload** when the release order is sent (`"release_order"`).
 - **Mark done on the Today page was removed** (with `POST /installations/{id}/tick`
   / `untick` and `work_steps.undo`). Today assigns and sends; steps are ticked
   by site links, signing and the DCR upload, and corrected in Manage. Older

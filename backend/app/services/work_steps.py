@@ -16,7 +16,7 @@ The rules, in one place:
    proof, so it overrides a tick made by hand in Manage with the day the
    photos were taken and the worker who sent them.
 2. Every change stamps the changed steps: `tick_id` (new random id per save),
-   `source` (manage / site / signing / dcr / portal (Subsidy check) / system; "today" on ticks made
+   `source` (manage / site / signing / dcr / release_order / portal (Subsidy check) / system; "today" on ticks made
    before the Today page lost its Mark done), `ticked_at`, `ticked_by`.
 3. An edit from Manage (`set_step`, `set_group`: untick, new date, new
    "Done by") sends `base` = the step as the window showed it. If the step was
@@ -61,7 +61,7 @@ from .site_capture import PART_LABELS, PART_STEPS, STEP_PART
 from .workers import worker_roster
 
 # "today" is still found on ticks made by the Today page's old Mark done.
-SOURCES = ("manage", "site", "signing", "dcr", "portal", "system")
+SOURCES = ("manage", "site", "signing", "dcr", "release_order", "portal", "system")
 
 # What is stored per step. Labels, groups and worker lists live in code.
 STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
@@ -339,7 +339,7 @@ async def untick(db, customer_id: str, keys: Iterable[str], *, source: str, user
 
 async def auto_tick(db, customer_id: str, step_key: str, *, source: str, user: Optional[dict] = None) -> bool:
     """Tick an office step because the app saw the work happen (signed →
-    Documents Ready, DCR uploaded → DCR Ready). "Done by" = the one worker set
+    Documents Ready, DCR uploaded → DCR Ready, release order sent → RTS Upload). "Done by" = the one worker set
     to do that step, blank when nobody or several are. Never raises (what
     called it is already saved). True = it ticked the step."""
     try:

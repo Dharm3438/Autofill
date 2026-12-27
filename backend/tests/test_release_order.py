@@ -19,11 +19,13 @@ from bson import ObjectId  # noqa: E402
 from fastapi import HTTPException, UploadFile  # noqa: E402
 from PIL import Image  # noqa: E402
 
+from app.core.localtime import local_today  # noqa: E402
 from app.core.permissions import P, ROLE_PERMISSIONS  # noqa: E402
 from app.routers import release_order as router  # noqa: E402
 from app.routers.customers import customer_to_out  # noqa: E402
 from app.services import activity, storage  # noqa: E402
 from app.services import release_order as ro  # noqa: E402
+from app.services.workers import forget_workers  # noqa: E402
 from app.services.zones import fill_zones, subdivision_text  # noqa: E402
 
 from test_permissions import make_user, run  # noqa: E402
@@ -79,6 +81,8 @@ class RouteTest(unittest.TestCase):
         self.db = type("DB", (), {"customers": _Coll(self.raw), "catalog_items": _Coll(self.catalog)})()
         self.user = make_user("admin")
         self.files, self.log = {}, []
+        forget_workers()   # kept in memory between tests
+        self.addCleanup(forget_workers)
 
         async def record(action, *_a, **_k):
             self.log.append(action)
@@ -137,7 +141,32 @@ class RouteTest(unittest.TestCase):
         saved = self.raw.find_one({"_id": ObjectId(cid)})["release_order"]
         self.assertEqual(saved["sent_by"], str(self.user["_id"]))
         self.assertNotIn("photo_sent_at", saved)
-        self.assertEqual(self.log, ["release_order_sent"])
+        self.assertEqual(self.log[0], "release_order_sent")
+
+    def rts(self, cid):
+        steps = self.raw.find_one({"_id": ObjectId(cid)}).get("installation_steps") or []
+        return next((s for s in steps if s["key"] == "rts_upload" and s["status"] == "done"), None)
+
+    def test_sending_the_message_ticks_rts(self):
+        self.catalog.insert_one({"type": "worker", "value": "Kiran", "key": "kiran", "tasks": ["dcr_rts"], "active": True})
+        for what in ("message", "both"):   # without a photo, with one
+            cid = self.add()
+            self.assertTrue(run(router.mark_sent(cid, router.SentIn(what=what), self.user))["data"]["rts_ticked"])
+            step = self.rts(cid)
+            self.assertEqual((step["source"], step["completed_date"], step["performed_by"]),
+                             ("release_order", local_today().isoformat(), "Kiran"))
+
+    def test_the_photo_alone_does_not_tick_rts(self):
+        cid = self.add()
+        self.assertFalse(run(router.mark_sent(cid, router.SentIn(what="photo"), self.user))["data"]["rts_ticked"])
+        self.assertIsNone(self.rts(cid))
+
+    def test_rts_already_ticked_stays_as_it_is(self):
+        cid = self.add(installation_steps=[{"key": "rts_upload", "status": "done", "completed_date": "2026-12-01",
+                                            "performed_by": "Asha", "source": "manage"}])
+        self.assertFalse(run(router.mark_sent(cid, router.SentIn(what="message"), self.user))["data"]["rts_ticked"])
+        step = self.rts(cid)
+        self.assertEqual((step["completed_date"], step["performed_by"], step["source"]), ("2026-12-01", "Asha", "manage"))
 
     def test_photo_and_message_together(self):
         cid = self.add()
