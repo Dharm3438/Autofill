@@ -399,3 +399,12 @@ The app is moving from ticking by hand in Manage to ticking from the site links.
   latitude / longitude, date-time, customer name. No address or map any more, so nothing is downloaded.
 - Location is compulsory for them (page and server); the gallery is no longer offered for them.
 - Inverter photos sent before this: `scripts/stamp_inverter_photos.py` (location copied from the installation photo).
+
+## Changes: full geo-tag badge on every photo
+
+- The thin strip became a full badge below the photo (`utils/geoStamp.js`): place, address (OpenStreetMap), lat / long,
+  day and time, "Note : <customer name>". Same data in the JPEG's EXIF (`utils/exifWrite.js`).
+- Structure, grouting, colour and wiring photos get it too. Taken on the page they need the location; a gallery photo
+  is still accepted, with a badge only from its own GPS position.
+- No signal: the raw photo stays on the phone and the badge is made again, with the address, when it uploads.
+- A location is never typed or copied onto a photo any more (`scripts/stamp_inverter_photos.py` is retired).

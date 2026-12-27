@@ -874,6 +874,15 @@ class SiteLinkTest(_SiteBase):
         with self.assertRaises(HTTPException):
             self.send("inverter", photos={"inverter": True}, photo_geo={})
 
+    def test_badge_photos_of_every_part_keep_their_location(self):
+        geo = {"lat": 20.45, "lng": 75.01, "accuracy": 9, "source": "camera", "badge": True, "address": "Chalisgaon"}
+        self.upload("wiring", "earthing", "gen_meter")
+        self.send("wiring", photos={"earthing": True, "gen_meter": True}, photo_geo={"earthing": geo, "acdb": geo})
+        photos = self.stored()["site"]["wiring"]["photos"]
+        self.assertTrue(photos["earthing"]["geo"]["badge"])
+        self.assertEqual(photos["earthing"]["geo"]["address"], "Chalisgaon")
+        self.assertNotIn("geo", photos["gen_meter"])                       # from the gallery: not refused
+
     def test_site_location_is_stored_on_the_customer(self):
         loc = lambda: self.stored().get("site_location")
         self.upload("wiring", "earthing")

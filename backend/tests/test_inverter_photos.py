@@ -29,7 +29,11 @@ from test_permissions import make_user, run  # noqa: E402
 from test_receipts import _Coll  # noqa: E402
 
 GEO = {"lat": 20.46, "lng": 75.01, "accuracy": 12, "taken_at": "2026-12-28T10:00:00Z"}
-P1, P2, P3 = "a" * 16, "b" * 16, "c" * 16
+P1, P2 = "a" * 16, "b" * 16
+
+
+def sent(pid, geo=GEO, serial_geo=None):
+    return r.PhotoIn(id=pid, front={"geo": geo}, serial={"geo": serial_geo or geo})
 
 
 def steps(*keys):
@@ -74,13 +78,13 @@ class InverterPhotoTest(unittest.TestCase):
         cid = cid or self.id
         return run(r.make_links(r.IdsIn(customer_ids=[cid]), self.admin))["data"][cid].rsplit("/", 1)[-1]
 
-    def put_files(self, pid, raw=500_000, stamped=200_000, cid=None):
-        self.files[ip.photo_key(cid or self.id, pid, True)] = raw
-        self.files[ip.photo_key(cid or self.id, pid)] = stamped
+    def put_files(self, pid, raw=500_000, joined=400_000):
+        self.files.update({ip.photo_key(self.id, pid, p): raw for p in ip.PARTS})
+        self.files[ip.photo_key(self.id, pid)] = joined
 
     def customer_sends(self, pid=P1, geo=GEO):
         self.put_files(pid)
-        return run(r.customer_send(self.token(), r.PhotoIn(id=pid, stamped=bool(geo), geo=geo)))
+        return run(r.customer_send(self.token(), sent(pid, geo)))
 
     def listed(self, **kw):
         return run(r.list_inverter_photos(self.admin, **{"state": "all", "search": "", "dealer": "", "city": "",
@@ -130,21 +134,32 @@ class InverterPhotoTest(unittest.TestCase):
         self.assertEqual((data["state"], data["reason"]), ("retake", "serial"))
         self.customer_sends(P2)
         self.assertEqual(ip.state(self.stored()), "received")
-        self.assertIn(ip.photo_key(self.id, P1, True), self.deleted)
+        self.assertEqual(set(self.deleted), {ip.photo_key(self.id, P1, k) for k in ("front", "serial", "")})
         self.refused(409, self.check, P1)                      # the old photo can't be accepted now
 
     def test_photo_without_location_is_kept(self):
         self.customer_sends(geo={"missing": True, "reason": "Location permission refused"})
         photo = self.stored()["inverter_photo"]["photo"]
-        self.assertFalse(photo["stamped"])
         self.assertFalse(ip.has_location(photo))
-        self.assertTrue(self.listed()["rows"][0]["photo"]["files"][0]["url"].endswith("_raw.jpg"))
+        files = self.listed()["rows"][0]["photo"]["files"]
+        self.assertEqual([f["key"] for f in files], ["joined", "front", "serial"])
+        self.assertTrue(files[0]["url"].endswith(f"/{P1}.jpg"))          # one file for the portal
+
+    def test_both_photos_need_the_location(self):
+        self.put_files(P1)
+        run(r.customer_send(self.token(), sent(P1, GEO, {"missing": True})))
+        self.assertFalse(self.listed()["rows"][0]["photo"]["has_location"])
 
     def test_send_needs_the_files_in_storage(self):
         t = self.token()
-        self.refused(422, lambda: run(r.customer_send(t, r.PhotoIn(id=P1))))
+        self.refused(422, lambda: run(r.customer_send(t, sent(P1))))
         self.put_files(P1, raw=5_000_000)
-        self.refused(422, lambda: run(r.customer_send(t, r.PhotoIn(id=P1))))
+        self.refused(422, lambda: run(r.customer_send(t, sent(P1))))
+        self.put_files(P1, joined=900_000)
+        self.refused(422, lambda: run(r.customer_send(t, sent(P1))))
+        self.put_files(P1)
+        del self.files[ip.photo_key(self.id, P1, "serial")]    # one of the two is missing
+        self.refused(422, lambda: run(r.customer_send(t, sent(P1))))
 
     def test_repeated_send_is_one_photo(self):
         self.customer_sends()
@@ -152,22 +167,35 @@ class InverterPhotoTest(unittest.TestCase):
         self.customer_sends()
         self.assertEqual(self.stored()["inverter_photo"]["photo"]["sent_at"], at)
 
-    def test_office_adds_a_location_to_the_same_photo(self):
-        self.customer_sends(geo=None)
+    def test_office_adds_both_photos(self):
         self.put_files(P2)
-        body = r.OfficePhotoIn(id=P2, stamped=True, geo={"lat": 20.1, "lng": 75.2, "source": "office"}, same_as=P1)
-        run(r.office_photo(self.id, body, self.admin))
+        run(r.office_photo(self.id, sent(P2, {**GEO, "source": "gallery"}), self.admin))
         photo = self.stored()["inverter_photo"]["photo"]
-        self.assertEqual((photo["source"], photo["geo"]["source"]), ("customer", "office"))
-        self.assertIsNone(photo["taken_at"])                   # no photo time is made up
-        self.refused(409, lambda: run(r.office_photo(self.id, body, self.admin)))
+        self.assertEqual((photo["source"], photo["parts"]["front"]["geo"]["source"]), ("office", "gallery"))
+
+    def test_starting_fresh_older_photos_do_not_count(self):
+        copied = {"lat": 20.4, "lng": 75.0, "source": "site"}   # stamped later by a script
+        for photos in ({"inverter": {"geo": copied}, "label": {"geo": copied}}, {"label": True},
+                       {"inverter": {"geo": {**GEO, "badge": True}}}):
+            self.assertIsNone(ip.worker_photo({"site": {"inverter": {"photos": photos, "sent_at": "x"}}}))
+        from bson import ObjectId
+        self.token()
+        self.raw.customers.update_one({"_id": ObjectId(self.id)}, {"$set": {
+            "inverter_photo.photo": {"id": P1, "stamped": True, "source": "customer", "geo": GEO},
+            "inverter_photo.sent_at": "2026-12-27", "inverter_photo.retake": {"photo_id": P1, "reason": "far"}}})
+        self.assertEqual(ip.state(self.stored()), "sent")        # one photo, from before there were two
+        self.assertIsNone(self.listed()["rows"][0]["photo"])
+        self.customer_sends(P2)
+        self.assertEqual(ip.state(self.stored()), "received")
+        self.assertIn(ip.photo_key(self.id, P1, "raw"), self.deleted)
 
     def test_list_only_installed_and_filters(self):
+        badge = {**GEO, "badge": True}
         self.add("Not Yet", "9876543211", steps("structure"))
         proven = self.add("Net Meter Done", "9876543212", steps("net_meter"), DEALER_NAME=None,
                           REGISTERED_DATE="2025-06-01")
         worker = self.add("Worker Sent", "9876543213", steps("inverter"), site={"inverter": {
-            "photos": {"inverter": {"bytes": 1}}, "sent_at": "2026-12-20", "worker": "Ramesh"}})
+            "photos": {"inverter": {"geo": badge}, "label": {"geo": badge}}, "sent_at": "2026-12-20", "worker": "Ramesh"}})
         data = self.listed()
         self.assertEqual(data["counts"]["all"], 3)
         self.assertEqual((data["counts"]["pending"], data["counts"]["received"]), (2, 1))

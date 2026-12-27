@@ -4,33 +4,49 @@ import { Camera, Check, Images, Loader2, MapPin, RotateCcw, Send } from 'lucide-
 import { customerPhotoUrls, openPhotoLink, sendCustomerPhoto } from '../api/inverterPhotos'
 import { startLocating } from '../utils/geoStamp'
 import { readExifGps } from '../utils/exifGps'
-import { RETAKE, shrinkInverterPhoto, uploadInverterPhoto } from '../utils/inverterPhoto'
+import { PARTS, RETAKE, shrinkInverterPhoto, uploadInverterPhotos } from '../utils/inverterPhoto'
+import { clearDraft, loadDraft, saveDraft } from '../utils/siteStore'
 
-// The customer's page (/photo/<token>, opened from WhatsApp, no login): one
-// photo of their inverter. All in Marathi, one button at a time, always light.
-// The phone's own camera app is used, so the only question the phone asks is
-// the location — after the photo, and the photo goes even when it is refused.
+// The customer's page (/photo/<token>, opened from WhatsApp, no login): two
+// photos of their inverter, one after the other: the front, then the serial
+// number sticker. All in Marathi, one button at a time, always light. The
+// phone's own camera app is used, so the only question the phone asks is the
+// location, after the first photo. Without it the page asks once more, then
+// lets the photos go (the office sees "No location").
 
 const FRESH_MS = 10 * 60 * 1000
+const KEEP_MS = 24 * 60 * 60 * 1000
 const big = 'w-full min-h-[64px] rounded-2xl text-[21px] font-bold flex items-center justify-center gap-3 px-4 disabled:opacity-60'
 
-// Drawn, not a real photo: the box on the wall, company name in front, the
-// serial number sticker ringed in red.
-function Sample() {
+const TEXT = {
+  front: { step: 'फोटो 1', title: 'इन्व्हर्टरचा समोरून फोटो काढा', hint: 'कंपनीचे नाव दिसले पाहिजे', short: 'समोरून' },
+  serial: { step: 'फोटो 2', title: 'सिरीयल नंबरच्या स्टिकरचा जवळून फोटो काढा', hint: 'नंबर स्पष्ट वाचता आला पाहिजे', short: 'सिरीयल नंबर' },
+}
+
+// Drawn, not real photos: the whole box on the wall, then its sticker close up.
+function Sample({ part }) {
+  if (part === 'front') {
+    return (
+      <svg viewBox="0 0 320 200" className="w-full rounded-2xl" role="img" aria-label="नमुना: भिंतीवरील पूर्ण इन्व्हर्टर, कंपनीचे नाव दिसते">
+        <rect width="320" height="200" fill="#dfe7e1" />
+        <rect x="84" y="20" width="156" height="142" rx="12" fill="#c3cec6" />
+        <rect x="80" y="15" width="156" height="142" rx="12" fill="#ffffff" stroke="#aab7ae" strokeWidth="2" />
+        <text x="158" y="49" fontSize="20" fontWeight="700" textAnchor="middle" fill="#1a3a2a">कंपनीचे नाव</text>
+        <ellipse cx="158" cy="43" rx="68" ry="20" fill="none" stroke="#e02424" strokeWidth="4" />
+        <rect x="126" y="78" width="64" height="32" rx="4" fill="#26332c" />
+        <text x="158" y="100" fontSize="15" fontWeight="700" textAnchor="middle" fill="#8df0b4">3.2 kW</text>
+        <path d="M112 157v30M158 157v30M202 157v30" stroke="#55625a" strokeWidth="6" strokeLinecap="round" />
+      </svg>
+    )
+  }
   return (
-    <svg viewBox="0 0 320 210" className="w-full rounded-2xl" role="img" aria-label="नमुना फोटो: भिंतीवरील इन्व्हर्टर, कंपनीचे नाव आणि सिरीयल नंबरचे स्टिकर">
-      <rect width="320" height="210" fill="#dfe7e1" />
-      <rect x="82" y="20" width="156" height="142" rx="12" fill="#c3cec6" />
-      <rect x="78" y="15" width="156" height="142" rx="12" fill="#ffffff" stroke="#aab7ae" strokeWidth="2" />
-      <text x="95" y="42" fontSize="17" fontWeight="700" fill="#1a3a2a">कंपनीचे नाव</text>
-      <rect x="124" y="54" width="64" height="32" rx="4" fill="#26332c" />
-      <text x="156" y="76" fontSize="15" fontWeight="700" textAnchor="middle" fill="#8df0b4">3.2 kW</text>
-      <rect x="112" y="102" width="88" height="40" rx="3" fill="#f6f6f0" stroke="#9aa59d" />
-      {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => <rect key={i} x={119 + i * 6.2} y="107" width={i % 3 ? 2 : 3.6} height="16" fill="#222" />)}
-      <text x="156" y="136" fontSize="9" fontWeight="700" textAnchor="middle" fill="#222">S/N: AB12345678</text>
-      <ellipse cx="156" cy="122" rx="62" ry="31" fill="none" stroke="#e02424" strokeWidth="4" />
-      <path d="M110 157v24M156 157v24M200 157v24" stroke="#55625a" strokeWidth="6" strokeLinecap="round" />
-      <text x="160" y="201" fontSize="14" fontWeight="700" textAnchor="middle" fill="#b91c1c">सिरीयल नंबरचे स्टिकर दिसले पाहिजे</text>
+    <svg viewBox="0 0 320 200" className="w-full rounded-2xl" role="img" aria-label="नमुना: सिरीयल नंबरचे स्टिकर जवळून">
+      <rect width="320" height="200" fill="#eef1ef" />
+      <rect x="36" y="26" width="248" height="148" rx="8" fill="#ffffff" stroke="#9aa59d" strokeWidth="2" />
+      <text x="52" y="52" fontSize="14" fontWeight="700" fill="#444">MODEL: 3.2 kW</text>
+      {Array.from({ length: 34 }, (_, i) => <rect key={i} x={54 + i * 6.3} y="66" width={i % 3 ? 2 : 3.8} height="44" fill="#222" />)}
+      <text x="160" y="143" fontSize="21" fontWeight="700" textAnchor="middle" fill="#111">S/N: AB12345678</text>
+      <ellipse cx="160" cy="136" rx="116" ry="22" fill="none" stroke="#e02424" strokeWidth="4" />
     </svg>
   )
 }
@@ -53,26 +69,37 @@ export default function CustomerPhotoPage() {
   const takingKey = `photo.taking.${token}`
   const [info, setInfo] = useState(null)
   const [error, setError] = useState(null)      // 'invalid' | 'network'
-  const [photo, setPhoto] = useState(null)      // {raw, url, fresh, exif, at}
+  const [photos, setPhotos] = useState({})      // part -> {raw, url, fresh, exif, at, fix}
   const [busy, setBusy] = useState(null)        // 'reading' | 'sending'
   const [problem, setProblem] = useState('')
+  const [noPlace, setNoPlace] = useState(false) // no location: asked once more before sending
+  const [again, setAgain] = useState(false)     // sent, but taking them again
   const [done, setDone] = useState(false)
   const locating = useRef(null)
-  const camera = useRef(null)
-  const gallery = useRef(null)
+  const inputs = { camera: useRef(null), gallery: useRef(null) }
+  const taking = useRef('front')                // the photo being taken now
+  const current = useRef({})                    // `photos`, for work that finishes later
 
-  const load = useCallback(() => {
+  const load = useCallback(async () => {
     setError(null)
-    openPhotoLink(token)
-      .then(({ data }) => {
-        setInfo(data.data)
-        // A phone short of memory may close this page while its camera is open.
-        try {
-          if (sessionStorage.getItem(takingKey)) setProblem('फोटो आला नाही. कृपया पुन्हा फोटो काढा किंवा गॅलरीतून निवडा.')
-          sessionStorage.removeItem(takingKey)
-        } catch { /* private window */ }
-      })
-      .catch((e) => setError(e.response?.status === 404 ? 'invalid' : 'network'))
+    try {
+      const { data } = await openPhotoLink(token)
+      // A phone short of memory may close this page while its camera is open:
+      // the first photo is kept on the phone.
+      const kept = await loadDraft(token, 'photo')
+      if (kept && Date.now() - kept.saved < KEEP_MS && data.data.state !== 'closed') {
+        current.current = Object.fromEntries(Object.entries(kept.photos).map(([p, v]) => [p, { ...v, url: URL.createObjectURL(v.raw) }]))
+        setPhotos(current.current)
+        setAgain(true)
+      }
+      setInfo(data.data)
+      try {
+        if (sessionStorage.getItem(takingKey)) setProblem('फोटो आला नाही. कृपया पुन्हा फोटो काढा किंवा गॅलरीतून निवडा.')
+        sessionStorage.removeItem(takingKey)
+      } catch { /* private window */ }
+    } catch (e) {
+      setError(e.response?.status === 404 ? 'invalid' : 'network')
+    }
   }, [token, takingKey])
 
   useEffect(() => {
@@ -81,12 +108,36 @@ export default function CustomerPhotoPage() {
     return () => locating.current?.stop()
   }, [load])
 
-  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url) }, [photo])
+  function keep(next) {
+    current.current = next
+    setPhotos(next)
+    const plain = Object.fromEntries(Object.entries(next).map(([p, { url, ...v }]) => [p, v])) // eslint-disable-line no-unused-vars
+    if (Object.keys(plain).length) saveDraft(token, 'photo', { saved: Date.now(), photos: plain })
+    else clearDraft(token, 'photo')
+  }
 
-  function openCamera() {
+  function take(part, how = 'camera') {
     setProblem('')
+    taking.current = part
     try { sessionStorage.setItem(takingKey, '1') } catch { /* private window */ }
-    camera.current.click()
+    inputs[how].current.click()
+  }
+
+  // This phone's location for photos taken just now (never for older ones).
+  async function locate(restart) {
+    if (restart || !locating.current) {
+      locating.current?.stop()
+      locating.current = startLocating()
+    }
+    const fix = await locating.current.fix(15000)
+    if (fix.lat == null) return fix.error
+    const next = { ...current.current }
+    for (const p of PARTS) {
+      if (next[p]?.fresh && !next[p].fix && Date.now() - next[p].at < FRESH_MS) next[p] = { ...next[p], fix }
+    }
+    keep(next)
+    setNoPlace(false)
+    return null
   }
 
   async function picked(e, fromCamera) {
@@ -94,15 +145,19 @@ export default function CustomerPhotoPage() {
     e.target.value = ''
     try { sessionStorage.removeItem(takingKey) } catch { /* private window */ }
     if (!file) return
+    const part = taking.current
     setBusy('reading')
     setProblem('')
     try {
       const exif = await readExifGps(file)   // before shrinking: that drops it
       const raw = await shrinkInverterPhoto(file)
-      // Only a photo taken just now may carry this phone's present location.
-      const fresh = fromCamera && Date.now() - (file.lastModified || 0) < FRESH_MS
-      if (fresh && !locating.current) locating.current = startLocating()
-      setPhoto({ raw, url: URL.createObjectURL(raw), fresh, exif, at: new Date(file.lastModified || Date.now()).toISOString() })
+      const at = file.lastModified || Date.now()
+      const fresh = fromCamera && Date.now() - at < FRESH_MS
+      if (current.current[part]) URL.revokeObjectURL(current.current[part].url)
+      keep({ ...current.current, [part]: { raw, url: URL.createObjectURL(raw), fresh, exif, at } })
+      setNoPlace(false)
+      window.scrollTo(0, 0)
+      if (fresh) locate()
     } catch {
       setProblem('हा फोटो उघडता आला नाही. कृपया पुन्हा फोटो काढा.')
     } finally {
@@ -110,34 +165,39 @@ export default function CustomerPhotoPage() {
     }
   }
 
-  async function whereTaken() {
-    const { fresh, exif, at } = photo
-    let reason = 'Picked from the gallery'
-    if (fresh) {
-      const fix = await locating.current.fix(12000)
-      if (fix.lat != null) return { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, source: 'camera', fresh: true, taken_at: at }
-      reason = fix.error
-    }
-    if (exif.lat != null) return { lat: exif.lat, lng: exif.lng, source: 'gallery', fresh, taken_at: exif.taken_at || (fresh ? at : null) }
-    return { missing: true, reason, source: fresh ? 'camera' : 'gallery', fresh, taken_at: exif.taken_at || (fresh ? at : null) }
+  // What the badge says about one photo: measured here, or by the phone's camera app.
+  function described({ raw, fix, exif, fresh, at }, reason) {
+    const taken_at = exif.taken_at || (fresh ? new Date(at).toISOString() : null)
+    const geo = fix ? { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, source: 'camera', fresh: true, taken_at }
+      : exif.lat != null ? { lat: exif.lat, lng: exif.lng, source: 'gallery', fresh, taken_at }
+        : { missing: true, reason: reason || 'Picked from the gallery', source: fresh ? 'camera' : 'gallery', fresh, taken_at }
+    return { raw, geo, taken_at, camera: { make: exif.make, model: exif.model } }
   }
 
-  async function send() {
+  async function send(evenWithout) {
     setBusy('sending')
     setProblem('')
     try {
-      const body = await uploadInverterPhoto(photo.raw, await whereTaken(), info.name,
-        async () => (await customerPhotoUrls(token)).data.data)
+      const without = () => PARTS.some((p) => !current.current[p].fix && current.current[p].exif.lat == null)
+      let reason = null
+      if (without() && !evenWithout) {
+        reason = await locate(noPlace)
+        if (without()) { setNoPlace(true); return }
+      }
+      const both = Object.fromEntries(PARTS.map((p) => [p, described(current.current[p], reason || 'Location not allowed on the phone')]))
+      const body = await uploadInverterPhotos(both, info.name, async () => (await customerPhotoUrls(token)).data.data)
       await sendCustomerPhoto(token, body)
       locating.current?.stop()
       locating.current = null
-      setPhoto(null)
+      keep({})
+      setNoPlace(false)
+      setAgain(false)
       setDone(true)
       window.scrollTo(0, 0)
     } catch (e) {
       const status = e.response?.status
-      if (status === 409) { setPhoto(null); load() }
-      else setProblem(status === 429 ? 'थोड्या वेळाने पुन्हा प्रयत्न करा.' : 'फोटो पाठवता आला नाही. इंटरनेट तपासा आणि पुन्हा "पाठवा" दाबा.')
+      if (status === 409) { keep({}); setAgain(false); load() }
+      else setProblem(status === 429 ? 'थोड्या वेळाने पुन्हा प्रयत्न करा.' : 'फोटो पाठवता आले नाहीत. इंटरनेट तपासा आणि पुन्हा "पाठवा" दाबा.')
     } finally {
       setBusy(null)
     }
@@ -154,63 +214,91 @@ export default function CustomerPhotoPage() {
   }
   if (!info) return <Shell><div className="pt-16 flex flex-col items-center gap-3 text-[18px]"><Loader2 className="w-9 h-9 animate-spin" />थांबा, लिंक उघडत आहे…</div></Shell>
 
-  const inputs = (
+  const files = (
     <>
-      <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" data-testid="camera" onChange={(e) => picked(e, true)} />
-      <input ref={gallery} type="file" accept="image/*" className="hidden" data-testid="gallery" onChange={(e) => picked(e, false)} />
+      <input ref={inputs.camera} type="file" accept="image/*" capture="environment" className="hidden" data-testid="camera" onChange={(e) => picked(e, true)} />
+      <input ref={inputs.gallery} type="file" accept="image/*" className="hidden" data-testid="gallery" onChange={(e) => picked(e, false)} />
     </>
   )
   const received = done || info.state === 'received'
 
-  if ((received || info.state === 'closed') && !photo && busy !== 'reading') {
+  if ((received || info.state === 'closed') && !again) {
     return (
       <Shell>
         <div className="pt-8 text-center space-y-3">
           <div className="mx-auto w-24 h-24 rounded-full bg-emerald-600 text-white flex items-center justify-center"><Check className="w-14 h-14" strokeWidth={3} /></div>
           <h1 className="text-[28px] font-bold">धन्यवाद!</h1>
           <p className="text-[19px]">{info.name}</p>
-          <p className="text-[19px]">आपला फोटो मिळाला आहे. आता काही करायची गरज नाही.</p>
+          <p className="text-[19px]">आपले फोटो मिळाले आहेत. आता काही करायची गरज नाही.</p>
         </div>
-        {received && info.state !== 'closed' && (
-          <button type="button" onClick={openCamera} className="w-full py-4 text-[17px] underline text-[#1a3a2a]">फोटो चुकला? पुन्हा काढा</button>
+        {info.state !== 'closed' && (
+          <button type="button" onClick={() => setAgain(true)} className="w-full py-4 text-[17px] underline text-[#1a3a2a]">फोटो चुकले? पुन्हा काढा</button>
         )}
-        {problem && <p role="alert" className="text-center text-[17px] text-red-700">{problem}</p>}
-        {inputs}
       </Shell>
     )
   }
 
+  const next = PARTS.find((p) => !photos[p])
   return (
     <Shell>
       <div className="text-center">
         <p className="text-[21px] font-bold">{info.name}</p>
         {info.city && <p className="text-[17px] text-[#4b5b52]">{info.city}</p>}
       </div>
-      {info.state === 'retake' && !photo && (
+      {info.state === 'retake' && !photos.front && (
         <p className="rounded-2xl bg-amber-100 border-2 border-amber-400 p-3 text-[18px] text-center font-semibold">{RETAKE[info.reason]?.mr || 'कृपया पुन्हा फोटो काढा.'}</p>
       )}
-      {photo ? (
+      {next ? (
         <>
-          <img src={photo.url} alt="आपण काढलेला फोटो" className="w-full max-h-[52vh] object-contain rounded-2xl bg-black" />
-          <p className="text-center text-[18px] font-semibold">सिरीयल नंबर स्पष्ट दिसतो का?</p>
-          <button type="button" onClick={send} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}>
-            {busy === 'sending' ? <><Loader2 className="w-7 h-7 animate-spin" />पाठवत आहे, थांबा…</> : <><Send className="w-7 h-7" />फोटो पाठवा</>}
+          {next === 'serial' && (
+            <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 border-2 border-emerald-600 p-2">
+              <img src={photos.front.url} alt="फोटो 1" className="w-16 h-16 object-cover rounded-xl" />
+              <p className="flex-1 text-[18px] font-semibold text-emerald-800 flex items-center gap-1"><Check className="w-6 h-6" strokeWidth={3} />फोटो 1 झाला</p>
+              <button type="button" onClick={() => take('front')} disabled={!!busy} className="p-3 text-[16px] underline text-[#1a3a2a]">पुन्हा काढा</button>
+            </div>
+          )}
+          <div className="text-center">
+            <p className="inline-block rounded-full bg-[#1a3a2a] text-white text-[17px] font-bold px-4 py-1 mb-2">{TEXT[next].step} / 2</p>
+            <h1 className="text-[23px] font-bold leading-snug">{TEXT[next].title}</h1>
+          </div>
+          <Sample part={next} />
+          <p className="text-center text-[17px] font-semibold text-red-700 !mt-2">{TEXT[next].hint}</p>
+          <button type="button" onClick={() => take(next)} disabled={!!busy} className={`${big} bg-emerald-700 text-white min-h-[76px] text-[25px]`}>
+            {busy ? <Loader2 className="w-9 h-9 animate-spin" /> : <Camera className="w-9 h-9" />}{TEXT[next].step} काढा
           </button>
-          <button type="button" onClick={openCamera} disabled={!!busy} className={`${big} bg-white border-2 border-[#1a3a2a] text-[#1a3a2a]`}><RotateCcw className="w-6 h-6" />पुन्हा काढा</button>
+          <p className="flex items-start gap-2 text-[17px]"><MapPin className="w-6 h-6 shrink-0 text-red-600" /><span>फोन Location विचारेल तेव्हा <b>Allow</b> (अनुमती द्या) दाबा. फोटो घरी असतानाच काढा.</span></p>
+          <button type="button" onClick={() => take(next, 'gallery')} disabled={!!busy} className="w-full py-3 text-[16px] text-[#1a3a2a] underline flex items-center justify-center gap-2"><Images className="w-5 h-5" />आधी काढलेला फोटो निवडा</button>
         </>
       ) : (
         <>
-          <h1 className="text-center text-[23px] font-bold leading-snug">आपल्या सोलर इन्व्हर्टरचा असा एक फोटो काढा</h1>
-          <Sample />
-          <button type="button" onClick={openCamera} disabled={!!busy} className={`${big} bg-emerald-700 text-white min-h-[76px] text-[25px]`}>
-            {busy ? <Loader2 className="w-9 h-9 animate-spin" /> : <Camera className="w-9 h-9" />}फोटो काढा
-          </button>
-          <p className="flex items-start gap-2 text-[17px]"><MapPin className="w-6 h-6 shrink-0 text-red-600" /><span>फोन Location विचारेल तेव्हा <b>Allow</b> (अनुमती द्या) दाबा. फोटो घरी असतानाच काढा.</span></p>
-          <button type="button" onClick={() => gallery.current.click()} disabled={!!busy} className="w-full py-3 text-[16px] text-[#1a3a2a] underline flex items-center justify-center gap-2"><Images className="w-5 h-5" />आधी काढलेला फोटो निवडा</button>
+          <div className="grid grid-cols-2 gap-3">
+            {PARTS.map((p) => (
+              <div key={p} className="space-y-2">
+                <img src={photos[p].url} alt={TEXT[p].step} className="w-full h-[38vh] object-contain rounded-2xl bg-black" />
+                <p className="text-center text-[17px] font-semibold">{TEXT[p].short}</p>
+                <button type="button" onClick={() => take(p)} disabled={!!busy} className="w-full min-h-[52px] rounded-2xl border-2 border-[#1a3a2a] bg-white text-[17px] font-bold flex items-center justify-center gap-2 disabled:opacity-60"><RotateCcw className="w-5 h-5" />पुन्हा काढा</button>
+              </div>
+            ))}
+          </div>
+          {noPlace ? (
+            <div role="alert" className="rounded-2xl bg-amber-100 border-2 border-amber-400 p-4 space-y-3">
+              <p className="text-[19px] font-bold flex items-center gap-2"><MapPin className="w-7 h-7 shrink-0 text-red-600" />Location बंद आहे</p>
+              <p className="text-[17px] leading-relaxed">मोबाईलचे Location चालू करा. फोनने विचारल्यास <b>Allow</b> दाबा. विचारत नसेल तर वरच्या वेब पत्त्याच्या डावीकडील चिन्ह दाबा → Permissions → Location → Allow.</p>
+              <button type="button" onClick={() => send(false)} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}>{busy ? <Loader2 className="w-7 h-7 animate-spin" /> : <Send className="w-7 h-7" />}Location चालू केले, पाठवा</button>
+              <button type="button" onClick={() => send(true)} disabled={!!busy} className="w-full py-2 text-[16px] underline">Location शिवाय पाठवा</button>
+            </div>
+          ) : (
+            <>
+              <p className="text-center text-[18px] font-semibold">सिरीयल नंबर स्पष्ट दिसतो का?</p>
+              <button type="button" onClick={() => send(false)} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}>
+                {busy === 'sending' ? <><Loader2 className="w-7 h-7 animate-spin" />पाठवत आहे, थांबा…</> : <><Send className="w-7 h-7" />दोन्ही फोटो पाठवा</>}
+              </button>
+            </>
+          )}
         </>
       )}
       {problem && <p role="alert" className="text-center text-[18px] font-semibold text-red-700">{problem}</p>}
-      {inputs}
+      {files}
     </Shell>
   )
 }

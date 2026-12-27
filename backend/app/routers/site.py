@@ -459,9 +459,9 @@ class SendIn(BaseModel):
     labels: dict[str, str] = Field(default_factory=dict)
     panel_count: Optional[int] = None
     geo: Optional[dict] = None
-    # Where the inverter photos were taken: {slot: geo} (the installation photo's is `geo`).
+    # Where the photos were taken: {slot: geo} (the installation photo's is `geo`).
     photo_geo: dict[str, dict] = Field(default_factory=dict, max_length=10)
-    # Wiring: where the phone was while its photos were taken (optional, nothing is stamped).
+    # Wiring: where the phone was while its photos were taken (optional).
     location: Optional[dict] = None
     # When each photo (slot) / the scanned serial ("serial") was taken:
     # {key: {at: ISO time, how: camera | exif | file}} (sc.clean_taken).
@@ -600,14 +600,14 @@ async def site_send(token: str, part: str, body: SendIn):
             meta["taken_at"], meta["taken_how"] = taken[slot]["at"], taken[slot]["how"]
     # Location is compulsory on these photos: a new one without it is refused.
     geos = {"installation": clean.get("geo")} if part == "panels" else \
-        {slot: sc.clean_geo(g) for slot, g in body.photo_geo.items() if slot in sc.GEO_SLOTS.get(part, ())}
+        {slot: sc.clean_geo(g) for slot, g in body.photo_geo.items() if slot in clean["photos"]}
     no_gps = sc.geo_missing(part, clean["photos"], old.get("photos"), geos)
     if no_gps:
         raise HTTPException(status_code=422, detail=f"{' and '.join(no_gps)}: no location (GPS). Reload this page, "
                                                     "turn on Location and take the photo again.")
-    if part == "inverter":
+    if part != "panels":
         for slot, g in geos.items():
-            if slot in clean["photos"] and g and not g.get("missing"):
+            if g and not g.get("missing"):
                 clean["photos"][slot]["geo"] = {k: v for k, v in g.items() if v is not None}
     if part == "inverter":
         serial = clean.get("serial") or {}
@@ -1209,15 +1209,15 @@ _REVIEW_READ = {**_SITE_READ, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "INSTALLATI
 
 
 def _customer_photo(c: dict) -> Optional[dict]:
-    photo = (c.get("inverter_photo") or {}).get("photo")
+    photo = inverter_photo.own_photo(c)
     if not photo:
         return None
     try:
-        url = storage.presigned_url(inverter_photo.photo_key(str(c["_id"]), photo["id"], not photo.get("stamped")), VIEW_LINK_SECONDS)
+        url = storage.presigned_url(inverter_photo.photo_key(str(c["_id"]), photo["id"]), VIEW_LINK_SECONDS)
     except Exception as e:  # R2 not configured (dev / tests)
         print(f"inverter photo link failed: {e}")
         url = None
-    return {"url": url, "sent_at": photo.get("sent_at"), "source": photo.get("source"), "geo": photo.get("geo")}
+    return {"url": url, "sent_at": photo.get("sent_at"), "source": photo.get("source"), "geo": photo["parts"]["front"].get("geo")}
 
 
 async def _review(db, c: dict) -> dict:
