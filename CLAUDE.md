@@ -454,7 +454,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   compact row per step with date / Done by / Save on the same line; right: the Payment card and On hold. Each
   side scrolls on its own; on phones they are two tabs. The footer names the steps not saved yet. A step the app
   ticked carries a badge under its name, like "From Tally" on payments (`SourceBadge`, from the step's `source`):
-  **From site link** / **From signing** / **From DCR upload** / **From release order** (hover: when, and why); unticking one asks first
+  **From site link** / **From signing** / **From DCR upload** / **From release order** / **From portal MIS** / **From portal · date awaited** (hover: when, and why); unticking one asks first
   (`okToUntick`, danger popup naming the step and who did it). Manage's own ticks have no badge.
 - `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
   Print's `all=true` rows run separately to stay under the 16 MB document limit). The summary counts
@@ -618,14 +618,22 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`installed_here`: panels in but the portal before installation; `net_meter_here`: net meter in, portal still at
   inspection; inspection / subsidy returned; portal lines not in the app; `mis_behind`: the MIS status ≠ the list's, its
   dates aren't in yet; the list's `reverification` / `duplicate` flags), `summary`. "Do on the portal" also has Subsidy
-  returned (with the portal's comment). **Subsidy tab**: `compare` sorts each
-  line: **new** (Subsidy Disbursed Date set, Subsidy Received not ticked here; grouped by that date, newest first),
-  **already** (counted), **coming** ("Subsidy Disbursal" / verified, no date yet), **look** (`not_in_app`, `not_disbursed` =
-  ticked here but no portal disbursal, `date_differs`). **Mark** (`POST /api/subsidy-check/{id}/mark` `{customer_ids}`, only
-  ids on that check's `new` list) ticks Subsidy Received through `work_steps.tick` — date = the portal's disbursed date,
-  `source: "portal"` (Manage badge "From portal MIS"), "Done by" = `PORTAL_MIS_BY` "Portal MIS" (`fixed_by`, not checked
-  against Workers) — never over a done step, and sets `portal.subsidy_amount` / `portal.subsidy_disbursed_on` (Request
-  payments reads the amount). On-hold customers start unticked. The page opens on the latest upload. Activity
+  returned (with the portal's comment). **Subsidy tab** (`components/portal/SubsidyTab.jsx`), the
+  daily check in three lists; `compare` sorts each line: **1 new** (the MIS has a Subsidy Disbursed Date, Subsidy Received
+  not ticked here; grouped by that date, newest first), **2 awaited** (the application list says "(Disbursed)" but the MIS,
+  which lags some days, has no date yet), **3 coming** ("Subsidy Disbursal" / verified, no money yet: looked up on the portal
+  by hand, longest waiting first, **Came** / **Not yet**), plus **already** (counted) and **look** (`not_in_app`,
+  `not_disbursed` = ticked here but no portal disbursal, `date_differs`, `date_overdue`). **Mark**
+  (`POST /api/subsidy-check/{id}/mark` `{customer_ids}`, only ids on that check's lists) ticks Subsidy Received through
+  `work_steps.tick`, never over a done step: list 1 with the portal's date, `source: "portal"` (Manage badge "From portal
+  MIS"), "Done by" = `PORTAL_MIS_BY` "Portal MIS" (`fixed_by`, not checked against Workers), and sets `portal.subsidy_amount` /
+  `portal.subsidy_disbursed_on` (Request payments reads the amount); lists 2 and 3 (newest upload only, 409) with today's
+  date, "Done by" "Portal", `source: "portal_check"` (= `AWAITED_SOURCE`, badge "From portal · date awaited"). **The next
+  upload whose MIS has the date fills it in by itself** (`_fill_dates` → `work_steps.portal_date`; the check's `dated`), the
+  one thing an upload writes on customers; a date corrected in Manage meanwhile is kept. No date `DATE_OVERDUE_DAYS` = 10 days
+  after the tick = `date_overdue`. **Not yet** (`POST .../not-yet` `{customer_id, on}`) stores `subsidy_not_yet` {at, by (id)} on
+  the customer (internal), so "Checked today" outlives a new upload; activity `subsidy_not_yet`. `ticked` on the lists follows
+  the step as it is now. On-hold customers start unticked. The page opens on the latest upload. Activity
   `subsidy_check_uploaded` (with the status summary), `subsidy_check_marked`. Tests: `backend/tests/test_subsidy_check.py`,
   `backend/tests/test_portal_status.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
@@ -1384,7 +1392,8 @@ submitted_at, ip_address
 ### Portal page (admin only, `subsidy:check`)
 - `POST /api/subsidy-check` (multipart `files`: the application list .xlsx and/or the MIS .csv; `file` still taken) — sync every customer's portal status, compare subsidies (MIS only), save the check, answer it
 - `GET  /api/subsidy-check` — past checks · `GET /api/subsidy-check/{id}` — one with its lists
-- `POST /api/subsidy-check/{id}/mark` — `{customer_ids}`: tick Subsidy Received with the portal date, "Portal MIS"
+- `POST /api/subsidy-check/{id}/mark` — `{customer_ids}`: tick Subsidy Received with the portal date (or today, until the MIS has it)
+- `POST /api/subsidy-check/{id}/not-yet` — `{customer_id, on}`: checked on the portal by hand, not there yet
 
 ### Release order (admin only, `release_orders:send`)
 - `GET /api/release-order/{customer_id}` · `PUT .../photo` (multipart `file`) · `PUT .../sent` `{what: message|photo}`

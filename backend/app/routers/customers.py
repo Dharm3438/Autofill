@@ -32,6 +32,8 @@ _INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest",
                     # Portal import data (timeline, panel serials, loan, undo history):
                     # kept for the backend, not used by the UI, and large.
                     "portal", "loan", "import_history",
+                    # Portal page: last checked by hand, subsidy not there yet (routers/subsidy_check.py).
+                    "subsidy_not_yet",
                     # Site work (routers/site.py): the link's token and what workers sent.
                     "site", "site_location",
                     # Inverter photo link and photo (routers/inverter_photos.py).

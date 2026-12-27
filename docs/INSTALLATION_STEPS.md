@@ -59,7 +59,7 @@ own idea of dates, "Done by" and "already done".
 |---|---|
 | `key`, `status` (`pending`/`done`), `completed_date`, `performed_by` | the tick, exactly as Manage shows it |
 | `tick_id` | random id of the save that last changed this step |
-| `source` | `manage` · `today` · `site` · `signing` · `dcr` · `release_order` · `portal` · `system` |
+| `source` | `manage` · `today` · `site` · `signing` · `dcr` · `release_order` · `portal` · `portal_check` · `system` |
 | `ticked_at`, `ticked_by` | when, and which user or link |
 
 There is no second copy anywhere: no "progress" field, and no Today-only
@@ -78,6 +78,8 @@ flags. `INSTALLATION_DATE` is derived from the steps in the same write.
 | DCR uploaded → DCR Ready | `auto_tick("dcr_ready", source="dcr")` |
 | Release order message sent → RTS Upload | `auto_tick("rts_upload", source="release_order")` |
 | Subsidy check (portal MIS) → Subsidy Received | `tick(["subsidy_received"], source="portal", completed_date=<portal date>, fixed_by="Portal MIS")` |
+| Portal page: subsidy came, date not known yet | the same with `source="portal_check"`, today's date, `fixed_by="Portal"` |
+| A later portal MIS has that date | `portal_date(key, day=<portal date>, by="Portal MIS")`: only while the source is still `portal_check` |
 | **Anything new** | `tick` / `auto_tick` with a new `source` added to `SOURCES` |
 
 The rules it enforces, so no caller has to:

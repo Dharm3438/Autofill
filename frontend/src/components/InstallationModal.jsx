@@ -192,6 +192,7 @@ const AUTO_SOURCES = {
   signing: { label: 'From signing', why: 'the customer signing the documents' },
   dcr: { label: 'From DCR upload', why: 'the DCR being uploaded' },
   portal: { label: 'From portal MIS', why: 'the portal\'s MIS file showing the subsidy disbursed (Subsidy check)' },
+  portal_check: { label: 'From portal · date awaited', why: 'the Portal page, before the portal gave the date. The date shown is the day it was ticked; a later MIS upload puts in the real one' },
 }
 const autoSource = (st) => (st?.status === 'done' ? AUTO_SOURCES[st.source] : null)
 
