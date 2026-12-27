@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Copy, Ban, RefreshCw, Search, X, Loader2 } from 'lucide-react'
 import SimilarBadge from '../components/SimilarBadge'
 import toast from 'react-hot-toast'
-import { cancelSiteLink, listSiteWork, siteWorkTeam } from '../api/site'
+import { cancelSiteLink, listSiteWork, siteWorkSummary, siteWorkTeam } from '../api/site'
+import DayByDayView from '../components/site/DayByDayView'
 import SiteReviewPanel from '../components/site/SiteReviewPanel'
 import WorkerPayPanel from '../components/workerPay/WorkerPayPanel'
 import { useAuth } from '../context/AuthContext'
@@ -10,14 +11,17 @@ import { PERM } from '../utils/access'
 import { useConfirm } from '../utils/useConfirm'
 import { setSiteWorkLook } from '../utils/siteWorkBadge'
 import {
-  CHIP_LEGEND, CHIP_PARTS, CHIP_STYLE, PART_LABELS, ago, chipState, chipTitle, day, ddmm, periodRange, sentText,
+  CHIP_LEGEND, CHIP_PARTS, CHIP_STYLE, PART_LABELS, ago, chipState, chipTitle, control, day, ddmm, periodRange,
+  selectCls, sentText, td, th,
 } from '../utils/siteWork'
 
 // Site work (admin, `site:review`): what the workers sent back from their
-// site links (made by Send on the Today page). Four views:
+// site links (made by Send on the Today page). Five views:
 //   Came back    — one row per customer something came back from;
 //   Waiting      — one row per job out on a link, nothing back yet (copy /
 //                  cancel the link here);
+//   Day by day   — what was done on each day, customer by customer, steps
+//                  ticked in Manage too (components/site/DayByDayView);
 //   Team summary — per worker, what came back in a period (panels and
 //                  inverters in units);
 //   Payments     — what each worker earned, was given and is owed
@@ -25,16 +29,12 @@ import {
 // The list is paged on the server (GET /api/site-work): only one page comes
 // to the browser. A row opens the review panel (components/site/SiteReviewPanel).
 
-const VIEWS = [['back', 'Came back'], ['waiting', 'Waiting'], ['team', 'Team summary'], ['pay', 'Payments']]
+const VIEWS = [['back', 'Came back'], ['waiting', 'Waiting'], ['days', 'Day by day'], ['team', 'Team summary'], ['pay', 'Payments']]
 const PAGE_SIZES = [10, 20, 50]
 const SORTS = { back: [['latest', 'Latest first'], ['oldest', 'Oldest first'], ['name', 'Name A–Z']],
   waiting: [['oldest', 'Waiting longest'], ['latest', 'Sent latest'], ['name', 'Name A–Z']] }
 const PERIODS = [['week', 'This week'], ['month', 'This month'], ['last_month', 'Last month'], ['fy', 'This FY'], ['custom', 'Custom']]
 
-const control = 'h-9 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg text-[13px] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50'
-const selectCls = (active) => `${control} pl-2.5 pr-7 ${active ? '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 dark:bg-amber-500/10' : ''}`
-const th = 'px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 bg-gray-50/80 dark:bg-white/[.03] border-b border-gray-200 dark:border-white/10'
-const td = 'px-3 py-2.5 align-middle border-b border-gray-100 dark:border-white/5'
 
 function stored(key, fallback, ok) {
   try {
@@ -84,8 +84,8 @@ export default function SiteWorkPage() {
     return () => clearTimeout(t)
   }, [search, debounced])
 
-  // The list (Came back / Waiting). Team summary keeps the last counts.
-  const listView = view === 'team' || view === 'pay' ? null : view
+  // The list (Came back / Waiting). The other views keep the last counts.
+  const listView = view === 'back' || view === 'waiting' ? view : null
   const request = listView && JSON.stringify([listView, debounced, worker, job, look, unopened, dcrPending, rtsPending, sort, page, limit, reloadKey])
   // Loading = what is shown doesn't answer the current request yet (the old
   // page stays on screen, dimmed, until the new one arrives).
@@ -111,6 +111,16 @@ export default function SiteWorkPage() {
       })
   }, [listView, debounced, worker, job, look, unopened, dcrPending, rtsPending, sort, page, limit, reloadKey, request])
 
+  // Opened on another view: the tabs' counts alone, until a list is loaded.
+  const [summary, setSummary] = useState(null)
+  const needSummary = !listView && !data
+  useEffect(() => {
+    if (!needSummary) return undefined
+    let live = true
+    siteWorkSummary().then(({ data: res }) => { if (live) setSummary(res.data) }).catch(() => { /* no counts */ })
+    return () => { live = false }
+  }, [needSummary, reloadKey])
+
   const reload = useCallback(() => setReloadKey((k) => k + 1), [])
   const pickView = (k) => {
     setView(k)
@@ -121,7 +131,7 @@ export default function SiteWorkPage() {
   const filter = (set) => (e) => { set(e.target.value); setPage(1) }
   const filtersOn = !!(debounced || worker || job)
 
-  const counts = data?.counts
+  const counts = data?.counts || summary
   const tabCount = { back: counts?.back, waiting: counts?.waiting }
 
   return (
@@ -199,6 +209,7 @@ export default function SiteWorkPage() {
           )}
         </div>
 
+        {view === 'days' && <DayByDayView reloadKey={reloadKey} onOpen={setOpenId} />}
         {view === 'back' && (
           <BackView data={data?.view === 'back' ? data : null} loading={loading} look={look} filtersOn={filtersOn}
             unopened={unopened} onUnopened={() => { setUnopened((v) => !v); setPage(1) }}

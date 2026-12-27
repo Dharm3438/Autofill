@@ -900,7 +900,8 @@ def _job_line(c: dict, part: str, work: Work, links: dict) -> dict:
 #             ticked in Manage (`ticked`: only the photos are missing). Jobs assigned with no link
 #             sent are on neither: the Today page is where links go out.
 # Plus /site-work/summary (the counts, for the side menu's badge) and
-# /site-work/team (per worker: what came back in a period).
+# /site-work/team (per worker: what came back in a period) and
+# /site-work/days (day by day: what was done, Manage ticks too).
 
 SITE_WORK_MAX = 3000          # customers read for the list (site links are a few hundred)
 SITE_WORK_LIMITS = (10, 20, 50)
@@ -1193,6 +1194,119 @@ async def site_work_team(_user=Depends(require(P.SITE_REVIEW)), date_from: str =
     rows.sort(key=lambda r: (-r["jobs"], -r["waiting"], r["worker"].lower()))
     return {"success": True, "data": {"from": start, "to": end, "rows": rows, "totals": totals,
                                       "parts": [{"key": p, "label": sc.PART_LABELS[p]} for p in sc.PARTS]}}
+
+
+# ── Admin: Day by day ────────────────────────────────────────────────────────
+# What was done on each day, whoever recorded it: a part sent from a site link
+# (on its work day, the photos' day) and a site step ticked in Manage with
+# nothing sent (on its completed date). A part that was sent counts once, on
+# the site link's day: the same day the Team summary uses.
+
+DAYS_MAX = 92                 # days in one answer
+_DAYS_READ = {
+    "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "INSTALLATION_CITY": 1,
+    "DEALER_NAME": 1, "SOLAR_CAPACITY": 1, "INSTALLATION_TYPE": 1, "NO_OF_PANEL": 1, "PANEL_COMPANY": 1,
+    "PANEL_WATT": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1, "installation_steps": 1,
+    **{f"site.{p}.{f}": 1 for p in sc.PARTS for f in ("worker", "sent_at", "first_sent_at", "work_day")},
+    **{f"site.{p}.photos": 1 for p in sc.PARTS if p != "panels"},
+    "site.panels.serials.value": 1, "site.inverter.serial.value": 1,
+}
+
+
+def _days_query(start: str, end: str) -> dict:
+    """Customers with something that may fall in the period (a little wide:
+    stored times are UTC, `_day_jobs` decides on India's day)."""
+    lo = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
+    hi = (date.fromisoformat(end) + timedelta(days=2)).isoformat()
+    between = {"$gte": start, "$lte": end}
+    around = {"$gte": lo, "$lt": hi}
+    step = {"key": {"$in": list(sc.STEP_PART)}, "status": "done"}
+    return {"$or": [
+        *({f"site.{p}.work_day": between} for p in sc.PARTS),
+        *({f"site.{p}.sent_at": around} for p in sc.PARTS),
+        {"installation_steps": {"$elemMatch": {**step, "completed_date": between}}},
+        # Ticked without a date: the day it was ticked.
+        {"installation_steps": {"$elemMatch": {**step, "completed_date": {"$in": [None, ""]}, "ticked_at": around}}},
+    ]}
+
+
+def _day_jobs(c: dict) -> list:
+    """Every site job done at a customer: part, day, worker, what came in.
+    `photos` False = ticked with nothing sent from a site link."""
+    site = c.get("site") or {}
+    by_key = {s["key"]: s for s in merge_steps(c.get("installation_steps"))}
+    out = []
+    for part in sc.PARTS:
+        doc = site.get(part)
+        if doc:
+            # The first send: photos corrected later don't make the work late.
+            sent_day = _india_day(doc.get("first_sent_at") or doc.get("sent_at"))
+            day = doc.get("work_day") or sent_day
+            if day:
+                units = len(doc.get("serials") or []) or c.get("NO_OF_PANEL") or 0
+                out.append({"part": part, "day": day, "worker": doc.get("worker"), "photos": True,
+                            "at": doc.get("sent_at"), "sent": _part_summary(part, doc),
+                            "late": sent_day if sent_day and sent_day > day else None,
+                            "units": units if part == "panels" else None, "steps": None})
+            continue
+        # Ticked by hand: the wiring steps can carry different days / names.
+        groups = {}
+        for key in PART_STEPS[part]:
+            s = by_key[key]
+            day = (s.get("completed_date") or _india_day(s.get("ticked_at"))) if s.get("status") == "done" else None
+            if day:
+                groups.setdefault((day, s.get("performed_by")), []).append(s)
+        for (day, worker), steps in groups.items():
+            out.append({"part": part, "day": day, "worker": worker, "photos": False,
+                        "at": max((s.get("ticked_at") or "" for s in steps), default="") or None,
+                        "sent": None, "late": None,
+                        "units": (c.get("NO_OF_PANEL") or 0) if part == "panels" else None,
+                        # Only some of the part's steps that day: which ones.
+                        "steps": [s["label"] for s in steps] if len(steps) < len(PART_STEPS[part]) else None})
+    return out
+
+
+@admin_router.get("/site-work/days")
+async def site_work_days(_user=Depends(require(P.SITE_REVIEW)), date_from: str = "", date_to: str = "",
+                         search: str = "", worker: str = ""):
+    """The work done in a period (today and yesterday unless asked): one row
+    per customer, day and worker (jobs ticked without photos on their own
+    row), latest day first."""
+    today = local_today()
+    end = _check_day(date_to, "To") if date_to else today.isoformat()
+    start = _check_day(date_from, "From") if date_from else (date.fromisoformat(end) - timedelta(days=1)).isoformat()
+    if start > end:
+        raise HTTPException(status_code=422, detail="From is after To")
+    if (date.fromisoformat(end) - date.fromisoformat(start)).days >= DAYS_MAX:
+        raise HTTPException(status_code=422, detail=f"Pick at most {DAYS_MAX} days")
+    db = get_db()
+    query = _days_query(start, end)
+    plan = await search_plan(db.customers, (search or "").strip()[:100], scope=query)
+    if plan.filter:
+        query = {"$and": [query, plan.filter]}
+    rows = {}
+    async for c in db.customers.find(query, _DAYS_READ):
+        brief = _customer_brief(c)
+        for j in _day_jobs(c):
+            if not start <= j["day"] <= end:
+                continue
+            key = f"{j['day']}:{c['_id']}:{j['worker'] or ''}:{int(j['photos'])}"
+            row = rows.setdefault(key, {"key": key, "id": str(c["_id"]), **brief, "day": j["day"],
+                                        "worker": j["worker"], "photos": j["photos"], "at": "", "jobs": []})
+            row["at"] = max(row["at"], j["at"] or "")
+            row["jobs"].append({k: j[k] for k in ("part", "sent", "late", "units", "steps")})
+    out = list(rows.values())
+    workers = sorted({r["worker"] for r in out if r["worker"]})
+    if worker:
+        out = [r for r in out if r["worker"] == worker]
+    # Latest first, a customer's rows of one day kept together.
+    latest = {}
+    for r in out:
+        latest[(r["day"], r["id"])] = max(latest.get((r["day"], r["id"]), ""), r["at"])
+    out.sort(key=lambda r: (r["day"], latest[(r["day"], r["id"])], r["id"], r["at"]), reverse=True)
+    out = similar_last(out, await similar_ids(db.customers, query, plan) if plan.exact else set())
+    return {"success": True, "data": {"from": start, "to": end, "today": today.isoformat(), "rows": out,
+                                      "workers": workers}}
 
 
 def _review_jobs(c: dict) -> list:
