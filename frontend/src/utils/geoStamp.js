@@ -126,7 +126,7 @@ async function toJpeg(canvas) {
   return blob
 }
 
-// photo: the raw JPEG. geo: {lat, lng}. takenAt: ms. name: the customer's.
+// photo: the raw JPEG. geo: {lat, lng}. takenAt: ms (none = no time printed). name: the customer's.
 async function stampPhoto(photo, { geo, takenAt, name }) {
   const img = await loadPhoto(photo)
   const k = Math.min(1, MAX_PX / Math.max(img.naturalWidth, img.naturalHeight))
@@ -148,7 +148,7 @@ async function stampPhoto(photo, { geo, takenAt, name }) {
   g.textBaseline = 'middle'
   const lines = [
     `Lat ${geo.lat.toFixed(6)}   Long ${geo.lng.toFixed(6)}`,
-    [stampTime(takenAt), name].filter(Boolean).join('   '),
+    [takenAt ? stampTime(takenAt) : '', name].filter(Boolean).join('   '),
   ]
   lines.forEach((line, i) => {
     let size = fs

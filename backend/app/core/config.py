@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     # with or without 91 in front. Empty = WhatsApp sending is off.
     MSG91_AUTHKEY: str = ""
     MSG91_WHATSAPP_NUMBER: str = ""
+    # Approved Marathi template for the inverter photo link: {{1}} name, {{2}} link.
+    INVERTER_PHOTO_TEMPLATE: str = "inverter_photo_request"
 
     FRONTEND_URL: str = "http://localhost:5173"
 

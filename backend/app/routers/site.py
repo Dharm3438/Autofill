@@ -52,7 +52,7 @@ from ..core.localtime import BUSINESS_TZ, local_today
 from ..models.installation import compute_installation_date, merge_steps
 from ..models.work_rules import JOB_STEPS, Work
 from ..services.site_location import location_from, save_location
-from ..services import activity, storage, work_steps
+from ..services import activity, inverter_photo, storage, work_steps
 from ..services import site_capture as sc
 from ..services.doc_generation import INSTALLATION_UPLOAD_KEY
 from ..services.fuzzy_search import search_plan, similar_ids, similar_last
@@ -1205,7 +1205,19 @@ def _review_jobs(c: dict) -> list:
 
 
 _REVIEW_READ = {**_SITE_READ, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "INSTALLATION_TYPE": 1,
-                "CONSUMER_ADDRESS": 1, "CONSUMER_EMAIL": 1, "site_location": 1}
+                "CONSUMER_ADDRESS": 1, "CONSUMER_EMAIL": 1, "site_location": 1, "inverter_photo.photo": 1}
+
+
+def _customer_photo(c: dict) -> Optional[dict]:
+    photo = (c.get("inverter_photo") or {}).get("photo")
+    if not photo:
+        return None
+    try:
+        url = storage.presigned_url(inverter_photo.photo_key(str(c["_id"]), photo["id"], not photo.get("stamped")), VIEW_LINK_SECONDS)
+    except Exception as e:  # R2 not configured (dev / tests)
+        print(f"inverter photo link failed: {e}")
+        url = None
+    return {"url": url, "sent_at": photo.get("sent_at"), "source": photo.get("source"), "geo": photo.get("geo")}
 
 
 async def _review(db, c: dict) -> dict:
@@ -1232,6 +1244,8 @@ async def _review(db, c: dict) -> dict:
         "customer": {**_customer_head(c), **_customer_brief(c),
                      "inverter_sr_no": c.get("INVERTER_SR_NO") or "", "pin": c.get("PIN_CODE"),
                      "address": c.get("CONSUMER_ADDRESS"), "email": c.get("CONSUMER_EMAIL")},
+        # Sent by the customer or added on the Inverter photos page (not a worker's).
+        "customer_photo": _customer_photo(c),
         "location": c.get("site_location"),   # the site's, for any later photo or map
         "links": [link_out(x) for x in site.get("links") or [] if _live(x)],
         "jobs": _review_jobs(c),

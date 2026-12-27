@@ -56,6 +56,8 @@ INDEXES = [
     ("customers", "site.last_sent_at", {"sparse": True}),
     # Site work list: customers with a site link still open.
     ("customers", "site.links.expires_at", {"sparse": True}),
+    # Inverter photos: the customer's link is looked up by its token.
+    ("customers", "inverter_photo.token", {"unique": True, **_PARTIAL_STR("inverter_photo.token")}),
     # One option per (list, lower-cased value) — blocks "Polycab"/"polycab".
     ("catalog_items", [("type", 1), ("key", 1)], {"unique": True}),
     # Dealer WhatsApp updates: one daily send per dealer per day (claimed before sending),
