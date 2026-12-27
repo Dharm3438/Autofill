@@ -32,6 +32,7 @@ const MIN_SHARPNESS = 60     // blur score below this = too blurred to read the 
 const STILL_TIMEOUT_MS = 2000
 const SNAP_MAX_PX = 1100
 const SNAP_QUALITY = 0.72
+const WHOLE_MAX_PX = 1600   // `whole`: the full camera picture is kept, not only the label
 const GUIDE_PX = 160   // the guide frame's height on screen (h-40)
 
 // The whole camera frame, copied (into `c`, reused) before it is read.
@@ -58,8 +59,8 @@ function bandRect(video) {
 
 // Cut `rect` out of `source` (a frame or a still photo) into a picture at most
 // SNAP_MAX_PX across.
-function cut(source, { sx, sy, sw, sh }) {
-  const k = Math.min(1, SNAP_MAX_PX / Math.max(sw, sh))
+function cut(source, { sx, sy, sw, sh }, maxPx = SNAP_MAX_PX) {
+  const k = Math.min(1, maxPx / Math.max(sw, sh))
   const c = document.createElement('canvas')
   c.width = Math.max(1, Math.round(sw * k))
   c.height = Math.max(1, Math.round(sh * k))
@@ -100,7 +101,7 @@ const toJpeg = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'imag
 // Android: a real still photo from the camera, cut to the same band. Used
 // only when it reads the same code (the label is still the one scanned) and
 // is at least as sharp as the best frame. Null when not possible.
-async function stillBand(track, video, read, text, bestScore) {
+async function stillBand(track, video, read, text, bestScore, whole) {
   if (typeof window === 'undefined' || !('ImageCapture' in window) || !track || track.readyState !== 'live') return null
   try {
     const blob = await Promise.race([
@@ -115,10 +116,11 @@ async function stillBand(track, video, read, text, bestScore) {
     const ox = (bmp.width - vw * s) / 2, oy = (bmp.height - vh * s) / 2
     const r = bandRect(video)
     const band = cut(bmp, { sx: ox + r.sx * s, sy: oy + r.sy * s, sw: r.sw * s, sh: r.sh * s })
+    const all = whole ? cut(bmp, { sx: 0, sy: 0, sw: bmp.width, sh: bmp.height }, WHOLE_MAX_PX) : band
     bmp.close?.()
     const codes = await read(band)
     if (!codes.some((c) => c.text === text)) return null
-    return sharpness(band) >= bestScore ? band : null
+    return sharpness(band) >= bestScore ? all : null
   } catch {
     return null
   }
@@ -140,7 +142,9 @@ function beep(ok) {
   try { navigator.vibrate?.(ok ? 80 : [60, 60, 60]) } catch { /* no vibration */ }
 }
 
-export default function BarcodeScanner({ title, hint, progress, onCode, onClose, onTypeInstead }) {
+// `whole`: snap() gives the whole camera picture (the inverter's sticker, which
+// goes to the portal), so nothing beside the guide frame is lost.
+export default function BarcodeScanner({ whole = false, title, hint, progress, onCode, onClose, onTypeInstead }) {
   useBackClose(true, onClose)   // the phone's Back closes the scanner, not the page
   const videoRef = useRef(null)
   const streamRef = useRef(null)
@@ -180,10 +184,16 @@ export default function BarcodeScanner({ title, hint, progress, onCode, onClose,
         const read = await getBarcodeReader()
         if (cancelled) return
         setStatus('')
-        // One code being confirmed: {text, format, first, until, best: {band, score}}.
+        // One code being confirmed: {text, format, first, until, best: {picture, score}}.
         let burst = null
         let stopped = false   // a one-shot scan is done: the scanner is closing
         const frameCanvas = document.createElement('canvas')
+        // Sharpness is always judged on the label; `picture` is what is kept.
+        const shotOf = (frame, video) => {
+          const band = cut(frame, bandRect(video))
+          return { score: sharpness(band),
+            picture: whole ? cut(frame, { sx: 0, sy: 0, sw: frame.width, sh: frame.height }, WHOLE_MAX_PX) : band }
+        }
 
         // The burst is over: hand the code over with its sharpest picture.
         async function finish(b, video) {
@@ -200,8 +210,8 @@ export default function BarcodeScanner({ title, hint, progress, onCode, onClose,
           let photo = null
           const snap = () => {
             if (!photo) {
-              const frameJpeg = toJpeg(b.best.band)
-              photo = stillBand(streamRef.current?.getVideoTracks()[0], video, read, b.text, b.best.score)
+              const frameJpeg = toJpeg(b.best.picture)
+              photo = stillBand(streamRef.current?.getVideoTracks()[0], video, read, b.text, b.best.score, whole)
                 .then((band) => (band ? toJpeg(band) : frameJpeg)).catch(() => frameJpeg)
             }
             return photo
@@ -225,17 +235,15 @@ export default function BarcodeScanner({ title, hint, progress, onCode, onClose,
             const now = Date.now()
             if (burst) {
               if (codes.some((c) => c.text === burst.text)) {
-                const band = cut(frame, bandRect(video))
-                const score = sharpness(band)
-                if (score > burst.best.score) burst.best = { band, score }
+                const shot = shotOf(frame, video)
+                if (shot.score > burst.best.score) burst.best = shot
               }
               if (now >= burst.until) await finish(burst, video)
             } else {
               for (const code of codes) {
                 if (code.text === lastRef.current.text && now - lastRef.current.at < 2500) continue
-                const band = cut(frame, bandRect(video))
                 burst = { text: code.text, format: code.format, first: now, until: now + BURST_MS,
-                  best: { band, score: sharpness(band) } }
+                  best: shotOf(frame, video) }
                 setResult(null)
                 setStatus('Hold steady…')
                 break
@@ -261,7 +269,7 @@ export default function BarcodeScanner({ title, hint, progress, onCode, onClose,
       streamRef.current?.getTracks().forEach((t) => t.stop())
       streamRef.current = null
     }
-  }, [])
+  }, [whole])
 
   function toggleTorch() {
     const track = streamRef.current?.getVideoTracks()[0]

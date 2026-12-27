@@ -78,7 +78,7 @@ class InverterPhotoTest(unittest.TestCase):
         cid = cid or self.id
         return run(r.make_links(r.IdsIn(customer_ids=[cid]), self.admin))["data"][cid].rsplit("/", 1)[-1]
 
-    def put_files(self, pid, raw=500_000, joined=400_000):
+    def put_files(self, pid, raw=500_000, joined=280_000):
         self.files.update({ip.photo_key(self.id, pid, p): raw for p in ip.PARTS})
         self.files[ip.photo_key(self.id, pid)] = joined
 
@@ -155,7 +155,7 @@ class InverterPhotoTest(unittest.TestCase):
         self.refused(422, lambda: run(r.customer_send(t, sent(P1))))
         self.put_files(P1, raw=5_000_000)
         self.refused(422, lambda: run(r.customer_send(t, sent(P1))))
-        self.put_files(P1, joined=900_000)
+        self.put_files(P1, joined=400_000)
         self.refused(422, lambda: run(r.customer_send(t, sent(P1))))
         self.put_files(P1)
         del self.files[ip.photo_key(self.id, P1, "serial")]    # one of the two is missing
@@ -188,6 +188,22 @@ class InverterPhotoTest(unittest.TestCase):
         self.customer_sends(P2)
         self.assertEqual(ip.state(self.stored()), "received")
         self.assertIn(ip.photo_key(self.id, P1, "raw"), self.deleted)
+
+    def test_file_name(self):
+        c = {"CONSUMER_NAME": "Ramdas  Pawar", "CONSUMER_NO": "119760207621"}
+        self.assertEqual(ip.file_name(c), "Ramdas Pawar install inverter photo.jpg")
+        self.assertEqual(ip.file_name(c, namesake=True), "Ramdas Pawar 7621 install inverter photo.jpg")
+        self.assertEqual(ip.file_name({"CONSUMER_NAME": "A/B: C."}), "A B C install inverter photo.jpg")
+        self.assertEqual(ip.file_name({"CONSUMER_NAME": "रामदास पवार"}), "रामदास पवार install inverter photo.jpg")
+
+    def test_worker_photo_already_joined_comes_first_and_namesakes_differ(self):
+        badge = {**GEO, "badge": True}
+        site = {"inverter": {"photos": {"inverter": {"geo": badge}, "label": {"geo": badge}, "joined": {"bytes": 1}},
+                             "sent_at": "2026-12-28", "worker": "Ramesh"}}
+        self.add("Ramdas Pawar", "9876543214", steps("inverter"), site=site, CONSUMER_NO="119760201234")
+        photo = self.listed(state="received")["rows"][0]["photo"]
+        self.assertEqual([f["key"] for f in photo["files"]], ["joined", "front", "serial"])
+        self.assertEqual(photo["file_name"], "Ramdas Pawar 1234 install inverter photo.jpg")
 
     def test_list_only_installed_and_filters(self):
         badge = {**GEO, "badge": True}

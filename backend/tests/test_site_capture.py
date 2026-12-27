@@ -113,15 +113,21 @@ class ShapeTest(unittest.TestCase):
         with self.assertRaisesRegex(sc.SiteError, "photo of the label"):
             sc.clean_panels({**ok, "photos": {"installation": True}}, 2)
 
-    def test_inverter_serial_and_photo_each_optional(self):
-        with self.assertRaisesRegex(sc.SiteError, "serial or add the inverter photo"):
-            sc.clean_inverter({})
-        out = sc.clean_inverter({"serial": {"how": "scan", "value": "OXUS13626ALJ208"}})
-        self.assertEqual(out["serial"]["value"], "OXUS13626ALJ208")
-        out = sc.clean_inverter({"photos": {"inverter": True}})
-        self.assertIsNone(out["serial"])
-        with self.assertRaisesRegex(sc.SiteError, "photo of the label"):
-            sc.clean_inverter({"serial": {"how": "photo"}})
+    def test_inverter_needs_both_photos(self):
+        scan = {"how": "scan", "value": "OXUS13626ALJ208"}
+        for photos, missing in (({}, "photo 1 .* and photo 2"), ({"label": True}, "photo 1"), ({"inverter": True}, "photo 2")):
+            with self.assertRaisesRegex(sc.SiteError, missing):
+                sc.clean_inverter({"serial": scan, "photos": photos})
+        both = {"inverter": True, "label": True}
+        self.assertEqual(sc.clean_inverter({"serial": scan, "photos": both})["serial"]["value"], "OXUS13626ALJ208")
+        self.assertIsNone(sc.clean_inverter({"photos": both})["serial"])      # the office reads it from photo 2
+        self.assertIn("joined", sc.clean_inverter({"photos": {**both, "joined": True}})["photos"])
+
+    def test_the_joined_photo_counts_as_one(self):
+        two = {"inverter": {}, "label": {}}
+        self.assertEqual(sc.photo_count({"photos": two}), 2)
+        self.assertEqual(sc.photo_count({"photos": {**two, "joined": {}}}), 1)
+        self.assertEqual(sc.photo_count({}), 0)
 
     def test_wiring_slots(self):
         out = sc.clean_wiring({"photos": {"gen_meter": True, "acdb_dcdb": True, "earthing": True, "other_2": True},
@@ -240,8 +246,9 @@ class _SiteBase(unittest.TestCase):
         return run(go())
 
     def send_inverter(self, value="OXUS13626ALJ208", **kw):
-        self.upload("inverter", "inverter")
-        return self.send("inverter", serial={"how": "scan", "value": value}, photos={"inverter": True}, **kw)
+        self.upload("inverter", "inverter", "label", "joined")
+        return self.send("inverter", serial={"how": "scan", "value": value},
+                         photos={"inverter": True, "label": True, "joined": True}, **kw)
 
     def send_panels(self, serials=("41434022", "41434319"), **kw):
         self.upload("panels", "installation")
@@ -541,7 +548,7 @@ class TodayLinkTest(_SiteBase):
         self.assertIn("wiring", self.stored()["today_assign"])         # …the job is still his (inverter left)
         self.assertEqual(self.scope(sunil), ["wiring", "inverter"])
         self.assertEqual(self.locked(sunil), {})
-        self.send_photos(sunil, "inverter", ["inverter"])               # …then the inverter: not refused
+        self.send_photos(sunil, "inverter", ["inverter", "label"])               # …then the inverter: not refused
         done = self.steps_done()
         self.assertEqual(done["inverter"]["performed_by"], "Sunil")
         self.assertTrue(all(k in done for k in site.PART_STEPS["wiring"]))
@@ -554,7 +561,7 @@ class TodayLinkTest(_SiteBase):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
         self.assign("wiring", "Sunil")
         sunil = self.token_of(self.send_links("Sunil")[self.id])
-        self.send_photos(sunil, "inverter", ["inverter"])
+        self.send_photos(sunil, "inverter", ["inverter", "label"])
         self.assertNotIn("wiring", self.steps_done())                  # each send ticks only its own steps
         self.send_photos(sunil, "wiring", ["earthing"])
         self.assertIn("wiring", self.steps_done())
@@ -568,7 +575,7 @@ class TodayLinkTest(_SiteBase):
             run(installations_group_done(self, "2026-12-01"))
         self.assertEqual(self.scope(ramesh), ["wiring", "inverter"])    # inverter still open: job still his
         self.assertEqual(self.locked(ramesh), {})                       # done by hand, no photos: open
-        self.send_photos(ramesh, "inverter", ["inverter"])              # inverter in: job finished
+        self.send_photos(ramesh, "inverter", ["inverter", "label"])              # inverter in: job finished
         self.assertEqual(self.locked(ramesh), {})                       # his own send stays editable
         self.send_photos(ramesh, "wiring", ["earthing"])                # the Manage tick is taken over
         done = self.steps_done()
@@ -584,11 +591,11 @@ class TodayLinkTest(_SiteBase):
         sunil = self.token_of(self.send_links("Sunil")[self.id])
         self.assertEqual(self.scope(ramesh), ["panels", "wiring", "inverter"])
         self.assertEqual(self.locked(ramesh), {})
-        self.send_photos(ramesh, "inverter", ["inverter"])              # Ramesh had it: he sends it
+        self.send_photos(ramesh, "inverter", ["inverter", "label"])              # Ramesh had it: he sends it
         self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Ramesh")
         self.assertEqual(self.locked(sunil), {"inverter": {"why": "sent", "by": "Ramesh"}})
         with self.assertRaises(HTTPException) as e:                    # Sunil can only look at it now
-            self.send_photos(sunil, "inverter", ["inverter"])
+            self.send_photos(sunil, "inverter", ["inverter", "label"])
         self.assertIn("Ramesh", e.exception.detail)
         self.send_photos(sunil, "wiring", ["acdb_dcdb"])                # the wiring is still Sunil's to send
         self.assertEqual(self.locked(ramesh), {"wiring": {"why": "sent", "by": "Sunil"}})
@@ -624,7 +631,7 @@ class TodayLinkTest(_SiteBase):
                 device_key=PHONE_A, serials=[{"how": "scan", "value": v} for v in ("41434022", "41434319")],
                 photos={"installation": True})))
         self.assertIn("wiring", self.scope(ramesh))                     # he sent the panels: still his to send
-        self.send_photos(ramesh, "inverter", ["inverter"])
+        self.send_photos(ramesh, "inverter", ["inverter", "label"])
 
     def test_old_link_jobs_naming_the_inverter_still_work(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
@@ -860,9 +867,8 @@ class SiteLinkTest(_SiteBase):
         with self.assertRaises(HTTPException) as e:
             self.send("inverter", photos={"inverter": True, "label": True},
                       photo_geo={"inverter": {"lat": 20.45, "lng": 75.01}})
-        self.assertIn("Inverter label", e.exception.detail)
+        self.assertIn("Serial number sticker", e.exception.detail)
         self.assertNotIn("inverter", self.steps_done())
-        self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"}, photo_geo={})   # no photo, no location
 
     def test_inverter_photo_location_is_kept(self):
         self.send_inverter()
@@ -872,7 +878,7 @@ class SiteLinkTest(_SiteBase):
         self.assertEqual(stored()["geo"]["lat"], 20.45)
         self.uploaded[sc.photo_key(self.id, "inverter", "inverter")] = 99   # a retaken one needs its own
         with self.assertRaises(HTTPException):
-            self.send("inverter", photos={"inverter": True}, photo_geo={})
+            self.send("inverter", photos={"inverter": True, "label": True}, photo_geo={})
 
     def test_badge_photos_of_every_part_keep_their_location(self):
         geo = {"lat": 20.45, "lng": 75.01, "accuracy": 9, "source": "camera", "badge": True, "address": "Chalisgaon"}
@@ -940,19 +946,29 @@ class SiteLinkTest(_SiteBase):
     def test_inverter_serial_saved_and_step_ticked(self):
         with self.assertRaises(HTTPException) as e:
             self.send("inverter")
-        self.assertIn("serial or add the inverter photo", e.exception.detail)
+        self.assertIn("photo 1", e.exception.detail)
         self.send_inverter(worker="Sunil", device=PHONE_B)
         self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
         self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Sunil")
 
-    def test_inverter_serial_without_photo(self):
-        self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"})
-        self.assertEqual(self.stored()["INVERTER_SR_NO"], "OXUS13626ALJ208")
-        self.assertEqual(self.steps_done()["inverter"]["performed_by"], "Ramesh")
+    def test_inverter_serial_without_photos_is_refused(self):
+        with self.assertRaises(HTTPException):
+            self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"})
+        self.assertNotIn("inverter", self.steps_done())
+
+    def test_joined_inverter_photo_reaches_the_office(self):
+        self.raw.customers.insert_one({"CONSUMER_NAME": self.stored()["CONSUMER_NAME"], "CONSUMER_NO": "1"})
+        self.send_inverter()
+        out = run(site.get_site_work(self.id, self.admin))["data"]
+        self.assertEqual(set(out["parts"]["inverter"]["photos"]), {"inverter", "label", "joined"})
+        self.assertTrue(out["inverter_file_name"].endswith(" install inverter photo.jpg"))
+        self.assertTrue(out["inverter_file_name"].startswith(self.stored()["CONSUMER_NAME"]))
+        self.send("inverter", photos={"inverter": True, "label": True})     # couldn't be joined: the old one goes
+        self.assertNotIn("joined", self.stored()["site"]["inverter"]["photos"])
 
     def test_inverter_photo_without_serial_ticks_the_step(self):
-        self.upload("inverter", "inverter")
-        self.send("inverter", photos={"inverter": True})
+        self.upload("inverter", "inverter", "label")
+        self.send("inverter", photos={"inverter": True, "label": True})
         # Like the panels: the step is done at once, the serial comes later.
         step = self.steps_done()["inverter"]
         self.assertEqual((step["performed_by"], step["source"]), ("Ramesh", "site"))
@@ -965,8 +981,8 @@ class SiteLinkTest(_SiteBase):
         self.assertNotIn("Inverter serial", " ".join(run(site.list_site_work(self.admin))["data"]["rows"][0]["attention"]))
 
     def test_office_serial_ticks_a_step_unticked_since(self):
-        self.upload("inverter", "inverter")
-        self.send("inverter", photos={"inverter": True})
+        self.upload("inverter", "inverter", "label")
+        self.send("inverter", photos={"inverter": True, "label": True})
         run(work_steps.untick(self.db, self.id, ["inverter"], source="manage", user=self.admin))
         run(site.edit_inverter_serial(self.id, site.InverterSerialEdit(value="oxus13626alj208", base=None), user=self.admin))
         step = next(x for x in self.stored()["installation_steps"] if x["key"] == "inverter")

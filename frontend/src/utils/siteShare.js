@@ -24,7 +24,7 @@ const SLOT_ORDER = {
   grouting: ['photo_1', 'extra_1', 'extra_2'],
   painting: ['photo_1', 'extra_1', 'extra_2'],
   panels: ['installation'],
-  inverter: ['inverter', 'label'],
+  inverter: ['joined', 'inverter', 'label'],
   wiring: ['gen_meter', 'acdb_dcdb', 'acdb', 'dcdb', 'earthing', 'other_1', 'other_2', 'other_3'],
 }
 
@@ -33,6 +33,14 @@ const ddmmyyyy = (iso) => {
   const d = new Date(iso)
   const p = (n) => String(n).padStart(2, '0')
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}`
+}
+
+// The photos people look at: the inverter's two joined ones stand for both
+// (the two as taken are kept, but not shown).
+export function shownPhotos(photos) {
+  const all = photos || {}
+  if (!all.joined) return all
+  return Object.fromEntries(Object.entries(all).filter(([slot]) => slot !== 'inverter' && slot !== 'label'))
 }
 
 // The parts of this link that have been sent, in page order.
@@ -45,7 +53,7 @@ export function sharePhotoList(info) {
   const safe = (info?.customer?.name || 'Customer').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Customer'
   const out = []
   for (const part of sentParts(info)) {
-    const photos = info.parts[part].photos || {}
+    const photos = shownPhotos(info.parts[part].photos)
     const slots = SLOT_ORDER[part].filter((s) => photos[s])
     slots.forEach((slot, i) => {
       const n = slots.length > 1 ? `_${i + 1}` : ''

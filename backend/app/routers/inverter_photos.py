@@ -178,12 +178,14 @@ async def customer_send(token: str, body: PhotoIn):
 
 def _links(c: dict, photo: dict) -> list:
     """[{key, label, url}] to look at (R2 links): the joined file first, then
-    each photo as taken. A worker's two (badges on) are joined on the page."""
+    each photo as taken. A worker's come joined from the phone too; when they
+    didn't, the page joins the two (badges on)."""
     cid = str(c["_id"])
     try:
         if photo["source"] == "worker":
             return [{"key": k, "label": label, "url": storage.presigned_url(site_photo_key(cid, "inverter", slot))}
-                    for k, label, slot in (("front", "Inverter", "inverter"), ("serial", "Serial number", "label"))]
+                    for k, label, slot in (*((("joined", "Both, as uploaded", "joined"),) if photo.get("joined") else ()),
+                                           ("front", "Inverter", "inverter"), ("serial", "Serial number", "label"))]
         return [{"key": k or "joined", "label": label, "url": storage.presigned_url(ip.photo_key(cid, photo["id"], k))}
                 for k, label in (("", "Both, as uploaded"), ("front", "Inverter"), ("serial", "Serial number"))]
     except Exception as e:  # R2 not configured (dev)
@@ -191,7 +193,15 @@ def _links(c: dict, photo: dict) -> list:
         return []
 
 
-def _row(c: dict) -> dict:
+async def namesakes(db, names) -> set:
+    """Those of `names` more than one customer has (their files need telling apart)."""
+    seen = {}
+    async for c in db.customers.find({"CONSUMER_NAME": {"$in": [n for n in set(names) if n]}}, {"CONSUMER_NAME": 1}):
+        seen[c["CONSUMER_NAME"]] = seen.get(c["CONSUMER_NAME"], 0) + 1
+    return {n for n, count in seen.items() if count > 1}
+
+
+def _row(c: dict, same_names=frozenset()) -> dict:
     doc = c.get("inverter_photo") or {}
     photo = ip.current_photo(c)
     return {
@@ -209,7 +219,7 @@ def _row(c: dict) -> dict:
         "photo": photo and {
             "id": photo["id"], "source": photo["source"], "worker": photo.get("worker"), "sent_at": photo.get("sent_at"),
             "parts": photo["parts"], "has_location": ip.has_location(photo),
-            "files": _links(c, photo), "file_name": ip.file_name(c),
+            "files": _links(c, photo), "file_name": ip.file_name(c, c.get("CONSUMER_NAME") in same_names),
         },
     }
 
@@ -258,8 +268,9 @@ async def list_inverter_photos(_user=Depends(require(P.SITE_REVIEW)), state: str
     pages = max((total + limit - 1) // limit, 1)
     page = min(max(page, 1), pages)
     shown = listed[(page - 1) * limit: page * limit]
+    same_names = await namesakes(db, [x["c"].get("CONSUMER_NAME") for x in shown])
     return {"success": True, "data": {
-        "rows": [{**_row(x["c"]), "similar": bool(x.get("similar"))} for x in shown],
+        "rows": [{**_row(x["c"], same_names), "similar": bool(x.get("similar"))} for x in shown],
         "total": total, "page": page, "pages": pages, "limit": limit, "counts": counts, "options": options,
         "whatsapp": bool(settings.MSG91_AUTHKEY and settings.MSG91_WHATSAPP_NUMBER),
         "template": settings.INVERTER_PHOTO_TEMPLATE, "send_max": SEND_MAX,

@@ -15,8 +15,8 @@
 import { writeExif } from './exifWrite'
 
 const MAX_PX = 1600
-const MAX_BYTES = 300 * 1024
-export const JOINED_MAX_BYTES = 500 * 1024
+// Every photo, the two joined ones too, stays under 300 KB (EXIF is added after).
+export const MAX_PHOTO_BYTES = 290 * 1024
 const COMPANY = 'Rajlaxmi Agency'
 const TZ = 'Asia/Kolkata'
 const GOOD_M = 100          // a reading this exact is taken at once…
@@ -114,7 +114,8 @@ export function placeText(a = {}) {
   const parts = near.filter((x, i) => x && near.indexOf(x) === i)
   return {
     place: [town, a.state, a.country].filter(Boolean).join(', '),
-    address: [...parts, [a.state, a.postcode].filter(Boolean).join(' '), a.country].filter(Boolean).join(', '),
+    // No PIN code: OpenStreetMap's is often a neighbouring one.
+    address: [...parts, a.state, a.country].filter(Boolean).join(', '),
     postcode: a.postcode || '',
   }
 }
@@ -212,10 +213,10 @@ async function loadPhoto(blob) {
   }
 }
 
-async function toJpeg(canvas, maxBytes = MAX_BYTES) {
+async function toJpeg(canvas, maxBytes = MAX_PHOTO_BYTES) {
   let c = canvas
   let blob = null
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 12; round++) {
     for (const q of [0.86, 0.78, 0.7]) {
       blob = await new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', q))
       if (blob && blob.size <= maxBytes) return blob
@@ -336,6 +337,6 @@ export async function joinPhotos(items, name) {
     x += w + gap
   }
   const first = items.find((it) => it.geo?.lat != null)
-  const blob = await toJpeg(c, JOINED_MAX_BYTES)
+  const blob = await toJpeg(c)
   return first ? writeExif(blob, first.geo, first.camera) : blob
 }

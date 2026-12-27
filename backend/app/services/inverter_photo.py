@@ -38,7 +38,7 @@ STATES = ("not_sent", "sent", "opened", "retake", "received", "checked", "upload
 # Still waiting for a (good) photo.
 PENDING = ("not_sent", "sent", "opened", "retake")
 PARTS = ("front", "serial")     # the two photos, in the order they are joined
-MAX_JOINED_BYTES = 600 * 1024   # both, side by side (what goes to the portal)
+MAX_JOINED_BYTES = 300 * 1024   # both, side by side (what goes to the portal)
 MAX_RAW_BYTES = 1024 * 1024     # one photo as taken, without the badge
 PHOTO_ID_RE = re.compile(r"^[a-f0-9]{16}$")
 
@@ -69,7 +69,7 @@ def worker_photo(c: dict) -> dict | None:
             return None
         parts[part] = {"geo": meta["geo"], "taken_at": meta.get("taken_at")}
     return {"id": f"site:{doc.get('sent_at') or ''}", "source": "worker", "parts": parts,
-            "sent_at": doc.get("sent_at"), "worker": doc.get("worker")}
+            "joined": "joined" in photos, "sent_at": doc.get("sent_at"), "worker": doc.get("worker")}
 
 
 def own_photo(c: dict) -> dict | None:
@@ -107,10 +107,12 @@ def good_phone(phone) -> bool:
     return bool(re.fullmatch(r"[6-9]\d{9}", str(phone or "")))
 
 
-def file_name(c: dict) -> str:
-    """"119760207621_Ramdas_Pawar_Inverter.jpg": found by consumer no on the portal."""
-    name = re.sub(r"[^A-Za-z0-9]+", "_", c.get("CONSUMER_NAME") or "").strip("_")
-    return "_".join(x for x in (str(c.get("CONSUMER_NO") or ""), name, "Inverter") if x) + ".jpg"
+def file_name(c: dict, namesake: bool = False) -> str:
+    """"Ramdas Pawar install inverter photo.jpg"; with the last 4 digits of the
+    consumer number after the name when another customer has the same one."""
+    name = " ".join(re.sub(r'[\\/:*?"<>|.\x00-\x1f]+', " ", c.get("CONSUMER_NAME") or "").split()) or "Customer"
+    last4 = str(c.get("CONSUMER_NO") or "")[-4:] if namesake else ""
+    return " ".join(x for x in (name, last4, "install inverter photo") if x) + ".jpg"
 
 
 def month(c: dict) -> str:

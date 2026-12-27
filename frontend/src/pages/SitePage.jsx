@@ -10,12 +10,12 @@ import FullScreenCamera from '../components/FullScreenCamera'
 import PhotoViewer from '../components/site/PhotoViewer'
 import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
 import { readExifGps } from '../utils/exifGps'
-import { locationPermission, makeGeoPhoto, startLocating } from '../utils/geoStamp'
+import { joinPhotos, locationPermission, makeGeoPhoto, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { openWhatsApp } from '../utils/share'
 import { useBackClose } from '../utils/backClose'
 import {
-  canShareFiles, copyText, isIOS, loadSharePhotos, MAX_FILES_PER_SHARE, sentParts, shareMessage,
+  canShareFiles, copyText, isIOS, loadSharePhotos, MAX_FILES_PER_SHARE, sentParts, shareMessage, shownPhotos,
 } from '../utils/siteShare'
 import {
   clearDraft, deviceKey, loadDraft, saveDraft,
@@ -44,7 +44,7 @@ const PART_INFO = {
   painting: { title: 'Colour', sub: 'A photo of the painted structure, plus up to 2 more' },
   panels: { title: 'Panel installation', sub: 'Panel serial numbers + customer installation photo (with location)' },
   wiring: { title: 'Wiring', sub: 'Generation meter, ACDB + DCDB, earthing photos (optional)' },
-  inverter: { title: 'Inverter', sub: 'Inverter serial number + inverter photo' },
+  inverter: { title: 'Inverter', sub: '2 photos: the inverter, and its serial number' },
 }
 const WI = 'wiring_inverter'   // the card / screen holding the Inverter and Wiring sections
 const WIRING_SLOTS = [
@@ -288,8 +288,8 @@ async function takenOf(file, how) {
 
 async function prepPhoto(file, slot, how = 'camera') {
   const taken = await takenOf(file, how)
-  // The installation photo keeps more detail (it becomes a document).
-  const big = slot === 'installation'
+  // These keep more detail: a document, and a serial number to read.
+  const big = ['installation', 'inverter', 'label'].includes(slot)
   let out = await shrinkPhoto(file, big ? 1600 : 1280, big ? 0.8 : 0.72)
   if (out.size > (big ? 280 : 200) * 1024) out = await shrinkPhoto(out, big ? 1280 : 1024, 0.6)
   return { blob: out, uploaded: false, at: Date.now(), ...taken }
@@ -328,11 +328,11 @@ function missing(part, draft, slots) {
     return out
   }
   if (part === 'inverter') {
-    // Serial and inverter photo are optional for now: either one is enough.
-    if (draft.serial?.how === 'photo' && !draft.photos.label) return ['Photo of the inverter label']
-    if (!draft.serial && !draft.photos.inverter) return ['Inverter serial or inverter photo']
-    if (unlocated(part, draft).length) return ['Location (GPS) for the inverter photos']
-    return []
+    const out = []
+    if (!draft.photos.inverter) out.push('Photo 1: front of the inverter')
+    if (!draft.photos.label) out.push('Photo 2: serial number sticker')
+    if (unlocated(part, draft).length) out.push('Location (GPS) for the inverter photos')
+    return out
   }
   if (part === 'wiring' && unlocated(part, draft).length) return ['Location (GPS) for the wiring photos']
   return []
@@ -387,8 +387,30 @@ function partPayload(part, draft, slots) {
   }
   // The label picture goes for a scanned serial too (the frame the code was read from), so the office can cross-check it.
   const p = { ...(draft.photos.label ? { label: true } : {}),
-    ...(draft.photos.inverter ? { inverter: true } : {}) }
+    ...(draft.photos.inverter ? { inverter: true } : {}),
+    ...(joinedIsCurrent(draft) ? { joined: true } : {}) }
   return { serial: draft.serial?.how === 'photo' ? { how: 'photo' } : draft.serial, photos: p, photo_geo: photoGeo(draft, p) }
+}
+
+// The two inverter photos side by side in one (slot "joined"), made here at
+// Send. `from` = the photos it was made of: a retaken one makes it again.
+const SENT_BOTH = 'sent|sent'
+const joinedKey = (draft) => ['inverter', 'label'].map((slot) => draft.photos[slot]?.at || 'sent').join('|')
+
+function joinedIsCurrent(draft) {
+  const j = draft.photos.joined
+  return !!j && !!draft.photos.inverter && !!draft.photos.label && (j.from || SENT_BOTH) === joinedKey(draft)
+}
+
+async function makeJoined(draft, geos = {}) {
+  const items = await Promise.all(['inverter', 'label'].map(async (slot) => {
+    const photo = draft.photos[slot]
+    if (photo.blob) return { blob: photo.blob, geo: photo.geo }
+    const res = await fetch(photo.url, { cache: 'no-store' })   // sent before; the copy the page shows has no CORS header
+    if (!res.ok) throw new Error(`photo ${res.status}`)
+    return { blob: await res.blob(), geo: geos[slot] }
+  }))
+  return { blob: await joinPhotos(items), uploaded: false, at: Date.now(), from: joinedKey(draft) }
 }
 
 // {slot: geo} of the photos going that carry one.
@@ -410,13 +432,13 @@ function photosToSend(part, draft, slots) {
 
 // The Wiring & inverter screen has one Send for both sections: it sends each
 // section that has something new on this phone and is complete. An inverter
-// with only its serial or only its photo stays on the phone (and says what it
-// still needs) while the wiring photos go.
+// with only one of its two photos stays on the phone (and says what it still
+// needs) while the wiring photos go.
 const WI_PARTS = ['inverter', 'wiring']
 
 function hasContent(part, draft) {
   if (!draft) return false
-  if (part === 'inverter') return !!draft.serial || Object.keys(draft.photos || {}).length > 0
+  if (part === 'inverter') return !!(draft.serial || draft.photos?.inverter || draft.photos?.label)
   return Object.keys(partPayload(part, draft, 0).photos).length > 0
 }
 
@@ -626,6 +648,17 @@ export default function SitePage() {
         const left = photosToSend(p, d, n).filter((slot) => d.photos[slot] && !d.photos[slot].uploaded)
         if (left.length) throw new Error('photo retaken while uploading')
       }
+      if (p === 'inverter' && !joinedIsCurrent(d)) {
+        // Both are uploaded now, so their badges are final. If it can't be
+        // made, the two go alone and the office's page joins them.
+        const joined = await makeJoined(d, info?.parts?.inverter?.geos).catch(() => null)
+        d = draftsRef.current[p]
+        if (joined && joined.from === joinedKey(d)) {
+          commit(p, { ...d, photos: { ...d.photos, joined } })
+          await uploadSlots(p, ['joined'])
+          d = draftsRef.current[p]
+        }
+      }
       set('sending', 'Sending to office…')
       const { data } = await sendSitePart(token, p, { device_key: device, ...payload(p, d, n) })
       await clearDraft(customerId, p)
@@ -720,12 +753,12 @@ export default function SitePage() {
         <InFlight.Provider value={inFlight}>
         <Shell offline={offline} onBack={back} steps={steps} active={wiParts}>
           <Heading eyebrow={both ? 'Wiring & inverter' : PART_INFO[wiParts[0]].title} title={c.name}
-            sub={both ? 'Fill in whatever is done and tap Send once: the inverter when it is up, the wiring photos you have.'
-              : has('inverter') ? 'Fill this when the inverter is installed. Serial and photo are optional: send what you have.'
+            sub={both ? 'Fill in whatever is done and tap Send once: the 2 inverter photos when it is up, the wiring photos you have.'
+              : has('inverter') ? INVERTER_HELP
                 : 'Add the wiring photos you have. Sending them marks the wiring work done.'} />
           {has('inverter') && (
             <>
-              {both && <SectionTitle n={1} title="Inverter" sub={locked.inverter ? null : 'Fill this when the inverter is installed. Serial and photo are optional: send what you have.'} state={stateOf('inverter')} />}
+              {both && <SectionTitle n={1} title="Inverter" sub={locked.inverter ? null : INVERTER_HELP} state={stateOf('inverter')} />}
               {section('inverter', false)}
             </>
           )}
@@ -802,13 +835,13 @@ export default function SitePage() {
               rows={[[null, stateOf('panels')]]} />
           )}
           {wiParts.length === 2 && (
-            <PartCard icon={Zap} title="Wiring & inverter" sub="Inverter serial + photo when installed, and the wiring photos" onOpen={() => setPart(WI)}
+            <PartCard icon={Zap} title="Wiring & inverter" sub="2 inverter photos when installed, and the wiring photos" onOpen={() => setPart(WI)}
               rows={[['Inverter', stateOf('inverter')],
                 ['Wiring', stateOf('wiring')]]} />
           )}
           {wiParts.length === 1 && (
             <PartCard icon={Zap} title={PART_INFO[wiParts[0]].title}
-              sub={wiParts[0] === 'inverter' ? 'Inverter serial + photo when installed' : 'Generation meter, ACDB + DCDB, earthing photos'}
+              sub={wiParts[0] === 'inverter' ? '2 photos: the inverter, and its serial number' : 'Generation meter, ACDB + DCDB, earthing photos'}
               onOpen={() => setPart(WI)} rows={[[null, stateOf(wiParts[0])]]} />
           )}
         </div>
@@ -1096,7 +1129,7 @@ function ReadOnlyPart({ part, sent, note }) {
       )}
       {part === 'inverter' && <div className={`${CARD} px-4 py-3 font-mono text-lg font-semibold`}>{sent.serial?.value || 'label photo'}</div>}
       <div className="grid grid-cols-3 gap-2">
-        {Object.entries(sent.photos || {}).map(([slot, url]) => <Thumb key={slot} photo={{ url }} className="w-full aspect-square" />)}
+        {Object.entries(shownPhotos(sent.photos)).map(([slot, url]) => <Thumb key={slot} photo={{ url }} className="w-full aspect-square" />)}
       </div>
     </div>
   )
@@ -1174,7 +1207,7 @@ function WiSendBar({ plan, open = WI_PARTS, drafts, statuses, onSend }) {
           </div>
         )}
         {!busy && !messages.length && !plan.ready.length && !plan.waiting.length && (
-          <div className="text-[0.8rem] text-[#5a5f72] mb-2.5">Nothing new to send. Add {open.length === 1 ? (open[0] === 'inverter' ? 'the inverter details' : 'the wiring photos') : 'the inverter details or wiring photos'}.</div>
+          <div className="text-[0.8rem] text-[#5a5f72] mb-2.5">Nothing new to send. Add {open.length === 1 ? (open[0] === 'inverter' ? 'the 2 inverter photos' : 'the wiring photos') : 'the inverter or wiring photos'}.</div>
         )}
         <button type="button" disabled={blocked} onClick={onSend}
           className={blocked && !busy
@@ -1656,6 +1689,8 @@ function WiringEditor({ draft, update, name, quiet }) {
   )
 }
 
+const INVERTER_HELP = 'When the inverter is on the wall, take 2 photos: its front, and its serial number sticker. Both are needed.'
+
 function InverterEditor({ info, draft, update }) {
   const [scanning, setScanning] = useState(false)
   const [labelPhoto, setLabelPhoto] = useState(false)
@@ -1691,47 +1726,51 @@ function InverterEditor({ info, draft, update }) {
   return (
     <div className="space-y-3">
       <LocationCard geo={geo} />
-      <div className={`${CARD} p-4`}>
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div className="font-semibold text-[0.95rem] text-[#0f1117]">Inverter serial number</div>
-          {s && <Pill tone="done" icon={CheckCircle2}>{s.how === 'scan' ? 'Scanned' : 'Label photo'}</Pill>}
-        </div>
-        {s?.how === 'scan' && (
-          <div className="flex items-center gap-2 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] pl-3.5 pr-1.5 py-2">
-            {draft.photos.label && <Thumb photo={draft.photos.label} label="Inverter label" className="w-12 h-12 shrink-0" />}
-            <div className="flex-1 font-mono text-lg font-bold break-all">{s.value}</div>
-            <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
-          </div>
-        )}
-        {s?.how === 'scan' && shapeWarning(s.value, shape) && <div className="text-xs text-amber-700 mb-3">Check: {shapeWarning(s.value, shape)}</div>}
-        {s?.how === 'photo' && (
-          <div className="flex items-center gap-3 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] p-2">
-            <Thumb photo={draft.photos.label} label="Inverter label" className="w-16 h-16" />
-            <div className="flex-1 text-sm text-[#5a5f72]">Label photo — the office will read it</div>
-            <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
-          </div>
-        )}
-        <button type="button" disabled={geo.off} onClick={async () => { if (await geo.allow()) setScanning(true) }} className={`${s ? BTN_SECONDARY : BTN_PRIMARY} w-full py-3.5 disabled:opacity-40`}>
-          <ScanLine className="w-5 h-5" /> {s ? 'Scan again' : 'Scan serial'}
-        </button>
-        <div className="text-xs text-[#5a5f72] mt-3 leading-relaxed">Scan the barcode under MODEL (not the WiFi QR codes). Won&apos;t scan? Tap “Can&apos;t scan” for a photo of the label.</div>
-      </div>
-      <PhotoSlot label="Inverter photo" hint="The whole inverter, with its brand and model. Location (GPS) must be on." photo={draft.photos.inverter}
+      <PhotoSlot label="Photo 1: front of the inverter" required hint="The whole inverter on the wall, with its brand name." photo={draft.photos.inverter}
         gallery={false} before={geo.allow} disabled={geo.off || geo.busy} onRemove={removePhoto(update, 'inverter')}
         onPhoto={async (file, how, meta) => take('inverter', (await prepPhoto(file, 'inverter')).blob, { ...meta, fresh: freshFile(file, meta) })}>
         <GeoNote photo={draft.photos.inverter} />
       </PhotoSlot>
+      <div className={`${CARD} p-4`}>
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <div className="font-semibold text-[0.95rem] text-[#0f1117]">Photo 2: serial number sticker <Required /></div>
+          {draft.photos.label && <UploadMark photo={draft.photos.label} />}
+        </div>
+        <div className="text-xs text-[#5a5f72] mb-3">Scan the barcode under MODEL (not the WiFi QR codes). The scan takes the photo too.</div>
+        <div className="rounded-xl bg-amber-50 text-amber-900 text-sm font-semibold px-3 py-2.5 mb-3 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> Use the sticker on the inverter itself, not the box or the warranty card.
+        </div>
+        {draft.photos.label && <Thumb photo={draft.photos.label} label="Serial number sticker" className="w-full h-64 mb-3" />}
+        {draft.photos.label && <GeoNote photo={draft.photos.label} />}
+        {(s || draft.photos.label) && (
+          <div className="flex items-center gap-2 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] pl-3.5 pr-1.5 py-2">
+            {s?.how === 'scan'
+              ? <div className="flex-1 font-mono text-lg font-bold break-all">{s.value}</div>
+              : <div className="flex-1 text-sm text-[#5a5f72]">The office will read the number from this photo</div>}
+            <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
+          </div>
+        )}
+        {s?.how === 'scan' && shapeWarning(s.value, shape) && <div className="text-xs text-amber-700 mb-3">Check: {shapeWarning(s.value, shape)}</div>}
+        <div className="flex gap-2">
+          <button type="button" disabled={geo.off} onClick={async () => { if (await geo.allow()) setScanning(true) }} className={`${draft.photos.label ? BTN_SECONDARY : BTN_PRIMARY} flex-1 py-3.5 disabled:opacity-40`}>
+            <ScanLine className="w-5 h-5" /> {s?.how === 'scan' ? 'Scan again' : 'Scan serial'}
+          </button>
+          <button type="button" disabled={geo.off || geo.busy} onClick={async () => { if (await geo.allow()) setLabelPhoto(true) }} className={`${BTN_SECONDARY} flex-1 py-3.5 disabled:opacity-40`}>
+            <Camera className="w-5 h-5" /> {draft.photos.label ? 'Photo again' : 'Only photo'}
+          </button>
+        </div>
+      </div>
       {scanning && (
-        <BarcodeScanner title="Scan inverter serial" hint="Hold close and straight to the barcode under MODEL"
+        <BarcodeScanner whole title="Scan inverter serial" hint="The barcode under MODEL, on the inverter's own sticker. Keep the whole sticker in view"
           onCode={onCode} onClose={() => setScanning(false)}
           onTypeInstead={() => { setScanning(false); setLabelPhoto(true) }} />
       )}
       {labelPhoto && (
-        <FullScreenCamera title="Inverter label" onClose={() => setLabelPhoto(false)}
+        <FullScreenCamera title="Serial number sticker" onClose={() => setLabelPhoto(false)}
           onCapture={async (file, meta) => {
             setLabelPhoto(false)
             take('label', (await prepPhoto(file, 'label')).blob, { ...meta, fresh: freshFile(file, meta) },
-              (d) => ({ ...d, serial: { how: 'photo' } }))
+              (d) => (d.serial?.how === 'scan' ? d : { ...d, serial: { how: 'photo' } }))   // a scanned number stays
           }} />
       )}
     </div>
