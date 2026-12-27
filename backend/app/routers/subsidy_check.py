@@ -98,7 +98,9 @@ def _checked_day(customer: dict) -> str | None:
 
 
 async def _is_newest(db, doc: dict) -> bool:
-    return not [d async for d in db.subsidy_checks.find({"at": {"$gt": doc["at"]}}, {"_id": 1}).limit(1)]
+    # _id breaks a tie: two uploads can carry the same millisecond.
+    last = [d async for d in db.subsidy_checks.find({}, {"_id": 1}).sort([("at", -1), ("_id", -1)]).limit(1)]
+    return not last or last[0]["_id"] == doc["_id"]
 
 
 async def _full(db, doc: dict) -> dict:
@@ -336,8 +338,7 @@ class ApplyIn(BaseModel):
 async def apply_status(check_id: str, body: ApplyIn, user=Depends(require(P.SUBSIDY_CHECK))):
     db = get_db()
     doc = await _check(db, check_id)
-    newer = [d async for d in db.subsidy_checks.find({"at": {"$gt": doc["at"]}}, {"_id": 1}).limit(1)]
-    if newer:
+    if not await _is_newest(db, doc):
         raise HTTPException(status_code=409, detail="A newer upload exists. Approve from that one.")
     fields = {p["customer_id"]: p["fields"] for p in doc.get("pending") or []}
     listed, details = _approval_ids(doc)
