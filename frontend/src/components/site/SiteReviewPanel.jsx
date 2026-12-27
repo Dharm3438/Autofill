@@ -76,7 +76,7 @@ function GeoLine({ geo, pin }) {
         {geo.lat.toFixed(6)}, {geo.lng.toFixed(6)}{geo.accuracy ? ` · ±${geo.accuracy} m` : ''}
         {geo.taken_at ? ` · ${when(geo.taken_at)}` : ''}
         {' · '}<a href={map} target="_blank" rel="noreferrer" className="underline">Open map</a>
-        {geo.source === 'camera_app' ? ' · phone camera app' : geo.source === 'gallery' ? ' · picked from gallery (GPS camera app)' : ''}
+        {geo.source === 'camera_app' ? ' · phone camera app' : geo.source === 'gallery' ? ' · picked from gallery (GPS camera app)' : geo.source === 'site' ? ' · site location, copied from the installation photo' : ''}
       </div>
     </div>
   )
@@ -538,6 +538,7 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
               {d.inverter.warnings.map((w) => <div key={w} className="text-xs text-amber-700 dark:text-amber-400 mb-1">{w}</div>)}
               <PhotoGrid part="inverter" rot={rot} photos={parts.inverter.photos}
                 onOpen={(items, index) => setViewer({ items: inverterItems, index: Math.max(inverterItems.findIndex((it) => it.key === items[index].key), 0), kind: 'inverter' })} />
+              <GeoLine geo={parts.inverter.geos?.inverter || parts.inverter.geos?.label} />
             </>
           )}
           <div className="mt-4">

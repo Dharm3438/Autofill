@@ -218,7 +218,18 @@ class _SiteBase(unittest.TestCase):
         for s in slots:
             self.uploaded[sc.photo_key(self.id, part, s)] = 150 * 1024
 
+    @staticmethod
+    def with_geo(part, body):
+        """Location is compulsory: every send carries it unless the test says otherwise."""
+        geo = {"lat": 20.45, "lng": 75.01, "accuracy": 9, "source": "camera"}
+        if part == "panels":
+            body.setdefault("geo", geo)
+        if part == "inverter":
+            body.setdefault("photo_geo", {"inverter": geo, "label": geo})
+        return body
+
     def send(self, part, worker="Ramesh", device=PHONE_A, **body):
+        body = self.with_geo(part, body)
         token = self.token if worker == "Ramesh" else self.token_for(worker)
 
         async def go():
@@ -259,7 +270,7 @@ class TodayLinkTest(_SiteBase):
     def send_photos(self, token, part, slots, device=PHONE_A, **body):
         self.upload(part, *slots)
         return run(site.site_send(token, part, site.SendIn(device_key=device, photos={x: True for x in slots},
-                                                           **body)))
+                                                           **self.with_geo(part, body))))
 
     def test_no_link_until_send_and_none_without_site_work(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site": ""}})
@@ -588,7 +599,7 @@ class TodayLinkTest(_SiteBase):
         ramesh = self.token_of(self.send_links("Ramesh")[self.id])
         self.upload("panels", "installation")
         with mock.patch.object(site, "_later"):
-            run(site.site_send(ramesh, "panels", site.SendIn(
+            run(site.site_send(ramesh, "panels", site.SendIn(geo={"lat": 20.45, "lng": 75.01},
                 device_key=PHONE_A, serials=[{"how": "scan", "value": v} for v in ("41434022", "41434319")],
                 photos={"installation": True})))
         self.assertNotIn("panels", self.stored().get("today_assign") or {})   # panels job finished
@@ -609,7 +620,7 @@ class TodayLinkTest(_SiteBase):
         self.assign("panels", "Ramesh")                                 # panels given later, not sent again
         self.upload("panels", "installation")
         with mock.patch.object(site, "_later"):
-            run(site.site_send(ramesh, "panels", site.SendIn(
+            run(site.site_send(ramesh, "panels", site.SendIn(geo={"lat": 20.45, "lng": 75.01},
                 device_key=PHONE_A, serials=[{"how": "scan", "value": v} for v in ("41434022", "41434319")],
                 photos={"installation": True})))
         self.assertIn("wiring", self.scope(ramesh))                     # he sent the panels: still his to send
@@ -838,13 +849,38 @@ class SiteLinkTest(_SiteBase):
         attention = run(site.list_site_work(self.admin))["data"]["rows"][0]["attention"]
         self.assertFalse(any("make the documents again" in a for a in attention))   # made again since
 
+    def test_photos_without_location_are_refused(self):
+        self.upload("panels", "installation")
+        self.upload("inverter", "inverter", "label")
+        for bad in (None, {"lat": None, "reason": "Location permission refused"}):
+            with self.assertRaises(HTTPException) as e:
+                self.send_panels(geo=bad)
+            self.assertEqual(e.exception.status_code, 422)
+            self.assertIn("turn on Location", e.exception.detail)
+        with self.assertRaises(HTTPException) as e:
+            self.send("inverter", photos={"inverter": True, "label": True},
+                      photo_geo={"inverter": {"lat": 20.45, "lng": 75.01}})
+        self.assertIn("Inverter label", e.exception.detail)
+        self.assertNotIn("inverter", self.steps_done())
+        self.send("inverter", serial={"how": "scan", "value": "OXUS13626ALJ208"}, photo_geo={})   # no photo, no location
+
+    def test_inverter_photo_location_is_kept(self):
+        self.send_inverter()
+        stored = lambda: self.stored()["site"]["inverter"]["photos"]["inverter"]
+        self.assertEqual((stored()["geo"]["lat"], stored()["geo"]["source"]), (20.45, "camera"))
+        self.send_inverter(photo_geo={})                                   # the same photo again: kept
+        self.assertEqual(stored()["geo"]["lat"], 20.45)
+        self.uploaded[sc.photo_key(self.id, "inverter", "inverter")] = 99   # a retaken one needs its own
+        with self.assertRaises(HTTPException):
+            self.send("inverter", photos={"inverter": True}, photo_geo={})
+
     def test_geo_is_kept_and_checked(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$set": {"PIN_CODE": "411001"}})
         self.send_panels(geo={"lat": 20.45, "lng": 75.01, "accuracy": 9, "postcode": "424101", "source": "camera"})
         self.assertEqual(self.stored()["site"]["panels"]["geo"]["postcode"], "424101")
         rows = run(site.list_site_work(self.admin))["data"]["rows"]
         self.assertIn("Installation photo taken at PIN 424101 (customer: 411001)", rows[0]["attention"])
-        self.send_panels(serials=("41434022", "41446001"))   # resent without a new photo: geo kept
+        self.send_panels(serials=("41434022", "41446001"), geo=None)   # resent without a new photo: geo kept
         self.assertEqual(self.stored()["site"]["panels"]["geo"]["lat"], 20.45)
         review = run(site.get_site_work(self.id, self.admin))["data"]
         self.assertEqual(review["parts"]["panels"]["geo"]["accuracy"], 9)

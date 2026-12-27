@@ -392,3 +392,10 @@ The app is moving from ticking by hand in Manage to ticking from the site links.
 - **Installation date.** If a send moves INSTALLATION_DATE (from the inverter / panels dates) on a customer whose
   documents were already made, the part records `install_date_changed` and Site Work says "make the documents again"
   until they are made again (Annexure-1 and the guarantee certificate print that date).
+
+## Changes: small geo-tag strip, location compulsory
+
+- The installation photo, the inverter photo and the inverter label get one thin strip **below** the photo: pin,
+  latitude / longitude, date-time, customer name. No address or map any more, so nothing is downloaded.
+- Location is compulsory for them (page and server); the gallery is no longer offered for them.
+- Inverter photos sent before this: `scripts/stamp_inverter_photos.py` (location copied from the installation photo).
