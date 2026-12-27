@@ -24,6 +24,18 @@ function why(e) {
   return 'Location not available (turn on GPS)'
 }
 
+// The browser's own record of this page's location permission (state
+// granted | prompt | denied, with a change event), or null where it can't say.
+// "denied" = it was refused before: the browser then answers no by itself and
+// never asks again until the worker allows it in the browser's settings.
+export async function locationPermission() {
+  try {
+    return await navigator.permissions.query({ name: 'geolocation' })
+  } catch {
+    return null
+  }
+}
+
 // onDenied(bool): the phone refuses location to this page / allows it.
 export function startLocating(onDenied) {
   let best = null
@@ -62,6 +74,7 @@ export function startLocating(onDenied) {
       }
       return best ? { ...best } : { error: error || 'Location not available (turn on GPS)' }
     },
+    refused: () => denied,
     stop() {
       if (id != null) navigator.geolocation.clearWatch(id)
       id = null

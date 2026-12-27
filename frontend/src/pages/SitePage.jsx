@@ -10,7 +10,7 @@ import FullScreenCamera from '../components/FullScreenCamera'
 import PhotoViewer from '../components/site/PhotoViewer'
 import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
 import { readExifGps } from '../utils/exifGps'
-import { makeGeoPhoto, startLocating } from '../utils/geoStamp'
+import { locationPermission, makeGeoPhoto, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { openWhatsApp } from '../utils/share'
 import { useBackClose } from '../utils/backClose'
@@ -153,14 +153,16 @@ function Thumb({ photo, className = '', label = 'Photo' }) {
   )
 }
 
-function PhotoButtons({ onPhoto, camera = true, gallery = true, title, again = false, disabled = false }) {
+function PhotoButtons({ onPhoto, camera = true, gallery = true, title, again = false, disabled = false, before }) {
   const fileRef = useRef(null)
   const [open, setOpen] = useState(false)
+  // `before` (geo-tagged photos): asks for location, the camera opens once allowed.
+  const openCamera = async () => { if (!before || await before()) setOpen(true) }
   return (
     <>
       <div className="flex gap-2">
         {camera && (
-          <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm disabled:opacity-40`}>
+          <button type="button" disabled={disabled} onClick={openCamera} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm disabled:opacity-40`}>
             {again ? <RotateCcw className="w-4 h-4" /> : <Camera className="w-4 h-4" />} {again ? 'Retake' : 'Camera'}
           </button>
         )}
@@ -193,7 +195,7 @@ function EmptyPhoto({ text, children }) {
   )
 }
 
-function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, gallery = true, disabled = false, children }) {
+function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, gallery = true, disabled = false, before, children }) {
   return (
     <div className={`${CARD} p-4`}>
       <div className="flex items-center justify-between gap-2 mb-1">
@@ -208,7 +210,7 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
           <Thumb photo={photo} label={label} className="w-full h-64 mb-3" />
           {!readOnly && (
             <div className="flex gap-2">
-              <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} again /></div>
+              <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} before={before} again /></div>
               <button type="button" onClick={onRemove} className={`${BTN_DANGER} px-3 text-sm`} aria-label="Remove photo">
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -218,10 +220,10 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
       ) : readOnly ? (
         <div className="text-sm text-[#9399aa]">No photo</div>
       ) : compact ? (
-        <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} />
+        <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} before={before} />
       ) : (
         <EmptyPhoto text={gallery ? 'Take it with the camera, or pick one from the gallery' : 'Take it here with the camera'}>
-          <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} />
+          <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} before={before} />
         </EmptyPhoto>
       )}
     </div>
@@ -1209,6 +1211,9 @@ function useGeoPhotos(part, draft, update, name) {
   const [denied, setDenied] = useState(false)
   const [busy, setBusy] = useState(0)
   const [error, setError] = useState(null)
+  const [ask, setAsk] = useState(false)     // the browser will ask, on the tap that opens the camera
+  const asking = useRef(0)                  // its question is on screen (0 = no)
+  const [refused, setRefused] = useState(null)   // after a tap that failed: 'denied' = blocked for good, 'prompt' = may ask again
   const [tooOld, setTooOld] = useState(false)   // waited too long: the photo must be taken again
 
   const locate = useCallback(() => {
@@ -1216,7 +1221,40 @@ function useGeoPhotos(part, draft, update, name) {
     locator.current = startLocating(setDenied)
     return locator.current
   }, [])
-  useEffect(() => { locate(); return () => locator.current?.stop() }, [locate])
+  // Never asked on this phone: the browser's question comes when the worker
+  // taps Camera / Scan (`allow`), where it makes sense, not on opening the
+  // page (a Block by mistake is for good).
+  useEffect(() => {
+    let gone = false
+    locationPermission().then((s) => {
+      if (gone) return
+      if (s?.state === 'prompt') setAsk(true)
+      else locate()
+    })
+    return () => { gone = true; asking.current = 0; locator.current?.stop() }
+  }, [locate])
+
+  // Before the camera or scanner opens: true once location is allowed. The
+  // first time this makes the phone ask; there is no button of its own.
+  const allow = useCallback(async () => {
+    if (!ask) return true
+    const turn = Date.now()
+    asking.current = turn
+    const watch = locate()
+    let state = 'prompt'
+    while (asking.current === turn) {
+      state = (await locationPermission())?.state
+      if (state !== 'prompt' || watch.refused()) break
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    if (asking.current !== turn) return false   // tapped again, or the section was closed
+    asking.current = 0
+    const ok = state === 'granted'
+    setRefused(ok ? null : state)
+    setAsk(state === 'prompt')   // only closed: the next tap asks again
+    setDenied(state === 'denied')
+    return ok
+  }, [ask, locate])
 
   // Add the location to one photo already in the draft.
   const tag = useCallback(async (slot, photo, fix) => {
@@ -1244,11 +1282,15 @@ function useGeoPhotos(part, draft, update, name) {
     }
   }, [locate, tag, update])
 
-  // Ask for location again (a new watch makes the phone ask) and add it.
+  // Ask for location again and add it. The phone shows its question only when
+  // the browser hasn't stored a No (see locationPermission): then it answers
+  // at once, so the spinner is held a moment and the card says it is blocked.
   async function retry() {
     setBusy((n) => n + 1)
     try {
-      const fix = await locate().fix()
+      const [fix] = await Promise.all([locate().fix(), new Promise((r) => setTimeout(r, 700))])
+      setRefused(fix.error ? (await locationPermission())?.state || null : null)
+      setAsk(false)
       setError(fix.error || null)
       if (fix.error) return
       let old = false
@@ -1265,7 +1307,47 @@ function useGeoPhotos(part, draft, update, name) {
     }
   }
 
-  return { take, retry, denied, busy: busy > 0, error, tooOld, waiting: unlocated(part, draft) }
+  const waiting = unlocated(part, draft)
+  // Allowed in the browser's or phone's settings meanwhile: carry on without
+  // a tap (a refused watch never comes back to life by itself).
+  const resume = useRef(null)
+  useEffect(() => { resume.current = (ask || denied || waiting.length) && !busy ? retry : null })
+  useEffect(() => {
+    let status = null
+    let gone = false
+    const again = () => { if (document.visibilityState === 'visible' && status?.state === 'granted' && !asking.current) resume.current?.() }
+    locationPermission().then((s) => {
+      if (gone || !s) return
+      status = s
+      s.addEventListener?.('change', again)
+    })
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      gone = true
+      status?.removeEventListener?.('change', again)
+      document.removeEventListener('visibilitychange', again)
+    }
+  }, [])
+
+  return { take, retry, allow, ask, off: denied && !ask, denied, refused, busy: busy > 0, error, tooOld, waiting }
+}
+
+const ANDROID = /Android/i.test(navigator.userAgent)
+// Opened inside another app's own small browser, which may have no location.
+const IN_APP = /; wv\)|FBAN|FBAV|Instagram/i.test(navigator.userAgent)
+
+// How to allow location once the browser has stored a No.
+function UnblockSteps() {
+  if (IN_APP) return <p className="mt-2">Open this link in Chrome: tap ⋮ at the top → Open in Chrome.</p>
+  const steps = ANDROID
+    ? ['Tap the small icon just left of the web address, at the top of the screen.',
+        'Tap Permissions → Location → Allow.',
+        'No Location there? Phone Settings → Apps → Chrome → Permissions → Location → Allow while using the app.',
+        'Come back to this page.']
+    : ['Open Settings → Privacy & Security → Location Services and turn it on.',
+        'Tap your browser (Safari Websites or Chrome) → While Using the App.',
+        'Come back to this page and reload it.']
+  return <ol className="list-decimal pl-5 mt-2 space-y-1">{steps.map((s) => <li key={s}>{s}</li>)}</ol>
 }
 
 // Location refused, or a photo without it: say so and ask again.
@@ -1274,6 +1356,18 @@ function LocationCard({ geo }) {
     return (
       <div className="rounded-xl bg-[#f7f7f5] border border-[#eeecea] flex items-center justify-center gap-2 text-sm text-[#5a5f72] py-3">
         <Loader2 className="w-4 h-4 animate-spin text-[#2d6647]" /> Getting the location…
+      </div>
+    )
+  }
+  if (geo.ask && !geo.waiting.length) {
+    return (
+      <div role="status" className="rounded-xl bg-[#e6f4ed] border border-[#bfe0cd] p-3 flex items-start gap-2 text-[0.82rem] leading-relaxed text-[#1a3a2a]">
+        <MapPin className="w-4 h-4 mt-0.5 shrink-0" />
+        <div>
+          {geo.refused
+            ? <><b>Location was not allowed.</b> Tap the photo button again and choose <b>Allow</b>. If your phone doesn&apos;t ask:<UnblockSteps /></>
+            : <>Photos need your location. When your phone asks, tap <b>Allow</b>.</>}
+        </div>
       </div>
     )
   }
@@ -1287,8 +1381,12 @@ function LocationCard({ geo }) {
           <div className="text-[0.82rem] leading-relaxed mt-0.5">
             {geo.waiting.length ? 'The photo is not accepted without location. ' : 'Photos can be taken only with location on. '}
             {geo.denied
-              ? <>Location is blocked for this page. Tap the icon beside the web address → Permissions → Location → Allow
-                  (iPhone: Settings → Privacy → Location Services → your browser → While Using), then tap Try again.</>
+              ? <>
+                  {geo.refused === 'denied' && <b>Still blocked. The browser will not ask again by itself; allow it like this:</b>}
+                  {geo.refused === 'prompt' && <b>Not allowed yet. Tap Try again, then Allow. If your phone doesn&apos;t ask:</b>}
+                  {!geo.refused && 'Location is blocked for this page. Allow it like this:'}
+                  <UnblockSteps />
+                </>
               : <>Turn on Location on the phone and tap Try again.{geo.error ? ` (${geo.error})` : ''}</>}
             {geo.tooOld && geo.waiting.length > 0 && ' This photo was taken too long ago for its location: take it again.'}
           </div>
@@ -1297,6 +1395,11 @@ function LocationCard({ geo }) {
       <button type="button" onClick={geo.retry} className={`${BTN_PRIMARY} w-full py-3 text-sm mt-3`}>
         <RotateCcw className="w-4 h-4" /> Try again
       </button>
+      {geo.denied && (
+        <button type="button" onClick={() => window.location.reload()} className={`${BTN_SECONDARY} w-full py-3 text-sm mt-2`}>
+          Reload page (your photos stay)
+        </button>
+      )}
     </div>
   )
 }
@@ -1440,7 +1543,7 @@ function PanelsEditor({ info, draft, slots, update }) {
       </div>
 
       <LocationCard geo={geo} />
-      <PhotoSlot label="Customer installation photo" required gallery={false} disabled={geo.denied || geo.busy}
+      <PhotoSlot label="Customer installation photo" required gallery={false} before={geo.allow} disabled={geo.off || geo.busy}
         hint="One clear photo showing all the panels. Location (GPS) must be on: the place, time and customer's name are added below the photo."
         photo={draft.photos.installation} onRemove={removePhoto(update, 'installation')}
         onPhoto={async (file, how, meta) => geo.take('installation', await shrinkPhoto(file, 1600, 0.85), { ...meta, fresh: freshFile(file, meta) })}>
@@ -1597,13 +1700,13 @@ function InverterEditor({ info, draft, update }) {
             <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
         )}
-        <button type="button" disabled={geo.denied} onClick={() => setScanning(true)} className={`${s ? BTN_SECONDARY : BTN_PRIMARY} w-full py-3.5 disabled:opacity-40`}>
+        <button type="button" disabled={geo.off} onClick={async () => { if (await geo.allow()) setScanning(true) }} className={`${s ? BTN_SECONDARY : BTN_PRIMARY} w-full py-3.5 disabled:opacity-40`}>
           <ScanLine className="w-5 h-5" /> {s ? 'Scan again' : 'Scan serial'}
         </button>
         <div className="text-xs text-[#5a5f72] mt-3 leading-relaxed">Scan the barcode under MODEL (not the WiFi QR codes). Won&apos;t scan? Tap “Can&apos;t scan” for a photo of the label.</div>
       </div>
       <PhotoSlot label="Inverter photo" hint="The whole inverter, with its brand and model. Location (GPS) must be on." photo={draft.photos.inverter}
-        gallery={false} disabled={geo.denied || geo.busy} onRemove={removePhoto(update, 'inverter')}
+        gallery={false} before={geo.allow} disabled={geo.off || geo.busy} onRemove={removePhoto(update, 'inverter')}
         onPhoto={async (file, how, meta) => take('inverter', (await prepPhoto(file, 'inverter')).blob, { ...meta, fresh: freshFile(file, meta) })}>
         <GeoNote photo={draft.photos.inverter} />
       </PhotoSlot>
