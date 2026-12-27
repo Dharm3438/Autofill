@@ -153,14 +153,16 @@ function Thumb({ photo, className = '', label = 'Photo' }) {
   )
 }
 
-function PhotoButtons({ onPhoto, camera = true, gallery = true, title, again = false, disabled = false }) {
+function PhotoButtons({ onPhoto, camera = true, gallery = true, title, again = false, disabled = false, before }) {
   const fileRef = useRef(null)
   const [open, setOpen] = useState(false)
+  // `before` (geo-tagged photos): asks for location, the camera opens once allowed.
+  const openCamera = async () => { if (!before || await before()) setOpen(true) }
   return (
     <>
       <div className="flex gap-2">
         {camera && (
-          <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm disabled:opacity-40`}>
+          <button type="button" disabled={disabled} onClick={openCamera} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm disabled:opacity-40`}>
             {again ? <RotateCcw className="w-4 h-4" /> : <Camera className="w-4 h-4" />} {again ? 'Retake' : 'Camera'}
           </button>
         )}
@@ -193,7 +195,7 @@ function EmptyPhoto({ text, children }) {
   )
 }
 
-function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, gallery = true, disabled = false, children }) {
+function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, gallery = true, disabled = false, before, children }) {
   return (
     <div className={`${CARD} p-4`}>
       <div className="flex items-center justify-between gap-2 mb-1">
@@ -208,7 +210,7 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
           <Thumb photo={photo} label={label} className="w-full h-64 mb-3" />
           {!readOnly && (
             <div className="flex gap-2">
-              <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} again /></div>
+              <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} before={before} again /></div>
               <button type="button" onClick={onRemove} className={`${BTN_DANGER} px-3 text-sm`} aria-label="Remove photo">
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -218,10 +220,10 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
       ) : readOnly ? (
         <div className="text-sm text-[#9399aa]">No photo</div>
       ) : compact ? (
-        <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} />
+        <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} before={before} />
       ) : (
         <EmptyPhoto text={gallery ? 'Take it with the camera, or pick one from the gallery' : 'Take it here with the camera'}>
-          <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} />
+          <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} before={before} />
         </EmptyPhoto>
       )}
     </div>
@@ -1209,7 +1211,8 @@ function useGeoPhotos(part, draft, update, name) {
   const [denied, setDenied] = useState(false)
   const [busy, setBusy] = useState(0)
   const [error, setError] = useState(null)
-  const [ask, setAsk] = useState(false)     // the browser will ask: explain first
+  const [ask, setAsk] = useState(false)     // the browser will ask, on the tap that opens the camera
+  const asking = useRef(0)                  // its question is on screen (0 = no)
   const [refused, setRefused] = useState(null)   // after a tap that failed: 'denied' = blocked for good, 'prompt' = may ask again
   const [tooOld, setTooOld] = useState(false)   // waited too long: the photo must be taken again
 
@@ -1218,8 +1221,9 @@ function useGeoPhotos(part, draft, update, name) {
     locator.current = startLocating(setDenied)
     return locator.current
   }, [])
-  // Never asked on this phone: say why first, so the browser's question comes
-  // only after a tap on "Turn on location" (a Block by mistake is for good).
+  // Never asked on this phone: the browser's question comes when the worker
+  // taps Camera / Scan (`allow`), where it makes sense, not on opening the
+  // page (a Block by mistake is for good).
   useEffect(() => {
     let gone = false
     locationPermission().then((s) => {
@@ -1227,8 +1231,30 @@ function useGeoPhotos(part, draft, update, name) {
       if (s?.state === 'prompt') setAsk(true)
       else locate()
     })
-    return () => { gone = true; locator.current?.stop() }
+    return () => { gone = true; asking.current = 0; locator.current?.stop() }
   }, [locate])
+
+  // Before the camera or scanner opens: true once location is allowed. The
+  // first time this makes the phone ask; there is no button of its own.
+  const allow = useCallback(async () => {
+    if (!ask) return true
+    const turn = Date.now()
+    asking.current = turn
+    const watch = locate()
+    let state = 'prompt'
+    while (asking.current === turn) {
+      state = (await locationPermission())?.state
+      if (state !== 'prompt' || watch.refused()) break
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    if (asking.current !== turn) return false   // tapped again, or the section was closed
+    asking.current = 0
+    const ok = state === 'granted'
+    setRefused(ok ? null : state)
+    setAsk(state === 'prompt')   // only closed: the next tap asks again
+    setDenied(state === 'denied')
+    return ok
+  }, [ask, locate])
 
   // Add the location to one photo already in the draft.
   const tag = useCallback(async (slot, photo, fix) => {
@@ -1289,7 +1315,7 @@ function useGeoPhotos(part, draft, update, name) {
   useEffect(() => {
     let status = null
     let gone = false
-    const again = () => { if (document.visibilityState === 'visible' && status?.state === 'granted') resume.current?.() }
+    const again = () => { if (document.visibilityState === 'visible' && status?.state === 'granted' && !asking.current) resume.current?.() }
     locationPermission().then((s) => {
       if (gone || !s) return
       status = s
@@ -1303,7 +1329,7 @@ function useGeoPhotos(part, draft, update, name) {
     }
   }, [])
 
-  return { take, retry, ask, off: ask || denied, denied, refused, busy: busy > 0, error, tooOld, waiting }
+  return { take, retry, allow, ask, off: denied && !ask, denied, refused, busy: busy > 0, error, tooOld, waiting }
 }
 
 const ANDROID = /Android/i.test(navigator.userAgent)
@@ -1333,21 +1359,15 @@ function LocationCard({ geo }) {
       </div>
     )
   }
-  if (geo.ask) {
+  if (geo.ask && !geo.waiting.length) {
     return (
-      <div className="rounded-xl bg-[#e6f4ed] border border-[#bfe0cd] p-4">
-        <div className="flex items-start gap-2 text-[#1a3a2a]">
-          <MapPin className="w-5 h-5 shrink-0" />
-          <div>
-            <div className="font-semibold text-[0.95rem]">Location is needed for the photos</div>
-            <div className="text-[0.82rem] leading-relaxed mt-0.5">
-              Your phone will ask for location next. Tap <b>Allow</b>. Photos can&apos;t be taken without it.
-            </div>
-          </div>
+      <div role="status" className="rounded-xl bg-[#e6f4ed] border border-[#bfe0cd] p-3 flex items-start gap-2 text-[0.82rem] leading-relaxed text-[#1a3a2a]">
+        <MapPin className="w-4 h-4 mt-0.5 shrink-0" />
+        <div>
+          {geo.refused
+            ? <><b>Location was not allowed.</b> Tap the photo button again and choose <b>Allow</b>. If your phone doesn&apos;t ask:<UnblockSteps /></>
+            : <>Photos need your location. When your phone asks, tap <b>Allow</b>.</>}
         </div>
-        <button type="button" onClick={geo.retry} className={`${BTN_PRIMARY} w-full py-3 text-sm mt-3`}>
-          <MapPin className="w-4 h-4" /> Turn on location
-        </button>
       </div>
     )
   }
@@ -1523,7 +1543,7 @@ function PanelsEditor({ info, draft, slots, update }) {
       </div>
 
       <LocationCard geo={geo} />
-      <PhotoSlot label="Customer installation photo" required gallery={false} disabled={geo.off || geo.busy}
+      <PhotoSlot label="Customer installation photo" required gallery={false} before={geo.allow} disabled={geo.off || geo.busy}
         hint="One clear photo showing all the panels. Location (GPS) must be on: the place, time and customer's name are added below the photo."
         photo={draft.photos.installation} onRemove={removePhoto(update, 'installation')}
         onPhoto={async (file, how, meta) => geo.take('installation', await shrinkPhoto(file, 1600, 0.85), { ...meta, fresh: freshFile(file, meta) })}>
@@ -1655,13 +1675,13 @@ function InverterEditor({ info, draft, update }) {
             <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
         )}
-        <button type="button" disabled={geo.off} onClick={() => setScanning(true)} className={`${s ? BTN_SECONDARY : BTN_PRIMARY} w-full py-3.5 disabled:opacity-40`}>
+        <button type="button" disabled={geo.off} onClick={async () => { if (await geo.allow()) setScanning(true) }} className={`${s ? BTN_SECONDARY : BTN_PRIMARY} w-full py-3.5 disabled:opacity-40`}>
           <ScanLine className="w-5 h-5" /> {s ? 'Scan again' : 'Scan serial'}
         </button>
         <div className="text-xs text-[#5a5f72] mt-3 leading-relaxed">Scan the barcode under MODEL (not the WiFi QR codes). Won&apos;t scan? Tap “Can&apos;t scan” for a photo of the label.</div>
       </div>
       <PhotoSlot label="Inverter photo" hint="The whole inverter, with its brand and model. Location (GPS) must be on." photo={draft.photos.inverter}
-        gallery={false} disabled={geo.off || geo.busy} onRemove={removePhoto(update, 'inverter')}
+        gallery={false} before={geo.allow} disabled={geo.off || geo.busy} onRemove={removePhoto(update, 'inverter')}
         onPhoto={async (file, how, meta) => take('inverter', (await prepPhoto(file, 'inverter')).blob, { ...meta, fresh: freshFile(file, meta) })}>
         <GeoNote photo={draft.photos.inverter} />
       </PhotoSlot>

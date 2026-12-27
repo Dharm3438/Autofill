@@ -926,7 +926,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   the installation photo and both inverter photos (inverter, serial label incl. the scanner's frame) — `GEO_SLOTS` in
   `site_capture.py` and `SitePage.jsx`: change both — are taken with the camera only, **location compulsory**: no gallery;
   GPS runs while the section is open so its photos share one reading (`useGeoPhotos`); a photo without one stays on the
-  phone, `LocationCard` explains before the browser's first question ("Turn on location"; nothing on the page may start GPS before that) and asks again (Try again; a stored No is never asked again by the browser, so it shows the steps to allow it and carries on by itself once allowed; retake after 10 min) and Send waits; the server refuses a new one without
+  phone, `LocationCard` says in one line that photos need location, and the browser's first question comes on the tap on Camera / Scan, which then opens by itself (`allow`; no button of its own, and nothing on the page may start GPS before that) and asks again (Try again; a stored No is never asked again by the browser, so it shows the steps to allow it and carries on by itself once allowed; retake after 10 min) and Send waits; the server refuses a new one without
   location (422, `geo_missing`). A thin dark strip is added **below** the photo (never over it): pin, lat / long, date-time
   IST, customer name. No address, no map, nothing downloaded. `geo` {lat, lng, accuracy, taken_at, source
   camera|camera_app, fresh} is stored on `site.panels` (older ones also place / address / postcode, or gallery / `missing`)

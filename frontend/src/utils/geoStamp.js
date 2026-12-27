@@ -74,6 +74,7 @@ export function startLocating(onDenied) {
       }
       return best ? { ...best } : { error: error || 'Location not available (turn on GPS)' }
     },
+    refused: () => denied,
     stop() {
       if (id != null) navigator.geolocation.clearWatch(id)
       id = null
