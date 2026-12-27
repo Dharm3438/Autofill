@@ -343,6 +343,40 @@ class MarkTest(unittest.TestCase):
             self.assertEqual(e.exception.status_code, 409)
         self.assertEqual(self.came(first, self.b)["ticked"], [str(self.b)])     # a real date never goes stale
 
+    def sheet(self, start, end, by="portal"):
+        return run(router.received(date.fromisoformat(start), date.fromisoformat(end), by, user=self.admin))["data"]
+
+    def test_the_day_wise_sheet(self):
+        self.raw.customers.update_one({"_id": self.a}, {"$set": {
+            "SYSTEM_COST": 180000, "received_payments": [{"amount": 100000}, {"amount": 2000}]}})
+        check = self.upload(mis_csv(line("111", disbursed="2026-12-08 00:00:00", amount="61800.00"),
+                                    line("222", amount="")))
+        self.came(check, self.a)
+        self.came(check, self.b)
+        today = local_today().isoformat()
+        rows = self.sheet("2026-12-08", "2026-12-08")
+        self.assertEqual([(r["name"], r["date"], r["amount"], r["balance"], r["date_awaited"]) for r in rows],
+                         [("A", "2026-12-08", 61800, 78000, False)])
+        self.assertEqual(self.sheet("2026-12-09", "2026-12-09"), [] if today != "2026-12-09" else rows)
+        b = next(r for r in self.sheet(today, today, "ticked") if r["name"] == "B")
+        self.assertEqual((b["date"], b["amount"], b["balance"], b["date_awaited"]), (today, None, None, True))
+        self.assertEqual({r["name"] for r in self.sheet(today, today, "ticked")}, {"A", "B"})
+        for start, end in (("2026-12-09", "2026-12-08"), ("2024-01-01", "2026-12-08")):
+            with self.assertRaises(HTTPException) as e:
+                self.sheet(start, end)
+            self.assertEqual(e.exception.status_code, 422)
+
+    def test_filling_the_date_keeps_the_day_it_was_ticked(self):
+        self.came(self.upload(mis_csv(line("111"))), self.a)
+        ticked = "2026-12-05T20:00:00+00:00"       # 6 December in India
+        c = self.raw.customers.find_one({"_id": self.a})
+        next(s for s in c["installation_steps"] if s["key"] == "subsidy_received")["ticked_at"] = ticked
+        self.raw.customers.replace_one({"_id": self.a}, c)
+        self.upload(mis_csv(line("111", disbursed="2026-12-03 00:00:00")))
+        self.assertEqual((self.step(self.a)["ticked_at"], self.step(self.a)["completed_date"]), (ticked, "2026-12-03"))
+        self.assertEqual([r["name"] for r in self.sheet("2026-12-06", "2026-12-06", "ticked")], ["A"])
+        self.assertEqual(self.sheet("2026-12-05", "2026-12-05", "ticked"), [])
+
     def test_status_changes_are_saved_only_when_approved(self):
         self.raw.customers.update_one({"_id": self.b}, {"$set": {"portal_found": True, "portal_stage": "inspection"}})
         check = self.upload(mis_csv(line("111", status="Installation")))     # 222 is not in the file

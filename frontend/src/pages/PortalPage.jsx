@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Upload, FileSpreadsheet, AlertCircle, Loader2, History } from 'lucide-react'
+import { Upload, FileSpreadsheet, AlertCircle, Loader2, History, Share2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { getSubsidyChecks, getSubsidyCheck, uploadSubsidyCheck } from '../api/subsidyCheck'
 import { useAuth } from '../context/AuthContext'
@@ -9,6 +9,7 @@ import { apiError } from '../utils/authForm'
 import InstallationModal from '../components/InstallationModal'
 import PortalStatusTab from '../components/portal/PortalStatusTab'
 import SubsidyTab from '../components/portal/SubsidyTab'
+import SubsidySheetModal from '../components/portal/SubsidySheetModal'
 import { muted, card, th, td, plural } from '../components/portal/styles'
 
 // Portal page (admin, subsidy:check): upload the portal's application list
@@ -44,6 +45,7 @@ export default function PortalPage() {
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
   const [manage, setManage] = useState(null)
+  const [sheet, setSheet] = useState(false)      // the day-wise sheet to share
   const [tab, setTabState] = useState(firstTab)
   const setTab = (t) => { setTabState(t); localStorage.setItem(TAB_KEY, t) }
   const fileRef = useRef(null)
@@ -192,6 +194,15 @@ export default function PortalPage() {
         </>
       )}
 
+      {check && tab === 'subsidy' && can(PERM.PAYMENTS_MANAGE) && (
+        <div className="flex justify-end mb-3">
+          <button onClick={() => setSheet(true)}
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-gray-300 dark:border-white/15 text-[14px] font-semibold text-gray-800 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-white/5">
+            <Share2 className="w-4 h-4" /> Share day-wise sheet
+          </button>
+        </div>
+      )}
+
       {check && tab === 'subsidy' && check.subsidy_checked === false && (
         <div className={`${card} p-5 mb-5 flex items-start gap-2 text-[14px] text-gray-700 dark:text-gray-200`}>
           <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0" />
@@ -212,7 +223,7 @@ export default function PortalPage() {
             <History className={`w-4 h-4 ${muted}`} />
             <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100">Past uploads</h2>
           </div>
-          <div className="px-4 pb-3 overflow-x-auto">
+          <div className="relative px-4 pb-3 overflow-x-auto">
             <table className="w-full min-w-[640px] border-separate border-spacing-0">
               <thead><tr>
                 <th scope="col" className={th}>Uploaded</th><th scope="col" className={th}>By</th>
@@ -243,6 +254,7 @@ export default function PortalPage() {
         </section>
       )}
 
+      {sheet && <SubsidySheetModal onClose={() => setSheet(false)} />}
       {manage && (
         <InstallationModal
           customer={manage}

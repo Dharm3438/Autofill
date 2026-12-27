@@ -166,7 +166,8 @@ def _check_day(value, current) -> None:
 # ── The one write ─────────────────────────────────────────────────────────────
 
 async def _write(db, customer_id: str, change: Callable, *, source: str, user: Optional[dict],
-                 restamp: Iterable[str] = (), guard_untick: bool = False) -> dict:
+                 restamp: Iterable[str] = (), guard_untick: bool = False,
+                 keep_ticked_at: bool = False) -> dict:
     """Read → `change(customer, steps)` → conditional write, retried on a race.
 
     `change` mutates the merged steps and may raise (refusals). It is run
@@ -174,7 +175,8 @@ async def _write(db, customer_id: str, change: Callable, *, source: str, user: O
     it is given. Steps it changed are stamped here; so are `restamp` steps
     that are done but carry another source (a site send taking over a Manage
     tick with the same values). `guard_untick` refuses un-ticking a step whose
-    site photos came in. Returns {customer, before, steps, changed, tick_id}."""
+    site photos came in. `keep_ticked_at` leaves when / by whom the step was
+    first ticked. Returns {customer, before, steps, changed, tick_id}."""
     restamp = set(restamp)
     if source not in SOURCES:
         raise ValueError(f"unknown source {source!r}")
@@ -200,7 +202,9 @@ async def _write(db, customer_id: str, change: Callable, *, source: str, user: O
             if s["key"] not in changed:
                 continue
             if s["status"] == "done":
-                s.update(tick_id=tick_id, source=source, ticked_at=now, ticked_by=_who(user))
+                s.update(tick_id=tick_id, source=source)
+                if not (keep_ticked_at and s.get("ticked_at")):
+                    s.update(ticked_at=now, ticked_by=_who(user))
             else:
                 s.update(status="pending", completed_date=None, performed_by=None,
                          tick_id=None, source=None, ticked_at=None, ticked_by=None)
@@ -310,7 +314,7 @@ async def portal_date(db, customer_id: str, key: str, *, day: str, by: str,
         if s["status"] == "done" and s.get("source") == "portal_check":
             s.update(completed_date=day, performed_by=by)
 
-    out = await _write(db, customer_id, change, source="portal", user=user)
+    out = await _write(db, customer_id, change, source="portal", user=user, keep_ticked_at=True)
     return key in out["changed"]
 
 

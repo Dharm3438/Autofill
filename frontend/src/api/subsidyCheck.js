@@ -8,6 +8,9 @@ export const uploadSubsidyCheck = (files) => {
   return api.post('/subsidy-check', form)
 }
 export const getSubsidyChecks = () => api.get('/subsidy-check')
+// Whose subsidy came in (the day-wise sheet). by: 'portal' = the subsidy's date, 'ticked' = the day ticked here.
+export const getSubsidiesReceived = (dateFrom, dateTo, by) =>
+  api.get('/subsidy-check/received', { params: { date_from: dateFrom, date_to: dateTo, by } })
 export const getSubsidyCheck = (id) => api.get(`/subsidy-check/${id}`)
 export const markSubsidyReceived = (id, customerIds) =>
   api.post(`/subsidy-check/${id}/mark`, { customer_ids: customerIds })

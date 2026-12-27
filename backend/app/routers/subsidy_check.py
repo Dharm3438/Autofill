@@ -8,6 +8,8 @@ here, tick them).
 POST /api/subsidy-check              upload the file(s) (`files`) → sync portal status, compare, save the check
 GET  /api/subsidy-check              past checks (newest first), counts only
 GET  /api/subsidy-check/{id}         one check with its lists
+GET  /api/subsidy-check/received     ?date_from&date_to&by=portal|ticked: whose subsidy came in, with the
+                                     amount and the balance due (the day-wise sheet to share)
 POST /api/subsidy-check/{id}/apply-status  {customer_ids, details}: save the status changes the admin
                                      approved (the upload itself saves nothing)
 POST /api/subsidy-check/{id}/mark    {customer_ids}: tick Subsidy Received for those
@@ -28,7 +30,8 @@ case: the real date of a subsidy ticked before the MIS had it is filled in (`dat
 amount + disbursed date on the customer's `portal` (Request payments reads
 portal.subsidy_amount).
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -42,13 +45,15 @@ from ..models.installation import SUBSIDY_STEP
 from ..services import activity, portal_status, work_steps
 from ..services.zones import fill_zones
 from ..services.subsidy_check import (
-    AWAITED_SOURCE, CUSTOMER_FIELDS, PORTAL_BY, PORTAL_MIS_BY, NotMisFile, combine, compare, read_portal_file,
+    AWAITED_SOURCE, CUSTOMER_FIELDS, PORTAL_BY, PORTAL_MIS_BY, SHEET_FIELDS, NotMisFile, combine, compare,
+    read_portal_file, sheet_row,
 )
 
 router = APIRouter(prefix="/subsidy-check", tags=["subsidy-check"])
 
 MAX_BYTES = 10 * 1024 * 1024  # the MIS export is ~300 KB for 800 applications
 HISTORY_LIMIT = 30
+SHEET_MAX_DAYS = 366
 
 
 def _who(user) -> str | None:
@@ -212,6 +217,28 @@ async def list_checks(user=Depends(require(P.SUBSIDY_CHECK))):
                                                                      "status.missing": 0})
             .sort("at", -1).limit(HISTORY_LIMIT)]
     return {"success": True, "data": [_summary(d) for d in docs]}
+
+
+def _utc_start(day: date) -> str:
+    """When India's `day` starts, as the UTC text `ticked_at` is stored in."""
+    return datetime.combine(day, time.min, BUSINESS_TZ).astimezone(timezone.utc).isoformat()
+
+
+@router.get("/received")     # before /{check_id}
+async def received(date_from: date, date_to: date, by: Literal["portal", "ticked"] = "portal",
+                   user=Depends(require(P.SUBSIDY_CHECK, P.PAYMENTS_MANAGE))):
+    """`by` = which day counts: the subsidy's date, or the day it was ticked here."""
+    if date_to < date_from:
+        raise HTTPException(status_code=422, detail="The To date is before the From date")
+    if (date_to - date_from).days > SHEET_MAX_DAYS:
+        raise HTTPException(status_code=422, detail="Choose at most one year")
+    when = ({"completed_date": {"$gte": date_from.isoformat(), "$lte": date_to.isoformat()}} if by == "portal"
+            else {"ticked_at": {"$gte": _utc_start(date_from), "$lt": _utc_start(date_to + timedelta(days=1))}})
+    query = {"installation_steps": {"$elemMatch": {"key": SUBSIDY_STEP, "status": "done", **when}}}
+    rows = [sheet_row(c) async for c in get_db().customers.find(query, SHEET_FIELDS)]
+    rows.sort(key=lambda r: r["name"] or "")
+    rows.sort(key=lambda r: r["date"] or "", reverse=True)      # newest day first, names A-Z in a day
+    return {"success": True, "data": rows}
 
 
 @router.get("/{check_id}")
