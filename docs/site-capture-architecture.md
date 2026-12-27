@@ -408,3 +408,14 @@ The app is moving from ticking by hand in Manage to ticking from the site links.
   is still accepted, with a badge only from its own GPS position.
 - No signal: the raw photo stays on the phone and the badge is made again, with the address, when it uploads.
 - A location is never typed or copied onto a photo any more (`scripts/stamp_inverter_photos.py` is retired).
+
+## Changes: inverter = two required photos, one joined photo
+
+- The Inverter section needs both photos: 1 the inverter's front, 2 the serial number sticker on the inverter itself
+  (not the box or the warranty card). Scanning the barcode takes photo 2 (the whole camera picture); a code that won't
+  scan needs only the photo. Wiring can still go alone.
+- At Send the phone joins the two, badges on, into one photo under 300 KB (slot `joined`). Site work, WhatsApp sharing,
+  the Inverter photos page and downloads use that one; the two singles are kept behind it. If it couldn't be made, the
+  office's page joins them on download. Parts sent before this keep their two photos.
+- Downloads are named "<Customer name> install inverter photo.jpg" (+ last 4 digits of the consumer no for namesakes).
+- The badge no longer prints a PIN code.

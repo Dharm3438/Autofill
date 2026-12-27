@@ -2,7 +2,7 @@
 // and the serial number sticker, each with the geo-tag badge when it has a
 // location, joined side by side into the one file the portal takes. Made in the
 // browser, from the full photos; the two as taken are kept in R2 as well.
-import { joinPhotos } from './geoStamp'
+import { joinPhotos, MAX_PHOTO_BYTES } from './geoStamp'
 import { shrinkPhoto } from './shrinkImage'
 
 const RAW_MAX = 900 * 1024   // the server's limit is 1 MB
@@ -30,6 +30,26 @@ async function put(url, blob) {
 }
 
 export const PARTS = ['front', 'serial']
+
+async function fetchPhoto(url) {
+  const res = await fetch(url, { cache: 'no-store' })   // the copy the page shows has no CORS header
+  if (!res.ok) throw new Error('Could not download the photo')
+  return new Blob([await res.blob()], { type: 'image/jpeg' })
+}
+
+// The one file to download, under 300 KB. files = [{key, url}]: the joined
+// photo when there is one, else the two (badges on), joined here. geos =
+// {key: geo}, written in the file.
+export async function inverterFile(files, geos, name) {
+  const joined = files.find((f) => f.key === 'joined')
+  let blob = joined && await fetchPhoto(joined.url)
+  if (!blob || blob.size > MAX_PHOTO_BYTES + 10 * 1024) {
+    const items = blob ? [{ blob, geo: Object.values(geos)[0] }]
+      : await Promise.all(files.map(async (f) => ({ blob: await fetchPhoto(f.url), geo: geos[f.key] })))
+    blob = await joinPhotos(items)
+  }
+  return new File([blob], name, { type: 'image/jpeg' })
+}
 
 // photos = {front, serial}: {raw, geo, camera, taken_at} each. getUrls() →
 // {id, front, serial, joined}: new upload links. Answers what the server is told.

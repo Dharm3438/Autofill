@@ -10,8 +10,7 @@ import SimilarBadge from '../components/SimilarBadge'
 import { muted, card, th, td, plural } from '../components/portal/styles'
 import { apiError } from '../utils/authForm'
 import { fmtDate, fmtLocalDay } from '../utils/format'
-import { joinPhotos } from '../utils/geoStamp'
-import { RETAKE, TEMPLATE_TEXT, dealerMessage, photoMessage } from '../utils/inverterPhoto'
+import { RETAKE, TEMPLATE_TEXT, dealerMessage, inverterFile, photoMessage } from '../utils/inverterPhoto'
 import { downloadFile, openWhatsAppWhenReady } from '../utils/share'
 import { useConfirm } from '../utils/useConfirm'
 
@@ -158,24 +157,18 @@ export default function InverterPhotosPage() {
   })
 
   const download = (list) => act('download', async () => {
-    const get = async (r, f) => {
-      const res = await fetch(f.url, { cache: 'no-store' })   // the copy the page shows has no CORS header
-      if (!res.ok) throw new Error(`Could not download the photos of ${r.name}`)
-      return new Blob([await res.blob()], { type: 'image/jpeg' })
-    }
-    // One file per customer. A worker's two photos are joined here.
+    // One file per customer.
     const files = []
     for (const r of list) {
-      const { source, parts, file_name: name } = r.photo
-      const blob = source === 'worker'
-        ? await joinPhotos(await Promise.all(r.photo.files.map(async (f) => ({ blob: await get(r, f), geo: parts[f.key]?.geo }))))
-        : await get(r, r.photo.files[0])
-      files.push([name, new Uint8Array(await blob.arrayBuffer())])
+      const { parts, file_name: name } = r.photo
+      const geos = Object.fromEntries(Object.entries(parts).map(([k, p]) => [k, p.geo?.lat != null ? p.geo : undefined]).filter(([, g]) => g))
+      const file = await inverterFile(r.photo.files, geos, name).catch(() => { throw new Error(`Could not download the photos of ${r.name}`) })
+      if (list.length === 1) { downloadFile(file); return }
+      files.push([name, new Uint8Array(await file.arrayBuffer())])
     }
-    if (files.length === 1) { downloadFile(new File([files[0][1]], files[0][0], { type: 'image/jpeg' })); return }
     const { zipSync } = await import('fflate')
     const names = {}
-    for (const [name, bytes] of files) names[names[name] ? name.replace(/\.jpg$/, `_${Object.keys(names).length}.jpg`) : name] = bytes
+    for (const [name, bytes] of files) names[names[name] ? name.replace(/\.jpg$/, ` ${Object.keys(names).length}.jpg`) : name] = bytes
     downloadFile(new File([zipSync(names, { level: 0 })], 'inverter_photos.zip', { type: 'application/zip' }))
   })
 

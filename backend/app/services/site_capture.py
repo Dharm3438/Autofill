@@ -65,7 +65,8 @@ OLD_WIRING_SLOTS = ("acdb", "dcdb", "other_3")
 SLOT_LABELS = {
     "installation": "Customer installation photo",
     "inverter": "Inverter photo",
-    "label": "Inverter label",
+    "label": "Serial number sticker",
+    "joined": "Inverter photo (both in one)",
     "gen_meter": "Generation meter",
     "acdb_dcdb": "ACDB + DCDB",
     "acdb": "ACDB",
@@ -124,7 +125,7 @@ def slot_allowed(part: str, slot: str, panel_count: int = MAX_PANELS) -> bool:
     if part == "wiring":
         return slot in WIRING_SLOTS or slot in OLD_WIRING_SLOTS
     if part == "inverter":
-        return slot in ("inverter", "label")
+        return slot in ("inverter", "label", "joined")
     return False
 
 
@@ -350,15 +351,26 @@ def clean_wiring(body: dict) -> dict:
 
 
 def clean_inverter(body: dict) -> dict:
-    """Serial and inverter photo are both optional for now: either one is
-    enough. Without a serial the Inverter step waits (the office can type it
-    from the inverter photo on the review page)."""
+    """Two photos, both required: the inverter's front ("inverter") and its
+    serial number sticker ("label": the scanner's picture of it, or a photo).
+    The phone also sends them joined side by side ("joined"), the one photo
+    the office sees and the portal takes; left out when it couldn't be made
+    (the office's page joins the two then). A code that wouldn't scan is typed
+    by the office from the sticker's photo."""
     photos = _photos("inverter", body.get("photos"), 0)
+    need = [text for slot, text in (("inverter", "photo 1 (front of the inverter)"),
+                                    ("label", "photo 2 (serial number sticker)")) if slot not in photos]
+    if need:
+        raise SiteError(f"Take {' and '.join(need)}. If you don't see both on this page, reload it")
     raw = body.get("serial") or {}
     entry = _serial_entry(raw, "label", photos, "Inverter serial") if raw.get("how") else None
-    if entry is None and "inverter" not in photos:
-        raise SiteError("Scan the inverter serial or add the inverter photo")
     return {"serial": entry, "photos": photos}
+
+
+def photo_count(doc: dict) -> int:
+    """How many photos the office sees: the inverter's two joined are one."""
+    photos = doc.get("photos") or {}
+    return len(photos) - (2 if "joined" in photos else 0)
 
 
 def clean_photo_part(part: str, body: dict) -> dict:

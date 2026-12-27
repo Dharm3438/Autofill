@@ -56,6 +56,7 @@ from ..services import activity, inverter_photo, storage, work_steps
 from ..services import site_capture as sc
 from ..services.doc_generation import INSTALLATION_UPLOAD_KEY
 from ..services.fuzzy_search import search_plan, similar_ids, similar_last
+from .inverter_photos import namesakes
 from .uploads import store_installation_photo
 
 router = APIRouter(prefix="/site", tags=["site"])
@@ -841,7 +842,7 @@ def _part_summary(part: str, doc: dict | None) -> Optional[dict]:
     if not doc:
         return None
     out = {"worker": doc.get("worker"), "sent_at": doc.get("sent_at"), "send_count": doc.get("send_count") or 0,
-           "photos": len(doc.get("photos") or {})}
+           "photos": sc.photo_count(doc)}
     if part == "panels":
         out["serials"] = len(doc.get("serials") or [])
         out["read"] = sum(1 for s in doc.get("serials") or [] if s.get("value"))
@@ -1246,6 +1247,8 @@ async def _review(db, c: dict) -> dict:
                      "address": c.get("CONSUMER_ADDRESS"), "email": c.get("CONSUMER_EMAIL")},
         # Sent by the customer or added on the Inverter photos page (not a worker's).
         "customer_photo": _customer_photo(c),
+        "inverter_file_name": inverter_photo.file_name(
+            c, bool(await namesakes(db, [c.get("CONSUMER_NAME")]))),   # when it is downloaded
         "location": c.get("site_location"),   # the site's, for any later photo or map
         "links": [link_out(x) for x in site.get("links") or [] if _live(x)],
         "jobs": _review_jobs(c),
@@ -1520,7 +1523,7 @@ def _reset_plan(c: dict) -> dict:
             parts[part] = None
             continue
         out = {"worker": doc.get("worker"), "sent_at": doc.get("sent_at"),
-               "photos": len(doc.get("photos") or {}), "steps": _untick_choices(part, doc, steps)}
+               "photos": sc.photo_count(doc), "steps": _untick_choices(part, doc, steps)}
         if part == "panels":
             out["serials"] = sum(1 for s in doc.get("serials") or [] if s.get("value"))
             out["photo_doc"] = bool(doc.get("photo_applied"))

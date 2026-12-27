@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, EyeOff, FileUp, Link2, Loader2, MapPin, ScanText, Trash2, Unlock, Wrench, X,
+  AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, Download, EyeOff, FileUp, Link2, Loader2, MapPin, ScanText, Trash2, Unlock, Wrench, X,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
@@ -13,6 +13,9 @@ import { useAuth } from '../../context/AuthContext'
 import { PERM } from '../../utils/access'
 import PhotoViewer from './PhotoViewer'
 import ResetSiteModal from './ResetSiteModal'
+import { inverterFile } from '../../utils/inverterPhoto'
+import { downloadFile } from '../../utils/share'
+import { shownPhotos } from '../../utils/siteShare'
 import { RESET_SCOPES } from '../../utils/siteReset'
 import { useConfirm } from '../../utils/useConfirm'
 import { PART_LABELS, dcrDoneMessage, ddmm, day, jobStateText, when } from '../../utils/siteWork'
@@ -26,7 +29,7 @@ import { PART_LABELS, dcrDoneMessage, ddmm, day, jobStateText, when } from '../.
 const PHOTO_PARTS = ['structure', 'grouting', 'painting']
 const SLOT_NAMES = {
   photo_1: 'Photo 1', photo_2: 'Photo 2', extra_1: 'Extra 1', extra_2: 'Extra 2',
-  installation: 'Installation photo', inverter: 'Inverter', label: 'Inverter label', gen_meter: 'Generation meter',
+  installation: 'Installation photo', joined: 'Inverter + serial number', inverter: 'Inverter', label: 'Serial number sticker', gen_meter: 'Generation meter',
   acdb_dcdb: 'ACDB + DCDB', acdb: 'ACDB', dcdb: 'DCDB', earthing: 'Earthing', other_1: 'Other 1', other_2: 'Other 2', other_3: 'Other 3',
 }
 const slotName = (slot, labels = {}) => labels[slot] || SLOT_NAMES[slot] || slot.replace('label_', 'Panel label ')
@@ -291,9 +294,22 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
     setViewer({ items: labelItems, index: Math.max(start, 0), kind: 'panels' })
   }
   const inverterItems = parts.inverter
-    ? Object.entries(parts.inverter.photos || {}).sort(([a]) => (a === 'label' ? -1 : 1))
+    ? Object.entries(shownPhotos(parts.inverter.photos)).sort(([a]) => (a === 'label' ? -1 : 1))
       .map(([slot, url]) => ({ key: slot, part: 'inverter', rotate: rot[rotKey('inverter', slot)] || 0, url, label: slotName(slot) }))
     : []
+
+  // One file: the joined photo, or the two joined now (sent before the phone did it).
+  const inverterFiles = ((ph) => (ph.joined ? ['joined'] : ph.inverter && ph.label ? ['inverter', 'label'] : [])
+    .map((key) => ({ key, url: ph[key] })))(parts.inverter?.photos || {})
+  const downloadButton = (files, geos = {}) => (
+    <button type="button" disabled={busy} className={`${btn} mt-2`}
+      onClick={async () => {
+        const known = Object.fromEntries(Object.entries(geos).filter(([, g]) => g?.lat != null))
+        try { downloadFile(await inverterFile(files, known, d.inverter_file_name)) } catch (e) { toast.error(e.message) }
+      }}>
+      <Download className="w-3.5 h-3.5" /> Download photo
+    </button>
+  )
 
   function viewerField(item, { next, last }) {
     if (viewer?.kind === 'panels') {
@@ -310,7 +326,7 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
         </div>
       )
     }
-    if (viewer?.kind === 'inverter' && item.key === 'label') {
+    if (viewer?.kind === 'inverter' && ['label', 'joined'].includes(item.key)) {
       return (
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Inverter serial</label>
@@ -541,9 +557,10 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
               </div>
               <div className="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-2">Saved on the customer: <span className="font-mono">{c.inverter_sr_no || '—'}</span></div>
               {d.inverter.warnings.map((w) => <div key={w} className="text-xs text-amber-700 dark:text-amber-400 mb-1">{w}</div>)}
-              <PhotoGrid part="inverter" rot={rot} photos={parts.inverter.photos}
+              <PhotoGrid part="inverter" rot={rot} photos={shownPhotos(parts.inverter.photos)}
                 onOpen={(items, index) => setViewer({ items: inverterItems, index: Math.max(inverterItems.findIndex((it) => it.key === items[index].key), 0), kind: 'inverter' })} />
               <GeoLine geo={parts.inverter.geos?.inverter || parts.inverter.geos?.label} />
+              {inverterFiles.length > 0 && downloadButton(inverterFiles, parts.inverter.geos)}
             </>
           )}
           {d.customer_photo && (
@@ -553,6 +570,7 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
                 <img src={d.customer_photo.url} alt="Inverter, sent by the customer" loading="lazy" className="w-28 h-28 object-cover rounded-lg border border-gray-200 dark:border-white/10" />
               </button>
               <GeoLine geo={d.customer_photo.geo} />
+              {d.customer_photo.url && downloadButton([{ key: 'joined', url: d.customer_photo.url }], { front: d.customer_photo.geo })}
             </div>
           )}
           <div className="mt-4">
