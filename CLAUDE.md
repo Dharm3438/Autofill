@@ -897,7 +897,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Ask the office."). Reassigning on Today moves the job to the new worker's link; an empty scope
   shows "Nothing to send here right now". Six parts in page order: **Structure** (2 required photos: whole structure,
   base / legs), **Cement grouting** (1), **Colour** (1) — each + up to 2 optional photos (`PHOTO_PARTS`, slots
-  `photo_<n>` / `extra_<n>`, no geo-tag, `clean_photo_part`), sending ticks the step (structure / cement_grouting /
+  `photo_<n>` / `extra_<n>`, `clean_photo_part`), sending ticks the step (structure / cement_grouting /
   painting) — then Panels, Wiring, Inverter as below. Installations → Manage has no Site link button any more (it stays
   the override for every step). The page has the signing page's look (green header with progress dots for the parts in scope, serif titles, cards, pills; always light, even in night mode). The first version's shared link (`site.link`, the worker picked a name) no longer opens (410 "ask the
   office for your own link"); parts sent from it stay and belong to their worker. Two cards: **Panels** (one serial per `NO_OF_PANEL` slot, scanned — QR or
@@ -927,13 +927,19 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   `site_capture.py` and `SitePage.jsx`: change both — are taken with the camera only, **location compulsory**: no gallery;
   GPS runs while the section is open so its photos share one reading (`useGeoPhotos`); a photo without one stays on the
   phone, `LocationCard` says in one line that photos need location, and the browser's first question comes on the tap on Camera / Scan, which then opens by itself (`allow`; no button of its own, and nothing on the page may start GPS before that) and asks again (Try again; a stored No is never asked again by the browser, so it shows the steps to allow it and carries on by itself once allowed; retake after 10 min) and Send waits; the server refuses a new one without
-  location (422, `geo_missing`). A thin dark strip is added **below** the photo (never over it): pin, lat / long, date-time
-  IST, customer name. No address, no map, nothing downloaded. `geo` {lat, lng, accuracy, taken_at, source
+  location (422, `geo_missing`). **The badge** (the standard for every photo; like a GPS camera app's) is added
+  **below** the photo, never over it: place + flag, plus code + address, lat / long, day and time IST, "Note : <customer name>", tab
+  "Rajlaxmi Agency" (never another app's name). The address comes from OpenStreetMap's Nominatim (`placeOf`: free, no key, credited on
+  the badge; only coordinates are sent, one request per spot); taken without signal, `raw` stays on the phone and the badge is made again with the address when the photo
+  uploads. Place, time, phone model (when known) and our software name are also written in the JPEG's EXIF (`utils/exifWrite.js`). **Only a
+  location a phone measured is ever printed or written, never a typed or copied one.** The other parts (structure, grouting, colour,
+  wiring) get the same badge: a photo taken there needs the location too (`wantsGeo`), a gallery photo is still accepted and gets the badge only from its own
+  EXIF GPS; the server doesn't refuse those without one. Panels' `label_<n>` pictures get none (only for reading serials). `geo` {lat, lng, accuracy, taken_at, place, address, postcode, badge: true, source
   camera|camera_app, fresh} is stored on `site.panels` (older ones also place / address / postcode, or gallery / `missing`)
-  and per inverter photo on `site.inverter.photos.<slot>.geo` (kept on a same-size resend; answers: `geos`). "Needs a look"
+  and per photo of the other parts on `site.<part>.photos.<slot>.geo` (kept on a same-size resend; answers: `geos`). "Needs a look"
   (`geo_warnings`, installation photo): rough (> 200 m), maybe an old photo, and for older photos no GPS / another PIN.
-  Older inverter photos got the strip from `scripts/stamp_inverter_photos.py` (`list` / `preview` / `run` / `undo`; the
-  location copied from the installation photo, `source: "site"`; draws the same strip as `geoStamp.js`: change both).
+  Some older inverter photos carry a thin strip from `scripts/stamp_inverter_photos.py` (location copied from the
+  installation photo, `source: "site"`): retired, don't run it again (`undo` puts the originals back); those photos never count on Inverter photos.
   **Site location** (`services/site_location.py`): every customer keeps one `site_location` {lat, lng, accuracy, at, part,
   source}, written by each site-link send — read it from here, never off a photo. The installation photo's wins, then the
   inverter photos', then the phone's location while the wiring photos were taken (sent as `location`, optional, nothing
@@ -990,18 +996,21 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - **Inverter photos** (`/inverter-photos`, admin, `site:review`; `pages/InverterPhotosPage.jsx`, `components/site/InverterPhotoModal.jsx`,
   `routers/inverter_photos.py`, pure rules in `services/inverter_photo.py`): the PM Surya Ghar portal wants a photo of every installed
   inverter with its **serial number readable** by 15-01-2027 (MNRE order of 21-12-2026; it doesn't mention a geo-tag). Each customer gets
-  one link, `/photo/<token>` (`pages/CustomerPhotoPage.jsx`: public, all Marathi, always light, **never expires**, closes once the photo is
-  accepted): sample drawing, one button (the phone's own camera app), preview, send. Location is asked only after the photo and is
-  **optional**: with one, a stamped copy is made (`makeGeoPhoto`); a photo not taken just now never gets the phone's present location
+  one link, `/photo/<token>` (`pages/CustomerPhotoPage.jsx`: public, all Marathi, always light, **never expires**, closes once the photos are
+  accepted): **two photos**, 1 the inverter's front, 2 its serial number sticker, each with a sample drawing and one button (the phone's own
+  camera app; the first is kept on the phone if the page is closed). **The phone** adds the site link's badge to each and joins them side by
+  side into the one file the portal takes (`joinPhotos`, `uploadInverterPhotos`; ≤ 500 KB; the server does no picture work). Location is asked after the first photo;
+  refused, the page explains and asks once more, then they may send without it (no badge, "No location", retake reason `location`). A photo not taken just now never gets the phone's present location
   (its EXIF GPS is used if there is one). Stored as `inverter_photo` on the customer (internal, never in customer answers), files
-  `customers/<id>/inverter_photo/<photo id>_raw.jpg` + `<photo id>.jpg` in R2; **never touches `site`, steps or progress**. A worker's
-  site-link inverter photo counts when the customer sent none. States: not_sent → sent → opened → received → checked → uploaded, plus
+  `customers/<id>/inverter_photo/<photo id>.jpg` (joined) + `_front.jpg` / `_serial.jpg` (as taken) in R2; **never touches `site`, steps or progress**. A worker's
+  two site-link photos (inverter + label) count when the customer sent none, **only with the new badge** (`geo.badge`; joined in the browser on Download); older worker photos and single photos
+  from before don't count: those customers are asked. States: not_sent → sent → opened → received → checked → uploaded, plus
   retake (a reason from `RETAKE_REASONS` / `RETAKE` in `utils/inverterPhoto.js`: change both); `checked` / `retake` carry the photo's id,
-  so a new photo is looked at again. Listed: every customer whose inverter is installed (`Work.reached`), old ones too.
+  so new photos are looked at again. Listed: every customer whose inverter is installed (`Work.reached`), old ones too.
   Links go out by hand (wa.me, one tap each) or up to 50 at once with the MSG91 template `INVERTER_PHOTO_TEMPLATE` (default
   `inverter_photo_request`, `mr`, {{1}} name, {{2}} link; the text is `TEMPLATE_TEXT` in `utils/inverterPhoto.js`; not twice in 12 hours).
-  "Copy list for <dealer>" copies that dealer's pending customers with their links. The office can add a photo received on WhatsApp, type a
-  location, download (one or a zip) and mark uploaded. The photo also shows in Site work's review panel.
+  "Copy list for <dealer>" copies that dealer's pending customers with their links. The office can add two photos received another way (badge only from the files' own GPS; no typed location),
+  download (one or a zip) and mark uploaded. The joined photo also shows in Site work's review panel.
   Tests: `backend/tests/test_inverter_photos.py`.
 - **Worker payments** (`models/worker_pay.py`, `services/worker_pay.py`, `routers/worker_payments.py`, `components/workerPay/`):
   what each worker earned, was given and is owed. **Not a page**: one self-contained `WorkerPayPanel` shown in the window the side
@@ -1364,7 +1373,7 @@ submitted_at, ip_address
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
 
 ### Inverter photos
-- `GET /api/inverter-photo/{token}` · `POST .../upload-urls` · `POST .../send` `{id, stamped, geo, taken_at}` — the customer's link (public)
+- `GET /api/inverter-photo/{token}` · `POST .../upload-urls` · `POST .../send` `{id, front: {geo, taken_at}, serial: {geo, taken_at}}` — the customer's link (public)
 - `GET /api/inverter-photos?state&search&dealer&city&period&page&limit` · `POST .../links` · `POST .../send` `{customer_ids}` ·
   `POST .../refresh` · `PUT .../uploaded` `{customer_ids, on}` · `PUT .../{id}/sent` `{via}` · `POST .../{id}/upload-urls` ·
   `PUT .../{id}/photo` · `PUT .../{id}/check` `{photo_id, ok, reason?}` — admin (`site:review`)

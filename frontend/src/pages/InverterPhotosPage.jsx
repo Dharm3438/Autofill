@@ -10,6 +10,7 @@ import SimilarBadge from '../components/SimilarBadge'
 import { muted, card, th, td, plural } from '../components/portal/styles'
 import { apiError } from '../utils/authForm'
 import { fmtDate, fmtLocalDay } from '../utils/format'
+import { joinPhotos } from '../utils/geoStamp'
 import { RETAKE, TEMPLATE_TEXT, dealerMessage, photoMessage } from '../utils/inverterPhoto'
 import { downloadFile, openWhatsAppWhenReady } from '../utils/share'
 import { useConfirm } from '../utils/useConfirm'
@@ -20,12 +21,12 @@ import { useConfirm } from '../utils/useConfirm'
 // Server: backend/app/routers/inverter_photos.py.
 
 const TABS = [['pending', 'To collect'], ['received', 'To check'], ['checked', 'To upload'], ['uploaded', 'Uploaded'], ['all', 'All']]
-const WAITING = [['pending', 'All'], ['not_sent', 'Link not sent'], ['sent', 'Sent, not opened'], ['opened', 'Opened, no photo'], ['retake', 'New photo needed']]
+const WAITING = [['pending', 'All'], ['not_sent', 'Link not sent'], ['sent', 'Sent, not opened'], ['opened', 'Opened, no photo'], ['retake', 'New photos needed']]
 const CHIP = {
   not_sent: ['Link not sent', 'bg-gray-100 text-gray-700 dark:bg-white/10 dark:text-gray-300'],
   sent: ['Link sent', 'bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300'],
   opened: ['Opened, no photo', 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'],
-  retake: ['New photo needed', 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300'],
+  retake: ['New photos needed', 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300'],
   received: ['To check', 'bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300'],
   checked: ['Accepted', 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'],
   uploaded: ['Uploaded', 'bg-emerald-700 text-white'],
@@ -157,11 +158,20 @@ export default function InverterPhotosPage() {
   })
 
   const download = (list) => act('download', async () => {
-    const files = await Promise.all(list.flatMap((r) => r.photo.files.map(async (f, i) => {
+    const get = async (r, f) => {
       const res = await fetch(f.url, { cache: 'no-store' })   // the copy the page shows has no CORS header
-      if (!res.ok) throw new Error(`Could not download the photo of ${r.name}`)
-      return [i ? r.photo.file_name.replace(/\.jpg$/, `_${i + 1}.jpg`) : r.photo.file_name, new Uint8Array(await res.arrayBuffer())]
-    })))
+      if (!res.ok) throw new Error(`Could not download the photos of ${r.name}`)
+      return new Blob([await res.blob()], { type: 'image/jpeg' })
+    }
+    // One file per customer. A worker's two photos are joined here.
+    const files = []
+    for (const r of list) {
+      const { source, parts, file_name: name } = r.photo
+      const blob = source === 'worker'
+        ? await joinPhotos(await Promise.all(r.photo.files.map(async (f) => ({ blob: await get(r, f), geo: parts[f.key]?.geo }))))
+        : await get(r, r.photo.files[0])
+      files.push([name, new Uint8Array(await blob.arrayBuffer())])
+    }
     if (files.length === 1) { downloadFile(new File([files[0][1]], files[0][0], { type: 'image/jpeg' })); return }
     const { zipSync } = await import('fflate')
     const names = {}
@@ -214,7 +224,7 @@ export default function InverterPhotosPage() {
 
   const photoCell = (r) => (r.photo ? (
     <button type="button" onClick={() => setOpen(r)} className="flex items-center gap-2 text-left" title="Look at the photo">
-      <img src={r.photo.files[0]?.url} alt={`Inverter of ${r.name}`} loading="lazy" className="w-14 h-14 rounded-lg object-cover bg-gray-100 dark:bg-white/10" />
+      <img src={r.photo.files[0]?.url} alt={`Inverter of ${r.name}`} loading="lazy" className="w-20 h-14 rounded-lg object-cover bg-gray-100 dark:bg-white/10" />
       <span className={`text-[12px] ${muted}`}>
         {r.photo.source === 'worker' ? 'Worker' : r.photo.source === 'customer' ? 'Customer' : 'Office'}
         {!r.photo.has_location && <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400"><MapPinOff className="w-3.5 h-3.5" />No location</span>}
@@ -232,7 +242,7 @@ export default function InverterPhotosPage() {
       )}
       {r.state === 'checked' && <button className={main} disabled={!!busy} onClick={() => uploaded([r], true)}><UploadCloud className="w-4 h-4" />Uploaded</button>}
       {r.state === 'uploaded' && <button className={btn} disabled={!!busy} onClick={() => uploaded([r], false)}><Undo2 className="w-4 h-4" />Undo</button>}
-      <button className={r.state === 'received' ? main : btn} disabled={!!busy} onClick={() => setOpen(r)}>{r.state === 'received' ? 'Check' : r.photo ? 'View' : 'Add photo'}</button>
+      <button className={r.state === 'received' ? main : btn} disabled={!!busy} onClick={() => setOpen(r)}>{r.state === 'received' ? 'Check' : r.photo ? 'View' : 'Add photos'}</button>
     </div>
   )
 
@@ -250,7 +260,7 @@ export default function InverterPhotosPage() {
       <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
         <div>
           <h1 className="text-[22px] font-bold tracking-tight">Inverter photos</h1>
-          <p className={`text-[13px] ${muted}`}>Every installed inverter needs a photo with its serial number readable on the PM Surya Ghar portal by <b>15-01-2027</b>. {counts.uploaded} of {counts.all} uploaded.</p>
+          <p className={`text-[13px] ${muted}`}>Two photos of every installed inverter (its front and its serial number), joined into one file for the PM Surya Ghar portal by <b>15-01-2027</b>. {counts.uploaded} of {counts.all} uploaded.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button className={btn} onClick={() => copyText(TEMPLATE_TEXT, 'Template text copied: add it in MSG91')} title={`For MSG91: template "${data.template}", language Marathi (mr)`}><FileText className="w-4 h-4" />Copy template text</button>

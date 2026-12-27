@@ -51,7 +51,7 @@ function degrees(view, e, ref, little) {
   return /[SW]/i.test(ref) ? -v : v
 }
 
-// {lat, lng, taken_at (ISO, India time assumed), } — any part may be missing.
+// {lat, lng, taken_at (ISO, India time assumed), make, model} — any part may be missing.
 export async function readExifGps(file) {
   try {
     const buf = await file.slice(0, 256 * 1024).arrayBuffer()
@@ -66,6 +66,8 @@ export async function readExifGps(file) {
         const little = view.getUint16(tiff) === 0x4949
         const ifd0 = ifdEntries(view, tiff + view.getUint32(tiff + 4, little), little, tiff)
         const out = {}
+        if (ifd0[0x010f]) out.make = ascii(view, ifd0[0x010f]).trim()
+        if (ifd0[0x0110]) out.model = ascii(view, ifd0[0x0110]).trim()
         const exifPtr = ifd0[0x8769]
         if (exifPtr) {
           const exif = ifdEntries(view, tiff + view.getUint32(exifPtr.ptr, little), little, tiff)

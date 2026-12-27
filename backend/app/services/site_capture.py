@@ -53,7 +53,7 @@ STEP_PART = {k: part for part, keys in PART_STEPS.items() for k in keys}
 TAKEN_HOW = ("camera", "exif", "file")
 
 # Photo-only parts: how many photos are required (photo_1 … photo_n), plus
-# EXTRA_SLOTS optional ones. Nothing is stamped on them (no geo-tag).
+# EXTRA_SLOTS optional ones.
 PHOTO_PARTS = {"structure": 2, "grouting": 1, "painting": 1}
 EXTRA_SLOTS = ("extra_1", "extra_2")
 
@@ -248,6 +248,8 @@ def clean_geo(raw) -> dict | None:
         "fresh": raw.get("fresh") is not False,
         "taken_at": _text(raw.get("taken_at"), 40),
     }
+    if raw.get("badge") is True:
+        out["badge"] = True   # the full badge is below this photo (utils/geoStamp.js)
     if lat is None or lng is None:
         return {**out, "missing": True, "reason": _text(raw.get("reason"), 120) or "No location"}
     acc = _num(raw.get("accuracy"), 0, 100000)
@@ -261,7 +263,8 @@ def clean_geo(raw) -> dict | None:
     }
 
 
-# Photos that must be taken with the phone's location on (part → slots).
+# Photos the server refuses without a location (part → slots). The other parts'
+# photos carry one too when taken on the page, but may come from the gallery.
 GEO_SLOTS = {"panels": ("installation",), "inverter": ("inverter", "label")}
 
 

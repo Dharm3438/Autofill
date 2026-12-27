@@ -114,10 +114,10 @@ VERBS = {
     "site_reset": "reset the site work of",
     "inverter_link_sent": "sent the inverter photo link to",
     "inverter_links_sent": "sent inverter photo links on WhatsApp",
-    "inverter_photo_received": "sent the inverter photo for",
-    "inverter_photo_added": "added an inverter photo for",
-    "inverter_photo_checked": "checked the inverter photo of",
-    "inverter_photo_uploaded": "marked the inverter photo uploaded for",
+    "inverter_photo_received": "sent the inverter photos for",
+    "inverter_photo_added": "added inverter photos for",
+    "inverter_photo_checked": "checked the inverter photos of",
+    "inverter_photo_uploaded": "marked the inverter photos uploaded for",
     "subsidy_check_uploaded": "uploaded the portal MIS file",
     "subsidy_check_marked": "ticked Subsidy Received from the portal MIS file",
     "portal_status_applied": "approved the portal status changes from",
@@ -346,7 +346,7 @@ def describe(a: dict, created: dict | None = None) -> dict:
     elif action == "inverter_photo_checked":
         note = "Accepted" if d.get("ok") else "New photo needed: " + {
             "serial": "serial number not readable", "blurry": "blurry", "wrong": "not the inverter",
-            "far": "too far away"}.get(d.get("reason"), "")
+            "far": "too far away", "location": "no location"}.get(d.get("reason"), "")
     elif action == "site_reset":
         names = {"panels": "Panels", "wiring": "Wiring", "inverter": "Inverter"}
         for p in d.get("parts") or []:

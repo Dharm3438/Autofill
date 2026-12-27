@@ -295,23 +295,28 @@ async function prepPhoto(file, slot, how = 'camera') {
   return { blob: out, uploaded: false, at: Date.now(), ...taken }
 }
 
-// Photos that must be taken with the phone's location on (the server refuses
-// them without it: GEO_SLOTS in services/site_capture.py).
+// Every photo taken here gets the geo-tag badge (utils/geoStamp.js), except the
+// panels' label pictures (label_<n>), which are only for reading serials. The
+// server refuses these without a location (GEO_SLOTS in services/site_capture.py);
+// the other parts may also use a gallery photo, with the badge only when the
+// file itself carries its GPS position.
 const GEO_SLOTS = { panels: ['installation'], inverter: ['inverter', 'label'] }
 
 // Taken on this phone, but its location isn't on it yet: kept here, never uploaded.
 function needsGeo(part, slot, photo) {
-  return !!GEO_SLOTS[part]?.includes(slot) && !!photo?.blob && photo.geo?.lat == null
+  return (!!GEO_SLOTS[part]?.includes(slot) || !!photo?.wantsGeo) && !!photo?.blob && photo.geo?.lat == null
 }
 
 function unlocated(part, draft) {
-  return (GEO_SLOTS[part] || []).filter((slot) => needsGeo(part, slot, draft.photos?.[slot]))
+  return Object.keys(draft.photos || {}).filter((slot) => needsGeo(part, slot, draft.photos?.[slot]))
 }
 
 // What Send needs before it can go.
 function missing(part, draft, slots) {
   if (PHOTO_PARTS.includes(part)) {
-    return PHOTO_SLOT_NAMES[part].filter((_, i) => !draft.photos[`photo_${i + 1}`])
+    const out = PHOTO_SLOT_NAMES[part].filter((_, i) => !draft.photos[`photo_${i + 1}`])
+    if (unlocated(part, draft).length) out.push('Location (GPS) for the photos')
+    return out
   }
   if (part === 'panels') {
     const empty = []
@@ -329,6 +334,7 @@ function missing(part, draft, slots) {
     if (unlocated(part, draft).length) return ['Location (GPS) for the inverter photos']
     return []
   }
+  if (part === 'wiring' && unlocated(part, draft).length) return ['Location (GPS) for the wiring photos']
   return []
 }
 
@@ -367,19 +373,27 @@ function partPayload(part, draft, slots) {
   }
   if (PHOTO_PARTS.includes(part)) {
     const known = new Set(photoSlots(part))
-    return { photos: Object.fromEntries(Object.keys(photos).filter((k) => known.has(k)).map((k) => [k, true])) }
+    const p = Object.fromEntries(Object.keys(photos).filter((k) => known.has(k)).map((k) => [k, true]))
+    return { photos: p, photo_geo: photoGeo(draft, p) }
   }
   if (part === 'wiring') {
     const known = new Set(WIRING_SLOTS.map(([slot]) => slot))
     for (const slot of Object.keys(photos)) if (!known.has(slot)) delete photos[slot]
     const labels = Object.fromEntries(Object.entries(draft.labels || {}).filter(([k, v]) => photos[k] && v))
-    return { photos, labels, location: draft.location || undefined }
+    const geos = photoGeo(draft, photos)
+    // Where the site is: a photo taken here, never a gallery one.
+    const here = Object.values(geos).find((g) => g.source !== 'gallery')
+    return { photos, labels, photo_geo: geos, location: here || draft.location || undefined }
   }
   // The label picture goes for a scanned serial too (the frame the code was read from), so the office can cross-check it.
   const p = { ...(draft.photos.label ? { label: true } : {}),
     ...(draft.photos.inverter ? { inverter: true } : {}) }
-  const photoGeo = Object.fromEntries(Object.keys(p).map((slot) => [slot, geoPayload(draft.photos[slot])]).filter(([, g]) => g))
-  return { serial: draft.serial?.how === 'photo' ? { how: 'photo' } : draft.serial, photos: p, photo_geo: photoGeo }
+  return { serial: draft.serial?.how === 'photo' ? { how: 'photo' } : draft.serial, photos: p, photo_geo: photoGeo(draft, p) }
+}
+
+// {slot: geo} of the photos going that carry one.
+function photoGeo(draft, slots) {
+  return Object.fromEntries(Object.keys(slots).map((slot) => [slot, geoPayload(draft.photos[slot])]).filter(([, g]) => g))
 }
 
 // Where a photo was taken, for the office (only for one taken here; a resend
@@ -443,6 +457,8 @@ export default function SitePage() {
   const draftsRef = useRef({})
   const urlCache = useRef({})                         // "part/slot" -> R2 upload link
   const uploads = useRef({})                          // "part/slot" -> {at, promise}
+  const nameRef = useRef('')                          // the customer's, printed on the badges
+  useEffect(() => { nameRef.current = info?.customer?.name || '' }, [info])
 
   const load = useCallback(async () => {
     try {
@@ -521,8 +537,14 @@ export default function SitePage() {
     const promise = (async () => {
       setInFlight((f) => new Set(f).add(at))
       try {
+        // Its badge was made without signal: again, now with the address.
+        let better = null
+        if (photo.raw) {
+          const again = await makeGeoPhoto(photo.raw, photo.geo, nameRef.current)
+          if (again.geo.address) better = again
+        }
         const res = await fetch(urlCache.current[key], {
-          method: 'PUT', body: photo.blob, headers: { 'Content-Type': 'image/jpeg' },
+          method: 'PUT', body: better?.blob || photo.blob, headers: { 'Content-Type': 'image/jpeg' },
         })
         if (!res.ok) {
           if (res.status === 403) delete urlCache.current[key]   // link expired: ask for a new one
@@ -532,7 +554,7 @@ export default function SitePage() {
         const d = draftsRef.current[p]
         const now = d?.photos?.[slot]
         if (now && now.at === at && !now.uploaded) {
-          commit(p, { ...d, photos: { ...d.photos, [slot]: { ...now, uploaded: true } } })
+          commit(p, { ...d, photos: { ...d.photos, [slot]: { ...now, ...better, raw: undefined, uploaded: true } } })
         }
       } finally {
         if (uploads.current[key]?.at === at) delete uploads.current[key]
@@ -1146,7 +1168,7 @@ function WiSendBar({ plan, open = WI_PARTS, drafts, statuses, onSend }) {
           <div className="text-[0.8rem] text-[#5a5f72] mb-2.5 flex items-start gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
             <span>
-              <span className="font-semibold text-[#0f1117]">Inverter still needs:</span> {plan.waiting.join(' · ')}
+              <span className="font-semibold text-[#0f1117]">Still needed:</span> {plan.waiting.join(' · ')}
               {plan.ready.length ? '. It stays on this phone; the rest goes now.' : ''}
             </span>
           </div>
@@ -1168,11 +1190,11 @@ function WiSendBar({ plan, open = WI_PARTS, drafts, statuses, onSend }) {
 
 function PartEditor({ part, info, draft, slots, update, status, onSend, bar = true }) {
   const editor = PHOTO_PARTS.includes(part)
-    ? <PhotoPartEditor part={part} draft={draft} update={update} />
+    ? <PhotoPartEditor part={part} draft={draft} update={update} name={info.customer.name} />
     : part === 'panels'
     ? <PanelsEditor info={info} draft={draft} slots={slots} update={update} />
     : part === 'wiring'
-      ? <WiringEditor draft={draft} update={update} />
+      ? <WiringEditor draft={draft} update={update} name={info.customer.name} quiet={!bar && (info.scope || OLD_SCOPE).includes('inverter')} />
       : <InverterEditor info={info} draft={draft} update={update} />
   return (
     <>
@@ -1182,9 +1204,17 @@ function PartEditor({ part, info, draft, slots, update, status, onSend, bar = tr
   )
 }
 
-function setPhoto(update, slot) {
-  return async (file, how) => {
+// Camera: with the phone's location. Gallery: with the file's own GPS position
+// when it has one, else as it is.
+function setPhoto(update, slot, geo, name) {
+  return async (file, how, meta) => {
     const photo = await prepPhoto(file, slot, how)
+    if (how !== 'gallery') { await geo.take(slot, photo.blob, { ...meta, fresh: freshFile(file, meta) }); return }
+    const exif = await readExifGps(file)
+    if (exif.lat != null) {
+      const made = await makeGeoPhoto(photo.blob, { lat: exif.lat, lng: exif.lng, source: 'gallery', taken_at: exif.taken_at || null }, name, exif).catch(() => null)
+      if (made) Object.assign(photo, made, made.geo.address ? {} : { raw: photo.blob })
+    }
     update((d) => ({ ...d, photos: { ...d.photos, [slot]: photo } }))
   }
 }
@@ -1197,10 +1227,11 @@ function removePhoto(update, slot) {
   })
 }
 
-// ── geo-tagged photos (installation, inverter, inverter label) ───────────────
-// Location is compulsory. GPS runs while the section is open, so all its
-// photos use the same ready reading (utils/geoStamp.js draws the strip below
-// the photo; nothing is downloaded). A photo taken before there is a reading
+// ── geo-tagged photos ────────────────────────────────────────────────────────
+// Location is compulsory for a photo taken here. GPS runs while the section is
+// open, so all its photos use the same ready reading (utils/geoStamp.js draws
+// the badge below the photo). `raw` is kept while the badge has no address (no
+// signal on the roof): it is made again when the photo uploads. A photo taken before there is a reading
 // stays on the phone, is not accepted, and LocationCard asks for location
 // again: Try again adds it, or, after GEO_WAIT_MS, the photo must be retaken
 // (the worker may have left the site).
@@ -1260,14 +1291,14 @@ function useGeoPhotos(part, draft, update, name) {
   const tag = useCallback(async (slot, photo, fix) => {
     const geo = { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, taken_at: photo.taken_at,
       source: photo.fallback ? 'camera_app' : 'camera', fresh: photo.fresh !== false }
-    const blob = await makeGeoPhoto(photo.blob, geo, name)
+    const made = await makeGeoPhoto(photo.blob, geo, name)
     update((d) => (d.photos[slot]?.at === photo.at
-      ? { ...d, photos: { ...d.photos, [slot]: { ...photo, blob, geo, uploaded: false, at: Date.now() } } } : d))
+      ? { ...d, photos: { ...d.photos, [slot]: { ...photo, ...made, raw: made.geo.address ? undefined : photo.blob, uploaded: false, at: Date.now() } } } : d))
   }, [name, update])
 
   // A photo just taken: shown at once, then its location is added.
   const take = useCallback(async (slot, blob, meta = {}, change = (d) => d) => {
-    const photo = { blob, uploaded: false, at: Date.now(), taken_at: new Date().toISOString(), taken_how: 'camera',
+    const photo = { blob, uploaded: false, at: Date.now(), taken_at: new Date().toISOString(), taken_how: 'camera', wantsGeo: true,
       fallback: !!meta.fallback, fresh: meta.fresh !== false }
     update((d) => { const n = change(d); return { ...n, photos: { ...n.photos, [slot]: photo } } })
     setBusy((n) => n + 1)
@@ -1582,57 +1613,37 @@ function PanelsEditor({ info, draft, slots, update }) {
 }
 
 // Structure, grouting, colour: the required photos, then up to 2 more. Camera
-// or gallery; nothing is stamped on them.
-function PhotoPartEditor({ part, draft, update }) {
+// or gallery.
+function PhotoPartEditor({ part, draft, update, name }) {
   const names = PHOTO_SLOT_NAMES[part]
+  const geo = useGeoPhotos(part, draft, update, name)
   return (
     <div className="space-y-3">
+      <LocationCard geo={geo} />
       {names.map((label, i) => {
         const slot = `photo_${i + 1}`
         return (
-          <PhotoSlot key={slot} label={label} required photo={draft.photos[slot]}
-            onPhoto={setPhoto(update, slot)} onRemove={removePhoto(update, slot)} />
+          <PhotoSlot key={slot} label={label} required photo={draft.photos[slot]} before={geo.allow} disabled={geo.busy}
+            onPhoto={setPhoto(update, slot, geo, name)} onRemove={removePhoto(update, slot)} />
         )
       })}
       {EXTRA_SLOTS.map((slot, i) => (
-        <PhotoSlot key={slot} label={`More photo ${i + 1} (optional)`} photo={draft.photos[slot]} compact
-          onPhoto={setPhoto(update, slot)} onRemove={removePhoto(update, slot)} />
+        <PhotoSlot key={slot} label={`More photo ${i + 1} (optional)`} photo={draft.photos[slot]} compact before={geo.allow} disabled={geo.busy}
+          onPhoto={setPhoto(update, slot, geo, name)} onRemove={removePhoto(update, slot)} />
       ))}
     </div>
   )
 }
 
-function WiringEditor({ draft, update }) {
-  // Where the site is, stored on the customer. Not compulsory here and never
-  // waited for: a photo taken with the camera notes the phone's location, but
-  // only where location is already allowed: this section never makes the phone ask.
-  const locator = useRef(null)
-  const locate = useCallback(async () => {
-    const allowed = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null)
-    if (allowed?.state === 'granted' && !locator.current) locator.current = startLocating()
-    return locator.current
-  }, [])
-  useEffect(() => {
-    locate()
-    return () => { locator.current?.stop(); locator.current = null }
-  }, [locate])
-  function addPhoto(slot) {
-    const save = setPhoto(update, slot)
-    return async (file, how) => {
-      await save(file, how)
-      if (how !== 'camera') return
-      const at = new Date().toISOString()
-      const fix = await (await locate())?.fix()
-      if (fix?.lat != null) {
-        update((d) => ({ ...d, location: { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, taken_at: at, source: 'camera' } }))
-      }
-    }
-  }
+// quiet: the Inverter section above already says that photos need location.
+function WiringEditor({ draft, update, name, quiet }) {
+  const geo = useGeoPhotos('wiring', draft, update, name)
   return (
     <div className="space-y-3">
+      {(!quiet || geo.busy || geo.waiting.length > 0) && <LocationCard geo={geo} />}
       {WIRING_SLOTS.map(([slot, label]) => (
-        <PhotoSlot key={slot} label={label} photo={draft.photos[slot]} compact
-          onPhoto={addPhoto(slot)} onRemove={removePhoto(update, slot)}>
+        <PhotoSlot key={slot} label={label} photo={draft.photos[slot]} compact before={geo.allow} disabled={geo.busy}
+          onPhoto={setPhoto(update, slot, geo, name)} onRemove={removePhoto(update, slot)}>
           {slot.startsWith('other_') && (
             <input type="text" maxLength={40} placeholder="What is it? (e.g. Earthing pit 2)"
               value={draft.labels?.[slot] || ''}

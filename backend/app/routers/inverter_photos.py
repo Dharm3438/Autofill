@@ -1,12 +1,14 @@
 """
-Inverter photos: the customer's own link (/photo/<token>, no login) to send one
-photo of the installed inverter, and the admin's page that sends the links,
+Inverter photos: the customer's own link (/photo/<token>, no login) to send two
+photos of the installed inverter (its front, its serial number sticker), and the admin's page that sends the links,
 checks the photos and marks them uploaded on the government portal.
 What is stored and what each state means: services/inverter_photo.py.
 
 Photos go straight from the browser to R2 (presigned PUT, a new file name each
-time, so an accepted photo can't be overwritten); a send carries only text and
-is checked against what is really in R2.
+time, so an accepted photo can't be overwritten). The browser adds the badges
+and joins the two into one file (utils/inverterPhoto.js): the phone has the full
+quality photos, and the server does no picture work. A send carries only text
+and is checked against what is really in R2.
 """
 import asyncio
 import re
@@ -42,7 +44,7 @@ _READ = {
     "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "INSTALLATION_CITY": 1,
     "DEALER_NAME": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1, "INVERTER_SR_NO": 1, "REGISTERED_DATE": 1,
     "SUBSIDY_APP_DATE": 1, "CONSUMER_APP_DATE": 1, "created_at": 1, "portal_found": 1, "on_hold": 1,
-    "installation_steps.key": 1, "installation_steps.status": 1, "inverter_photo": 1, "site_location": 1,
+    "installation_steps.key": 1, "installation_steps.status": 1, "inverter_photo": 1,
     "site.inverter.photos": 1, "site.inverter.sent_at": 1, "site.inverter.worker": 1,
 }
 
@@ -91,9 +93,10 @@ async def open_photo_link(token: str):
 async def _upload_urls(c: dict) -> dict:
     photo_id = secrets.token_hex(8)
     cid = str(c["_id"])
-    raw, stamped = await asyncio.to_thread(lambda: [
-        storage.presigned_put_url(ip.photo_key(cid, photo_id, r), UPLOAD_SECONDS, "image/jpeg") for r in (True, False)])
-    return {"id": photo_id, "raw": raw, "stamped": stamped}
+    urls = await asyncio.to_thread(lambda: {
+        k or "joined": storage.presigned_put_url(ip.photo_key(cid, photo_id, k), UPLOAD_SECONDS, "image/jpeg")
+        for k in (*ip.PARTS, "")})
+    return {"id": photo_id, **urls}
 
 
 @router.post("/{token}/upload-urls")
@@ -106,38 +109,37 @@ async def customer_upload_urls(token: str):
     return {"success": True, "data": await _upload_urls(c)}
 
 
-class PhotoIn(BaseModel):
-    id: str = Field(pattern=ip.PHOTO_ID_RE.pattern)
-    stamped: bool = False
+class PartIn(BaseModel):
     geo: Optional[dict] = None
     taken_at: Optional[str] = Field(default=None, max_length=40)
 
 
+class PhotoIn(BaseModel):
+    id: str = Field(pattern=ip.PHOTO_ID_RE.pattern)
+    front: PartIn
+    serial: PartIn
+
+
 async def _photo_doc(c: dict, body: PhotoIn, source: str) -> dict:
-    """The photo as stored, after checking its files really are in R2."""
+    """The photos as stored, after checking their files really are in R2."""
     cid = str(c["_id"])
-    raw = await asyncio.to_thread(storage.object_size, ip.photo_key(cid, body.id, True))
-    if raw is None:
-        raise HTTPException(status_code=422, detail="The photo hasn't finished uploading yet")
-    if raw > ip.MAX_RAW_BYTES:
+    keys = (*ip.PARTS, "")
+    sizes = dict(zip(keys, await asyncio.gather(*(
+        asyncio.to_thread(storage.object_size, ip.photo_key(cid, body.id, k)) for k in keys))))
+    if None in sizes.values():
+        raise HTTPException(status_code=422, detail="The photos haven't finished uploading yet")
+    if sizes[""] > ip.MAX_JOINED_BYTES or max(sizes[p] for p in ip.PARTS) > ip.MAX_RAW_BYTES:
         raise HTTPException(status_code=422, detail="The photo is too large")
-    geo = clean_geo(body.geo)
-    stamped = body.stamped and bool(geo) and not geo.get("missing")
-    if stamped:
-        size = await asyncio.to_thread(storage.object_size, ip.photo_key(cid, body.id))
-        if size is None:
-            raise HTTPException(status_code=422, detail="The photo hasn't finished uploading yet")
-        if size > ip.MAX_PHOTO_BYTES:
-            raise HTTPException(status_code=422, detail="The photo is too large")
-    return {"id": body.id, "stamped": stamped, "bytes": raw, "geo": geo, "taken_at": body.taken_at,
-            "sent_at": _now(), "source": source}
+    parts = {p: {"bytes": sizes[p], "geo": clean_geo(getattr(body, p).geo), "taken_at": getattr(body, p).taken_at}
+             for p in ip.PARTS}
+    return {"id": body.id, "parts": parts, "bytes": sizes[""], "sent_at": _now(), "source": source}
 
 
 async def _drop_old(c: dict, new_id: str) -> None:
     """The replaced photo's files. Best effort: the new one is already saved."""
     old = (c.get("inverter_photo") or {}).get("photo") or {}
     if old.get("id") and old["id"] != new_id:
-        keys = [ip.photo_key(str(c["_id"]), old["id"], r) for r in (True, False)]
+        keys = [ip.photo_key(str(c["_id"]), old["id"], k) for k in ((*ip.PARTS, "") if old.get("parts") else ("raw", ""))]
         try:
             await asyncio.to_thread(storage.delete_keys, keys)
         except Exception as e:
@@ -175,16 +177,15 @@ async def customer_send(token: str, body: PhotoIn):
 # ── The admin's page ──────────────────────────────────────────────────────────
 
 def _links(c: dict, photo: dict) -> list:
-    """[{key, label, url, raw_url}] to look at and download (R2 links)."""
+    """[{key, label, url}] to look at (R2 links): the joined file first, then
+    each photo as taken. A worker's two (badges on) are joined on the page."""
     cid = str(c["_id"])
     try:
         if photo["source"] == "worker":
-            names = {"label": "Serial label", "inverter": "Inverter"}
-            return [{"key": s, "label": names[s], "url": storage.presigned_url(site_photo_key(cid, "inverter", s))}
-                    for s in photo["slots"]]
-        raw = storage.presigned_url(ip.photo_key(cid, photo["id"], True))
-        return [{"key": "photo", "label": "Inverter", "raw_url": raw,
-                 "url": storage.presigned_url(ip.photo_key(cid, photo["id"])) if photo.get("stamped") else raw}]
+            return [{"key": k, "label": label, "url": storage.presigned_url(site_photo_key(cid, "inverter", slot))}
+                    for k, label, slot in (("front", "Inverter", "inverter"), ("serial", "Serial number", "label"))]
+        return [{"key": k or "joined", "label": label, "url": storage.presigned_url(ip.photo_key(cid, photo["id"], k))}
+                for k, label in (("", "Both, as uploaded"), ("front", "Inverter"), ("serial", "Serial number"))]
     except Exception as e:  # R2 not configured (dev)
         print(f"inverter photo link failed: {e}")
         return []
@@ -205,10 +206,9 @@ def _row(c: dict) -> dict:
         "wa": {k: (doc.get("wa") or {}).get(k) for k in ("status", "error")} if doc.get("wa") else None,
         "reason": (doc.get("retake") or {}).get("reason"),
         "uploaded_at": (doc.get("portal") or {}).get("at"),
-        "location": c.get("site_location"),
         "photo": photo and {
             "id": photo["id"], "source": photo["source"], "worker": photo.get("worker"), "sent_at": photo.get("sent_at"),
-            "taken_at": photo.get("taken_at"), "geo": photo.get("geo"), "has_location": ip.has_location(photo),
+            "parts": photo["parts"], "has_location": ip.has_location(photo),
             "files": _links(c, photo), "file_name": ip.file_name(c),
         },
     }
@@ -426,38 +426,24 @@ async def office_upload_urls(customer_id: str, _user=Depends(require(P.SITE_REVI
     return {"success": True, "data": await _upload_urls(await _customer(get_db(), customer_id))}
 
 
-class OfficePhotoIn(PhotoIn):
-    # The same photo with a location typed in: who sent it, and when, stays.
-    same_as: Optional[str] = None
-
-
 @admin_router.put("/{customer_id}/photo")
-async def office_photo(customer_id: str, body: OfficePhotoIn, user=Depends(require(P.SITE_REVIEW))):
-    """A photo the customer sent on WhatsApp, or a location typed in for the one
-    already here (from the installation photo). Marked as the office's: it is
-    where the site is, not what a phone measured."""
+async def office_photo(customer_id: str, body: PhotoIn, user=Depends(require(P.SITE_REVIEW))):
+    """The two photos, when the customer sent them another way. They get the
+    badge only from the GPS position inside the files, never a typed one."""
     db = get_db()
     c = await _customer(db, customer_id)
     if ip.state(c) == "uploaded":
         raise HTTPException(status_code=409, detail="Already uploaded on the portal. Undo that first.")
-    old = (c.get("inverter_photo") or {}).get("photo") or {}
-    if body.same_as and body.same_as != old.get("id"):
-        raise HTTPException(status_code=409, detail="A newer photo came in. Load the page again.")
     photo = await _photo_doc(c, body, "office")
-    if photo["geo"] and not photo["geo"].get("missing") and (body.geo or {}).get("source") == "office":
-        photo["geo"]["source"] = "office"
-    if body.same_as:
-        photo.update({k: old.get(k) for k in ("source", "sent_at", "taken_at")})
     await _save_photo(db, c, photo)
-    await activity.record("inverter_photo_added", user, customer=c,
-                          detail={"location": ip.has_location(photo), "location_only": bool(body.same_as)})
-    return {"success": True, "message": "Location added" if body.same_as else "Photo added"}
+    await activity.record("inverter_photo_added", user, customer=c, detail={"location": ip.has_location(photo)})
+    return {"success": True, "message": "Photos added"}
 
 
 class CheckIn(BaseModel):
     photo_id: str
     ok: bool
-    reason: Optional[Literal["serial", "blurry", "wrong", "far"]] = None
+    reason: Optional[Literal["serial", "blurry", "wrong", "far", "location"]] = None
 
 
 @admin_router.put("/{customer_id}/check")

@@ -9,14 +9,21 @@ What is kept on the customer, as `inverter_photo` (never in customer answers):
   sent_at, sent_by, via, sends the link went out (whatsapp by hand | msg91 | copy)
   wa {status, request_id, error, at}   the last MSG91 send
   opened_at                    the customer opened it
-  photo {id, stamped, bytes, geo, taken_at, sent_at, source customer|office}
+  photo {id, parts {front, serial: {bytes, geo, taken_at}}, bytes, sent_at,
+         source customer|office}
+                               two photos (the inverter's front, its serial
+                               number sticker), joined side by side into the one
+                               file the portal takes
   checked {at, by, photo_id}   the office accepted THAT photo
   retake {at, by, photo_id, reason}    the office wants another one
   portal {at, by}              uploaded on the government portal
 
 `checked` and `retake` name the photo they are about, so a new photo is always
-looked at again. A worker's inverter photo (site link) counts too when the
-customer has sent none: nothing here ever changes `site` or a step.
+looked at again. A worker's two inverter photos (site link) count too when the
+customer has sent none, but only with the geo-tag badge made as they were taken
+(geo.badge): older ones, some with a location copied from the installation
+photo, don't, and neither does a single photo sent before there were two. Those
+customers are asked through their link. Nothing here ever changes `site` or a step.
 
 Pure functions (no database), so they can be tested on their own. `by` is a
 user id, never a name (services/user_rename.py).
@@ -30,9 +37,9 @@ from ..models.work_rules import IMPLIED_BY, Work
 STATES = ("not_sent", "sent", "opened", "retake", "received", "checked", "uploaded")
 # Still waiting for a (good) photo.
 PENDING = ("not_sent", "sent", "opened", "retake")
-RETAKE_REASONS = ("serial", "blurry", "wrong", "far")
-MAX_PHOTO_BYTES = 400 * 1024    # the stamped photo (what goes to the portal)
-MAX_RAW_BYTES = 1024 * 1024     # the photo as taken, without the strip
+PARTS = ("front", "serial")     # the two photos, in the order they are joined
+MAX_JOINED_BYTES = 600 * 1024   # both, side by side (what goes to the portal)
+MAX_RAW_BYTES = 1024 * 1024     # one photo as taken, without the badge
 PHOTO_ID_RE = re.compile(r"^[a-f0-9]{16}$")
 
 # Who is on the list, for MongoDB (`installed` makes the final call): the
@@ -45,26 +52,34 @@ def installed(c: dict) -> bool:
     return Work(merge_steps(c.get("installation_steps"))).reached("inverter")
 
 
-def photo_key(customer_id: str, photo_id: str, raw: bool = False) -> str:
-    return f"customers/{customer_id}/inverter_photo/{photo_id}{'_raw' if raw else ''}.jpg"
+def photo_key(customer_id: str, photo_id: str, part: str = "") -> str:
+    """The joined file, or one photo as taken (`part`; "raw" = a single photo of before)."""
+    return f"customers/{customer_id}/inverter_photo/{photo_id}{'_' + part if part else ''}.jpg"
 
 
 def worker_photo(c: dict) -> dict | None:
-    """The worker's inverter photo from the site link: the serial label when
-    there is one (the portal wants the serial readable), else the inverter."""
+    """The worker's inverter photo and serial label from the site link, when both
+    carry the badge."""
     doc = (c.get("site") or {}).get("inverter") or {}
     photos = doc.get("photos") or {}
-    slots = [s for s in ("label", "inverter") if photos.get(s)]
-    if not slots:
-        return None
-    meta = photos[slots[0]] if isinstance(photos[slots[0]], dict) else {}
-    return {"id": f"site:{doc.get('sent_at') or ''}", "source": "worker", "slots": slots,
-            "geo": meta.get("geo"), "taken_at": meta.get("taken_at"), "sent_at": doc.get("sent_at"),
-            "worker": doc.get("worker")}
+    parts = {}
+    for part, slot in zip(PARTS, ("inverter", "label")):
+        meta = photos.get(slot)
+        if not isinstance(meta, dict) or not (meta.get("geo") or {}).get("badge"):
+            return None
+        parts[part] = {"geo": meta["geo"], "taken_at": meta.get("taken_at")}
+    return {"id": f"site:{doc.get('sent_at') or ''}", "source": "worker", "parts": parts,
+            "sent_at": doc.get("sent_at"), "worker": doc.get("worker")}
+
+
+def own_photo(c: dict) -> dict | None:
+    """The two photos from the customer's link or added by the office."""
+    photo = (c.get("inverter_photo") or {}).get("photo")
+    return photo if photo and photo.get("parts") else None
 
 
 def current_photo(c: dict) -> dict | None:
-    return (c.get("inverter_photo") or {}).get("photo") or worker_photo(c)
+    return own_photo(c) or worker_photo(c)
 
 
 def state(c: dict) -> str:
@@ -84,7 +99,8 @@ def state(c: dict) -> str:
 
 
 def has_location(photo: dict | None) -> bool:
-    return bool(photo) and (photo.get("geo") or {}).get("lat") is not None
+    """Both photos carry one."""
+    return bool(photo) and all(((photo["parts"].get(p) or {}).get("geo") or {}).get("lat") is not None for p in PARTS)
 
 
 def good_phone(phone) -> bool:

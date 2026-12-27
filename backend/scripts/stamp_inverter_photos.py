@@ -1,4 +1,7 @@
 """
+RETIRED: a location is no longer copied onto a photo (every badge is made on the
+phone, from its own GPS: frontend/src/utils/geoStamp.js). Kept for `undo`.
+
 Put a small geo-tag on the inverter photos (inverter + serial label) sent from
 the site link before they were geo-tagged on the phone.
 

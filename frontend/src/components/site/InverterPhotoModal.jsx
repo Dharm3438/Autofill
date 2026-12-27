@@ -4,25 +4,26 @@ import toast from 'react-hot-toast'
 import { checkInverterPhoto, officePhotoUrls, saveOfficePhoto } from '../../api/inverterPhotos'
 import { apiError } from '../../utils/authForm'
 import { readExifGps } from '../../utils/exifGps'
-import { RETAKE, parseLatLng, shrinkInverterPhoto, uploadInverterPhoto } from '../../utils/inverterPhoto'
+import { PARTS, RETAKE, shrinkInverterPhoto, uploadInverterPhotos } from '../../utils/inverterPhoto'
 import PhotoViewer from './PhotoViewer'
 
-// One customer's inverter photo: look at it, accept it or ask for another, add
-// a photo they sent on WhatsApp, type the location when the photo has none.
+// One customer's two inverter photos (joined, as the portal gets them): look,
+// accept or ask for new ones, or add two they sent another way. A location is
+// never typed in: the badge shows only what a phone measured.
 // `onChanged(next)`: reload the list (next = go on to the next photo).
 
 const btn = 'inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-gray-200 dark:border-white/10 text-[13px] font-semibold text-gray-800 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40'
 const main = 'inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-[#1a3a2a] dark:bg-emerald-600 text-white text-[13px] font-semibold disabled:opacity-40'
 
+const NAME = { front: 'Inverter', serial: 'Serial number' }
+
 export default function InverterPhotoModal({ row, onClose, onChanged, onDownload }) {
   const [busy, setBusy] = useState(null)
   const [big, setBig] = useState(null)
-  const known = row.location ? `${row.location.lat}, ${row.location.lng}` : ''
-  const [place, setPlace] = useState(known)
-  const [added, setAdded] = useState(null)   // {raw, url, exif}: picked here, not saved yet
+  const [added, setAdded] = useState(null)   // {front, serial}: {raw, url, exif}, picked here, not saved yet
+  const slot = useRef('front')
   const file = useRef(null)
   const p = row.photo
-  const own = p && p.source !== 'worker'
   const locked = row.state === 'uploaded'
 
   useEffect(() => {
@@ -30,7 +31,6 @@ export default function InverterPhotoModal({ row, onClose, onChanged, onDownload
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [big, busy, onClose])
-  useEffect(() => () => { if (added) URL.revokeObjectURL(added.url) }, [added])
 
   async function act(key, fn, ok, next) {
     setBusy(key)
@@ -53,48 +53,36 @@ export default function InverterPhotoModal({ row, onClose, onChanged, onDownload
     try {
       const exif = await readExifGps(f)
       const raw = await shrinkInverterPhoto(f)
-      if (exif.lat != null) setPlace(`${exif.lat.toFixed(6)}, ${exif.lng.toFixed(6)}`)
-      setAdded({ raw, exif, url: URL.createObjectURL(raw) })
+      setAdded((a) => ({ ...a, [slot.current]: { raw, exif, url: URL.createObjectURL(raw) } }))
     } catch (err) {
       toast.error(err.message)
     }
   }
 
-  function typed() {
-    if (!place.trim()) return null
-    const at = parseLatLng(place)
-    if (!at) throw new Error('Type the location as latitude, longitude, for example 20.461234, 75.012345')
-    return at
-  }
+  const choose = (part) => { slot.current = part; file.current.click() }
 
   const saveAdded = () => act('add', async () => {
-    const at = typed()
-    const fromExif = at && added.exif.lat != null && Math.abs(at.lat - added.exif.lat) < 1e-5 && Math.abs(at.lng - added.exif.lng) < 1e-5
-    const geo = at ? { ...at, source: fromExif ? 'gallery' : 'office', taken_at: added.exif.taken_at || null }
-      : { missing: true, reason: 'Added by the office', taken_at: added.exif.taken_at || null }
-    await saveOfficePhoto(row.id, await uploadInverterPhoto(added.raw, geo, row.name, async () => (await officePhotoUrls(row.id)).data.data))
-  }, 'Photo added', false)
-
-  const saveLocation = () => act('place', async () => {
-    const at = typed()
-    if (!at) throw new Error('Type the latitude and longitude first')
-    const res = await fetch(p.files[0].raw_url, { cache: 'no-store' })
-    if (!res.ok) throw new Error('Could not load the photo')
-    const raw = new Blob([await res.blob()], { type: 'image/jpeg' })
-    const body = await uploadInverterPhoto(raw, { ...at, source: 'office', taken_at: p.taken_at }, row.name,
-      async () => (await officePhotoUrls(row.id)).data.data)
-    await saveOfficePhoto(row.id, { ...body, same_as: p.id })
-  }, 'Location added', false)
+    const both = Object.fromEntries(PARTS.map((k) => {
+      const { raw, exif } = added[k]
+      const taken_at = exif.taken_at || null
+      const geo = exif.lat != null ? { lat: exif.lat, lng: exif.lng, source: 'gallery', taken_at }
+        : { missing: true, reason: 'none in the file added by the office', source: 'gallery', taken_at }
+      return [k, { raw, geo, taken_at, camera: { make: exif.make, model: exif.model } }]
+    }))
+    await saveOfficePhoto(row.id, await uploadInverterPhotos(both, row.name, async () => (await officePhotoUrls(row.id)).data.data))
+  }, 'Photos added', false)
 
   const check = (ok, reason) => act(reason || 'ok', () => checkInverterPhoto(row.id, { photo_id: p.id, ok, reason }),
-    ok ? 'Photo accepted' : 'Needs a new photo: send the link again', true)
+    ok ? 'Photos accepted' : 'Needs new photos: send the link again', true)
 
-  const items = added ? [{ key: 'new', label: 'New photo (not saved yet)', url: added.url }] : p?.files || []
+  const items = added ? PARTS.filter((k) => added[k]).map((k) => ({ key: k, label: NAME[k], url: added[k].url })) : p?.files || []
+  const joined = !added && items[0]?.key === 'joined'
   const from = !p ? '' : p.source === 'worker' ? `From ${p.worker || 'the worker'} (site link)` : p.source === 'customer' ? 'From the customer' : 'Added by the office'
-  const g = p?.geo
-  const where = !p ? '' : p.has_location
-    ? `${g.lat.toFixed(6)}, ${g.lng.toFixed(6)}${g.accuracy ? ` (±${g.accuracy} m)` : ''}${g.source === 'office' ? ' · typed by the office' : g.source === 'site' ? ' · site location' : g.source === 'gallery' ? ' · from the photo file' : ''}`
-    : `No location${g?.reason ? `: ${g.reason}` : ''}`
+  const where = (k) => {
+    const g = p.parts[k]?.geo
+    return g?.lat != null ? `${g.lat.toFixed(6)}, ${g.lng.toFixed(6)}${g.accuracy ? ` (±${g.accuracy} m)` : ''}${g.source === 'gallery' ? ', from the photo file' : ''}`
+      : `no location${g?.reason ? ` (${g.reason})` : ''}`
+  }
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center sm:p-4" onClick={() => !busy && onClose()}>
@@ -111,32 +99,30 @@ export default function InverterPhotoModal({ row, onClose, onChanged, onDownload
 
         <div className="p-5 space-y-4">
           {items.length > 0 ? (
-            <div className={`grid gap-3 ${items.length > 1 ? 'sm:grid-cols-2' : ''}`}>
-              {items.map((f, i) => (
+            <div className={`grid gap-3 ${items.length > 1 && !joined ? 'sm:grid-cols-2' : ''}`}>
+              {(joined ? items.slice(0, 1) : items).map((f, i) => (
                 <button key={f.key} type="button" onClick={() => setBig(i)} title="Open big, zoom to read the serial" className="block">
-                  <img src={f.url} alt={f.label} className="w-full max-h-[48vh] object-contain rounded-xl bg-black/90" />
+                  <img src={f.url} alt={f.label} className="w-full max-h-[56vh] object-contain rounded-xl bg-black/90" />
                 </button>
               ))}
             </div>
           ) : <p className="py-10 text-center text-sm text-gray-500 dark:text-gray-400">No photo yet.</p>}
           {p && !added && (
             <p className={`text-[13px] flex items-start gap-1.5 ${p.has_location ? 'text-gray-600 dark:text-gray-300' : 'text-amber-700 dark:text-amber-400'}`}>
-              <MapPin className="w-4 h-4 shrink-0 mt-px" /><span>{from} · {where}</span>
+              <MapPin className="w-4 h-4 shrink-0 mt-px" /><span>{from}. {PARTS.map((k) => `${NAME[k]}: ${where(k)}`).join(' · ')}</span>
             </p>
           )}
 
-          {!locked && (added || (own && !p.has_location)) && (
-            <label className="block text-[13px]">
-              <span className="block mb-1 text-gray-600 dark:text-gray-300">Site location (latitude, longitude), from this customer&apos;s installation photo{added ? '. Leave blank if not known.' : ''}</span>
-              <input value={place} onChange={(e) => setPlace(e.target.value)} placeholder="20.461234, 75.012345"
-                className="w-full sm:w-80 h-9 px-3 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 font-mono" />
-            </label>
+          {added && (
+            <div className="flex flex-wrap items-center gap-2">
+              {PARTS.map((k) => <button key={k} type="button" className={btn} disabled={!!busy} onClick={() => choose(k)}>{added[k] ? <Check className="w-4 h-4 text-emerald-600" /> : <ImagePlus className="w-4 h-4" />}{NAME[k]} photo</button>)}
+              <span className="text-[12.5px] text-gray-500 dark:text-gray-400">The badge is added only when the file has its GPS position. WhatsApp removes it: the customer&apos;s link keeps it.</span>
+            </div>
           )}
-
           <div className="flex flex-wrap gap-2">
             {added ? (
               <>
-                <button type="button" className={main} disabled={!!busy} onClick={saveAdded}>{busy === 'add' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}Save photo</button>
+                <button type="button" className={main} disabled={!!busy || !PARTS.every((k) => added[k])} onClick={saveAdded}>{busy === 'add' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}Save both</button>
                 <button type="button" className={btn} disabled={!!busy} onClick={() => setAdded(null)}>Cancel</button>
               </>
             ) : (
@@ -144,11 +130,8 @@ export default function InverterPhotoModal({ row, onClose, onChanged, onDownload
                 {['received', 'retake'].includes(row.state) && p && (
                   <button type="button" className={main} disabled={!!busy} onClick={() => check(true)}>{busy === 'ok' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}Serial is readable: accept</button>
                 )}
-                {!locked && own && !p.has_location && (
-                  <button type="button" className={btn} disabled={!!busy || !place.trim()} onClick={saveLocation}>{busy === 'place' ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4" />}Add this location</button>
-                )}
                 {p && <button type="button" className={btn} disabled={!!busy} onClick={() => onDownload([row])}><Download className="w-4 h-4" />Download</button>}
-                {!locked && <button type="button" className={btn} disabled={!!busy} onClick={() => file.current.click()}><ImagePlus className="w-4 h-4" />{p ? 'Use another photo' : 'Add a photo'}</button>}
+                {!locked && <button type="button" className={btn} disabled={!!busy} onClick={() => setAdded({})}><ImagePlus className="w-4 h-4" />{p ? 'Use other photos' : 'Add photos'}</button>}
               </>
             )}
           </div>
@@ -156,7 +139,7 @@ export default function InverterPhotoModal({ row, onClose, onChanged, onDownload
 
           {p && !added && ['received', 'checked'].includes(row.state) && (
             <div className="pt-3 border-t border-gray-100 dark:border-white/10">
-              <p className="text-[13px] font-semibold mb-2">Not good? Ask for a new photo:</p>
+              <p className="text-[13px] font-semibold mb-2">Not good? Ask for new photos:</p>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(RETAKE).map(([k, v]) => (
                   <button key={k} type="button" disabled={!!busy} onClick={() => check(false, k)} className={`${btn} !text-red-700 dark:!text-red-300`}>{busy === k && <Loader2 className="w-4 h-4 animate-spin" />}{v.label}</button>
