@@ -109,3 +109,9 @@ export function dcrDoneMessage(c) {
     .filter(([, v]) => v).map(([label, v]) => `*${label}:* ${v}`)
   return ['*DCR DONE*', '', 'The DCR is done for this customer:', '', ...lines].join('\n')
 }
+
+// The page's controls and table cells, shared by its views.
+export const control = 'h-9 bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 rounded-lg text-[13px] text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#1a3a2a]/20 dark:focus:ring-emerald-500/30 focus:border-[#1a3a2a] dark:focus:border-emerald-500/50'
+export const selectCls = (active) => `${control} pl-2.5 pr-7 ${active ? '!border-amber-400 bg-amber-50/60 dark:!border-amber-400/60 dark:bg-amber-500/10' : ''}`
+export const th = 'px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 bg-gray-50/80 dark:bg-white/[.03] border-b border-gray-200 dark:border-white/10'
+export const td = 'px-3 py-2.5 align-middle border-b border-gray-100 dark:border-white/5'

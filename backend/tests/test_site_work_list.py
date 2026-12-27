@@ -123,6 +123,58 @@ class SiteWorkListTest(_SiteBase):
         with self.assertRaises(Exception):
             run(site.site_work_team(self.admin, date_from="2026-13-40"))
 
+    def days(self, **kw):
+        return run(site.site_work_days(self.admin, **kw))["data"]
+
+    def test_days_list_every_job_on_the_day_it_was_done(self):
+        today = local_today()
+        yesterday, older = (today - timedelta(days=1)).isoformat(), (today - timedelta(days=5)).isoformat()
+        today = today.isoformat()
+        now = datetime.now(timezone.utc).isoformat()
+        done = lambda key, day, who, **kw: {"key": key, "status": "done", "completed_date": day, "performed_by": who, **kw}  # noqa: E731
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {
+            "site.last_sent_at": now,
+            # Wiring done yesterday, photos sent today; the inverter today.
+            "site.wiring": {"worker": "Sunil", "work_day": yesterday, "sent_at": now, "first_sent_at": now, "photos": {}},
+            "site.inverter": {"worker": "Sunil", "work_day": today, "sent_at": now, "serial": {"value": "X9"}},
+            "installation_steps": [
+                done("structure", yesterday, "Ramesh"), done("painting", older, "Ramesh"),
+                done("inverter", yesterday, "Sunil"),            # its photos came: counted once, on their day
+                done("panels", None, "Anil", ticked_at=now),     # no date: the day it was ticked
+                done("net_meter", today, "Anil")]}})             # not site work
+        rows = self.days()["rows"]
+        got = [(r["day"], r["worker"], r["photos"], [j["part"] for j in r["jobs"]]) for r in rows]
+        self.assertCountEqual(got, [
+            (today, "Sunil", True, ["inverter"]), (today, "Anil", False, ["panels"]),
+            (yesterday, "Sunil", True, ["wiring"]), (yesterday, "Ramesh", False, ["structure"])])
+        self.assertEqual([r["day"] for r in rows], [today, today, yesterday, yesterday])
+        jobs = {j["part"]: j for r in rows for j in r["jobs"]}
+        self.assertEqual((jobs["wiring"]["late"], jobs["inverter"]["late"]), (today, None))
+        self.assertEqual(jobs["panels"]["units"], 2)
+        self.assertEqual(self.days()["workers"], ["Anil", "Ramesh", "Sunil"])
+        self.assertEqual(len(self.days(worker="Sunil")["rows"]), 2)
+        self.assertEqual(self.days(search="nobody at all")["rows"], [])
+        self.assertEqual([j["part"] for r in self.days(date_from=older, date_to=older)["rows"] for j in r["jobs"]],
+                         ["painting"])
+
+    def test_days_wiring_ticked_over_two_days_names_the_steps(self):
+        today = local_today()
+        keys = site.PART_STEPS["wiring"]
+        steps = [{"key": k, "status": "done", "performed_by": "Sunil",
+                  "completed_date": (today - timedelta(days=int(i == 0))).isoformat()} for i, k in enumerate(keys)]
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"installation_steps": steps}})
+        named = [len(r["jobs"][0]["steps"]) for r in self.days()["rows"]]
+        self.assertEqual(named, [len(keys) - 1, 1])
+        self.raw.customers.update_one({"_id": self.oid}, {"$set": {"installation_steps": [
+            {**s, "completed_date": today.isoformat()} for s in steps]}})
+        self.assertEqual([r["jobs"][0]["steps"] for r in self.days()["rows"]], [None])
+
+    def test_days_refuses_bad_periods(self):
+        for kw in ({"date_from": "2026-12-05", "date_to": "2026-12-01"}, {"date_from": "2026-01-01", "date_to": "2026-12-01"},
+                   {"date_from": "x"}):
+            with self.assertRaises(Exception):
+                self.days(**kw)
+
 
 if __name__ == "__main__":
     unittest.main()
