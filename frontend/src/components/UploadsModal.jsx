@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
-import { X, Upload, Check, Eye, Trash2, Loader2, Image, FileText, Stamp, Camera } from 'lucide-react'
+import { X, Upload, Check, Eye, Trash2, Loader2, Image, FileText, Stamp, Camera, MessageCircle } from 'lucide-react'
 import { getUploadStatus, uploadDocument, previewUpload, getUploadLink, deleteUpload } from '../api/uploads'
 import toast from 'react-hot-toast'
 import { shrinkPhoto } from '../utils/shrinkImage'
+import { openWhatsApp } from '../utils/share'
 import FullScreenCamera from './FullScreenCamera'
 
 const SLOTS = [
@@ -43,7 +44,9 @@ function fitsSlot(file, accept) {
 const dragHasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files')
 
 // `only` = show just those slots (e.g. ['dcr'] from the Site work review).
-export default function UploadsModal({ customer, onClose, onChanged, only }) {
+// `dcrMessage` = once the DCR is uploaded, a button shares this text on
+// WhatsApp (Site work only).
+export default function UploadsModal({ customer, onClose, onChanged, only, dcrMessage }) {
   const slots = only ? SLOTS.filter((s) => only.includes(s.kind)) : SLOTS
   const [status, setStatus] = useState({ installation: false, np_stamp: false, dcr: false })
   // False until the first status load succeeds — until then `status` is a
@@ -312,6 +315,13 @@ export default function UploadsModal({ customer, onClose, onChanged, only }) {
               </div>
             )
           })}
+          {/* Text only, no file: WhatsApp opens and asks which chat or group */}
+          {dcrMessage && status.dcr && !busy['dcr:upload'] && (
+            <button type="button" onClick={() => openWhatsApp('', dcrMessage)}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-[#1a3a2a] text-white hover:bg-[#2d5a3d] dark:bg-emerald-600 dark:hover:bg-emerald-500 transition-colors">
+              <MessageCircle className="w-4 h-4" /> Share on WhatsApp: DCR done
+            </button>
+          )}
         </div>
 
         {cameraOpen && (

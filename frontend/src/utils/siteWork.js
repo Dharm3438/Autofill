@@ -102,3 +102,10 @@ export function periodRange(key, custom = {}) {
   if (key === 'custom') return [custom.from || t, custom.to || t]
   return [`${t.slice(0, 8)}01`, t]   // this month
 }
+
+// "DCR done" for WhatsApp (Site work → Upload DCR, once it is uploaded); blank details are left out.
+export function dcrDoneMessage(c) {
+  const lines = [['Name', c.name], ['Consumer no', c.consumer_no], ['City', c.city], ['Dealer', c.dealer]]
+    .filter(([, v]) => v).map(([label, v]) => `*${label}:* ${v}`)
+  return ['*DCR DONE*', '', 'The DCR is done for this customer:', '', ...lines].join('\n')
+}

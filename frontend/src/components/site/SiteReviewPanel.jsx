@@ -15,7 +15,7 @@ import PhotoViewer from './PhotoViewer'
 import ResetSiteModal from './ResetSiteModal'
 import { RESET_SCOPES } from '../../utils/siteReset'
 import { useConfirm } from '../../utils/useConfirm'
-import { PART_LABELS, ddmm, day, jobStateText, when } from '../../utils/siteWork'
+import { PART_LABELS, dcrDoneMessage, ddmm, day, jobStateText, when } from '../../utils/siteWork'
 
 // Site work → one customer (opens from a row): the customer's basics, what
 // needs a look, a line per job, the workers' open links (Copy / Cancel), then
@@ -601,7 +601,7 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
           onClose={() => setManage(false)} onChanged={() => { load(); onChanged() }} />
       )}
       {uploadDcr && (
-        <UploadsModal only={['dcr']} customer={{ id: customerId, CONSUMER_NAME: c.name }}
+        <UploadsModal only={['dcr']} dcrMessage={dcrDoneMessage(c)} customer={{ id: customerId, CONSUMER_NAME: c.name }}
           onClose={() => { setUploadDcr(false); load(); onChanged() }} />
       )}
       {dialog}
