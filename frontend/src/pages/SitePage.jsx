@@ -10,7 +10,7 @@ import FullScreenCamera from '../components/FullScreenCamera'
 import PhotoViewer from '../components/site/PhotoViewer'
 import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
 import { readExifGps } from '../utils/exifGps'
-import { makeGeoPhoto, placeOf, startLocating } from '../utils/geoStamp'
+import { makeGeoPhoto, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { openWhatsApp } from '../utils/share'
 import { useBackClose } from '../utils/backClose'
@@ -153,26 +153,28 @@ function Thumb({ photo, className = '', label = 'Photo' }) {
   )
 }
 
-function PhotoButtons({ onPhoto, camera = true, title, again = false }) {
+function PhotoButtons({ onPhoto, camera = true, gallery = true, title, again = false, disabled = false }) {
   const fileRef = useRef(null)
   const [open, setOpen] = useState(false)
   return (
     <>
       <div className="flex gap-2">
         {camera && (
-          <button type="button" onClick={() => setOpen(true)} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm`}>
+          <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={`${BTN_PRIMARY} flex-1 py-2.5 text-sm disabled:opacity-40`}>
             {again ? <RotateCcw className="w-4 h-4" /> : <Camera className="w-4 h-4" />} {again ? 'Retake' : 'Camera'}
           </button>
         )}
-        <button type="button" onClick={() => fileRef.current?.click()} className={`${BTN_SECONDARY} flex-1 py-2.5 text-sm`}>
-          <ImageIcon className="w-4 h-4" /> Gallery
-        </button>
+        {gallery && (
+          <button type="button" onClick={() => fileRef.current?.click()} className={`${BTN_SECONDARY} flex-1 py-2.5 text-sm`}>
+            <ImageIcon className="w-4 h-4" /> Gallery
+          </button>
+        )}
         <input ref={fileRef} type="file" accept="image/*" className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f, 'gallery') }} />
       </div>
       {open && (
         <FullScreenCamera title={title} onClose={() => setOpen(false)}
-          onCapture={(file) => { setOpen(false); onPhoto(file, 'camera') }} />
+          onCapture={(file, meta) => { setOpen(false); onPhoto(file, 'camera', meta) }} />
       )}
     </>
   )
@@ -191,7 +193,7 @@ function EmptyPhoto({ text, children }) {
   )
 }
 
-function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, children }) {
+function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, gallery = true, disabled = false, children }) {
   return (
     <div className={`${CARD} p-4`}>
       <div className="flex items-center justify-between gap-2 mb-1">
@@ -206,7 +208,7 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
           <Thumb photo={photo} label={label} className="w-full h-64 mb-3" />
           {!readOnly && (
             <div className="flex gap-2">
-              <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} again /></div>
+              <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} again /></div>
               <button type="button" onClick={onRemove} className={`${BTN_DANGER} px-3 text-sm`} aria-label="Remove photo">
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -216,10 +218,10 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
       ) : readOnly ? (
         <div className="text-sm text-[#9399aa]">No photo</div>
       ) : compact ? (
-        <PhotoButtons onPhoto={onPhoto} title={label} />
+        <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} />
       ) : (
-        <EmptyPhoto text="Take it with the camera, or pick one from the gallery">
-          <PhotoButtons onPhoto={onPhoto} title={label} />
+        <EmptyPhoto text={gallery ? 'Take it with the camera, or pick one from the gallery' : 'Take it here with the camera'}>
+          <PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} />
         </EmptyPhoto>
       )}
     </div>
@@ -291,6 +293,19 @@ async function prepPhoto(file, slot, how = 'camera') {
   return { blob: out, uploaded: false, at: Date.now(), ...taken }
 }
 
+// Photos that must be taken with the phone's location on (the server refuses
+// them without it: GEO_SLOTS in services/site_capture.py).
+const GEO_SLOTS = { panels: ['installation'], inverter: ['inverter', 'label'] }
+
+// Taken on this phone, but its location isn't on it yet: kept here, never uploaded.
+function needsGeo(part, slot, photo) {
+  return !!GEO_SLOTS[part]?.includes(slot) && !!photo?.blob && photo.geo?.lat == null
+}
+
+function unlocated(part, draft) {
+  return (GEO_SLOTS[part] || []).filter((slot) => needsGeo(part, slot, draft.photos?.[slot]))
+}
+
 // What Send needs before it can go.
 function missing(part, draft, slots) {
   if (PHOTO_PARTS.includes(part)) {
@@ -302,12 +317,14 @@ function missing(part, draft, slots) {
     const out = []
     if (empty.length) out.push(`Panel ${empty.slice(0, 5).join(', ')}${empty.length > 5 ? '…' : ''} not scanned`)
     if (!draft.photos.installation) out.push('Customer installation photo')
+    if (unlocated(part, draft).length) out.push('Location (GPS) for the installation photo')
     return out
   }
   if (part === 'inverter') {
     // Serial and inverter photo are optional for now: either one is enough.
     if (draft.serial?.how === 'photo' && !draft.photos.label) return ['Photo of the inverter label']
     if (!draft.serial && !draft.photos.inverter) return ['Inverter serial or inverter photo']
+    if (unlocated(part, draft).length) return ['Location (GPS) for the inverter photos']
     return []
   }
   return []
@@ -359,16 +376,14 @@ function partPayload(part, draft, slots) {
   // The label picture goes for a scanned serial too (the frame the code was read from), so the office can cross-check it.
   const p = { ...(draft.photos.label ? { label: true } : {}),
     ...(draft.photos.inverter ? { inverter: true } : {}) }
-  return { serial: draft.serial?.how === 'photo' ? { how: 'photo' } : draft.serial, photos: p }
+  const photoGeo = Object.fromEntries(Object.keys(p).map((slot) => [slot, geoPayload(draft.photos[slot])]).filter(([, g]) => g))
+  return { serial: draft.serial?.how === 'photo' ? { how: 'photo' } : draft.serial, photos: p, photo_geo: photoGeo }
 }
 
-// Where the installation photo was taken, for the office (only for a photo
-// taken here; a resend with the photo already sent keeps the stored one).
+// Where a photo was taken, for the office (only for one taken here; a resend
+// with the photo already sent keeps the stored one).
 function geoPayload(photo) {
-  const g = photo?.geo
-  if (!g) return undefined
-  const { pending, error, ...rest } = g   // eslint-disable-line no-unused-vars
-  return g.lat != null ? rest : { ...rest, lat: null, lng: null, reason: error || 'No location' }
+  return photo?.geo?.lat != null ? photo.geo : undefined
 }
 
 // The photos a send uses (unused ones, e.g. a label photo for a slot scanned
@@ -426,7 +441,6 @@ export default function SitePage() {
   const draftsRef = useRef({})
   const urlCache = useRef({})                         // "part/slot" -> R2 upload link
   const uploads = useRef({})                          // "part/slot" -> {at, promise}
-  const restamping = useRef(false)
 
   const load = useCallback(async () => {
     try {
@@ -547,23 +561,6 @@ export default function SitePage() {
     })
   }, [token, device, putPhoto])
 
-  // Installation photo taken without signal: add the address and map now.
-  const restamp = useCallback(async () => {
-    const d = draftsRef.current.panels
-    const inst = d?.photos?.installation
-    if (restamping.current || !inst || inst.uploaded || !inst.geo?.pending || !inst.raw) return
-    restamping.current = true
-    try {
-      const again = await makeGeoPhoto(inst.raw, inst.geo, info?.customer?.name).catch(() => null)
-      const now = draftsRef.current.panels
-      if (again && !again.geo.pending && now?.photos?.installation?.at === inst.at) {
-        commit('panels', { ...now, photos: { ...now.photos, installation: { ...inst, blob: again.blob, geo: again.geo, at: Date.now() } } })
-      }
-    } finally {
-      restamping.current = false
-    }
-  }, [commit, info])
-
   // Background: a new photo starts uploading a moment after it is taken.
   useEffect(() => {
     if (!customerId || !info || !worker) return undefined
@@ -575,9 +572,8 @@ export default function SitePage() {
         if (sent && !sent.mine && !sent.owner_cleared) continue   // someone else's
         const d = draftsRef.current[p]
         if (!d?.changed || d.pending) continue                     // Send is on it
-        if (p === 'panels') await restamp()
         const list = Object.entries(draftsRef.current[p]?.photos || {})
-          .filter(([slot, ph]) => ph.blob && !ph.uploaded && !(slot === 'installation' && ph.geo?.pending))
+          .filter(([slot, ph]) => ph.blob && !ph.uploaded && !needsGeo(p, slot, ph))
           .map(([slot]) => slot)
         try {
           await uploadSlots(p, list)
@@ -588,7 +584,7 @@ export default function SitePage() {
       if (failed) setTimeout(() => setBgTick((n) => n + 1), BG_RETRY_MS)
     }, BG_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [drafts, customerId, info, worker, bgTick, restamp, uploadSlots])
+  }, [drafts, customerId, info, worker, bgTick, uploadSlots])
 
   // ── Send: whatever is not uploaded yet, then the part (retried until it goes) ──
   const trySend = useCallback(async (p) => {
@@ -596,7 +592,6 @@ export default function SitePage() {
     const set = (state, message = '') => setSending((s) => ({ ...s, [p]: { state, message } }))
     commit(p, { ...draftsRef.current[p], pending: true })
     try {
-      if (p === 'panels') await restamp()
       let d = draftsRef.current[p]
       const n = p === 'panels' ? slots(d) : 0
       const need = photosToSend(p, d, n).filter((slot) => d.photos[slot] && !d.photos[slot].uploaded)
@@ -627,7 +622,7 @@ export default function SitePage() {
       clearTimeout(retryRef.current[p])
       retryRef.current[p] = setTimeout(() => trySendRef.current(p), RETRY_MS)
     }
-  }, [customerId, token, device, info, commit, restamp, uploadSlots]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [customerId, token, device, info, commit, uploadSlots]) // eslint-disable-line react-hooks/exhaustive-deps
   const trySendRef = useRef(trySend)
   useEffect(() => { trySendRef.current = trySend }, [trySend])
 
@@ -1200,148 +1195,125 @@ function removePhoto(update, slot) {
   })
 }
 
-// The customer installation photo: taken with the camera here and stamped
-// with where and when + "Note : <customer name>" (utils/geoStamp.js), like a
-// GPS camera app. Or a photo already stamped by a GPS camera app, picked from
-// the gallery (kept as it is; its EXIF GPS / date are read when present, and
-// the office is told it came from the gallery).
-function GeoPhotoSlot({ photo, update, note }) {
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
+// ── geo-tagged photos (installation, inverter, inverter label) ───────────────
+// Location is compulsory. GPS runs while the section is open, so all its
+// photos use the same ready reading (utils/geoStamp.js draws the strip below
+// the photo; nothing is downloaded). A photo taken before there is a reading
+// stays on the phone, is not accepted, and LocationCard asks for location
+// again: Try again adds it, or, after GEO_WAIT_MS, the photo must be retaken
+// (the worker may have left the site).
+const GEO_WAIT_MS = 10 * 60 * 1000
+
+function useGeoPhotos(part, draft, update, name) {
   const locator = useRef(null)
-  const galleryRef = useRef(null)
+  const [denied, setDenied] = useState(false)
+  const [busy, setBusy] = useState(0)
+  const [error, setError] = useState(null)
+  const [tooOld, setTooOld] = useState(false)   // waited too long: the photo must be taken again
 
-  useEffect(() => () => locator.current?.stop(), [])
-
-  function start() {
+  const locate = useCallback(() => {
     locator.current?.stop()
-    locator.current = startLocating()   // GPS warms up while the camera is open
-    setOpen(true)
-  }
+    locator.current = startLocating(setDenied)
+    return locator.current
+  }, [])
+  useEffect(() => { locate(); return () => locator.current?.stop() }, [locate])
 
-  function close() {
-    setOpen(false)
-    locator.current?.stop()
-    locator.current = null
-  }
+  // Add the location to one photo already in the draft.
+  const tag = useCallback(async (slot, photo, fix) => {
+    const geo = { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, taken_at: photo.taken_at,
+      source: photo.fallback ? 'camera_app' : 'camera', fresh: photo.fresh !== false }
+    const blob = await makeGeoPhoto(photo.blob, geo, name)
+    update((d) => (d.photos[slot]?.at === photo.at
+      ? { ...d, photos: { ...d.photos, [slot]: { ...photo, blob, geo, uploaded: false, at: Date.now() } } } : d))
+  }, [name, update])
 
-  async function onCapture(file, meta) {
-    setOpen(false)
-    setBusy(true)
+  // A photo just taken: shown at once, then its location is added.
+  const take = useCallback(async (slot, blob, meta = {}, change = (d) => d) => {
+    const photo = { blob, uploaded: false, at: Date.now(), taken_at: new Date().toISOString(), taken_how: 'camera',
+      fallback: !!meta.fallback, fresh: meta.fresh !== false }
+    update((d) => { const n = change(d); return { ...n, photos: { ...n.photos, [slot]: photo } } })
+    setBusy((n) => n + 1)
     try {
-      const fix = locator.current ? await locator.current.fix() : { error: 'Location not available (turn on GPS)' }
-      locator.current?.stop()
-      locator.current = null
-      const raw = await shrinkPhoto(file, 1600, 0.85)
-      const base = {
-        ...(fix.error ? { error: fix.error } : { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy }),
-        taken_at: new Date().toISOString(),
-        source: meta?.fallback ? 'camera_app' : 'camera',
-        // The phone's camera app may hand back an older photo.
-        fresh: !meta?.fallback || Date.now() - (file.lastModified || 0) < 10 * 60 * 1000,
-      }
-      const { blob, geo } = await makeGeoPhoto(raw, base, note)
-      update((d) => ({ ...d, photos: { ...d.photos, installation: {
-        blob, raw, geo, uploaded: false, at: Date.now(), taken_at: base.taken_at, taken_how: 'camera' } } }))
+      const fix = await (locator.current || locate()).fix()
+      setError(fix.error || null)
+      if (!fix.error) await tag(slot, photo, fix)
+    } catch {
+      setError('The location could not be added to the photo')
     } finally {
-      setBusy(false)
+      setBusy((n) => n - 1)
+    }
+  }, [locate, tag, update])
+
+  // Ask for location again (a new watch makes the phone ask) and add it.
+  async function retry() {
+    setBusy((n) => n + 1)
+    try {
+      const fix = await locate().fix()
+      setError(fix.error || null)
+      if (fix.error) return
+      let old = false
+      for (const slot of unlocated(part, draft)) {
+        const photo = draft.photos[slot]
+        if (Date.now() - Date.parse(photo.taken_at || 0) <= GEO_WAIT_MS) await tag(slot, photo, fix)
+        else old = true
+      }
+      setTooOld(old)
+    } catch {
+      setError('The location could not be added to the photo')
+    } finally {
+      setBusy((n) => n - 1)
     }
   }
 
-  async function onGallery(file) {
-    setBusy(true)
-    try {
-      const exif = await readExifGps(file)   // before shrinking: that drops EXIF
-      const prepared = await prepPhoto(file, 'installation')
-      const takenMs = exif.taken_at ? Date.parse(exif.taken_at) : (file.lastModified || Date.now())
-      const place = exif.lat != null ? await placeOf(exif.lat, exif.lng) : null
-      const geo = {
-        ...(exif.lat != null ? { lat: exif.lat, lng: exif.lng, ...(place || {}) } : { error: 'No GPS data in the picked photo' }),
-        taken_at: new Date(takenMs).toISOString(),
-        source: 'gallery',
-        fresh: Date.now() - takenMs < 24 * 3600 * 1000,
-      }
-      update((d) => ({ ...d, photos: { ...d.photos, installation: {
-        ...prepared, geo, taken_at: geo.taken_at, taken_how: exif.taken_at ? 'exif' : 'file' } } }))
-    } finally {
-      setBusy(false)
-    }
-  }
+  return { take, retry, denied, busy: busy > 0, error, tooOld, waiting: unlocated(part, draft) }
+}
 
-  const geo = photo?.geo
-  const noLocation = geo && geo.lat == null && geo.source !== 'gallery'
-  const gallery = (
-    <>
-      <button type="button" onClick={() => galleryRef.current?.click()} className={`${BTN_SECONDARY} w-full py-2.5 text-sm`}>
-        <ImageIcon className="w-4 h-4" /> Pick geo-tagged photo from gallery
-      </button>
-      <input ref={galleryRef} type="file" accept="image/*" className="hidden"
-        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onGallery(f) }} />
-    </>
-  )
+// Location refused, or a photo without it: say so and ask again.
+function LocationCard({ geo }) {
+  if (geo.busy) {
+    return (
+      <div className="rounded-xl bg-[#f7f7f5] border border-[#eeecea] flex items-center justify-center gap-2 text-sm text-[#5a5f72] py-3">
+        <Loader2 className="w-4 h-4 animate-spin text-[#2d6647]" /> Getting the location…
+      </div>
+    )
+  }
+  if (!geo.denied && !geo.waiting.length) return null
   return (
-    <div className={`${CARD} p-4`}>
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <div className="font-semibold text-[0.95rem] text-[#0f1117]">Customer installation photo <Required /></div>
-        {photo && <UploadMark photo={photo} />}
-      </div>
-      <div className="text-xs text-[#5a5f72] mb-3 leading-relaxed">
-        One clear photo showing all the panels. Take it here with Location (GPS) on: the place, date, time and the
-        customer&apos;s name are printed on it. Already took one with a GPS camera app? Pick it from the gallery.
-      </div>
-      {busy ? (
-        <div className="rounded-xl bg-[#f7f7f5] border border-[#eeecea] flex items-center justify-center gap-2 text-sm text-[#5a5f72] py-8">
-          <Loader2 className="w-4 h-4 animate-spin text-[#2d6647]" /> Adding the location…
+    <div role="alert" className="rounded-xl bg-[#fde8e6] border border-[#f0b8b2] p-4">
+      <div className="flex items-start gap-2 text-[#8f2a1e]">
+        <MapPin className="w-5 h-5 shrink-0" />
+        <div>
+          <div className="font-semibold text-[0.95rem]">Turn on Location (GPS)</div>
+          <div className="text-[0.82rem] leading-relaxed mt-0.5">
+            {geo.waiting.length ? 'The photo is not accepted without location. ' : 'Photos can be taken only with location on. '}
+            {geo.denied
+              ? <>Location is blocked for this page. Tap the icon beside the web address → Permissions → Location → Allow
+                  (iPhone: Settings → Privacy → Location Services → your browser → While Using), then tap Try again.</>
+              : <>Turn on Location on the phone and tap Try again.{geo.error ? ` (${geo.error})` : ''}</>}
+            {geo.tooOld && geo.waiting.length > 0 && ' This photo was taken too long ago for its location: take it again.'}
+          </div>
         </div>
-      ) : (
-        <>
-          {photo && <div className="rounded-xl bg-[#0f1117] p-1.5 mb-3"><Thumb photo={photo} label="Installation photo" className="w-full h-96 bg-transparent" /></div>}
-          {geo && geo.lat != null && (
-            <div className="text-xs text-[#2d6647] bg-[#e6f4ed] rounded-lg px-2.5 py-2 flex items-start gap-1.5 mb-3">
-              <MapPin className="w-3.5 h-3.5 mt-px shrink-0" />
-              <span>
-                {geo.place || `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}`}{geo.accuracy ? ` · ±${Math.round(geo.accuracy)} m` : ''}
-                {geo.pending ? ' · address will be added when there is signal' : ''}
-                {geo.source === 'gallery' ? ' · picked from the gallery (GPS camera photo)' : ''}
-              </span>
-            </div>
-          )}
-          {geo && geo.lat == null && (
-            <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 flex items-start gap-1.5 mb-3">
-              <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
-              {geo.source === 'gallery'
-                ? 'This gallery photo has no GPS data. The office will check the stamp on it.'
-                : `No location on this photo (${geo.error || 'GPS off'}). Turn on Location and take it again, or take it with a GPS camera app (like GPS Map Camera) and pick it from the gallery.`}
-            </div>
-          )}
-          {photo ? (
-            <div className="space-y-2">
-              <div className="flex gap-2">
-                <button type="button" onClick={start} className={`${noLocation ? BTN_SECONDARY : BTN_PRIMARY} flex-1 py-2.5 text-sm`}>
-                  <RotateCcw className="w-4 h-4" /> Take again
-                </button>
-                <button type="button" onClick={removePhoto(update, 'installation')} className={`${BTN_DANGER} px-3 text-sm`} aria-label="Remove photo">
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-              {gallery}
-            </div>
-          ) : (
-            <EmptyPhoto text="Stand back so every panel is in the photo">
-              <div className="space-y-2">
-                <button type="button" onClick={start} className={`${BTN_PRIMARY} w-full py-3 text-sm`}>
-                  <Camera className="w-4 h-4" /> Take photo
-                </button>
-                {gallery}
-              </div>
-            </EmptyPhoto>
-          )}
-        </>
-      )}
-      {open && <FullScreenCamera title="Customer installation photo" onClose={close} onCapture={onCapture} />}
+      </div>
+      <button type="button" onClick={geo.retry} className={`${BTN_PRIMARY} w-full py-3 text-sm mt-3`}>
+        <RotateCcw className="w-4 h-4" /> Try again
+      </button>
     </div>
   )
 }
+
+function GeoNote({ photo }) {
+  if (photo?.geo?.lat == null) return null
+  const m = Math.round(photo.geo.accuracy || 0)
+  return (
+    <div className={`text-xs rounded-lg px-2.5 py-2 flex items-start gap-1.5 mb-2 ${m > 200 ? 'text-amber-900 bg-amber-50' : 'text-[#2d6647] bg-[#e6f4ed]'}`}>
+      <MapPin className="w-3.5 h-3.5 mt-px shrink-0" />
+      {photo.geo.lat.toFixed(5)}, {photo.geo.lng.toFixed(5)}{m ? ` · ±${m} m` : ''}{m > 200 ? ' · rough: turn on precise location and take it again' : ''}
+    </div>
+  )
+}
+
+// The phone's camera app may hand back an older photo.
+const freshFile = (file, meta) => !meta?.fallback || Date.now() - (file.lastModified || 0) < 10 * 60 * 1000
 
 function PanelsEditor({ info, draft, slots, update }) {
   const [scan, setScan] = useState(null)          // null | {slot?: number}  (slot = one panel only)
@@ -1351,6 +1323,7 @@ function PanelsEditor({ info, draft, slots, update }) {
   const filled = serials.slice(0, slots).filter(Boolean).length
   const draftRef = useRef(draft)
   useEffect(() => { draftRef.current = draft }, [draft])
+  const geo = useGeoPhotos('panels', draft, update, info.customer.name)
 
   const onCode = useCallback((text, format, snap) => {
     const value = cleanSerial(text)
@@ -1466,7 +1439,13 @@ function PanelsEditor({ info, draft, slots, update }) {
         </button>
       </div>
 
-      <GeoPhotoSlot photo={draft.photos.installation} update={update} note={info.customer.name} />
+      <LocationCard geo={geo} />
+      <PhotoSlot label="Customer installation photo" required gallery={false} disabled={geo.denied || geo.busy}
+        hint="One clear photo showing all the panels. Location (GPS) must be on: the place, time and customer's name are added below the photo."
+        photo={draft.photos.installation} onRemove={removePhoto(update, 'installation')}
+        onPhoto={async (file, how, meta) => geo.take('installation', await shrinkPhoto(file, 1600, 0.85), { ...meta, fresh: freshFile(file, meta) })}>
+        <GeoNote photo={draft.photos.installation} />
+      </PhotoSlot>
 
       {scan && (
         <BarcodeScanner
@@ -1543,6 +1522,8 @@ function InverterEditor({ info, draft, update }) {
   const [labelPhoto, setLabelPhoto] = useState(false)
   const shape = info.shapes?.inverter
   const s = draft.serial
+  const geo = useGeoPhotos('inverter', draft, update, info.customer.name)
+  const { take } = geo
 
   const onCode = useCallback((text, format, snap) => {
     const value = cleanSerial(text)
@@ -1563,16 +1544,14 @@ function InverterEditor({ info, draft, update }) {
     // The picture the code was read from goes with it (office cross-check), like the panels.
     snap?.().then((blob) => {
       if (!blob) return
-      update((d) => (d.serial?.value === value
-        ? { ...d, photos: { ...d.photos, label: { blob, uploaded: false, at: Date.now(),
-          taken_at: new Date().toISOString(), taken_how: 'camera' } } }
-        : d))
+      take('label', blob)
     }).catch(() => {})
     return { ok: true, message: warn ? `Saved — check: ${warn}` : 'Saved', done: true }
-  }, [shape, update])
+  }, [shape, take, update])
 
   return (
     <div className="space-y-3">
+      <LocationCard geo={geo} />
       <div className={`${CARD} p-4`}>
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="font-semibold text-[0.95rem] text-[#0f1117]">Inverter serial number</div>
@@ -1593,13 +1572,16 @@ function InverterEditor({ info, draft, update }) {
             <button type="button" onClick={() => update((d) => { const photos = { ...d.photos }; delete photos.label; return { ...d, serial: null, photos } })} className="p-2.5 rounded-lg text-[#c0392b] hover:bg-[#fde8e6]" aria-label="Clear"><Trash2 className="w-4 h-4" /></button>
           </div>
         )}
-        <button type="button" onClick={() => setScanning(true)} className={`${s ? BTN_SECONDARY : BTN_PRIMARY} w-full py-3.5`}>
+        <button type="button" disabled={geo.denied} onClick={() => setScanning(true)} className={`${s ? BTN_SECONDARY : BTN_PRIMARY} w-full py-3.5 disabled:opacity-40`}>
           <ScanLine className="w-5 h-5" /> {s ? 'Scan again' : 'Scan serial'}
         </button>
         <div className="text-xs text-[#5a5f72] mt-3 leading-relaxed">Scan the barcode under MODEL (not the WiFi QR codes). Won&apos;t scan? Tap “Can&apos;t scan” for a photo of the label.</div>
       </div>
-      <PhotoSlot label="Inverter photo" hint="The whole inverter, with its brand and model." photo={draft.photos.inverter}
-        onPhoto={setPhoto(update, 'inverter')} onRemove={removePhoto(update, 'inverter')} />
+      <PhotoSlot label="Inverter photo" hint="The whole inverter, with its brand and model. Location (GPS) must be on." photo={draft.photos.inverter}
+        gallery={false} disabled={geo.denied || geo.busy} onRemove={removePhoto(update, 'inverter')}
+        onPhoto={async (file, how, meta) => take('inverter', (await prepPhoto(file, 'inverter')).blob, { ...meta, fresh: freshFile(file, meta) })}>
+        <GeoNote photo={draft.photos.inverter} />
+      </PhotoSlot>
       {scanning && (
         <BarcodeScanner title="Scan inverter serial" hint="Hold close and straight to the barcode under MODEL"
           onCode={onCode} onClose={() => setScanning(false)}
@@ -1607,10 +1589,10 @@ function InverterEditor({ info, draft, update }) {
       )}
       {labelPhoto && (
         <FullScreenCamera title="Inverter label" onClose={() => setLabelPhoto(false)}
-          onCapture={async (file) => {
+          onCapture={async (file, meta) => {
             setLabelPhoto(false)
-            const photo = await prepPhoto(file, 'label')
-            update((d) => ({ ...d, serial: { how: 'photo' }, photos: { ...d.photos, label: photo } }))
+            take('label', (await prepPhoto(file, 'label')).blob, { ...meta, fresh: freshFile(file, meta) },
+              (d) => ({ ...d, serial: { how: 'photo' } }))
           }} />
       )}
     </div>

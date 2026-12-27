@@ -344,6 +344,9 @@ def _part_out(cid: str, part: str, doc: dict | None, link: Optional[dict] = None
         "serial": doc.get("serial"),
         "photos": _photo_links(cid, part, doc),
         "labels": doc.get("labels") or {},
+        # Where each inverter photo was taken (source "site": copied from the installation photo).
+        "geos": {slot: m["geo"] for slot, m in (doc.get("photos") or {}).items()
+                 if isinstance(m, dict) and m.get("geo")},
         "panel_count": doc.get("panel_count"),
         "rotations": rotations(doc),
         # The day its steps were ticked with = the day the photos were taken.
@@ -455,6 +458,8 @@ class SendIn(BaseModel):
     labels: dict[str, str] = Field(default_factory=dict)
     panel_count: Optional[int] = None
     geo: Optional[dict] = None
+    # Where the inverter photos were taken: {slot: geo} (the installation photo's is `geo`).
+    photo_geo: dict[str, dict] = Field(default_factory=dict, max_length=10)
     # When each photo (slot) / the scanned serial ("serial") was taken:
     # {key: {at: ISO time, how: camera | exif | file}} (sc.clean_taken).
     taken: dict[str, dict] = Field(default_factory=dict, max_length=sc.MAX_TAKEN)
@@ -584,10 +589,23 @@ async def site_send(token: str, part: str, body: SendIn):
         same = isinstance(before, dict) and before.get("bytes") == meta["bytes"]
         if same and before.get("rotate"):
             meta["rotate"] = before["rotate"]
+        if same and before.get("geo"):
+            meta["geo"] = before["geo"]   # stamped on the photo itself
         if slot not in taken and same and before.get("taken_at"):
             taken[slot] = {"at": before["taken_at"], "how": before.get("taken_how") or "file"}
         if slot in taken:
             meta["taken_at"], meta["taken_how"] = taken[slot]["at"], taken[slot]["how"]
+    # Location is compulsory on these photos: a new one without it is refused.
+    geos = {"installation": clean.get("geo")} if part == "panels" else \
+        {slot: sc.clean_geo(g) for slot, g in body.photo_geo.items() if slot in sc.GEO_SLOTS.get(part, ())}
+    no_gps = sc.geo_missing(part, clean["photos"], old.get("photos"), geos)
+    if no_gps:
+        raise HTTPException(status_code=422, detail=f"{' and '.join(no_gps)}: no location (GPS). Reload this page, "
+                                                    "turn on Location and take the photo again.")
+    if part == "inverter":
+        for slot, g in geos.items():
+            if slot in clean["photos"] and g and not g.get("missing"):
+                clean["photos"][slot]["geo"] = {k: v for k, v in g.items() if v is not None}
     if part == "inverter":
         serial = clean.get("serial") or {}
         if "serial" in taken and serial.get("how") == "scan":

@@ -923,16 +923,17 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   impossible, unknown) and per photo `taken_at`; a resend keeps a same-size photo's stored time. If that moves
   INSTALLATION_DATE on a customer whose documents were already made (`doc_started_at`), `install_date_changed`
   {from, to, at} → "Needs a look: make the documents again" until they are made again. A send is written only if the part's `sent_at` is still what was read. **Geo-tag** (`utils/geoStamp.js`):
-  the installation photo is taken with the camera; GPS starts when the camera opens; "Pick geo-tagged photo from gallery"
-  is always offered beside it (a photo already stamped by a GPS camera app: kept
-  as it is, its EXIF GPS + date read by `utils/exifGps.js` before shrinking, `source: gallery`, always "Needs a look"); the address comes from
-  OpenStreetMap Nominatim and a small street map from OpenStreetMap tiles (free, no key; "© OpenStreetMap" on the map), and
-  the photo gets a dark strip: map + pin, place, address, lat/long (± m), date-time IST, "Note : <customer name>" (a gallery photo
-  keeps its own stamp, nothing added). No signal: stamped with
-  what the phone knows and stamped again (from the raw photo kept in the draft) before upload. `geo` {lat, lng, accuracy,
-  place, address, postcode, taken_at, source camera|camera_app|gallery, fresh} or {missing, reason} is stored on `site.panels`
-  (`clean_geo`; a resend without a new photo keeps it); "Needs a look" (`geo_warnings`): no GPS, rough (> 200 m), maybe an
-  old photo (phone camera app, file older than 10 min), PIN's first 3 digits ≠ the customer's PIN_CODE. The phone keeps
+  the installation photo and both inverter photos (inverter, serial label incl. the scanner's frame) — `GEO_SLOTS` in
+  `site_capture.py` and `SitePage.jsx`: change both — are taken with the camera only, **location compulsory**: no gallery;
+  GPS runs while the section is open so its photos share one reading (`useGeoPhotos`); a photo without one stays on the
+  phone, `LocationCard` asks again (Try again; retake after 10 min) and Send waits; the server refuses a new one without
+  location (422, `geo_missing`). A thin dark strip is added **below** the photo (never over it): pin, lat / long, date-time
+  IST, customer name. No address, no map, nothing downloaded. `geo` {lat, lng, accuracy, taken_at, source
+  camera|camera_app, fresh} is stored on `site.panels` (older ones also place / address / postcode, or gallery / `missing`)
+  and per inverter photo on `site.inverter.photos.<slot>.geo` (kept on a same-size resend; answers: `geos`). "Needs a look"
+  (`geo_warnings`, installation photo): rough (> 200 m), maybe an old photo, and for older photos no GPS / another PIN.
+  Older inverter photos got the strip from `scripts/stamp_inverter_photos.py` (`list` / `preview` / `run` / `undo`; the
+  location copied from the installation photo, `source: "site"`; draws the same strip as `geoStamp.js`: change both). The phone keeps
   everything in IndexedDB (`utils/siteStore.js`) and retries until sent. **Speed**: a photo is shrunk when taken and starts
   uploading in the background ~1 s later (one `upload-urls` call for all new slots, links cached for the link's life, 4 PUTs at a
   time; `putPhoto` / `uploadSlots` in `SitePage.jsx`, drafts changed only through `commit()` so a finishing upload never undoes an
@@ -1149,6 +1150,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   camera zoom range below 1). The camera's own `zoom` is used where it has one (most Android); elsewhere digital zoom
   (the picture scaled on screen, and exactly the part on screen saved, `shownFrame`). A "Too dark" note (average
   brightness < `DARK_LEVEL`) points to Light / Flash. No blur check, no grid, by choice: keep it simple for workers.
+- **Upright photos** (`utils/upright.js`, `node frontend/scripts/check-upright.mjs`): a phone held sideways with auto-rotate
+  off gave sideways photos; `FullScreenCamera` turns the shot upright from the phone's gravity sensor (Android; iPhones don't
+  give it without asking) and every shot has a **Turn** button.
 - **Printing** (`utils/print.js`, `printCanvases`): canvases → PNGs in a print-only block, `@media print` hides the
   rest, `window.print()`. Works on phones too (printing an iframe or a PDF blob doesn't). `@page` margin 0 keeps the
   browser's URL/date off the paper; sheets stay 296 mm tall so nothing spills onto a second page.

@@ -10,7 +10,7 @@ A customer's work has six parts, each sent (and then owned) by one worker:
             scan; a scan also sends the camera frame it read, as label_<n>, so
             the office can check every serial) + the customer installation photo (required, geo-tagged:
             taken with the camera, location stamped on it, `geo` kept)
-  inverter  the inverter serial (scanned, or a label photo) + the inverter
+  inverter  (its photos geo-tagged too) the inverter serial (scanned, or a label photo) + the inverter
             photo (both required)
   wiring    optional photos (generation meter, ACDB + DCDB, earthing, 2 other)
 Each worker's link shows only the parts given to them on the Today page
@@ -259,6 +259,25 @@ def clean_geo(raw) -> dict | None:
         "address": _text(raw.get("address"), 300),
         "postcode": _text(raw.get("postcode"), 12),
     }
+
+
+# Photos that must be taken with the phone's location on (part → slots).
+GEO_SLOTS = {"panels": ("installation",), "inverter": ("inverter", "label")}
+
+
+def geo_missing(part: str, photos: dict, old_photos: dict, geos: dict) -> list[str]:
+    """The names of the geo-tagged photos this send brings without a location.
+    A photo sent before and unchanged (same size) is not asked again."""
+    out = []
+    for slot in GEO_SLOTS.get(part, ()):
+        if slot not in photos:
+            continue
+        before = (old_photos or {}).get(slot)
+        same = before is True or (isinstance(before, dict) and before.get("bytes") == photos[slot]["bytes"])
+        geo = geos.get(slot)
+        if not same and (not geo or geo.get("missing")):
+            out.append(SLOT_LABELS.get(slot, slot))
+    return out
 
 
 def geo_warnings(geo: dict | None, customer_pin) -> list[str]:

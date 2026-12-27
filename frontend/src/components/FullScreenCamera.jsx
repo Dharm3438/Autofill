@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, RefreshCw, RotateCcw, Check, Flashlight, Zap } from 'lucide-react'
+import { X, RefreshCw, RotateCcw, RotateCw, Check, Flashlight, Zap } from 'lucide-react'
 import { useBackClose } from '../utils/backClose'
+import { turnCanvas, uprightTurn } from '../utils/upright'
 
 // Full-screen camera (rear camera first) for site photos, the installation
 // photo and office uploads. **The whole picture**: the screen shows the whole
@@ -22,6 +23,10 @@ import { useBackClose } from '../utils/backClose'
 // it can't (iPhone, some phones), a Flash button opens the phone's own camera
 // app instead, which has its flash. A "Too dark" note says so when the picture
 // is very dark.
+//
+// **Upright**: with the phone's auto-rotate off, a phone held sideways gives a
+// sideways picture. Where the phone tells which way is down (Android) the shot
+// is turned upright by itself; the Turn button on the shot does it by hand.
 //
 // Where the browser has no live camera (or it is refused), the phone's own
 // camera app opens through a file input instead, and its photo is used.
@@ -94,6 +99,7 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
   const streamRef = useRef(null)
   const fallbackRef = useRef(null)
   const levelRef = useRef(1)
+  const gravity = useRef(null)   // {x, y} along the screen, where the phone tells
   const [facing, setFacing] = useState('environment')
   const [lens, setLens] = useState('main')          // 'main' | 'ultra' (the wide lens, for 0.5)
   const [ultraId, setUltraId] = useState(null)      // the wide lens's deviceId, when the browser lists one
@@ -167,6 +173,15 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
     return () => { live = false; stop() }
   }, [facing, lens, ultraId])
 
+  useEffect(() => {
+    const onMotion = (e) => {
+      const a = e.accelerationIncludingGravity
+      gravity.current = a && a.x != null && a.y != null ? { x: a.x, y: a.y } : null
+    }
+    window.addEventListener('devicemotion', onMotion)
+    return () => window.removeEventListener('devicemotion', onMotion)
+  }, [])
+
   // "Too dark": a quick look at the picture now and then.
   useEffect(() => {
     if (shot || status) return undefined
@@ -218,7 +233,14 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
   function capture() {
     const video = videoRef.current
     if (!video?.videoWidth) return
-    const canvas = shownFrame(video, digital)
+    const g = facing === 'environment' ? gravity.current : null
+    const turn = g ? uprightTurn(g.x, g.y, window.screen?.orientation?.angle || 0) : 0
+    const canvas = turnCanvas(shownFrame(video, digital), turn)
+    setShot({ url: canvas.toDataURL('image/jpeg', 0.8), canvas })
+  }
+
+  function turnShot() {
+    const canvas = turnCanvas(shot.canvas, 90)
     setShot({ url: canvas.toDataURL('image/jpeg', 0.8), canvas })
   }
 
@@ -277,6 +299,9 @@ export default function FullScreenCamera({ title = 'Installation photo', onCaptu
         <div className="flex justify-center gap-3 px-5 py-5 bg-black">
           <button type="button" onClick={() => setShot(null)} className="flex-1 max-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/15 py-3 font-semibold text-white">
             <RotateCcw className="w-4 h-4" /> Retake
+          </button>
+          <button type="button" onClick={turnShot} className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/15 px-4 py-3 font-semibold text-white">
+            <RotateCw className="w-4 h-4" /> Turn
           </button>
           <button type="button" onClick={use} className="flex-1 max-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl bg-white py-3 font-bold text-[#1a3a2a]">
             <Check className="w-4 h-4" /> Use photo
