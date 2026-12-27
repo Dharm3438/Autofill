@@ -633,7 +633,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   one thing an upload writes on customers; a date corrected in Manage meanwhile is kept. No date `DATE_OVERDUE_DAYS` = 10 days
   after the tick = `date_overdue`. **Not yet** (`POST .../not-yet` `{customer_id, on}`) stores `subsidy_not_yet` {at, by (id)} on
   the customer (internal), so "Checked today" outlives a new upload; activity `subsidy_not_yet`. `ticked` on the lists follows
-  the step as it is now. On-hold customers start unticked. The page opens on the latest upload. Activity
+  the step as it is now. **Share day-wise sheet** (`components/portal/SubsidySheetModal.jsx`, `utils/subsidySheet.js`; needs
+  `payments:manage` too): `GET /api/subsidy-check/received?date_from&date_to&by=portal|ticked` = whose subsidy came in, grouped
+  by the subsidy's date, with the portal's amount (never an estimate: "Not known") and the balance they owe us
+  (`payment_info`; "Cost not set"), day and period totals. Periods: Ticked today (default; by `ticked_at`, India's day, which a
+  later date fill-in keeps, since the portal runs days behind), Today, Last 7 days, Custom (≤ 1 year), and a dealer filter in
+  the browser. Drawn in the browser as one JPG (up to `IMAGE_MAX_ROWS` = 60 customers) or an A4 PDF of the same drawing;
+  phones open the share menu, computers copy / save. On-hold customers start unticked. The page opens on the latest upload. Activity
   `subsidy_check_uploaded` (with the status summary), `subsidy_check_marked`. Tests: `backend/tests/test_subsidy_check.py`,
   `backend/tests/test_portal_status.py`.
 - **Request payments page** (`/payments`, admin only — `payments:manage`; `pages/PaymentsPage.jsx`,
@@ -1393,6 +1399,7 @@ submitted_at, ip_address
 - `POST /api/subsidy-check` (multipart `files`: the application list .xlsx and/or the MIS .csv; `file` still taken) — sync every customer's portal status, compare subsidies (MIS only), save the check, answer it
 - `GET  /api/subsidy-check` — past checks · `GET /api/subsidy-check/{id}` — one with its lists
 - `POST /api/subsidy-check/{id}/mark` — `{customer_ids}`: tick Subsidy Received with the portal date (or today, until the MIS has it)
+- `GET  /api/subsidy-check/received?date_from&date_to&by=portal|ticked` — the day-wise sheet's customers
 - `POST /api/subsidy-check/{id}/not-yet` — `{customer_id, on}`: checked on the portal by hand, not there yet
 
 ### Release order (admin only, `release_orders:send`)

@@ -36,7 +36,7 @@ import zipfile
 from datetime import date
 
 from ..core.localtime import local_today
-from ..models.installation import SUBSIDY_STEP
+from ..models.installation import SUBSIDY_STEP, payment_info
 from ..models.portal_stage import split_status
 from . import portal_mis
 
@@ -236,6 +236,26 @@ def _person(c: dict) -> dict:
         "city": c.get("INSTALLATION_CITY"),
         "category": c.get("customer_category") or "new",
         "on_hold": bool(hold),
+    }
+
+
+# What the day-wise sheet reads of a customer.
+SHEET_FIELDS = {"CONSUMER_NAME": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1, "INSTALLATION_CITY": 1, "SYSTEM_COST": 1,
+                "received_payments.amount": 1, "installation_steps": 1, "portal.subsidy_amount": 1}
+
+
+def sheet_row(c: dict) -> dict:
+    """One customer on the day-wise sheet of subsidies received: the portal's
+    amount (None = it never gave one; never an estimate) and what they still
+    owe us (None = no system cost yet)."""
+    step = _subsidy_step(c)
+    pay = payment_info(c)
+    return {
+        "customer_id": str(c["_id"]), "name": c.get("CONSUMER_NAME"), "city": c.get("INSTALLATION_CITY"),
+        "kw": c.get("SOLAR_CAPACITY"), "dealer": c.get("DEALER_NAME"),
+        "date": step.get("completed_date"), "date_awaited": step.get("source") == AWAITED_SOURCE,
+        "amount": (c.get("portal") or {}).get("subsidy_amount") or None,
+        "balance": None if pay["payment_status"] == "no_cost" else pay["remaining_payment"],
     }
 
 
