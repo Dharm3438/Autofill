@@ -895,6 +895,12 @@ class SiteLinkTest(_SiteBase):
         self.send_panels(geo={"lat": 21.0, "lng": 76.0, "accuracy": 2000, "source": "camera"})
         self.assertEqual(self.stored()["site_location"]["part"], "inverter")
 
+    def test_a_copied_location_does_not_hide_a_rough_one(self):
+        from app.services.site_location import location_from
+        got = location_from({"panels": {"geo": {"lat": 21.0, "lng": 76.0, "accuracy": 2000, "source": "camera"}},
+                             "inverter": {"photos": {"inverter": {"geo": {"lat": 21.0, "lng": 76.0, "source": "site"}}}}})
+        self.assertEqual((got["part"], got["accuracy"]), ("panels", 2000))
+
     def test_reset_falls_back_to_the_next_location(self):
         self.send_inverter()
         self.send_panels()

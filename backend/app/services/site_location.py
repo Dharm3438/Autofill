@@ -34,6 +34,10 @@ def better(old: dict | None, new: dict | None) -> dict | None:
     """Which of the two to keep."""
     if not old or not new:
         return new or old
+    # "site" = copied onto an older inverter photo by the script, without its
+    # accuracy: never better than a location a phone measured.
+    if (old.get("source") == "site") != (new.get("source") == "site"):
+        return new if old.get("source") == "site" else old
     if _rough(old) != _rough(new):
         return old if _rough(new) else new
     return new if RANK.get(new["part"], 0) >= RANK.get(old.get("part"), 0) else old
