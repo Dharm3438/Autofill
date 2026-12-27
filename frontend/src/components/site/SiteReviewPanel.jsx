@@ -399,6 +399,11 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
           <Fact label="System">{[c.kw ? `${c.kw} kW` : '', c.type].filter(Boolean).join(' · ')}</Fact>
           <Fact label="Inverter">{c.inverter}</Fact>
           <Fact label="Panels">{c.panels}</Fact>
+          <Fact label="Site location">{d.location && (
+            <a href={`https://www.google.com/maps?q=${d.location.lat},${d.location.lng}`} target="_blank" rel="noreferrer"
+              className="underline" title={d.location.accuracy ? `± ${Math.round(d.location.accuracy)} m` : undefined}>
+              {d.location.lat.toFixed(5)}, {d.location.lng.toFixed(5)}</a>
+          )}</Fact>
         </div>
       </div>
 

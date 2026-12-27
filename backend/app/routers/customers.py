@@ -33,7 +33,7 @@ _INTERNAL_FIELDS = ("signing_token", "signing_token_expiry", "signing_manifest",
                     # kept for the backend, not used by the UI, and large.
                     "portal", "loan", "import_history",
                     # Site work (routers/site.py): the link's token and what workers sent.
-                    "site",
+                    "site", "site_location",
                     # What page 1 of the agreement was printed with (services/agreement.py).
                     "agreement_page", "np_stamp_page",
                     # What the documents were made with (services/office_docs.py).

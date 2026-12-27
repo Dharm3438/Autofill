@@ -132,7 +132,7 @@ async def _drop_retired(database):
 # STARTUP_JOBS_VERSION for any other change to a job. Scripts that write outside
 # the API (db_backup.py restore, customer_data.py import) call
 # forget_startup_jobs so the next boot repairs their data and indexes.
-STARTUP_JOBS_VERSION = 5   # 3: inverter assignments folded into Wiring & inverter; 4: portal_stage filled; 5: blank zones filled
+STARTUP_JOBS_VERSION = 6   # 3: inverter assignments folded into Wiring & inverter; 4: portal_stage filled; 5: blank zones filled; 6: site_location filled
 STARTUP_JOBS_ID = "startup_jobs"
 
 
@@ -196,6 +196,19 @@ async def fill_portal_stage(database) -> int:
     return changed
 
 
+async def fill_site_locations(database) -> int:
+    """site_location from the photos already sent (services/site_location.py)."""
+    from ..services.site_location import fill_locations
+    try:
+        changed = await fill_locations(database)
+        if changed:
+            print(f"Site location stored on {changed} customer(s)")
+        return changed
+    except Exception as e:
+        print(f"Site location fill warning: {e}")
+        return 0
+
+
 async def fill_blank_zones(database) -> int:
     """Blank zones from the portal's subdivision (services/zones.py)."""
     from ..services.zones import fill_zones
@@ -231,6 +244,7 @@ async def run_startup_jobs(database, force: bool = False) -> bool:
     await merge_inverter_assignments(database)
     await fill_portal_stage(database)
     await fill_blank_zones(database)
+    await fill_site_locations(database)
     failed = await ensure_indexes(database)
     if failed:
         print(f"Startup jobs done, but {len(failed)} index(es) missing; will retry on the next start")

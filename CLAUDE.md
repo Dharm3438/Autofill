@@ -933,7 +933,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   and per inverter photo on `site.inverter.photos.<slot>.geo` (kept on a same-size resend; answers: `geos`). "Needs a look"
   (`geo_warnings`, installation photo): rough (> 200 m), maybe an old photo, and for older photos no GPS / another PIN.
   Older inverter photos got the strip from `scripts/stamp_inverter_photos.py` (`list` / `preview` / `run` / `undo`; the
-  location copied from the installation photo, `source: "site"`; draws the same strip as `geoStamp.js`: change both). The phone keeps
+  location copied from the installation photo, `source: "site"`; draws the same strip as `geoStamp.js`: change both).
+  **Site location** (`services/site_location.py`): every customer keeps one `site_location` {lat, lng, accuracy, at, part,
+  source}, written by each site-link send — read it from here, never off a photo. The installation photo's wins, then the
+  inverter photos', then the phone's location while the wiring photos were taken (sent as `location`, optional, nothing
+  stamped); a rough one (> 200 m) never replaces a good one. Reset falls back to the next best. Startup fills it once from
+  photos already sent (`fill_locations`). Internal (not in customer answers); the Site work review shows it as a map link. The phone keeps
   everything in IndexedDB (`utils/siteStore.js`) and retries until sent. **Speed**: a photo is shrunk when taken and starts
   uploading in the background ~1 s later (one `upload-urls` call for all new slots, links cached for the link's life, 4 PUTs at a
   time; `putPhoto` / `uploadSlots` in `SitePage.jsx`, drafts changed only through `commit()` so a finishing upload never undoes an

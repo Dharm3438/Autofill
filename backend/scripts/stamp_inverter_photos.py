@@ -38,6 +38,9 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 def site_location(customer: dict, any_accuracy: bool = False) -> tuple[dict | None, str]:
     """({lat, lng}, "") from the installation photo, or (None, why not)."""
+    saved = customer.get("site_location") or {}   # services/site_location.py
+    if saved.get("lat") is not None and (any_accuracy or (saved.get("accuracy") or 0) <= MAX_ACCURACY_M):
+        return {"lat": saved["lat"], "lng": saved["lng"]}, ""
     panels = (customer.get("site") or {}).get("panels") or {}
     geo = panels.get("geo") or {}
     if not panels:
@@ -181,7 +184,7 @@ def main(argv=None) -> int:
     query = {"site.inverter.photos": {"$exists": True}}
     if args.customer:
         query["_id"] = ObjectId(args.customer)
-    jobs, skipped = plan(db.customers.find(query, {"CONSUMER_NAME": 1, "site.inverter": 1, "site.panels.geo": 1,
+    jobs, skipped = plan(db.customers.find(query, {"CONSUMER_NAME": 1, "site_location": 1, "site.inverter": 1, "site.panels.geo": 1,
                                                    "site.panels.sent_at": 1}).sort("CONSUMER_NAME", 1),
                          args.any_accuracy, typed_locations(args.location))
     jobs = choose(jobs, args.skip, args.turn)
