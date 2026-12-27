@@ -151,9 +151,9 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
           const shown = html.includes(`<b>${it.row.CONSUMER_NAME}</b>\n`)
           assert.equal(shown, filterPlan(items, f).includes(it), `${it.row.CONSUMER_NAME} ${JSON.stringify(f)}`)
         }
-        if (view === 'collect') for (const d of collectByDealer(filterPlan(items, f))) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
+        if (byDealer && view === 'collect') for (const d of collectByDealer(filterPlan(items, f))) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
         if (byDealer && !['priority', 'collect', 'work'].includes(view)) for (const d of planByDealer(filterPlan(items, f), f)) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
-        if (view === 'priority') for (const d of priorityByDealer(filterPlan(items, f))) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
+        if (byDealer && view === 'priority') for (const d of priorityByDealer(filterPlan(items, f))) assert.ok(html.includes(`data-dealer="${d.dealer}"`))
         // On hold is never counted with the rest: its rows sit in their own table.
         if (portal === 'all' && !['priority', 'collect', 'work'].includes(view) && filterPlan(items, f).some((i) => i.kind === 'hold')) assert.ok(html.includes('section class="group held"') || html.includes('dgroup held'))
       }
@@ -214,6 +214,31 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
     'Total · 3 customers 3 inverters · 18 panels 9.9 kW ₹3,50,000 1 cost not set ₹55,000 ₹1,56,000 ₹1,44,000',
     'Total · 1 customer 1 inverter · 6 panels 3.3 kW ₹1,00,000 ₹0 ₹78,000 ₹22,000'])
   assert.ok(totals({ showMoney: false }).every((t) => !t.includes('₹')))
+}
+
+// Priority and Collect: a table per group by default (Dealer column, no dealer pages);
+// with the tick, dealer pages with a sub-heading per group. Columns line up in every row.
+{
+  const list = planItems([
+    pay(row('G1', { done: 4 }), 200000, 10000), pay(row('G2', { dealer: 'Sai', done: 3 }), 200000, 20000),
+    pay(row('G3', { done: 0, date: '2026-10-01' }), 200000, 0), pay(row('G4', { dealer: 'Sai', done: 3, date: '2026-10-15' }), 200000, 5000),
+  ], today)
+  const width = (tr) => [...tr.matchAll(/<t[dh]\b([^>]*)>/g)].reduce((a, m) => a + Number(/colspan="(\d+)"/.exec(m[1])?.[1] || 1), 0)
+  const order = (html) => [...html.matchAll(/<b>(G\d)<\/b>/g)].map((m) => m[1]).join(' ')
+  for (const view of ['priority', 'collect']) for (const showMoney of view === 'collect' ? [true] : [true, false]) {
+    const g = planReportHtml(list, F({ view }), { now: today, showMoney })
+    const d = planReportHtml(list, F({ view, byDealer: true }), { now: today, showMoney })
+    assert.equal(order(g), 'G1 G4 G2 G3')
+    assert.ok(!g.includes('data-dealer=') && g.includes('<th>Dealer</th>') && g.includes('<th>Group</th>'))
+    assert.equal((g.match(/<section class="group">/g) || []).length, 3)
+    assert.equal(order(d), 'G1 G3 G4 G2')
+    assert.equal((d.match(/<tr class="gsub">/g) || []).length, 3)
+    for (const html of [g, d]) for (const t of html.match(/<table>[\s\S]*?<\/table>/g)) {
+      const widths = new Set(t.match(/<tr[\s\S]*?<\/tr>/g).map(width))
+      assert.equal(widths.size, 1, `${view} columns ${[...widths]}`)
+    }
+    if (view === 'collect') assert.ok(g.includes('₹1,75,000')) // Group 2's To collect: 80,000 + 95,000
+  }
 }
 
 console.log('45-day plan filters: ok')

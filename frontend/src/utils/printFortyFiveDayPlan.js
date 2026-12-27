@@ -16,13 +16,11 @@
 //              portal-missing customers have no stage.
 //   View       Groups (default) / List (one table, most days first) /
 //              Priority (only customers more than 30 days past the portal
-//              date, no groups: one list per dealer, the dealer with the most
-//              customers past 45 days first, an empty Action / remarks column) /
+//              date, in the same groups, an empty Action / remarks column) /
 //              Collect payment (payments users only: more than 15 days past the
 //              portal date and less than ₹1,00,000 received — or less than the
-//              total when the system costs under ₹1 lakh; same layout, the
-//              dealer with the most still to collect first, a "To collect"
-//              column, "Cost not set" for customers without a total)
+//              total when the system costs under ₹1 lakh; same layout, a
+//              "To collect" column, "Cost not set" for customers without a total)
 //              Work plan (payments users only: what can be done today with the
 //              money in hand — three job lists, each customer on every list
 //              whose job is open and whose payment reaches its bar:
@@ -40,7 +38,9 @@
 //   A customer on both sheets stays on both: Collect marks "Also 30+
 //   (priority)", Priority marks "Under ₹1L paid".
 //   ☐ Each dealer on own pages   page 1 = one line per dealer, then each
-//                                dealer on pages of their own
+//                                dealer on pages of their own (Priority and
+//                                Collect: most past 45 days / most to collect
+//                                first, one table with a sub-heading per group)
 //
 // Who is listed: every new customer whose work up to the net meter isn't
 // finished and whose Subsidy Received isn't ticked. Old customers never.
@@ -365,7 +365,7 @@ export function tableHead(showMoney, showDealer = true, remarks = false, collect
 
 // The last row of a group's table: its totals under each column. A plain row,
 // not a <tfoot>: that would print again at the foot of every page.
-function totalRow(items, { showMoney, showDealer = true }) {
+function totalRow(items, { showMoney, showDealer = true, remarks = false, collect = false }) {
   const m = itemsMoney(items)
   const sum = (fn) => items.reduce((a, { row }) => a + (Number(fn(row)) || 0), 0)
   const kw = Math.round(sum((r) => r.SOLAR_CAPACITY) * 100) / 100
@@ -377,10 +377,13 @@ function totalRow(items, { showMoney, showDealer = true }) {
     ${showMoney ? `<td class="amt">${esc(fmtINR(m.total))}${noTotal ? `<div class="due">${noTotal} cost not set</div>` : ''}</td>
     <td class="amt got">${esc(fmtINR(m.received))}</td><td class="amt sub-amt">${esc(fmtINR(m.subsidy))}</td>
     <td class="amt due-amt">${esc(fmtINR(m.balance))}</td>` : ''}
+    ${collect ? `<td class="amt due-amt">${esc(fmtINR(sumToCollect(items)))}</td>` : ''}
+    ${remarks ? '<td class="remarks"></td>' : ''}
   </tr>`
 }
 
-function groupSection(g, startAt, { showMoney, showDealer = true, newPage = true }) {
+// `rowOpts`: the Priority / Collect sheets' extra columns and badges (rowHtml's options).
+function groupSection(g, startAt, { showMoney, showDealer = true, newPage = true, rowOpts = {} }) {
   if (!g.items.length) {
     return `<h3>${g.id} · ${esc(g.title)} <span class="count">0</span> <span class="none">— none</span></h3>`
   }
@@ -389,9 +392,9 @@ function groupSection(g, startAt, { showMoney, showDealer = true, newPage = true
     <h3>${g.id} · ${esc(g.title)} <span class="count">${g.items.length}</span>
       ${late ? `<span class="late-count">${late} past 45 days</span>` : ''}</h3>
     <p class="note">${esc(g.note)}</p>
-    <table><thead>${tableHead(showMoney, showDealer)}</thead>
-      <tbody>${g.items.map((it, i) => rowHtml(it, startAt + i, { showMoney, showDealer })).join('')}${
-  totalRow(g.items, { showMoney, showDealer })}</tbody></table>
+    <table><thead>${tableHead(showMoney, showDealer, rowOpts.remarks, rowOpts.collect)}</thead>
+      <tbody>${g.items.map((it, i) => rowHtml(it, startAt + i, { showMoney, showDealer, ...rowOpts })).join('')}${
+  totalRow(g.items, { showMoney, showDealer, ...rowOpts })}</tbody></table>
   </section>`
 }
 
@@ -552,10 +555,10 @@ const DEALER_CSS = `
   .toolbar select { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid #cfdcd4; }
   .hidden { display: none !important; }
   section.missing h3 { color: #8a4b00; }
-  section.pdealer { margin-top: 26px; }
-  section.pdealer .dhead { break-after: avoid; page-break-after: avoid; margin-bottom: 6px; }
+  section.dealer .dhead { break-after: avoid; page-break-after: avoid; margin-bottom: 6px; }
   section.held h3 { color: #b91c1c; }
   tr.held td { color: #8a988f; }
+  tr.gsub { break-after: avoid; page-break-after: avoid; }
   tr.gsub td { background: #f1f5f2; font-weight: 600; color: #1a3a2a; font-size: 10px; padding: 3px 6px; }
 `
 
@@ -630,6 +633,7 @@ export function collectTarget(row) {
 }
 /** Still to collect towards that target (0 = enough received). */
 export const toCollect = (row) => Math.max(0, collectTarget(row) - Number(row.received_payment || 0))
+const sumToCollect = (items) => items.reduce((a, i) => a + toCollect(i.row), 0)
 export const isCollect = (i) => i.days != null && i.days > COLLECT_DAYS && toCollect(i.row) > 0
 const noCost = (i) => i.row.payment_status === 'no_cost'
 
@@ -807,8 +811,18 @@ const byGroup = (items) => PLAN_GROUPS.map((pg) => ({
 // Portal missing items in one table: group 1 first, then the plan's order.
 const groupOrder = (a, b) => a.group.id - b.group.id || planOrder(a, b)
 
-function colCount(showMoney, showDealer, remarks = false) {
-  return 6 + (showDealer ? 1 : 0) + (showMoney ? 4 : 0) + (remarks ? 1 : 0)
+function colCount(showMoney, showDealer, remarks = false, collect = false) {
+  return 6 + (showDealer ? 1 : 0) + (showMoney ? 4 : 0) + (remarks ? 1 : 0) + (collect ? 1 : 0)
+}
+
+// Table rows with a sub-heading where the group changes (`items` in groupOrder).
+function subHeadedRows(items, startAt, { showMoney, showDealer, rowOpts = {} }) {
+  return items.map((it, i) => {
+    const head = items[i - 1]?.group.id !== it.group.id
+      ? `<tr class="gsub"><td colspan="${colCount(showMoney, showDealer, rowOpts.remarks, rowOpts.collect)}">${it.group.id} · ${esc(it.group.title)}</td></tr>`
+      : ''
+    return head + rowHtml(it, startAt + i, { showMoney, showDealer, ...rowOpts })
+  }).join('')
 }
 
 // One table: a list (most days first), or the Portal missing customers with
@@ -818,13 +832,8 @@ function tableSection(title, items, startAt, { showMoney, showDealer, newPage, n
   const late = onHold ? 0 : items.filter(isOver).length
   const held = onHold ? 0 : items.filter((i) => i.row.on_hold).length
   const noDate = items.filter((i) => i.days == null).length
-  const rows = items.map((it, i) => {
-    const prev = items[i - 1]
-    const head = subHeads && (!prev || prev.group.id !== it.group.id)
-      ? `<tr class="gsub"><td colspan="${colCount(showMoney, showDealer)}">${it.group.id} · ${esc(it.group.title)}</td></tr>`
-      : ''
-    return head + rowHtml(it, startAt + i, { showMoney, showDealer })
-  }).join('')
+  const rows = subHeads ? subHeadedRows(items, startAt, { showMoney, showDealer })
+    : items.map((it, i) => rowHtml(it, startAt + i, { showMoney, showDealer })).join('')
   return `<section class="${newPage ? 'group' : 'dgroup'}${missing ? ' missing' : ''}${onHold ? ' held' : ''}">
     <h3>${esc(title)} <span class="count">${items.length}</span>
       ${late ? `<span class="late-count">${late} past 45 days</span>` : ''}
@@ -886,8 +895,8 @@ function filterLine(f) {
     f.loan ? `<b>${esc(loanLabel(f.loan))}</b>` : '',
     f.type ? `<b>${esc(f.type)}</b>` : '',
     f.stage ? `<b>${esc(stageLabel(f.stage))}</b>` : '',
-    f.view === 'list' ? 'One list' : f.view === 'priority' ? `Priority: ${PRIORITY_DAYS}+ days, by dealer`
-      : f.view === 'collect' ? `Collect payment: ${COLLECT_DAYS}+ days, under ${fmtINR(COLLECT_TARGET)} received, by dealer`
+    f.view === 'list' ? 'One list' : f.view === 'priority' ? `Priority: ${PRIORITY_DAYS}+ days${f.byDealer ? '' : ', by group'}`
+      : f.view === 'collect' ? `Collect payment: ${COLLECT_DAYS}+ days, under ${fmtINR(COLLECT_TARGET)} received${f.byDealer ? '' : ', by group'}`
         : f.view === 'work' ? 'Work plan: by job and payment received' : 'Groups',
     f.byDealer && f.view !== 'work' ? 'each dealer on own pages' : '',
   ].filter(Boolean).join(' · ')
@@ -1036,6 +1045,50 @@ function dealerSection(d, f, { phone, showMoney, printedText }) {
   </section>`
 }
 
+// ── Priority / Collect sheets: shared layout ───────────────────────────────
+
+// Page 1's table body: one line per group, or (split) one line per dealer.
+function sheetSummaryRows(shown, dealers, f, { dealerPhones, cells, cols, nobody }) {
+  if (!shown.length) return `<tbody><tr><td colspan="${cols}" class="muted c">${nobody}</td></tr></tbody>`
+  if (!f.byDealer) {
+    return `<tbody>${byGroup(shown).map((g) => `<tr><td><b>${g.id} · ${esc(g.title)}</b></td>${cells(g.items)}</tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total</td>${cells(shown)}</tr></tfoot>`
+  }
+  return `<tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>
+        <td>${esc(dealerPhones[d.dealer] || '')}</td>${cells(d.items)}</tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total (${dealers.length} dealer${dealers.length === 1 ? '' : 's'})</td><td></td>${cells(shown)}</tr></tfoot>`
+}
+
+// The customers: a table per group (Dealer column), or (split) each dealer on
+// pages of their own, one table with a sub-heading per group.
+function sheetSections(shown, dealers, f, { showMoney, printedText, dealerPhones, rowOpts, tiles }) {
+  if (!shown.length) return ''
+  if (!f.byDealer) {
+    let n = 1
+    return byGroup(shown).map((g) => {
+      const html = groupSection(g, n, { showMoney, rowOpts })
+      n += g.items.length
+      return html
+    }).join('')
+  }
+  return dealers.map((d) => {
+    const phone = dealerPhones[d.dealer]
+    return `<section class="dealer" data-dealer="${esc(d.dealer)}">
+      <div class="dhead">
+        <div>
+          <div class="kicker">${esc(planTitle({ ...f, dealer: '' }))} · ${esc(printedText)}</div>
+          <h2>${esc(d.dealer)}</h2>
+          ${phone ? `<div class="sub">Mobile: <b>${esc(phone)}</b></div>` : ''}
+        </div>
+        <div class="tiles">${tiles(d).map(([label, value, cls = '']) => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`).join('')}</div>
+      </div>
+      <table><thead>${tableHead(showMoney, false, rowOpts.remarks, rowOpts.collect)}</thead>
+        <tbody>${subHeadedRows([...d.items].sort(groupOrder), 1, { showMoney, showDealer: false, rowOpts })}${
+  totalRow(d.items, { showMoney, showDealer: false, ...rowOpts })}</tbody></table>
+    </section>`
+  }).join('')
+}
+
 // ── Priority view ──────────────────────────────────────────────────────────
 
 /**
@@ -1056,9 +1109,10 @@ export function priorityByDealer(items) {
       || b.over - a.over || b.items.length - a.items.length || a.dealer.localeCompare(b.dealer))
 }
 
-const priorityNote = () => `Customers more than ${PRIORITY_DAYS} days past the portal date whose work up to the net meter
+const priorityNote = (f) => `Customers more than ${PRIORITY_DAYS} days past the portal date whose work up to the net meter
   isn't finished and whose subsidy hasn't come in. On-hold customers and customers without a portal date are left out.
-  Dealers with the most customers past ${PORTAL_TARGET_DAYS} days come first; inside each dealer, most days first.`
+  ${f.byDealer ? `Dealers with the most customers past ${PORTAL_TARGET_DAYS} days come first; inside each dealer by group, most days first.`
+    : 'By group (what is still to do); inside each group, most days first.'}`
 
 function priorityHtml(shown, f, { showMoney, printedText, dealerPhones }) {
   const dealers = priorityByDealer(shown)
@@ -1077,43 +1131,30 @@ function priorityHtml(shown, f, { showMoney, printedText, dealerPhones }) {
     <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
     <h1>Installations — ${esc(planTitle(f))}</h1>
     <p class="meta">${filterLine(f)}</p>
-    <p class="meta">${priorityNote()}</p>
+    <p class="meta">${priorityNote(f)}</p>
     <table class="sum">
-      <thead><tr><th>Dealer</th><th>Mobile</th><th class="c">Customers ${PRIORITY_DAYS}+ days</th>
+      <thead><tr>${f.byDealer ? '<th>Dealer</th><th>Mobile</th>' : '<th>Group</th>'}<th class="c">Customers ${PRIORITY_DAYS}+ days</th>
         <th class="c">Past ${PORTAL_TARGET_DAYS} days</th><th class="c">${PRIORITY_DAYS + 1}–${PORTAL_TARGET_DAYS} days</th>
         <th class="c">Most days</th>
         ${showMoney ? '<th class="amt">Received</th><th class="amt">Subsidy left</th><th class="amt">Balance</th>' : ''}</tr></thead>
-      <tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>
-        <td>${esc(dealerPhones[d.dealer] || '')}</td>${cells(d.items)}</tr>`).join('')
-  || `<tr><td colspan="9" class="muted c">Nobody is past ${PRIORITY_DAYS} days under these filters</td></tr>`}</tbody>
-      ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealer${dealers.length === 1 ? '' : 's'})</td><td></td>${cells(shown)}</tr></tfoot>` : ''}
+      ${sheetSummaryRows(shown, dealers, f, { dealerPhones, cells, cols: 9, nobody: `Nobody is past ${PRIORITY_DAYS} days under these filters` })}
     </table>
     ${legend(false, showMoney)}
   </section>`
-  const tile = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`
-  const sections = dealers.map((d) => {
-    const m = itemsMoney(d.items)
-    const phone = dealerPhones[d.dealer]
-    return `<section class="pdealer${f.byDealer ? ' dealer' : ''}" data-dealer="${esc(d.dealer)}">
-      <div class="dhead">
-        <div>
-          <div class="kicker">${esc(planTitle({ ...f, dealer: '' }))} · ${esc(printedText)}</div>
-          <h2>${esc(d.dealer)}</h2>
-          ${phone ? `<div class="sub">Mobile: <b>${esc(phone)}</b></div>` : ''}
-        </div>
-        <div class="tiles">
-          ${tile('Customers', d.items.length)}
-          ${tile(`Past ${PORTAL_TARGET_DAYS} days`, d.over, 'bad')}
-          ${tile(`${PRIORITY_DAYS + 1}–${PORTAL_TARGET_DAYS} days`, d.items.length - d.over, 'warn')}
-          ${showMoney ? `${tile('Received', esc(fmtINR(m.received)), 'got')}${tile('Subsidy left', esc(fmtINR(m.subsidy)), 'sub-amt')}${tile('Balance', esc(fmtINR(m.balance)), 'due-amt')}` : ''}
-        </div>
-      </div>
-      <table><thead>${tableHead(showMoney, false, true)}</thead>
-        <tbody>${d.items.map((it, i) => rowHtml(it, i + 1, { showMoney, showDealer: false, remarks: true, markMissing,
-    badges: showMoney ? priorityBadges : null })).join('')}</tbody></table>
-    </section>`
-  }).join('')
-  return head + sections
+  return head + sheetSections(shown, dealers, f, {
+    showMoney, printedText, dealerPhones,
+    rowOpts: { remarks: true, markMissing, badges: showMoney ? priorityBadges : null },
+    tiles: (d) => {
+      const m = itemsMoney(d.items)
+      return [
+        ['Customers', d.items.length],
+        [`Past ${PORTAL_TARGET_DAYS} days`, d.over, 'bad'],
+        [`${PRIORITY_DAYS + 1}–${PORTAL_TARGET_DAYS} days`, d.items.length - d.over, 'warn'],
+        ...(showMoney ? [['Received', esc(fmtINR(m.received)), 'got'], ['Subsidy left', esc(fmtINR(m.subsidy)), 'sub-amt'],
+          ['Balance', esc(fmtINR(m.balance)), 'due-amt']] : []),
+      ]
+    },
+  })
 }
 
 // The overlap between the two sheets is kept: each marks the other.
@@ -1135,15 +1176,17 @@ export function collectByDealer(items) {
     m.get(d).push(it)
   }
   return [...m.entries()]
-    .map(([dealer, list]) => ({ dealer, items: [...list].sort(planOrder), due: list.reduce((a, i) => a + toCollect(i.row), 0) }))
+    .map(([dealer, list]) => ({ dealer, items: [...list].sort(planOrder), due: sumToCollect(list) }))
     .sort((a, b) => (a.dealer === NO_DEALER) - (b.dealer === NO_DEALER)
       || b.due - a.due || b.items.length - a.items.length || a.dealer.localeCompare(b.dealer))
 }
 
-const COLLECT_NOTE = `Customers more than ${COLLECT_DAYS} days past the portal date who have paid less than
+const collectNote = (f) => `Customers more than ${COLLECT_DAYS} days past the portal date who have paid less than
   ${fmtINR(COLLECT_TARGET)} (or less than the total, when the system costs less): collect this first, then start the work.
   Work up to the net meter not finished, subsidy not in; on-hold customers and customers without a portal date are left out.
-  “To collect” = ${fmtINR(COLLECT_TARGET)} (or the total) − received. Dealers with the most to collect come first; inside each dealer, most days first.`
+  “To collect” = ${fmtINR(COLLECT_TARGET)} (or the total) − received.
+  ${f.byDealer ? 'Dealers with the most to collect come first; inside each dealer by group, most days first.'
+    : 'By group (what is still to do); inside each group, most days first.'}`
 
 function collectHtml(shown, f, { showMoney, printedText, dealerPhones }) {
   const dealers = collectByDealer(shown)
@@ -1156,48 +1199,34 @@ function collectHtml(shown, f, { showMoney, printedText, dealerPhones }) {
       <td class="c muted">${items.filter(noCost).length || ''}</td>
       <td class="c">${items.length ? oldest : ''}</td>
       <td class="amt got">${esc(fmtINR(m.received))}</td>
-      <td class="amt due-amt"><b>${esc(fmtINR(items.reduce((a, i) => a + toCollect(i.row), 0)))}</b></td>`
+      <td class="amt due-amt"><b>${esc(fmtINR(sumToCollect(items)))}</b></td>`
   }
   const head = `<section class="summary">
     <div class="kicker">${esc(planTitle(f))} · ${esc(printedText)}</div>
     <h1>Installations — ${esc(planTitle(f))}</h1>
     <p class="meta">${filterLine(f)}</p>
-    <p class="meta">${COLLECT_NOTE}</p>
+    <p class="meta">${collectNote(f)}</p>
     <table class="sum">
-      <thead><tr><th>Dealer</th><th>Mobile</th><th class="c">Customers</th>
+      <thead><tr>${f.byDealer ? '<th>Dealer</th><th>Mobile</th>' : '<th>Group</th>'}<th class="c">Customers</th>
         <th class="c">Also ${PRIORITY_DAYS}+ (priority)</th><th class="c">Cost not set</th><th class="c">Most days</th>
         <th class="amt">Received</th><th class="amt">To collect</th></tr></thead>
-      <tbody>${dealers.map((d) => `<tr><td><b>${esc(d.dealer)}</b></td>
-        <td>${esc(dealerPhones[d.dealer] || '')}</td>${cells(d.items)}</tr>`).join('')
-  || `<tr><td colspan="8" class="muted c">Nobody to collect from under these filters</td></tr>`}</tbody>
-      ${dealers.length ? `<tfoot><tr><td>Total (${dealers.length} dealer${dealers.length === 1 ? '' : 's'})</td><td></td>${cells(shown)}</tr></tfoot>` : ''}
+      ${sheetSummaryRows(shown, dealers, f, { dealerPhones, cells, cols: 8, nobody: `Nobody to collect from under these filters` })}
     </table>
     ${legend(false, showMoney)}
   </section>`
-  const tile = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`
-  const sections = dealers.map((d) => {
-    const m = itemsMoney(d.items)
-    const phone = dealerPhones[d.dealer]
-    return `<section class="pdealer${f.byDealer ? ' dealer' : ''}" data-dealer="${esc(d.dealer)}">
-      <div class="dhead">
-        <div>
-          <div class="kicker">${esc(planTitle({ ...f, dealer: '' }))} · ${esc(printedText)}</div>
-          <h2>${esc(d.dealer)}</h2>
-          ${phone ? `<div class="sub">Mobile: <b>${esc(phone)}</b></div>` : ''}
-        </div>
-        <div class="tiles">
-          ${tile('Customers', d.items.length)}
-          ${tile(`Also ${PRIORITY_DAYS}+`, d.items.filter(isPriority).length, 'bad')}
-          ${tile('Received', esc(fmtINR(m.received)), 'got')}
-          ${tile('To collect', esc(fmtINR(d.due)), 'due-amt')}
-        </div>
-      </div>
-      <table><thead>${tableHead(showMoney, false, true, true)}</thead>
-        <tbody>${d.items.map((it, i) => rowHtml(it, i + 1, { showMoney, showDealer: false, remarks: true, markMissing,
-    collect: true, badges: collectBadges })).join('')}</tbody></table>
-    </section>`
-  }).join('')
-  return head + sections
+  return head + sheetSections(shown, dealers, f, {
+    showMoney, printedText, dealerPhones,
+    rowOpts: { remarks: true, collect: true, markMissing, badges: collectBadges },
+    tiles: (d) => {
+      const m = itemsMoney(d.items)
+      return [
+        ['Customers', d.items.length],
+        [`Also ${PRIORITY_DAYS}+`, d.items.filter(isPriority).length, 'bad'],
+        ['Received', esc(fmtINR(m.received)), 'got'],
+        ['To collect', esc(fmtINR(d.due)), 'due-amt'],
+      ]
+    },
+  })
 }
 
 // ── Work plan view ─────────────────────────────────────────────────────────
