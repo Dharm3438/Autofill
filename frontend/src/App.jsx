@@ -31,6 +31,9 @@ const QuotationsPage = lazyPage(() => import('./pages/QuotationsPage'))
 // first visit, so the scanner stays out of the main bundle.
 const SitePage = lazyPage(() => import('./pages/SitePage'))
 const SiteWorkPage = lazyPage(() => import('./pages/SiteWorkPage'))
+// The customer's inverter photo link (no login) and the admin's page for them.
+const CustomerPhotoPage = lazyPage(() => import('./pages/CustomerPhotoPage'))
+const InverterPhotosPage = lazyPage(() => import('./pages/InverterPhotosPage'))
 const PortalPage = lazyPage(() => import('./pages/PortalPage'))
 const DealerUpdatesPage = lazyPage(() => import('./pages/DealerUpdatesPage'))
 
@@ -65,6 +68,7 @@ export default function App() {
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               {/* Workers open this from WhatsApp: no login, no app chrome. */}
               <Route path="/site/:token" element={<Suspense fallback={<PageLoading full />}><SitePage /></Suspense>} />
+              <Route path="/photo/:token" element={<Suspense fallback={<PageLoading full />}><CustomerPhotoPage /></Suspense>} />
               {/* No Layout: pending users get no navbar or tabs at all. */}
               <Route path="/welcome" element={<ProtectedRoute><WelcomePage /></ProtectedRoute>} />
               {/* Standalone too, so pending users can manage their account without app chrome. */}
@@ -77,6 +81,7 @@ export default function App() {
               <Route path="/today" element={<Page perm={PERM.TODAY_VIEW}><TodayPage /></Page>} />
               <Route path="/quotations" element={<Page perm={PERM.QUOTATIONS_MANAGE}><QuotationsPage /></Page>} />
               <Route path="/site-work" element={<Page perm={PERM.SITE_REVIEW}><SiteWorkPage /></Page>} />
+              <Route path="/inverter-photos" element={<Page perm={PERM.SITE_REVIEW}><InverterPhotosPage /></Page>} />
               <Route path="/activity" element={<Page perm={PERM.ACTIVITY_VIEW}><ActivityPage /></Page>} />
               <Route path="/portal" element={<Page perm={PERM.SUBSIDY_CHECK}><PortalPage /></Page>} />
               <Route path="/dealer-updates" element={<Page perm={PERM.DEALER_UPDATES}><DealerUpdatesPage /></Page>} />

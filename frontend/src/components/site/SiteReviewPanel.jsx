@@ -546,6 +546,15 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
               <GeoLine geo={parts.inverter.geos?.inverter || parts.inverter.geos?.label} />
             </>
           )}
+          {d.customer_photo && (
+            <div className="mt-3">
+              <div className="text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">{d.customer_photo.source === 'customer' ? 'From the customer (photo link)' : 'Added by the office (Inverter photos)'}</div>
+              <button type="button" className="block" aria-label="Open the customer's inverter photo" onClick={() => window.open(d.customer_photo.url, '_blank', 'noopener')}>
+                <img src={d.customer_photo.url} alt="Inverter, sent by the customer" loading="lazy" className="w-28 h-28 object-cover rounded-lg border border-gray-200 dark:border-white/10" />
+              </button>
+              <GeoLine geo={d.customer_photo.geo} />
+            </div>
+          )}
           <div className="mt-4">
             {partHead('wiring')}
             {parts.wiring && (

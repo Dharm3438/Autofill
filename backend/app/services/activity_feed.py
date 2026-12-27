@@ -48,6 +48,12 @@ ACTION_CATEGORY = {
     "site_look_done": "step",
     "site_photo_rotated": "step",
     "site_reset": "step",
+    "inverter_link_sent": "step",
+    "inverter_links_sent": "step",
+    "inverter_photo_received": "step",
+    "inverter_photo_added": "step",
+    "inverter_photo_checked": "step",
+    "inverter_photo_uploaded": "step",
     "subsidy_check_uploaded": "step",
     "subsidy_check_marked": "step",
     "portal_status_applied": "step",
@@ -106,6 +112,12 @@ VERBS = {
     "site_look_done": "looked at the site photo and serials of",
     "site_photo_rotated": "turned a site photo for",
     "site_reset": "reset the site work of",
+    "inverter_link_sent": "sent the inverter photo link to",
+    "inverter_links_sent": "sent inverter photo links on WhatsApp",
+    "inverter_photo_received": "sent the inverter photo for",
+    "inverter_photo_added": "added an inverter photo for",
+    "inverter_photo_checked": "checked the inverter photo of",
+    "inverter_photo_uploaded": "marked the inverter photo uploaded for",
     "subsidy_check_uploaded": "uploaded the portal MIS file",
     "subsidy_check_marked": "ticked Subsidy Received from the portal MIS file",
     "portal_status_applied": "approved the portal status changes from",
@@ -325,6 +337,16 @@ def describe(a: dict, created: dict | None = None) -> dict:
         if (d.get("send") or 1) > 1:
             bits.append(f"sent {d['send']} times")
         note = " · ".join(b for b in bits if b)
+    elif action in ("inverter_links_sent", "inverter_photo_uploaded"):
+        names = [n for n in d.get("names") or [] if n]
+        note = ("Undone: " if d.get("on") is False else "") + f"{d.get('count') or len(names)}: " + ", ".join(names[:20])
+        note += f" and {len(names) - 20} more" if len(names) > 20 else ""
+    elif action in ("inverter_photo_received", "inverter_photo_added"):
+        note = "Location added" if d.get("location_only") else "" if d.get("location") else "No location"
+    elif action == "inverter_photo_checked":
+        note = "Accepted" if d.get("ok") else "New photo needed: " + {
+            "serial": "serial number not readable", "blurry": "blurry", "wrong": "not the inverter",
+            "far": "too far away"}.get(d.get("reason"), "")
     elif action == "site_reset":
         names = {"panels": "Panels", "wiring": "Wiring", "inverter": "Inverter"}
         for p in d.get("parts") or []:

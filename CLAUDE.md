@@ -987,6 +987,22 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   follows (WhatsApp keeps only the text there otherwise). The message is also copied; a fetch or share failure shows
   its reason in red (never falls back to a message-only share).
   Tests: `backend/tests/test_site_capture.py`.
+- **Inverter photos** (`/inverter-photos`, admin, `site:review`; `pages/InverterPhotosPage.jsx`, `components/site/InverterPhotoModal.jsx`,
+  `routers/inverter_photos.py`, pure rules in `services/inverter_photo.py`): the PM Surya Ghar portal wants a photo of every installed
+  inverter with its **serial number readable** by 15-01-2027 (MNRE order of 21-12-2026; it doesn't mention a geo-tag). Each customer gets
+  one link, `/photo/<token>` (`pages/CustomerPhotoPage.jsx`: public, all Marathi, always light, **never expires**, closes once the photo is
+  accepted): sample drawing, one button (the phone's own camera app), preview, send. Location is asked only after the photo and is
+  **optional**: with one, a stamped copy is made (`makeGeoPhoto`); a photo not taken just now never gets the phone's present location
+  (its EXIF GPS is used if there is one). Stored as `inverter_photo` on the customer (internal, never in customer answers), files
+  `customers/<id>/inverter_photo/<photo id>_raw.jpg` + `<photo id>.jpg` in R2; **never touches `site`, steps or progress**. A worker's
+  site-link inverter photo counts when the customer sent none. States: not_sent → sent → opened → received → checked → uploaded, plus
+  retake (a reason from `RETAKE_REASONS` / `RETAKE` in `utils/inverterPhoto.js`: change both); `checked` / `retake` carry the photo's id,
+  so a new photo is looked at again. Listed: every customer whose inverter is installed (`Work.reached`), old ones too.
+  Links go out by hand (wa.me, one tap each) or up to 50 at once with the MSG91 template `INVERTER_PHOTO_TEMPLATE` (default
+  `inverter_photo_request`, `mr`, {{1}} name, {{2}} link; the text is `TEMPLATE_TEXT` in `utils/inverterPhoto.js`; not twice in 12 hours).
+  "Copy list for <dealer>" copies that dealer's pending customers with their links. The office can add a photo received on WhatsApp, type a
+  location, download (one or a zip) and mark uploaded. The photo also shows in Site work's review panel.
+  Tests: `backend/tests/test_inverter_photos.py`.
 - **Worker payments** (`models/worker_pay.py`, `services/worker_pay.py`, `routers/worker_payments.py`, `components/workerPay/`):
   what each worker earned, was given and is owed. **Not a page**: one self-contained `WorkerPayPanel` shown in the window the side
   menu's Money → Worker payments opens over any page (`WorkerPayProvider` in `Layout`; from any component
@@ -1346,6 +1362,12 @@ submitted_at, ip_address
   `POST /api/site-work/{id}/panels/use-photo` · `POST /api/site-work/{id}/{part}/clear-owner` ·
   `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` · `PUT` `{seen}` / `DELETE /api/site-work/{id}/opened` ·
   `GET|POST /api/site-work/{id}/reset` `{parts, untick, base, cancel_links}` — admin (`site:review`)
+
+### Inverter photos
+- `GET /api/inverter-photo/{token}` · `POST .../upload-urls` · `POST .../send` `{id, stamped, geo, taken_at}` — the customer's link (public)
+- `GET /api/inverter-photos?state&search&dealer&city&period&page&limit` · `POST .../links` · `POST .../send` `{customer_ids}` ·
+  `POST .../refresh` · `PUT .../uploaded` `{customer_ids, on}` · `PUT .../{id}/sent` `{via}` · `POST .../{id}/upload-urls` ·
+  `PUT .../{id}/photo` · `PUT .../{id}/check` `{photo_id, ok, reason?}` — admin (`site:review`)
 
 ### Portal page (admin only, `subsidy:check`)
 - `POST /api/subsidy-check` (multipart `files`: the application list .xlsx and/or the MIS .csv; `file` still taken) — sync every customer's portal status, compare subsidies (MIS only), save the check, answer it

@@ -196,6 +196,9 @@ PUBLIC_ROUTES = {
     ("GET", "/api/signing/download/{token}"),
     ("GET", "/api/signing/download/{token}/links"),
     # Site work link (routers/site.py): authorised by its unguessable token.
+    ("GET", "/api/inverter-photo/{token}"),   # the customer's photo link (token is the key)
+    ("POST", "/api/inverter-photo/{token}/upload-urls"),
+    ("POST", "/api/inverter-photo/{token}/send"),
     ("GET", "/api/site/{token}"),
     ("POST", "/api/site/{token}/upload-urls"),
     ("POST", "/api/site/{token}/send/{part}"),
