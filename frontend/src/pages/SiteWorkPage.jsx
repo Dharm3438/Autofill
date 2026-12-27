@@ -17,11 +17,11 @@ import {
 
 // Site work (admin, `site:review`): what the workers sent back from their
 // site links (made by Send on the Today page). Five views:
-//   Day by day   — what was done on each day, customer by customer, steps
-//                  ticked in Manage too (components/site/DayByDayView);
 //   Came back    — one row per customer something came back from;
 //   Waiting      — one row per job out on a link, nothing back yet (copy /
 //                  cancel the link here);
+//   Day by day   — what was done on each day, customer by customer, steps
+//                  ticked in Manage too (components/site/DayByDayView);
 //   Team summary — per worker, what came back in a period (panels and
 //                  inverters in units);
 //   Payments     — what each worker earned, was given and is owed
@@ -29,7 +29,7 @@ import {
 // The list is paged on the server (GET /api/site-work): only one page comes
 // to the browser. A row opens the review panel (components/site/SiteReviewPanel).
 
-const VIEWS = [['days', 'Day by day'], ['back', 'Came back'], ['waiting', 'Waiting'], ['team', 'Team summary'], ['pay', 'Payments']]
+const VIEWS = [['back', 'Came back'], ['waiting', 'Waiting'], ['days', 'Day by day'], ['team', 'Team summary'], ['pay', 'Payments']]
 const PAGE_SIZES = [10, 20, 50]
 const SORTS = { back: [['latest', 'Latest first'], ['oldest', 'Oldest first'], ['name', 'Name A–Z']],
   waiting: [['oldest', 'Waiting longest'], ['latest', 'Sent latest'], ['name', 'Name A–Z']] }
@@ -61,7 +61,7 @@ function pageList(page, totalPages) {
 
 export default function SiteWorkPage() {
   const { can } = useAuth()
-  const [view, setView] = useState(() => stored('siteWork.view', 'days', (v) => VIEWS.some(([k]) => k === v)))
+  const [view, setView] = useState(() => stored('siteWork.view', 'back', (v) => VIEWS.some(([k]) => k === v)))
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
   const [worker, setWorker] = useState('')
