@@ -51,6 +51,7 @@ from ..core.permissions import P, parse_object_id, require
 from ..core.localtime import BUSINESS_TZ, local_today
 from ..models.installation import compute_installation_date, merge_steps
 from ..models.work_rules import JOB_STEPS, Work
+from ..services.site_location import location_from, save_location
 from ..services import activity, storage, work_steps
 from ..services import site_capture as sc
 from ..services.doc_generation import INSTALLATION_UPLOAD_KEY
@@ -460,6 +461,8 @@ class SendIn(BaseModel):
     geo: Optional[dict] = None
     # Where the inverter photos were taken: {slot: geo} (the installation photo's is `geo`).
     photo_geo: dict[str, dict] = Field(default_factory=dict, max_length=10)
+    # Wiring: where the phone was while its photos were taken (optional, nothing is stamped).
+    location: Optional[dict] = None
     # When each photo (slot) / the scanned serial ("serial") was taken:
     # {key: {at: ISO time, how: camera | exif | file}} (sc.clean_taken).
     taken: dict[str, dict] = Field(default_factory=dict, max_length=sc.MAX_TAKEN)
@@ -657,6 +660,10 @@ async def site_send(token: str, part: str, body: SendIn):
         office_photo = bool((c.get("uploads") or {}).get("installation")) and not old.get("photo_applied")
         doc["photo_waiting"] = office_photo
 
+    if part == "wiring":
+        where = sc.clean_geo(body.location)
+        doc["geo"] = where if where and not where.get("missing") else old.get("geo")
+
     if part == "inverter":
         value = (doc["serial"] or {}).get("value")
         current = c.get("INVERTER_SR_NO") or ""
@@ -678,6 +685,10 @@ async def site_send(token: str, part: str, body: SendIn):
         raise HTTPException(status_code=409, detail="One of these panels was just saved for another customer. Check the serials.")
     if res.matched_count != 1:
         raise HTTPException(status_code=409, detail="Someone else just saved this part. Reload the page.")
+    try:
+        await save_location(db, c["_id"], part, doc)
+    except Exception as e:   # the part itself is saved
+        print(f"site location not saved for {cid}: {e!r}")
 
     if part == "panels" and not doc["photo_waiting"]:
         # Turning the photo into the PDF document takes a few seconds on
@@ -1194,7 +1205,7 @@ def _review_jobs(c: dict) -> list:
 
 
 _REVIEW_READ = {**_SITE_READ, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "INSTALLATION_TYPE": 1,
-                "CONSUMER_ADDRESS": 1, "CONSUMER_EMAIL": 1}
+                "CONSUMER_ADDRESS": 1, "CONSUMER_EMAIL": 1, "site_location": 1}
 
 
 async def _review(db, c: dict) -> dict:
@@ -1221,6 +1232,7 @@ async def _review(db, c: dict) -> dict:
         "customer": {**_customer_head(c), **_customer_brief(c),
                      "inverter_sr_no": c.get("INVERTER_SR_NO") or "", "pin": c.get("PIN_CODE"),
                      "address": c.get("CONSUMER_ADDRESS"), "email": c.get("CONSUMER_EMAIL")},
+        "location": c.get("site_location"),   # the site's, for any later photo or map
         "links": [link_out(x) for x in site.get("links") or [] if _live(x)],
         "jobs": _review_jobs(c),
         "parts": {p: _part_out(cid, p, site.get(p)) for p in sc.PARTS},
@@ -1568,6 +1580,14 @@ async def reset_site_work(customer_id: str, body: ResetIn, user=Depends(require(
         unset[f"site.{part}"] = ""
     if "panels" in sent:
         unset["site_panel_serials"] = ""
+    # A location that came from a part going away: the next best one, or none.
+    if (c.get("site_location") or {}).get("part") in sent:
+        left = location_from({p: site.get(p) for p in sc.PARTS if p not in sent})
+        flt["site_location"] = c["site_location"]
+        if left:
+            sets["site_location"] = left
+        else:
+            unset["site_location"] = ""
     cleared_serial = (plan["parts"].get("inverter") or {}).get("clears_serial") if "inverter" in sent else None
     if cleared_serial:
         sets["INVERTER_SR_NO"] = None

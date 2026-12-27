@@ -371,7 +371,7 @@ function partPayload(part, draft, slots) {
     const known = new Set(WIRING_SLOTS.map(([slot]) => slot))
     for (const slot of Object.keys(photos)) if (!known.has(slot)) delete photos[slot]
     const labels = Object.fromEntries(Object.entries(draft.labels || {}).filter(([k, v]) => photos[k] && v))
-    return { photos, labels }
+    return { photos, labels, location: draft.location || undefined }
   }
   // The label picture goes for a scanned serial too (the frame the code was read from), so the office can cross-check it.
   const p = { ...(draft.photos.label ? { label: true } : {}),
@@ -1500,11 +1500,36 @@ function PhotoPartEditor({ part, draft, update }) {
 }
 
 function WiringEditor({ draft, update }) {
+  // Where the site is, stored on the customer. Not compulsory here and never
+  // waited for: a photo taken with the camera notes the phone's location, but
+  // only where location is already allowed: this section never makes the phone ask.
+  const locator = useRef(null)
+  const locate = useCallback(async () => {
+    const allowed = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null)
+    if (allowed?.state === 'granted' && !locator.current) locator.current = startLocating()
+    return locator.current
+  }, [])
+  useEffect(() => {
+    locate()
+    return () => { locator.current?.stop(); locator.current = null }
+  }, [locate])
+  function addPhoto(slot) {
+    const save = setPhoto(update, slot)
+    return async (file, how) => {
+      await save(file, how)
+      if (how !== 'camera') return
+      const at = new Date().toISOString()
+      const fix = await (await locate())?.fix()
+      if (fix?.lat != null) {
+        update((d) => ({ ...d, location: { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, taken_at: at, source: 'camera' } }))
+      }
+    }
+  }
   return (
     <div className="space-y-3">
       {WIRING_SLOTS.map(([slot, label]) => (
         <PhotoSlot key={slot} label={label} photo={draft.photos[slot]} compact
-          onPhoto={setPhoto(update, slot)} onRemove={removePhoto(update, slot)}>
+          onPhoto={addPhoto(slot)} onRemove={removePhoto(update, slot)}>
           {slot.startsWith('other_') && (
             <input type="text" maxLength={40} placeholder="What is it? (e.g. Earthing pit 2)"
               value={draft.labels?.[slot] || ''}

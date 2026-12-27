@@ -874,6 +874,49 @@ class SiteLinkTest(_SiteBase):
         with self.assertRaises(HTTPException):
             self.send("inverter", photos={"inverter": True}, photo_geo={})
 
+    def test_site_location_is_stored_on_the_customer(self):
+        loc = lambda: self.stored().get("site_location")
+        self.upload("wiring", "earthing")
+        self.send("wiring", photos={"earthing": True})                     # no location: nothing stored, not refused
+        self.assertIsNone(loc())
+        self.send("wiring", photos={"earthing": True}, location={"lat": 20.41, "lng": 75.0, "accuracy": 12})
+        self.assertEqual((loc()["lat"], loc()["part"]), (20.41, "wiring"))
+        self.send_inverter()
+        self.assertEqual((loc()["lat"], loc()["part"]), (20.45, "inverter"))
+        self.send_panels(geo={"lat": 20.46, "lng": 75.02, "accuracy": 8, "source": "camera"})
+        self.assertEqual((loc()["lat"], loc()["part"]), (20.46, "panels"))
+        self.send("wiring", photos={"earthing": True}, location={"lat": 20.42, "lng": 75.0, "accuracy": 5})
+        self.assertEqual(loc()["part"], "panels")                          # the installation photo's stays
+        out = run(site.get_site_work(self.id, self.admin))["data"]
+        self.assertEqual(out["location"]["lat"], 20.46)
+
+    def test_rough_location_never_replaces_a_good_one(self):
+        self.send_inverter()
+        self.send_panels(geo={"lat": 21.0, "lng": 76.0, "accuracy": 2000, "source": "camera"})
+        self.assertEqual(self.stored()["site_location"]["part"], "inverter")
+
+    def test_a_copied_location_does_not_hide_a_rough_one(self):
+        from app.services.site_location import location_from
+        got = location_from({"panels": {"geo": {"lat": 21.0, "lng": 76.0, "accuracy": 2000, "source": "camera"}},
+                             "inverter": {"photos": {"inverter": {"geo": {"lat": 21.0, "lng": 76.0, "source": "site"}}}}})
+        self.assertEqual((got["part"], got["accuracy"]), ("panels", 2000))
+
+    def test_reset_falls_back_to_the_next_location(self):
+        self.send_inverter()
+        self.send_panels()
+        for part, left in (("panels", "inverter"), ("inverter", None)):
+            base = {part: self.stored()["site"][part]["sent_at"]}
+            run(site.reset_site_work(self.id, site.ResetIn(parts=[part], untick=[], base=base), user=self.admin))
+            self.assertEqual((self.stored().get("site_location") or {}).get("part"), left)
+
+    def test_older_customers_get_their_location_once(self):
+        from app.services.site_location import fill_locations
+        self.send_panels()
+        self.raw.customers.update_one({"_id": self.oid}, {"$unset": {"site_location": ""}})
+        self.assertEqual(run(fill_locations(site.get_db())), 1)
+        self.assertEqual(self.stored()["site_location"]["lat"], 20.45)
+        self.assertEqual(run(fill_locations(site.get_db())), 0)
+
     def test_geo_is_kept_and_checked(self):
         self.raw.customers.update_one({"_id": self.oid}, {"$set": {"PIN_CODE": "411001"}})
         self.send_panels(geo={"lat": 20.45, "lng": 75.01, "accuracy": 9, "postcode": "424101", "source": "camera"})
