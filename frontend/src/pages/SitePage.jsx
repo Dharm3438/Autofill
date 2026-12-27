@@ -1501,16 +1501,25 @@ function PhotoPartEditor({ part, draft, update }) {
 
 function WiringEditor({ draft, update }) {
   // Where the site is, stored on the customer. Not compulsory here and never
-  // waited for: a photo taken with the camera notes the phone's location.
+  // waited for: a photo taken with the camera notes the phone's location, but
+  // only where location is already allowed: this section never makes the phone ask.
   const locator = useRef(null)
-  useEffect(() => { locator.current = startLocating(); return () => locator.current?.stop() }, [])
+  const locate = useCallback(async () => {
+    const allowed = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null)
+    if (allowed?.state === 'granted' && !locator.current) locator.current = startLocating()
+    return locator.current
+  }, [])
+  useEffect(() => {
+    locate()
+    return () => { locator.current?.stop(); locator.current = null }
+  }, [locate])
   function addPhoto(slot) {
     const save = setPhoto(update, slot)
     return async (file, how) => {
       await save(file, how)
       if (how !== 'camera') return
       const at = new Date().toISOString()
-      const fix = await locator.current?.fix()
+      const fix = await (await locate())?.fix()
       if (fix?.lat != null) {
         update((d) => ({ ...d, location: { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, taken_at: at, source: 'camera' } }))
       }
