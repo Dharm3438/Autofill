@@ -108,7 +108,9 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
     setDone((d) => ({ ...d, [what]: true }))
     try {
       const res = await markReleaseSent(customer.id, what, phone)
-      onPatch?.(res.data.data)
+      const { release_order, rts_ticked } = res.data.data
+      onPatch?.({ release_order })
+      if (rts_ticked) toast.success('RTS Upload ticked')
     } catch {
       toast.error("Couldn't mark it as sent")
     }
@@ -247,6 +249,7 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
                   : touch ? `Pick WhatsApp, then the chat with ${chat}. The message goes under the photo.`
                     : 'Opens the chat with the message typed and copies the photo: press Ctrl+V there, then Send.')}
             </p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Sending the message also ticks RTS Upload.</p>
           </div>
         )}
       </div>

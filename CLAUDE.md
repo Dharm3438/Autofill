@@ -284,7 +284,7 @@ documents / dcr_rts; none = site worker), active, added_from_customer_form?, cre
   tick, `not_ticked`, `job_finished`) — Today, Request payments and Inventory use it. New
   automatic ticks (site/signing links, uploads) call `work_steps.tick`/`auto_tick` with a `source`.
 - **Who ticks**: site steps — the worker's site link (`source="site"`); Documents Ready — the customer signing;
-  DCR Ready — the DCR upload; everything (and every correction) — Installations → Manage. The Today page has
+  DCR Ready — the DCR upload; RTS Upload — sending the release order; everything (and every correction) — Installations → Manage. The Today page has
   **no tick buttons** (it assigns and sends; `POST /installations/{id}/tick` / `untick` were removed).
   `tests/test_work_steps.py` fails on any other write or on a page testing `status == "done"` itself.
 
@@ -454,7 +454,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   compact row per step with date / Done by / Save on the same line; right: the Payment card and On hold. Each
   side scrolls on its own; on phones they are two tabs. The footer names the steps not saved yet. A step the app
   ticked carries a badge under its name, like "From Tally" on payments (`SourceBadge`, from the step's `source`):
-  **From site link** / **From signing** / **From DCR upload** (hover: when, and why); unticking one asks first
+  **From site link** / **From signing** / **From DCR upload** / **From release order** (hover: when, and why); unticking one asks first
   (`okToUntick`, danger popup naming the step and who did it). Manage's own ticks have no badge.
 - `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
   Print's `all=true` rows run separately to stay under the 16 MB document limit). The summary counts
@@ -1086,7 +1086,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   both (the admin picks the chat); computer = the photo is copied and the chat opened with the text typed, Ctrl+V adds it
   (`copyImage`; no clipboard = download); iPhone = photo, then message (WhatsApp keeps only one of the two there).
   Saved as `release_order` {photo_at, sent_at, sent_by (id), sent_to (mobile), photo_sent_at}, sent only to admins; the icon has a green dot
-  once sent. Activity `release_order_photo`, `release_order_sent`. Tests: `backend/tests/test_release_order.py`.
+  once sent. **Sending the message ticks RTS Upload** (`mark_sent` → `auto_tick`, source `release_order`; with or without a
+  photo, not for the photo alone; a done step is left as it is). Activity `release_order_photo`, `release_order_sent`. Tests: `backend/tests/test_release_order.py`.
 - **Zone from the portal** (`services/zones.py`): `fill_zones` sets a **blank** ZONE from `portal.sub_division` ("Chalisgaon
   R-II" → R2, "Pachora 1" → 1; `SUBDIVISION_ZONES`), at startup (one-off job) and after a portal approval; a typed zone is
   never changed. `subdivision_text` = the message's "Chalisgaon-R2": the portal's subdivision, else city-zone, else city.
@@ -1128,8 +1129,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   Customers page badge: Not sent / Link sent / Finalizing… / Signed by customer / Signed by office / Signing incomplete (reason on hover and in
   the details panel). Activity `signing_incomplete`. Existing data: `python scripts/check_signed_docs.py list|fix`
   (fix: asks FIX, db_backup first, remakes each one). Tests: `backend/tests/test_signed_docs.py`.
-- **Office steps ticked by the app** (`work_steps.auto_tick`, source `signing` / `dcr`): going `signed` ticks
-  **Documents Ready**; a DCR upload ticks **DCR Ready**. Date = India's today, "Done by" = the one worker the Workers
+- **Office steps ticked by the app** (`work_steps.auto_tick`, source `signing` / `dcr` / `release_order`): going `signed` ticks
+  **Documents Ready**; a DCR upload ticks **DCR Ready**; sending the release order ticks **RTS Upload**. Date = India's today, "Done by" = the one worker the Workers
   list sets to do that task (blank when none or several — a name is never in the code). A done step is left alone,
   nothing is ever unticked (removing the DCR keeps the tick). Best effort: never fails the signing / upload.
 - **Camera light / flash** (night work): every live camera — `FullScreenCamera.jsx` (site photos, installation photo,

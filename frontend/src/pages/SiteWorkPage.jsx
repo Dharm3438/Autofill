@@ -253,7 +253,7 @@ function Chips({ jobs }) {
 }
 
 // An office step ticked or not (DCR Ready: DCR upload or Manage; RTS Upload:
-// Manage): a green tick with the day, or "<label> pending".
+// release order or Manage): a green tick with the day, or "<label> pending".
 function OfficeMark({ label, step }) {
   if (!step) {
     return (
@@ -262,7 +262,7 @@ function OfficeMark({ label, step }) {
       </span>
     )
   }
-  const how = step.source === 'dcr' ? ' (DCR upload)' : ''
+  const how = { dcr: ' (DCR upload)', release_order: ' (release order sent)' }[step.source] || ''
   return (
     <span title={`${label} done ${ddmm(step.date)}${step.by ? ` by ${step.by}` : ''}${how}`}
       className="inline-flex items-center gap-1 h-5 px-2 rounded-full text-[11px] font-semibold whitespace-nowrap bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
