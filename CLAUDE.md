@@ -477,15 +477,16 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   choice but On portal it switches to All, `stageForPortal`) / All / Our move on the portal (any) / one stage
   (`portal_stage`, `stageMatch`; only the stages someone is at are offered, each counted); **View** Groups (default) / List (one table, most days first) /
   **Priority (30+ days)** (the priority sheet: only customers more than `PRIORITY_DAYS` days past the portal date (30 by default; the **Priority days** box in the filter bar, shown with the Priority / Collect views, sets any 1–200 and is remembered with the other filters as `priorityDays`),
-  never on hold or without a portal date; no groups — page 1 one line per dealer (mobile, 30+, past 45, 31–45, most days,
-  money), then each dealer's customers in one table, most days first, with an empty "Action / remarks" column and a
-  "Portal missing" tag under All; dealers ordered by most past 45 days, then most 30+ (`priorityByDealer`); continuous,
-  or each dealer on own pages with the tick; Portal = On hold shows a note; with money, a row still under ₹1 lakh paid
+  never on hold or without a portal date; laid out like Groups — page 1 one line per group, then a table per group, most
+  days first, with a Dealer column, an empty "Action / remarks" column, a total row and a "Portal missing" tag under All; with
+  the **Each dealer on own pages** tick, page 1 is one line per dealer (mobile, 30+, past 45, 31–45, most days, money) and each
+  dealer gets own pages, one table with a sub-heading per group; dealers ordered by most past 45 days, then most 30+
+  (`priorityByDealer`); shared layout `sheetSummaryRows` / `sheetSections`; Portal = On hold shows a note; with money, a row still under ₹1 lakh paid
   carries an "Under ₹1L paid" badge) / **Collect payment (15+ days)** (only for `payments:list`, `MONEY_VIEWS`: the same
   layout over customers more than `COLLECT_DAYS` = 15 days past the portal date who have received less than
   `COLLECT_TARGET` = ₹1,00,000, or less than SYSTEM_COST when it is smaller (`collectTarget` / `toCollect`; no cost = ₹1 lakh and
   a "Cost not set" badge), never on hold or without a portal date; a "To collect" column and a "Collected / remarks" column;
-  dealers ordered by most to collect (`collectByDealer`); a customer also past 30 days stays on both sheets, marked
+  with the tick, dealers ordered by most to collect (`collectByDealer`); a customer also past 30 days stays on both sheets, marked
   "Also 30+ (priority)") / **Work plan (by payment)** (`payments:list` too: what can be done today with the money in;
   `WORK_JOBS` Structure (structure not up) from ₹25,000 received, Wiring & inverter (structure up, either not done) from
   ₹50,000, Panels (structure up, panels not in) from ₹75,000, each bar capped at the **own share** = SYSTEM_COST − subsidy
