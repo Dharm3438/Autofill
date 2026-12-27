@@ -956,7 +956,9 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`components/site/PhotoViewer.jsx`: zoom / pinch / drag / rotate, ← →; **a rotation is saved per photo** — `PUT /api/site-work/{id}/{part}/rotate` `{slot, degrees}` 0/90/180/270, stored as `site.<part>.photos.<slot>.rotate`, sent back as the part's `rotations`, ~0.6 s after the last click; thumbnails show it too; the file in R2 is untouched; a resend keeps it only for a photo of the same size, a retaken one starts upright; activity `site_photo_rotated`) with the serial box under every panel photo ("Check panel
   photos": label photos to type, scanned ones to check / correct; Enter = next, Save serials). The confirm popup
   (`ConfirmDialog`) is drawn on `document.body`, so it shows above that viewer; correct, **Copy serials for portal**, DCR comparison, the
-  photo's location with an Open map link. **Reset** (bottom of the review: Reset panels only / Reset wiring & inverter only /
+  photo's location with an Open map link. **Upload DCR** (panel header) opens the upload window with only the DCR slot; once
+  the DCR is uploaded it shows **Share on WhatsApp: DCR done** (only here: `dcrMessage` on `UploadsModal`): a text message,
+  no file (`dcrDoneMessage`: name, consumer no, city, dealer; blanks left out), the chat picked in WhatsApp. **Reset** (bottom of the review: Reset panels only / Reset wiring & inverter only /
   Reset everything; `components/site/ResetSiteModal.jsx`, type DELETE): `GET /api/site-work/{id}/reset` lists what would go,
   `POST` deletes the part records + their R2 photos (`customers/<id>/site/<part>/`), `site_panel_serials`, INVERTER_SR_NO only
   while it is still the site's (`applied`), the installation photo document only while it is the site's (`photo_applied`; any
