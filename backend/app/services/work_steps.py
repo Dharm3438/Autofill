@@ -16,7 +16,8 @@ The rules, in one place:
    proof, so it overrides a tick made by hand in Manage with the day the
    photos were taken and the worker who sent them.
 2. Every change stamps the changed steps: `tick_id` (new random id per save),
-   `source` (manage / site / signing / dcr / release_order / portal (Subsidy check) / system; "today" on ticks made
+   `source` (manage / site / signing / dcr / release_order / portal (Subsidy check) /
+   portal_check (the same, before the portal's date was known) / system; "today" on ticks made
    before the Today page lost its Mark done), `ticked_at`, `ticked_by`.
 3. An edit from Manage (`set_step`, `set_group`: untick, new date, new
    "Done by") sends `base` = the step as the window showed it. If the step was
@@ -61,7 +62,7 @@ from .site_capture import PART_LABELS, PART_STEPS, STEP_PART
 from .workers import worker_roster
 
 # "today" is still found on ticks made by the Today page's old Mark done.
-SOURCES = ("manage", "site", "signing", "dcr", "release_order", "portal", "system")
+SOURCES = ("manage", "site", "signing", "dcr", "release_order", "portal", "portal_check", "system")
 
 # What is stored per step. Labels, groups and worker lists live in code.
 STEP_FIELDS = ("key", "status", "completed_date", "performed_by")
@@ -294,6 +295,23 @@ async def tick(db, customer_id: str, keys: Iterable[str], *, source: str, user: 
     out = await _write(db, customer_id, change, source=source, user=user)
     return {"ticked": out["changed"], "already": out["result"], "tick_id": out["tick_id"],
             "steps": out["steps"], "before": out["before"]}
+
+
+async def portal_date(db, customer_id: str, key: str, *, day: str, by: str,
+                      user: Optional[dict] = None) -> bool:
+    """The portal's own date arrived for a step ticked before it was known
+    (source "portal_check"): `day` replaces the day it was ticked, and the
+    source becomes "portal". Any other step — unticked, or corrected in Manage
+    since — is left alone. True = the date was filled in."""
+    _check_day(day, None)
+
+    async def change(_c, steps):
+        s = next(x for x in steps if x["key"] == key)
+        if s["status"] == "done" and s.get("source") == "portal_check":
+            s.update(completed_date=day, performed_by=by)
+
+    out = await _write(db, customer_id, change, source="portal", user=user)
+    return key in out["changed"]
 
 
 async def site_tick(db, customer_id: str, keys: Iterable[str], *, worker: Optional[str], day: str,

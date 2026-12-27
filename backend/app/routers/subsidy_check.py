@@ -11,14 +11,20 @@ GET  /api/subsidy-check/{id}         one check with its lists
 POST /api/subsidy-check/{id}/apply-status  {customer_ids, details}: save the status changes the admin
                                      approved (the upload itself saves nothing)
 POST /api/subsidy-check/{id}/mark    {customer_ids}: tick Subsidy Received for those
-                                     in the check's `new` list, with the portal's
-                                     disbursed date, "Done by" Portal MIS
+                                     in the check's lists: `new` with the portal's
+                                     disbursed date, "Done by" Portal MIS; `awaited` and
+                                     `coming` (no date yet; newest upload only) with today,
+                                     source "portal_check", until a later MIS has the date
+POST /api/subsidy-check/{id}/not-yet {customer_id, on}: checked on the portal by hand,
+                                     not there yet (kept on the customer, so it
+                                     outlives the next upload)
 
 The status sync is services/portal_status.py: an upload works out each customer's
 `portal`, `loan`, `portal_found` and `portal_stage` changes and keeps them on the check as
 `pending`; nothing is written to customers until the admin approves (apply-status). The
 Status tab lists the stage moves and the customers missing from the portal, each with a tick. The subsidy comparison is services/subsidy_check.py; only Mark ticks steps (through
-services/work_steps.tick, source "portal") and saves the portal's subsidy
+services/work_steps.tick, source "portal" / "portal_check"). An upload changes a step in one
+case: the real date of a subsidy ticked before the MIS had it is filled in (`dated`). Mark also saves the portal's subsidy
 amount + disbursed date on the customer's `portal` (Request payments reads
 portal.subsidy_amount).
 """
@@ -30,12 +36,13 @@ from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
 from ..core.database import get_db
+from ..core.localtime import BUSINESS_TZ, local_today
 from ..core.permissions import P, parse_object_id, require
 from ..models.installation import SUBSIDY_STEP
 from ..services import activity, portal_status, work_steps
 from ..services.zones import fill_zones
 from ..services.subsidy_check import (
-    CUSTOMER_FIELDS, PORTAL_MIS_BY, NotMisFile, combine, compare, read_portal_file,
+    AWAITED_SOURCE, CUSTOMER_FIELDS, PORTAL_BY, PORTAL_MIS_BY, NotMisFile, combine, compare, read_portal_file,
 )
 
 router = APIRouter(prefix="/subsidy-check", tags=["subsidy-check"])
@@ -84,12 +91,40 @@ def _approval(doc: dict) -> dict:
             "waiting": len((listed | details) - applied)}
 
 
-def _full(doc: dict) -> dict:
-    ticked = set(doc.get("ticked") or [])
+def _checked_day(customer: dict) -> str | None:
+    """India's day the admin last saw "not yet" on the portal for this customer."""
+    at = (customer.get("subsidy_not_yet") or {}).get("at")
+    return datetime.fromisoformat(at).astimezone(BUSINESS_TZ).date().isoformat() if at else None
+
+
+async def _is_newest(db, doc: dict) -> bool:
+    # _id breaks a tie: two uploads can carry the same millisecond.
+    last = [d async for d in db.subsidy_checks.find({}, {"_id": 1}).sort([("at", -1), ("_id", -1)]).limit(1)]
+    return not last or last[0]["_id"] == doc["_id"]
+
+
+async def _full(db, doc: dict) -> dict:
+    """The check with its lists as the customers are now: `ticked` follows the
+    step (ticked or unticked in Manage since), `checked_on` the last Not yet."""
+    lists = {k: doc.get(k) or [] for k in ("new", "awaited", "coming")}
+    ids = {r["customer_id"] for rows in lists.values() for r in rows if r.get("customer_id")}
+    now = {str(c["_id"]): c async for c in db.customers.find(
+        {"_id": {"$in": [ObjectId(i) for i in ids]}}, {"installation_steps": 1, "subsidy_not_yet": 1})}
+    today = local_today().isoformat()
+
+    def row(r):
+        c = now.get(r.get("customer_id"))
+        if c is None:
+            return {**r, "ticked": r.get("customer_id") in (doc.get("ticked") or []), "gone": bool(r.get("customer_id"))}
+        step = next((s for s in c.get("installation_steps") or [] if s.get("key") == SUBSIDY_STEP), {})
+        checked = _checked_day(c)
+        return {**r, "ticked": step.get("status") == "done", "checked_on": checked, "checked_today": checked == today}
+
     return {
         **_summary(doc),
-        "new": [{**r, "ticked": r["customer_id"] in ticked} for r in doc.get("new") or []],
-        "coming": doc.get("coming") or [],
+        "newest": await _is_newest(db, doc),
+        **{k: [row(r) for r in rows] for k, rows in lists.items()},
+        "dated": doc.get("dated") or [],
         "look": doc.get("look") or [],
         "status": doc.get("status"),
         "approval": _approval(doc),
@@ -144,8 +179,9 @@ async def upload_check(files: list[UploadFile] = File(default=[]), file: UploadF
     status = portal_status.sync(lines, customers, now)
     updates = status.pop("updates")      # kept on the check; written only on approval
     # Without the MIS there are no disbursed dates or amounts: no subsidy comparison.
-    result = compare(lines, customers) if mis[1] else {"counts": {"lines": len(lines)}, "new": [], "coming": [],
-                                                       "look": []}
+    result = compare(lines, customers) if mis[1] else {"counts": {"lines": len(lines)}, "new": [], "awaited": [],
+                                                       "coming": [], "dated": [], "look": []}
+    result["dated"] = await _fill_dates(db, result, user)
     for ln in lines:      # the full MIS values aren't kept on the check
         ln.pop("mis", None)
     doc = {
@@ -165,13 +201,13 @@ async def upload_check(files: list[UploadFile] = File(default=[]), file: UploadF
     doc["_id"] = res.inserted_id
     await activity.record("subsidy_check_uploaded", user, detail={
         "file": doc["file_name"], "files": doc["files"], "counts": result["counts"], "status": status["summary"]})
-    return {"success": True, "data": _full(doc)}
+    return {"success": True, "data": await _full(db, doc)}
 
 
 @router.get("")
 async def list_checks(user=Depends(require(P.SUBSIDY_CHECK))):
     db = get_db()
-    docs = [d async for d in db.subsidy_checks.find({}, {"new": 0, "coming": 0, "look": 0, "pending": 0, "status.moves": 0,
+    docs = [d async for d in db.subsidy_checks.find({}, {"new": 0, "awaited": 0, "coming": 0, "dated": 0, "look": 0, "pending": 0, "status.moves": 0,
                                                                      "status.todo": 0, "status.look": 0,
                                                                      "status.missing": 0})
             .sort("at", -1).limit(HISTORY_LIMIT)]
@@ -180,7 +216,7 @@ async def list_checks(user=Depends(require(P.SUBSIDY_CHECK))):
 
 @router.get("/{check_id}")
 async def get_check(check_id: str, user=Depends(require(P.SUBSIDY_CHECK))):
-    return {"success": True, "data": _full(await _check(get_db(), check_id))}
+    return {"success": True, "data": await _full(get_db(), await _check(get_db(), check_id))}
 
 
 class MarkIn(BaseModel):
@@ -188,11 +224,11 @@ class MarkIn(BaseModel):
 
 
 async def _save_portal_subsidy(db, oid: ObjectId, row: dict) -> None:
-    """The portal's amount + disbursed date onto customer.portal (a missing or
-    null `portal` becomes a new sub-document)."""
-    fields = {"subsidy_disbursed_on": row["date"]}
-    if row.get("amount"):
-        fields["subsidy_amount"] = row["amount"]
+    """The portal's amount + disbursed date (what the row has of them) onto
+    customer.portal (a missing or null `portal` becomes a new sub-document)."""
+    fields = {k: v for k, v in (("subsidy_disbursed_on", row.get("date")), ("subsidy_amount", row.get("amount"))) if v}
+    if not fields:
+        return
     res = await db.customers.update_one({"_id": oid, "portal": {"$type": "object"}},
                                         {"$set": {f"portal.{k}": v for k, v in fields.items()}})
     if res.matched_count == 0:
@@ -200,22 +236,43 @@ async def _save_portal_subsidy(db, oid: ObjectId, row: dict) -> None:
                                       {"$set": {"portal": fields}})
 
 
+async def _fill_dates(db, result: dict, user) -> list[dict]:
+    """The MIS now has the date of subsidies ticked before it did: put it on the
+    step. One that can't be saved goes to "Needs a look" instead. Returns those filled."""
+    filled = []
+    for r in result.get("dated") or []:
+        try:
+            if not await work_steps.portal_date(db, r["customer_id"], SUBSIDY_STEP, day=r["date"],
+                                                by=PORTAL_MIS_BY, user=user):
+                continue      # changed in Manage meanwhile: theirs stays
+            await _save_portal_subsidy(db, ObjectId(r["customer_id"]), r)
+            filled.append(r)
+        except HTTPException:
+            result["look"].append({**r, "kind": "date_differs"})
+            result["counts"]["look"] += 1
+    return filled
+
+
 @router.post("/{check_id}/mark")
 async def mark_received(check_id: str, body: MarkIn, user=Depends(require(P.SUBSIDY_CHECK))):
     db = get_db()
     doc = await _check(db, check_id)
-    rows = {r["customer_id"]: r for r in doc.get("new") or []}
+    rows = {r["customer_id"]: r for k in ("new", "awaited", "coming") for r in doc.get(k) or [] if r.get("customer_id")}
     wanted = list(dict.fromkeys(body.customer_ids))
     unknown = [cid for cid in wanted if cid not in rows]
     if unknown:
         raise HTTPException(status_code=400, detail="Some customers aren't in this check's list. Reload the page.")
+    if any(not rows[cid].get("date") for cid in wanted) and not await _is_newest(db, doc):
+        raise HTTPException(status_code=409, detail="A newer upload exists. Mark them from that one.")
 
     ticked, already, failed = [], [], []
     for cid in wanted:
         row = rows[cid]
         try:
-            out = await work_steps.tick(db, cid, [SUBSIDY_STEP], source="portal", user=user,
-                                        completed_date=row["date"], fixed_by=PORTAL_MIS_BY)
+            dated = bool(row.get("date"))      # no date: today, until a later MIS has the real one
+            out = await work_steps.tick(db, cid, [SUBSIDY_STEP], source="portal" if dated else AWAITED_SOURCE,
+                                        user=user, completed_date=row.get("date"),
+                                        fixed_by=PORTAL_MIS_BY if dated else PORTAL_BY)
         except HTTPException as e:
             failed.append({"customer_id": cid, "name": row.get("name"), "reason": str(e.detail)})
             continue
@@ -231,7 +288,7 @@ async def mark_received(check_id: str, body: MarkIn, user=Depends(require(P.SUBS
     if ticked:
         await activity.record("subsidy_check_marked", user, detail={
             "file": doc.get("file_name"),
-            "ticked": [{"name": rows[c].get("name"), "date": rows[c]["date"], "amount": rows[c].get("amount")}
+            "ticked": [{"name": rows[c].get("name"), "date": rows[c].get("date"), "amount": rows[c].get("amount")}
                        for c in ticked],
         })
     doc = await _check(db, check_id)
@@ -242,7 +299,34 @@ async def mark_received(check_id: str, body: MarkIn, user=Depends(require(P.SUBS
     if failed:
         msg += f"; {len(failed)} couldn't be ticked"
     return {"success": True, "message": msg,
-            "data": {"check": _full(doc), "ticked": ticked, "already": already, "failed": failed}}
+            "data": {"check": await _full(db, doc), "ticked": ticked, "already": already, "failed": failed}}
+
+
+class NotYetIn(BaseModel):
+    customer_id: str
+    on: bool = True      # False takes a mistaken "Not yet" back
+
+
+@router.post("/{check_id}/not-yet")
+async def not_yet(check_id: str, body: NotYetIn, user=Depends(require(P.SUBSIDY_CHECK))):
+    db = get_db()
+    doc = await _check(db, check_id)
+    row = next((r for r in doc.get("coming") or [] if r.get("customer_id") == body.customer_id), None)
+    if row is None:
+        raise HTTPException(status_code=400, detail="This customer isn't in this check's list. Reload the page.")
+    if not await _is_newest(db, doc):
+        raise HTTPException(status_code=409, detail="A newer upload exists. Check them from that one.")
+    mark = {"at": datetime.now(timezone.utc).isoformat(),
+            "by": str(user["_id"]) if user.get("_id") is not None else None}
+    res = await db.customers.update_one({"_id": ObjectId(body.customer_id)},
+                                        {"$set": {"subsidy_not_yet": mark}} if body.on
+                                        else {"$unset": {"subsidy_not_yet": ""}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    if body.on:
+        await activity.record("subsidy_not_yet", user, customer={"CONSUMER_NAME": row.get("name")},
+                              customer_id=body.customer_id)
+    return {"success": True, "data": await _full(db, doc)}
 
 
 class ApplyIn(BaseModel):
@@ -254,8 +338,7 @@ class ApplyIn(BaseModel):
 async def apply_status(check_id: str, body: ApplyIn, user=Depends(require(P.SUBSIDY_CHECK))):
     db = get_db()
     doc = await _check(db, check_id)
-    newer = [d async for d in db.subsidy_checks.find({"at": {"$gt": doc["at"]}}, {"_id": 1}).limit(1)]
-    if newer:
+    if not await _is_newest(db, doc):
         raise HTTPException(status_code=409, detail="A newer upload exists. Approve from that one.")
     fields = {p["customer_id"]: p["fields"] for p in doc.get("pending") or []}
     listed, details = _approval_ids(doc)
@@ -281,4 +364,4 @@ async def apply_status(check_id: str, body: ApplyIn, user=Depends(require(P.SUBS
         "missing": [{"name": r.get("name"), "from": r.get("last_stage_label")} for r in gone]})
     doc = await _check(db, check_id)
     return {"success": True, "message": f"Saved {len(ids)} customer{'s' if len(ids) != 1 else ''}",
-            "data": _full(doc)}
+            "data": await _full(db, doc)}

@@ -8,10 +8,16 @@ reads) has a "Subsidy Disbursed Date" per application, so the Subsidy check
 page uploads it and `compare` sorts every line against the customers:
 
   new       disbursed on the portal, Subsidy Received not ticked here → to tick
+  awaited   the application list already says "(Disbursed)" but the MIS, which
+            lags some days, has no date yet, not ticked here → to tick
   already   disbursed and ticked here (counted; a different date → `look`)
-  coming    "Subsidy Disbursal" or verified on the portal, no money yet
+  coming    "Subsidy Disbursal" or verified on the portal, no money yet: the
+            admin checks these on the portal by hand (Came / Not yet)
+  dated     ticked here before the portal's date was known (step source
+            AWAITED_SOURCE) and this MIS has the date → the router fills it in
   look      needs a person: disbursed but no customer matches, ticked here but
-            the portal shows no disbursal, or the two dates differ
+            the portal shows no disbursal, the two dates differ, or the date is
+            still missing DATE_OVERDUE_DAYS after the tick
 
 The Portal page takes the MIS export and the portal's application list
 (My_Applications_List.xlsx: fewer columns, but its "Status" is up to date and
@@ -27,13 +33,22 @@ import csv
 import io
 import re
 import zipfile
+from datetime import date
 
+from ..core.localtime import local_today
 from ..models.installation import SUBSIDY_STEP
 from ..models.portal_stage import split_status
 from . import portal_mis
 
 # "Done by" on a Subsidy Received tick made from this page.
 PORTAL_MIS_BY = "Portal MIS"
+# ... and on one made before the portal's date was known: the admin saw it on the
+# portal, or only the application list says Disbursed. Its step source is
+# AWAITED_SOURCE until a later MIS brings the date (work_steps.portal_date).
+PORTAL_BY = "Portal"
+AWAITED_SOURCE = "portal_check"
+# A date still missing this many days after such a tick needs a look.
+DATE_OVERDUE_DAYS = 10
 # Portal status that means the subsidy is on its way (the last stage).
 COMING_STATUS = "subsidy disbursal"
 
@@ -244,28 +259,65 @@ def match(lines: list[dict], customers: list[dict]) -> list[tuple]:
     return out
 
 
-def compare(lines: list[dict], customers: list[dict]) -> dict:
+def _list_disbursed(ln: dict) -> bool:
+    """The application list says the money was sent: "Subsidy Disbursal (Disbursed)"."""
+    lst = ln.get("list") or {}
+    return ((lst.get("status") or "").strip().lower() == COMING_STATUS
+            and (lst.get("sub_status") or "").strip().lower() == "disbursed")
+
+
+def _overdue(step: dict, today: date) -> bool:
+    try:
+        return (today - date.fromisoformat((step.get("ticked_at") or "")[:10])).days > DATE_OVERDUE_DAYS
+    except ValueError:
+        return False
+
+
+def compare(lines: list[dict], customers: list[dict], today: date | None = None) -> dict:
     """Sort the MIS lines against the customers (see the module docstring).
-    Returns {counts, new, coming, look}; `new` and `coming` newest date first."""
-    new, coming, look = [], [], []
-    already = disbursed = 0
+    Returns {counts, new, awaited, coming, dated, look}; `new` newest date
+    first, `coming` waiting longest first."""
+    today = today or local_today()
+    new, awaited, coming, dated, look = [], [], [], [], []
+    already = disbursed = date_awaited = 0
     for ln, c in match(lines, customers):
         portal = {"portal_name": ln["name"], "portal_consumer_no": ln["consumer_no"],
                   "portal_app_no": ln["app_no"], "amount": ln["amount"]}
         step = _subsidy_step(c) if c else {}
         ticked = step.get("status") == "done"
+        waits = ticked and step.get("source") == AWAITED_SOURCE
+        if portal["amount"] is None and c is not None:
+            portal["amount"] = (c.get("portal") or {}).get("subsidy_amount") or None
         if ln["disbursed_on"]:
             disbursed += 1
             if c is None:
                 look.append({"kind": "not_in_app", **portal, "date": ln["disbursed_on"]})
             elif not ticked:
                 new.append({**_person(c), **portal, "date": ln["disbursed_on"]})
+            elif waits:
+                already += 1
+                dated.append({**_person(c), **portal, "date": ln["disbursed_on"],
+                              "our_date": step.get("completed_date")})
             else:
                 already += 1
                 ours = step.get("completed_date")
                 if ours and ours != ln["disbursed_on"]:
                     look.append({"kind": "date_differs", **_person(c), **portal,
                                  "date": ln["disbursed_on"], "our_date": ours})
+        elif waits:
+            if _overdue(step, today):
+                look.append({"kind": "date_overdue", **_person(c), **portal, "date": None,
+                             "our_date": step.get("completed_date"), "status": ln["status"]})
+            else:
+                date_awaited += 1
+        elif _list_disbursed(ln):
+            disbursed += 1
+            if c is None:
+                look.append({"kind": "not_in_app", **portal, "date": None, "status": ln["status"]})
+            elif ticked:
+                already += 1
+            else:
+                awaited.append({**_person(c), **portal, "date": None, "verified_on": ln["verified_on"]})
         elif c is not None and ticked:
             look.append({"kind": "not_disbursed", **_person(c), **portal, "date": None,
                          "our_date": step.get("completed_date"), "status": ln["status"]})
@@ -274,10 +326,11 @@ def compare(lines: list[dict], customers: list[dict]) -> dict:
                            "status": ln["status"], "verified_on": ln["verified_on"]})
 
     new.sort(key=lambda r: (r["date"], r["name"] or ""), reverse=True)
-    coming.sort(key=lambda r: r.get("verified_on") or "", reverse=True)
+    awaited.sort(key=lambda r: r["name"] or "")
+    coming.sort(key=lambda r: (r.get("verified_on") or "9999", r["name"] or ""))
     return {
         "counts": {"lines": len(lines), "disbursed": disbursed, "already": already, "new": len(new),
-                   "new_amount": sum(r["amount"] or 0 for r in new), "coming": len(coming),
-                   "look": len(look)},
-        "new": new, "coming": coming, "look": look,
+                   "new_amount": sum(r["amount"] or 0 for r in new), "awaited": len(awaited),
+                   "date_awaited": date_awaited, "coming": len(coming), "look": len(look)},
+        "new": new, "awaited": awaited, "coming": coming, "dated": dated, "look": look,
     }

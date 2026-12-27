@@ -11,6 +11,9 @@ export const getSubsidyChecks = () => api.get('/subsidy-check')
 export const getSubsidyCheck = (id) => api.get(`/subsidy-check/${id}`)
 export const markSubsidyReceived = (id, customerIds) =>
   api.post(`/subsidy-check/${id}/mark`, { customer_ids: customerIds })
+// Checked on the portal by hand: the subsidy isn't there yet (on = false takes it back).
+export const markSubsidyNotYet = (id, customerId, on = true) =>
+  api.post(`/subsidy-check/${id}/not-yet`, { customer_id: customerId, on })
 // Save the status changes the admin ticked (the upload itself saves nothing).
 export const applyPortalStatus = (id, customerIds, details) =>
   api.post(`/subsidy-check/${id}/apply-status`, { customer_ids: customerIds, details })

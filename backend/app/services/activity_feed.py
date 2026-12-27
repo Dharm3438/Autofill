@@ -56,6 +56,7 @@ ACTION_CATEGORY = {
     "inverter_photo_uploaded": "step",
     "subsidy_check_uploaded": "step",
     "subsidy_check_marked": "step",
+    "subsidy_not_yet": "step",
     "portal_status_applied": "step",
     "payment_saved": "pay",
     "payments_imported": "pay",
@@ -119,7 +120,8 @@ VERBS = {
     "inverter_photo_checked": "checked the inverter photos of",
     "inverter_photo_uploaded": "marked the inverter photos uploaded for",
     "subsidy_check_uploaded": "uploaded the portal MIS file",
-    "subsidy_check_marked": "ticked Subsidy Received from the portal MIS file",
+    "subsidy_check_marked": "ticked Subsidy Received from the Portal page",
+    "subsidy_not_yet": "checked the portal: subsidy not yet for",
     "portal_status_applied": "approved the portal status changes from",
     "payment_saved": "saved payments for",
     "payments_imported": "imported Tally payments for",
@@ -387,7 +389,8 @@ def describe(a: dict, created: dict | None = None) -> dict:
     elif action == "subsidy_check_marked":
         for t in d.get("ticked") or []:
             changes.append({"label": t.get("name") or "Customer", "from": "Pending",
-                            "to": f"Received {fmt_date(t.get('date')) or DASH}"
+                            "to": (f"Received {fmt_date(t['date'])}" if t.get("date")
+                                   else "Received, portal date awaited")
                                   + (f" · ₹{fmt_inr(t['amount'])}" if t.get("amount") else "")})
         note = d.get("file") or ""
     elif action in ("payments_imported", "payments_import_undone"):

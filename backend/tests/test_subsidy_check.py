@@ -8,6 +8,7 @@ import io
 import os
 import sys
 import unittest
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -23,9 +24,10 @@ except ImportError:  # pragma: no cover
 from fastapi import HTTPException, UploadFile  # noqa: E402
 
 from app.core import database  # noqa: E402
+from app.core.localtime import local_today  # noqa: E402
 from app.models.installation import merge_steps  # noqa: E402
 from app.routers import subsidy_check as router  # noqa: E402
-from app.services import portal_mis  # noqa: E402
+from app.services import portal_mis, work_steps  # noqa: E402
 from app.services.subsidy_check import PORTAL_MIS_BY, NotMisFile, compare, read_mis  # noqa: E402
 from test_permissions import make_user, run  # noqa: E402
 from test_receipts import _Coll  # noqa: E402
@@ -102,7 +104,7 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(r["new"][0]["category"], "old")
         self.assertEqual(r["new"][1]["date"], "2026-12-01")
         self.assertEqual(r["counts"], {"lines": 7, "disbursed": 4, "already": 1, "new": 2, "new_amount": 156000,
-                                       "coming": 1, "look": 2})
+                                       "awaited": 0, "date_awaited": 0, "coming": 1, "look": 2})
         self.assertEqual(sorted(x["kind"] for x in r["look"]), ["not_disbursed", "not_in_app"])
         self.assertEqual(r["coming"][0]["portal_consumer_no"], "666")
 
@@ -110,6 +112,33 @@ class CompareTest(unittest.TestCase):
         r = self.run_compare(line("222", disbursed="2026-12-08 00:00:00"))
         self.assertEqual(r["look"][0]["kind"], "date_differs")
         self.assertEqual((r["look"][0]["date"], r["look"][0]["our_date"]), ("2026-12-08", "2026-12-01"))
+
+
+    def test_the_lists_disbursed_status_counts_without_an_mis_date(self):
+        lines = read_mis(mis_csv(line("119762079493"), line("222"), line("555", app_no="NP/5"), line("666", app_no="NP/6")))
+        for ln, sub in zip(lines, ("Disbursed", "Disbursed", "Disbursed", "Pending")):
+            ln["list"] = {"status": "Subsidy Disbursal", "sub_status": sub}
+        r = compare(lines, [self.a, self.b, self.c, self.d])
+        self.assertEqual([x["name"] for x in r["awaited"]], ["A"])
+        self.assertIsNone(r["awaited"][0]["date"])
+        self.assertEqual([x["kind"] for x in r["look"]], ["not_in_app"])     # B is ticked: nothing to look at
+        self.assertEqual([x["portal_consumer_no"] for x in r["coming"]], ["666"])
+
+    def test_coming_waits_longest_first(self):
+        r = self.run_compare(line("1", app_no="a"), line("2", app_no="b", verified="10-DEC-2026"),
+                             line("3", app_no="c", verified="01-DEC-2026"))
+        self.assertEqual([x["portal_consumer_no"] for x in r["coming"]], ["3", "2", "1"])
+
+    def test_a_tick_waiting_for_its_date(self):
+        step = next(s for s in self.b["installation_steps"] if s["key"] == "subsidy_received")
+        step.update(source="portal_check", ticked_at="2026-12-10T05:00:00+00:00")
+        lines = read_mis(mis_csv(line("222")))
+        r = compare(lines, [self.b], today=date(2026, 12, 20))
+        self.assertEqual((r["look"], r["counts"]["date_awaited"]), ([], 1))
+        r = compare(lines, [self.b], today=date(2026, 12, 21))
+        self.assertEqual([x["kind"] for x in r["look"]], ["date_overdue"])
+        r = compare(read_mis(mis_csv(line("222", disbursed="2026-12-09 00:00:00"))), [self.b])
+        self.assertEqual(([x["date"] for x in r["dated"]], r["look"]), (["2026-12-09"], []))
 
 
 class _Checks(_Coll):
@@ -240,6 +269,79 @@ class MarkTest(unittest.TestCase):
             self.upload_files(("a.xlsx", list_xlsx(("111", "Installation (Pending)"))),
                               ("b.xlsx", list_xlsx(("111", "Installation (Pending)"))))
         self.assertEqual(e.exception.status_code, 400)
+
+    def came(self, check, oid):
+        return run(router.mark_received(check["id"], router.MarkIn(customer_ids=[str(oid)]), user=self.admin))["data"]
+
+    def test_came_without_a_date_then_a_later_mis_fills_it_in(self):
+        check = self.upload(mis_csv(line("111", verified="01-DEC-2026", amount="61800.00"), line("222")))
+        self.assertEqual([r["name"] for r in check["coming"]], ["A", "B"])
+        out = self.came(check, self.a)
+        self.assertEqual([r["ticked"] for r in out["check"]["coming"]], [True, False])
+        s = self.step(self.a)
+        self.assertEqual((s["status"], s["completed_date"], s["performed_by"], s["source"]),
+                         ("done", local_today().isoformat(), "Portal", "portal_check"))
+        portal = self.raw.customers.find_one({"_id": self.a})["portal"]
+        self.assertEqual(portal, {"subsidy_amount": 61800})       # no made-up portal date
+
+        again = self.upload(mis_csv(line("111"), line("222")))    # the MIS still lags
+        self.assertEqual((again["counts"]["date_awaited"], again["look"], again["dated"]), (1, [], []))
+
+        last = self.upload(mis_csv(line("111", disbursed="2026-12-08 00:00:00"), line("222")))
+        self.assertEqual([r["name"] for r in last["dated"]], ["A"])
+        s = self.step(self.a)
+        self.assertEqual((s["completed_date"], s["performed_by"], s["source"]), ("2026-12-08", PORTAL_MIS_BY, "portal"))
+        self.assertEqual(self.raw.customers.find_one({"_id": self.a})["portal"]["subsidy_disbursed_on"], "2026-12-08")
+        self.assertEqual(self.upload(mis_csv(line("111", disbursed="2026-12-08 00:00:00")))["dated"], [])
+
+    def test_a_date_corrected_in_manage_is_kept(self):
+        self.came(self.upload(mis_csv(line("111"))), self.a)
+        run(work_steps.set_step(database.db, str(self.a), "subsidy_received", status="done",
+                                completed_date="2026-12-05", user=self.admin))
+        check = self.upload(mis_csv(line("111", disbursed="2026-12-08 00:00:00")))
+        self.assertEqual((check["dated"], [r["kind"] for r in check["look"]]), ([], ["date_differs"]))
+        self.assertEqual(self.step(self.a)["completed_date"], "2026-12-05")
+
+    def test_a_portal_date_that_cannot_be_saved_needs_a_look(self):
+        self.came(self.upload(mis_csv(line("111"))), self.a)
+        check = self.upload(mis_csv(line("111", disbursed="2099-12-08 00:00:00")))
+        self.assertEqual((check["dated"], check["counts"]["look"]), ([], 1))
+        self.assertEqual(self.step(self.a)["source"], "portal_check")
+
+    def test_unticked_in_manage_can_be_ticked_again(self):
+        check = self.upload(mis_csv(line("111")))
+        self.came(check, self.a)
+        run(work_steps.set_step(database.db, str(self.a), "subsidy_received", status="pending",
+                                completed_date=None, user=self.admin))
+        self.assertFalse(run(router.get_check(check["id"], user=self.admin))["data"]["coming"][0]["ticked"])
+
+    def not_yet(self, check, oid, on=True):
+        return run(router.not_yet(check["id"], router.NotYetIn(customer_id=str(oid), on=on), user=self.admin))["data"]
+
+    def test_not_yet_is_remembered_across_uploads_for_the_day(self):
+        check = self.upload(mis_csv(line("111")))
+        self.assertTrue(self.not_yet(check, self.a)["coming"][0]["checked_today"])
+        check = self.upload(mis_csv(line("111")))
+        self.assertTrue(check["coming"][0]["checked_today"])
+        self.assertFalse(self.not_yet(check, self.a, on=False)["coming"][0]["checked_today"])
+
+        old = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        self.raw.customers.update_one({"_id": self.a}, {"$set": {"subsidy_not_yet": {"at": old}}})
+        row = run(router.get_check(check["id"], user=self.admin))["data"]["coming"][0]
+        self.assertFalse(row["checked_today"])
+        self.assertEqual(row["checked_on"], (local_today() - timedelta(days=1)).isoformat())
+        with self.assertRaises(HTTPException) as e:
+            self.not_yet(check, self.b)
+        self.assertEqual(e.exception.status_code, 400)
+
+    def test_an_older_uploads_undated_rows_are_refused(self):
+        first = self.upload(mis_csv(line("111"), line("222", disbursed="2026-12-08 00:00:00")))
+        self.upload(mis_csv(line("111")))
+        for call in (lambda: self.came(first, self.a), lambda: self.not_yet(first, self.a)):
+            with self.assertRaises(HTTPException) as e:
+                call()
+            self.assertEqual(e.exception.status_code, 409)
+        self.assertEqual(self.came(first, self.b)["ticked"], [str(self.b)])     # a real date never goes stale
 
     def test_status_changes_are_saved_only_when_approved(self):
         self.raw.customers.update_one({"_id": self.b}, {"$set": {"portal_found": True, "portal_stage": "inspection"}})
