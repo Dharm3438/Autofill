@@ -206,6 +206,12 @@ class IndexFileTests(unittest.TestCase):
             self.assertEqual(hit and hit["r2_key"], "datasheets/inverter_cathode_2-4.pdf", kw)
         self.assertIsNone(ds.find_sheet("inverter", "CATHODE POWER", 5))
 
+    def test_polycab_three_phase_sheet_only_from_8_kw(self):
+        # The 3-phase sheet also lists 5 and 6 kW, but those sizes stay on the single phase sheet.
+        for kw, key in ((3.6, "2-6"), (5, "2-6"), (5.5, "2-6"), (6, "2-6"), (8, "8-10"), (10, "8-10")):
+            hit = ds.find_sheet("inverter", "Polycab", kw)
+            self.assertEqual(hit and hit["r2_key"], f"datasheets/inverter_polycab_{key}.pdf", kw)
+
 
 if __name__ == "__main__":
     unittest.main()
