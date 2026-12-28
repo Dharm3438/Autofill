@@ -200,6 +200,12 @@ class IndexFileTests(unittest.TestCase):
         biggest = sum(max(s["bytes"] for s in index if s["kind"] == k) for k in ("inverter", "panel"))
         self.assertLessEqual(biggest, build.PAIR_MAX_BYTES)
 
+    def test_cathode_power_inverters_get_the_cathode_sheet(self):
+        for kw in (2.3, 3.3, 3.6, 4):
+            hit = ds.find_sheet("inverter", "CATHODE POWER", kw)     # the make as the dropdown has it
+            self.assertEqual(hit and hit["r2_key"], "datasheets/inverter_cathode_2-4.pdf", kw)
+        self.assertIsNone(ds.find_sheet("inverter", "CATHODE POWER", 5))
+
 
 if __name__ == "__main__":
     unittest.main()
