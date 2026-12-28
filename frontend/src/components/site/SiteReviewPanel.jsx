@@ -17,6 +17,7 @@ import { inverterFile } from '../../utils/inverterPhoto'
 import { downloadFile } from '../../utils/share'
 import { shownPhotos } from '../../utils/siteShare'
 import { RESET_SCOPES } from '../../utils/siteReset'
+import { keepTyped } from '../../utils/serialEdits'
 import { useConfirm } from '../../utils/useConfirm'
 import { PART_LABELS, dcrDoneMessage, ddmm, day, jobStateText, when } from '../../utils/siteWork'
 
@@ -110,7 +111,13 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
   const [rot, setRot] = useState({})
   const rotTimers = useRef({})
 
+  // A fresh copy from the server. It can land while someone is typing (e.g. the
+  // "looked at" answer), so serials not saved yet stay in their boxes.
+  const saved = useRef(null)   // the serials last shown: {customerId, panels, inverter}
   const show = useCallback((data) => {
+    const before = saved.current?.customerId === customerId ? saved.current : null
+    const now = { customerId, panels: data.panel_rows.map((r) => r.value || ''), inverter: data.inverter?.value || '' }
+    saved.current = now
     setD(data)
     setRot((before) => {
       const next = {}
@@ -120,16 +127,20 @@ export default function SiteReviewPanel({ customerId, canManage, onClose, onChan
       for (const k of Object.keys(rotTimers.current)) next[k] = before[k] || 0   // not saved yet: keep it
       return next
     })
-    setPanelEdits(data.panel_rows.map((r) => r.value || ''))
-    setInv(data.inverter?.value || '')
-  }, [])
+    setPanelEdits((typed) => (before ? now.panels.map((v, i) => keepTyped(typed?.[i], before.panels[i], v)) : now.panels))
+    setInv((typed) => (before ? keepTyped(typed, before.inverter, now.inverter) : now.inverter))
+  }, [customerId])
+
+  // The page passes a new onClose on every render; it must not reload the panel.
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose }, [onClose])
 
   const load = useCallback(() => getSiteWork(customerId)
     .then(({ data }) => show(data.data))
     .catch((e) => {
       toast.error(e.response?.data?.detail || 'Could not load')
-      onClose()
-    }), [customerId, show, onClose])
+      closeRef.current()
+    }), [customerId, show])
   useEffect(() => { load() }, [load])
 
   // Remember that this user opened it, and which sends were on screen: a part
