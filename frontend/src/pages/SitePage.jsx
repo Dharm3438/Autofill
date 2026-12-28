@@ -195,7 +195,7 @@ function EmptyPhoto({ text, children }) {
   )
 }
 
-function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, gallery = true, disabled = false, before, children }) {
+function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, compact = false, gallery = true, disabled = false, before, finding, children }) {
   return (
     <div className={`${CARD} p-4`}>
       <div className="flex items-center justify-between gap-2 mb-1">
@@ -207,7 +207,8 @@ function PhotoSlot({ label, hint, required, photo, onPhoto, onRemove, readOnly, 
       {children}
       {photo ? (
         <>
-          <Thumb photo={photo} label={label} className="w-full h-64 mb-3" />
+          <Thumb photo={photo} label={label} className="w-full h-80 mb-2" />
+          <GeoNote photo={photo} finding={finding} />
           {!readOnly && (
             <div className="flex gap-2">
               <div className="flex-1"><PhotoButtons onPhoto={onPhoto} title={label} gallery={gallery} disabled={disabled} before={before} again /></div>
@@ -1497,15 +1498,33 @@ function LocationCard({ geo }) {
   )
 }
 
-function GeoNote({ photo }) {
-  if (photo?.geo?.lat == null) return null
-  const m = Math.round(photo.geo.accuracy || 0)
-  return (
-    <div className={`text-xs rounded-lg px-2.5 py-2 flex items-start gap-1.5 mb-2 ${m > 200 ? 'text-amber-900 bg-amber-50' : 'text-[#2d6647] bg-[#e6f4ed]'}`}>
-      <MapPin className="w-3.5 h-3.5 mt-px shrink-0" />
-      {photo.geo.lat.toFixed(5)}, {photo.geo.lng.toFixed(5)}{m ? ` · ±${m} m` : ''}{m > 200 ? ' · rough: turn on precise location and take it again' : ''}
-    </div>
-  )
+// Under every photo of a geo-tagged part: is the location on it? The strip below
+// the photo is the location itself; this says so in words. finding = the
+// location is being added now.
+function GeoNote({ photo, finding }) {
+  const line = 'text-sm font-semibold rounded-lg px-3 py-2.5 flex items-start gap-2 mb-3'
+  if (photo?.geo?.lat != null) {
+    const m = Math.round(photo.geo.accuracy || 0)
+    const rough = m > 200
+    return (
+      <div role="status" className={`${line} ${rough ? 'text-amber-900 bg-amber-50' : 'text-[#1f5a3a] bg-[#e6f4ed]'}`}>
+        <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+        <div>
+          Location added
+          <div className="text-xs font-normal mt-0.5">
+            {photo.geo.place || `${photo.geo.lat.toFixed(5)}, ${photo.geo.lng.toFixed(5)}`}{m ? ` · ±${m} m` : ''}{rough ? ' · rough: turn on precise location and take it again' : ''}
+          </div>
+        </div>
+      </div>
+    )
+  }
+  if (!photo?.blob) return null   // sent earlier: only its picture is known here
+  if (photo.wantsGeo && finding) {
+    return <div role="status" className={`${line} text-[#5a5f72] bg-[#f7f7f5]`}><Loader2 className="w-4 h-4 mt-0.5 shrink-0 animate-spin" /> Adding the location to the photo…</div>
+  }
+  return photo.wantsGeo
+    ? <div role="alert" className={`${line} text-[#8f2a1e] bg-[#fde8e6]`}><MapPin className="w-4 h-4 mt-0.5 shrink-0" /> No location yet. This photo can&apos;t be sent.</div>
+    : <div role="status" className={`${line} text-amber-900 bg-amber-50`}><MapPin className="w-4 h-4 mt-0.5 shrink-0" /> No location on this gallery photo. Use Camera to add it.</div>
 }
 
 // The phone's camera app may hand back an older photo.
@@ -1639,9 +1658,8 @@ function PanelsEditor({ info, draft, slots, update }) {
       <PhotoSlot label="Customer installation photo" required gallery={false} before={geo.allow} disabled={geo.off || geo.busy}
         hint="One clear photo showing all the panels. Location (GPS) must be on: the place, time and customer's name are added below the photo."
         photo={draft.photos.installation} onRemove={removePhoto(update, 'installation')}
-        onPhoto={async (file, how, meta) => geo.take('installation', await shrinkPhoto(file, 1600, 0.85), { ...meta, fresh: freshFile(file, meta) })}>
-        <GeoNote photo={draft.photos.installation} />
-      </PhotoSlot>
+        finding={geo.busy}
+        onPhoto={async (file, how, meta) => geo.take('installation', await shrinkPhoto(file, 1600, 0.85), { ...meta, fresh: freshFile(file, meta) })} />
 
       {scan && (
         <BarcodeScanner
@@ -1685,12 +1703,12 @@ function PhotoPartEditor({ part, draft, update, name }) {
       {names.map((label, i) => {
         const slot = `photo_${i + 1}`
         return (
-          <PhotoSlot key={slot} label={label} required photo={draft.photos[slot]} before={geo.allow} disabled={geo.busy}
+          <PhotoSlot key={slot} label={label} required photo={draft.photos[slot]} before={geo.allow} disabled={geo.busy} finding={geo.busy}
             onPhoto={setPhoto(update, slot, geo, name)} onRemove={removePhoto(update, slot)} />
         )
       })}
       {EXTRA_SLOTS.map((slot, i) => (
-        <PhotoSlot key={slot} label={`More photo ${i + 1} (optional)`} photo={draft.photos[slot]} compact before={geo.allow} disabled={geo.busy}
+        <PhotoSlot key={slot} label={`More photo ${i + 1} (optional)`} photo={draft.photos[slot]} compact before={geo.allow} disabled={geo.busy} finding={geo.busy}
           onPhoto={setPhoto(update, slot, geo, name)} onRemove={removePhoto(update, slot)} />
       ))}
     </div>
@@ -1704,7 +1722,7 @@ function WiringEditor({ draft, update, name, quiet }) {
     <div className="space-y-3">
       {(!quiet || geo.busy || geo.waiting.length > 0) && <LocationCard geo={geo} />}
       {WIRING_SLOTS.map(([slot, label]) => (
-        <PhotoSlot key={slot} label={label} photo={draft.photos[slot]} compact before={geo.allow} disabled={geo.busy}
+        <PhotoSlot key={slot} label={label} photo={draft.photos[slot]} compact before={geo.allow} disabled={geo.busy} finding={geo.busy}
           onPhoto={setPhoto(update, slot, geo, name)} onRemove={removePhoto(update, slot)}>
           {slot.startsWith('other_') && (
             <input type="text" maxLength={40} placeholder="What is it? (e.g. Earthing pit 2)"
@@ -1757,9 +1775,8 @@ function InverterEditor({ info, draft, update }) {
       <LocationCard geo={geo} />
       <PhotoSlot label="Photo 1: front of the inverter" required hint="The whole inverter on the wall, with its brand name." photo={draft.photos.inverter}
         gallery={false} before={geo.allow} disabled={geo.off || geo.busy} onRemove={removePhoto(update, 'inverter')}
-        onPhoto={async (file, how, meta) => take('inverter', (await prepPhoto(file, 'inverter')).blob, { ...meta, fresh: freshFile(file, meta) })}>
-        <GeoNote photo={draft.photos.inverter} />
-      </PhotoSlot>
+        finding={geo.busy}
+        onPhoto={async (file, how, meta) => take('inverter', (await prepPhoto(file, 'inverter')).blob, { ...meta, fresh: freshFile(file, meta) })} />
       <div className={`${CARD} p-4`}>
         <div className="flex items-center justify-between gap-2 mb-1">
           <div className="font-semibold text-[0.95rem] text-[#0f1117]">Photo 2: serial number sticker <Required /></div>
@@ -1769,8 +1786,8 @@ function InverterEditor({ info, draft, update }) {
         <div className="rounded-xl bg-amber-50 text-amber-900 text-sm font-semibold px-3 py-2.5 mb-3 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> Use the sticker on the inverter itself, not the box or the warranty card.
         </div>
-        {draft.photos.label && <Thumb photo={draft.photos.label} label="Serial number sticker" className="w-full h-64 mb-3" />}
-        {draft.photos.label && <GeoNote photo={draft.photos.label} />}
+        {draft.photos.label && <Thumb photo={draft.photos.label} label="Serial number sticker" className="w-full h-80 mb-2" />}
+        {draft.photos.label && <GeoNote photo={draft.photos.label} finding={geo.busy} />}
         {(s || draft.photos.label) && (
           <div className="flex items-center gap-2 mb-3 rounded-xl bg-[#f7f7f5] border border-[#eeecea] pl-3.5 pr-1.5 py-2">
             {s?.how === 'scan'
