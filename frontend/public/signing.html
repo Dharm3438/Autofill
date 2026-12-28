@@ -1818,20 +1818,14 @@
     return new Uint8Array(await res.arrayBuffer());
   }
 
-  async function pageCount(bytes) {
-    try {
-      const { PDFDocument } = await loadLib('pdfLib');
-      return (await PDFDocument.load(bytes, { ignoreEncryption: true })).getPageCount();
-    } catch (e) { return null; }
-  }
-
-  // The stamped first page(s), then the agreement — as the server merges them.
+  // The stamped first page, then the agreement — as the server merges them.
+  // Only page 1 of the stamped upload: an older one may hold the whole agreement.
   async function stampInFront(stamp, base) {
     const { PDFDocument } = await loadLib('pdfLib');
     const out = await PDFDocument.create();
     for (const bytes of [stamp, base]) {
       const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
-      const pages = await out.copyPages(src, src.getPageIndices());
+      const pages = await out.copyPages(src, bytes === stamp ? [0] : src.getPageIndices());
       pages.forEach(p => out.addPage(p));
     }
     return out.save();
@@ -1855,7 +1849,7 @@
 
   // Merged NP Agreement per document key, so reopening it doesn't refetch.
   const mergedDocs = {};
-  const stampPages = {};   // doc key -> page count of the stamped first page put in front
+  const stampPages = {};   // doc key -> pages put in front (the stamped first page)
 
   // ── Live preview of the signature / Aadhaar on the documents ──
   // The PDFs shown for review were generated before the customer signed, so
@@ -3269,7 +3263,7 @@
           if (!mergedDocs[key]) {
             const [stamp, base] = await Promise.all([fetchBytes(doc.parts.stamp_url), fetchBytes(doc.parts.url)]);
             mergedDocs[key] = await stampInFront(stamp, base);
-            stampPages[key] = await pageCount(stamp);
+            stampPages[key] = 1;
           }
           // PDF.js takes ownership of the bytes it's given: hand it a copy.
           pdf = await pdfjsLib.getDocument({ data: mergedDocs[key].slice() }).promise;

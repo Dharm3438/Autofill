@@ -156,9 +156,9 @@ export default function AgreementModal({ customer, canEdit, onClose, onSaved, on
     if (!file) return
     setBusy('stamp')
     try {
-      await uploadDocument(customer.id, 'np_stamp', await shrinkPhoto(file, STAMP_PHOTO_PX))
+      const { data: saved } = await uploadDocument(customer.id, 'np_stamp', await shrinkPhoto(file, STAMP_PHOTO_PX))
       await stampChanged(true)
-      toast.success('Stamped page added')
+      toast.success(saved.data?.pages > 1 ? `Stamped page added. The PDF had ${saved.data.pages} pages: only page 1 was kept` : 'Stamped page added')
     } catch (err) {
       toast.error(errorText(err, 'Failed to upload the stamped page'))
     } finally {

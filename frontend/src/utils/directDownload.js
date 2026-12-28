@@ -15,18 +15,22 @@ async function fetchBytes(url) {
   return new Uint8Array(await res.arrayBuffer())
 }
 
-// The first page(s) (stamped upload or generated), then the agreement — the same
-// result as the server's merge_pdf_front.
-export async function stampInFront(stamp, base) {
+// Several PDFs as one. `firstPageOnly` keeps just page 1 of the first of them.
+async function joinPdfs(files, firstPageOnly = false) {
   const { PDFDocument } = await import('pdf-lib')
   const out = await PDFDocument.create()
-  for (const bytes of [stamp, base]) {
+  for (const [i, bytes] of files.entries()) {
     const src = await PDFDocument.load(bytes, { ignoreEncryption: true })
-    const pages = await out.copyPages(src, src.getPageIndices())
+    const pages = await out.copyPages(src, firstPageOnly && i === 0 ? [0] : src.getPageIndices())
     pages.forEach((page) => out.addPage(page))
   }
   return out.save()
 }
+
+// Page 1 (stamped upload or generated), then the agreement: the same result as
+// the server's merge_pdf_front. Only the first page of `stamp` is used, since an
+// older upload may hold the whole agreement.
+export const stampInFront = (stamp, base) => joinPdfs([stamp, base], true)
 
 // The inverter + panel datasheet ({ name, urls } from /links, inverter first)
 // joined into one PDF. Its own step: if R2 can't give it, the rest of the
@@ -34,10 +38,7 @@ export async function stampInFront(stamp, base) {
 async function datasheetEntry(sheet) {
   if (!sheet?.urls?.length) return null
   try {
-    const [first, ...rest] = await Promise.all(sheet.urls.map(fetchBytes))
-    let bytes = first
-    for (const next of rest) bytes = await stampInFront(bytes, next)
-    return [sheet.name, bytes]
+    return [sheet.name, await joinPdfs(await Promise.all(sheet.urls.map(fetchBytes)))]
   } catch (err) {
     console.warn('Datasheet left out of the download.', err)
     return null

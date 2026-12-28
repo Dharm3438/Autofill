@@ -175,6 +175,34 @@ class AgreementTest(unittest.TestCase):
         self.assertEqual(self.refused(uploads.upload_np_stamp(
             cid, mock.Mock(read=mock.AsyncMock(return_value=b"hello")), self.user)).status_code, 400)
 
+    def test_only_page_1_of_a_longer_upload_is_kept(self):
+        whole = fitz.open()
+        for text in ("STAMP PAPER", "OLD PAGE 2", "OLD PAGE 3"):
+            whole.new_page().insert_text((72, 72), text)
+        whole = whole.tobytes()
+        cid = self.add()
+        self.sign(cid)
+        key = storage.customer_prefix(cid) + dg.NP_STAMP_UPLOAD_KEY
+        res = run(uploads.upload_np_stamp(cid, mock.Mock(read=mock.AsyncMock(return_value=whole)), self.user))
+        self.assertIn("only page 1 was kept", res["message"])
+        self.assertEqual(len(fitz.open(stream=self.files[key], filetype="pdf")), 1)
+        self.files[key] = whole          # stored in full before uploads were cut
+        _, pdf = self.make(cid)
+        self.assertEqual(len(pdf), 6)
+        self.assertIn("STAMP PAPER", pdf[0].get_text())
+        self.assertNotIn("OLD PAGE", "".join(p.get_text() for p in pdf))
+        merged = fitz.open(stream=dg.merge_pdf_front(whole, one_page("REST")), filetype="pdf")
+        self.assertEqual([p.get_text().strip() for p in merged], ["STAMP PAPER", "REST"])
+
+    def test_a_locked_or_broken_pdf_is_refused(self):
+        doc = fitz.open()
+        doc.new_page()
+        locked = doc.tobytes(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="x", owner_pw="y")
+        err = self.refused(uploads.upload_np_stamp(
+            self.add(), mock.Mock(read=mock.AsyncMock(return_value=locked)), self.user))
+        self.assertEqual(err.status_code, 400)
+        self.assertIn("password", err.detail)
+
     def test_a_change_after_printing_asks_for_a_new_page_1(self):
         cid = self.add()
         self.assertEqual(self.changed(cid), [])

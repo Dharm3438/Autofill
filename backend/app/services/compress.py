@@ -230,6 +230,29 @@ def _subset_fonts(data: bytes) -> bytes:
         doc.close()
 
 
+def first_page_only(data: bytes) -> tuple[bytes, int]:
+    """(`data` cut to its first page, how many pages it had). A one-page PDF is
+    returned as it is. Raises ValueError when the PDF can't be opened (damaged,
+    or locked with a password)."""
+    with FITZ_LOCK:
+        try:
+            doc = fitz.open(stream=data, filetype="pdf")
+        except Exception as e:
+            raise ValueError("not a readable PDF") from e
+        out = fitz.open()
+        try:
+            if doc.needs_pass or not doc.page_count:
+                raise ValueError("not a readable PDF")
+            pages = doc.page_count
+            if pages == 1:
+                return data, 1
+            out.insert_pdf(doc, to_page=0)
+            return _clean_save(out), pages
+        finally:
+            out.close()
+            doc.close()
+
+
 def fit_pdf_under(data: bytes, max_bytes: int = DOC_MAX_BYTES) -> bytes:
     """`data` re-saved under `max_bytes` when it can be, in this order (each
     only while still over): a clean re-save (drops duplicate fonts/images,
