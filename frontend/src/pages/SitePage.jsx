@@ -10,7 +10,7 @@ import FullScreenCamera from '../components/FullScreenCamera'
 import PhotoViewer from '../components/site/PhotoViewer'
 import { cleanSerial, serialProblem, shapeWarning } from '../utils/barcodeScan'
 import { readExifGps } from '../utils/exifGps'
-import { joinPhotos, locationPermission, makeGeoPhoto, startLocating } from '../utils/geoStamp'
+import { joinPhotos, locationPermission, locationWorked, makeGeoPhoto, startLocating } from '../utils/geoStamp'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { openWhatsApp } from '../utils/share'
 import { useBackClose } from '../utils/backClose'
@@ -1278,6 +1278,7 @@ function useGeoPhotos(part, draft, update, name) {
   const [ask, setAsk] = useState(false)     // the browser will ask, on the tap that opens the camera
   const asking = useRef(0)                  // its question is on screen (0 = no)
   const [refused, setRefused] = useState(null)   // after a tap that failed: 'denied' = blocked for good, 'prompt' = may ask again
+  const [opening, setOpening] = useState(false) // tapped: waiting for the phone's answer
   const [tooOld, setTooOld] = useState(false)   // waited too long: the photo must be taken again
 
   const locate = useCallback(() => {
@@ -1292,31 +1293,34 @@ function useGeoPhotos(part, draft, update, name) {
     let gone = false
     locationPermission().then((s) => {
       if (gone) return
-      if (s?.state === 'prompt') setAsk(true)
+      if (s?.state === 'prompt' && !locationWorked()) setAsk(true)
       else locate()
     })
     return () => { gone = true; asking.current = 0; locator.current?.stop() }
   }, [locate])
 
   // Before the camera or scanner opens: true once location is allowed. The
-  // first time this makes the phone ask; there is no button of its own.
+  // first time this makes the phone ask; there is no button of its own. An
+  // iPhone may say "prompt" even after Allow: a location coming in counts too.
   const allow = useCallback(async () => {
     if (!ask) return true
     const turn = Date.now()
     asking.current = turn
+    setOpening(true)
     const watch = locate()
     let state = 'prompt'
     while (asking.current === turn) {
       state = (await locationPermission())?.state
-      if (state !== 'prompt' || watch.refused()) break
+      if (state !== 'prompt' || watch.refused() || watch.answered()) break
       await new Promise((r) => setTimeout(r, 120))
     }
     if (asking.current !== turn) return false   // tapped again, or the section was closed
     asking.current = 0
-    const ok = state === 'granted'
+    setOpening(false)
+    const ok = !watch.refused() && (state === 'granted' || watch.answered())
     setRefused(ok ? null : state)
-    setAsk(state === 'prompt')   // only closed: the next tap asks again
-    setDenied(state === 'denied')
+    setAsk(!ok && state === 'prompt')   // only closed: the next tap asks again
+    setDenied(!ok && state !== 'prompt')
     return ok
   }, [ask, locate])
 
@@ -1375,11 +1379,16 @@ function useGeoPhotos(part, draft, update, name) {
   // Allowed in the browser's or phone's settings meanwhile: carry on without
   // a tap (a refused watch never comes back to life by itself).
   const resume = useRef(null)
+  const lost = useRef(false)   // a photo waits for its location, and it wasn't refused
+  useEffect(() => { lost.current = waiting.length > 0 && !denied && !refused })
   useEffect(() => { resume.current = (ask || denied || waiting.length) && !busy ? retry : null })
   useEffect(() => {
     let status = null
     let gone = false
-    const again = () => { if (document.visibilityState === 'visible' && status?.state === 'granted' && !asking.current) resume.current?.() }
+    const again = () => {
+      if (document.visibilityState !== 'visible' || asking.current) return
+      if (status?.state === 'granted' || (IOS && lost.current)) resume.current?.()
+    }
     locationPermission().then((s) => {
       if (gone || !s) return
       status = s
@@ -1393,33 +1402,53 @@ function useGeoPhotos(part, draft, update, name) {
     }
   }, [])
 
-  return { take, retry, allow, ask, off: denied && !ask, denied, refused, busy: busy > 0, error, tooOld, waiting }
+  return { take, retry, allow, ask, opening, off: denied && !ask, denied, refused, busy: busy > 0, error, tooOld, waiting }
 }
 
 const ANDROID = /Android/i.test(navigator.userAgent)
+const IOS = isIOS()
 // Opened inside another app's own small browser, which may have no location.
 const IN_APP = /; wv\)|FBAN|FBAV|Instagram/i.test(navigator.userAgent)
 
+const IOS_CHROME = /CriOS/.test(navigator.userAgent)
+
 // How to allow location once the browser has stored a No.
 function UnblockSteps() {
-  if (IN_APP) return <p className="mt-2">Open this link in Chrome: tap ⋮ at the top → Open in Chrome.</p>
+  if (IN_APP) return <p className="mt-2">{IOS ? 'Open this link in Safari: copy it and paste it there.' : 'Open this link in Chrome: tap ⋮ at the top → Open in Chrome.'}</p>
   const steps = ANDROID
     ? ['Tap the small icon just left of the web address, at the top of the screen.',
         'Tap Permissions → Location → Allow.',
         'No Location there? Phone Settings → Apps → Chrome → Permissions → Location → Allow while using the app.',
         'Come back to this page.']
-    : ['Open Settings → Privacy & Security → Location Services and turn it on.',
-        'Tap your browser (Safari Websites or Chrome) → While Using the App.',
-        'Come back to this page and reload it.']
+    : ['Tap Reload page below, tap the photo button again, then Allow (tick “Remember for one day” if it is there).',
+        `Not asked? Settings → Privacy & Security → Location Services: turn it on, then tap ${IOS_CHROME ? 'Chrome' : 'Safari Websites'} → While Using the App, with Precise Location on.`,
+        ...(IOS_CHROME ? [] : ['Settings → Apps → Safari → Location → Allow (older iPhones: Settings → Safari → Location).']),
+        'Come back here and tap Reload page. Your photos stay.']
   return <ol className="list-decimal pl-5 mt-2 space-y-1">{steps.map((s) => <li key={s}>{s}</li>)}</ol>
 }
 
-// Location refused, or a photo without it: say so and ask again.
+function ReloadButton({ main }) {
+  return (
+    <button type="button" onClick={() => window.location.reload()} className={`${main ? BTN_PRIMARY : BTN_SECONDARY} w-full py-3 text-sm mt-2`}>
+      Reload page (your photos stay)
+    </button>
+  )
+}
+
+// Location refused, or a photo without it: say so and ask again. On an iPhone
+// only a reload makes the browser ask again after a No.
 function LocationCard({ geo }) {
   if (geo.busy) {
     return (
       <div className="rounded-xl bg-[#f7f7f5] border border-[#eeecea] flex items-center justify-center gap-2 text-sm text-[#5a5f72] py-3">
         <Loader2 className="w-4 h-4 animate-spin text-[#2d6647]" /> Getting the location…
+      </div>
+    )
+  }
+  if (geo.opening) {
+    return (
+      <div role="status" className="rounded-xl bg-[#e6f4ed] border border-[#bfe0cd] flex items-center gap-2 text-[0.82rem] text-[#1a3a2a] p-3">
+        <Loader2 className="w-4 h-4 animate-spin shrink-0" /> <span>Tap <b>Allow</b> if your phone asks. The camera opens when the location is found…</span>
       </div>
     )
   }
@@ -1429,7 +1458,9 @@ function LocationCard({ geo }) {
         <MapPin className="w-4 h-4 mt-0.5 shrink-0" />
         <div>
           {geo.refused
-            ? <><b>Location was not allowed.</b> Tap the photo button again and choose <b>Allow</b>. If your phone doesn&apos;t ask:<UnblockSteps /></>
+            ? IOS
+              ? <><b>Location was not allowed.</b> Allow it like this:<UnblockSteps />{!IN_APP && <ReloadButton main />}</>
+              : <><b>Location was not allowed.</b> Tap the photo button again and choose <b>Allow</b>. If your phone doesn&apos;t ask:<UnblockSteps /></>
             : <>Photos need your location. When your phone asks, tap <b>Allow</b>.</>}
         </div>
       </div>
@@ -1447,8 +1478,8 @@ function LocationCard({ geo }) {
             {geo.denied
               ? <>
                   {geo.refused === 'denied' && <b>Still blocked. The browser will not ask again by itself; allow it like this:</b>}
-                  {geo.refused === 'prompt' && <b>Not allowed yet. Tap Try again, then Allow. If your phone doesn&apos;t ask:</b>}
-                  {!geo.refused && 'Location is blocked for this page. Allow it like this:'}
+                  {geo.refused === 'prompt' && !IOS && <b>Not allowed yet. Tap Try again, then Allow. If your phone doesn&apos;t ask:</b>}
+                  {(!geo.refused || (IOS && geo.refused === 'prompt')) && 'Location is blocked for this page. Allow it like this:'}
                   <UnblockSteps />
                 </>
               : <>Turn on Location on the phone and tap Try again.{geo.error ? ` (${geo.error})` : ''}</>}
@@ -1456,14 +1487,12 @@ function LocationCard({ geo }) {
           </div>
         </div>
       </div>
-      <button type="button" onClick={geo.retry} className={`${BTN_PRIMARY} w-full py-3 text-sm mt-3`}>
-        <RotateCcw className="w-4 h-4" /> Try again
-      </button>
-      {geo.denied && (
-        <button type="button" onClick={() => window.location.reload()} className={`${BTN_SECONDARY} w-full py-3 text-sm mt-2`}>
-          Reload page (your photos stay)
+      {!(IOS && geo.denied) && (
+        <button type="button" onClick={geo.retry} className={`${BTN_PRIMARY} w-full py-3 text-sm mt-3`}>
+          <RotateCcw className="w-4 h-4" /> Try again
         </button>
       )}
+      {geo.denied && <ReloadButton main={IOS} />}
     </div>
   )
 }
