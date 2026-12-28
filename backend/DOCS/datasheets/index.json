@@ -23,6 +23,17 @@
   },
   {
     "kind": "inverter",
+    "make": "Cathode",
+    "key": "cathode",
+    "min": 2.0,
+    "max": 4.0,
+    "r2_key": "datasheets/inverter_cathode_2-4.pdf",
+    "bytes": 80039,
+    "pages": 1,
+    "source": "Cathode 2 to 4kw.pdf"
+  },
+  {
+    "kind": "inverter",
     "make": "GOODWE",
     "key": "goodwe",
     "min": 3.0,
@@ -127,7 +138,7 @@
     "min": 4.0,
     "max": 6.0,
     "r2_key": "datasheets/inverter_utl_4-6.pdf",
-    "bytes": 139216,
+    "bytes": 139220,
     "pages": 1,
     "source": "UTL 4 to 6.pdf"
   },
