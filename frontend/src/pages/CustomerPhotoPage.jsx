@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Camera, Check, Images, Loader2, MapPin, RotateCcw, Send } from 'lucide-react'
 import { customerPhotoUrls, openPhotoLink, sendCustomerPhoto } from '../api/inverterPhotos'
-import { startLocating } from '../utils/geoStamp'
+import { makeGeoPhoto, startLocating } from '../utils/geoStamp'
 import { readExifGps } from '../utils/exifGps'
 import { PARTS, RETAKE, shrinkInverterPhoto, uploadInverterPhotos } from '../utils/inverterPhoto'
 import { isIOS } from '../utils/siteShare'
@@ -12,8 +12,9 @@ import { clearDraft, loadDraft, saveDraft } from '../utils/siteStore'
 // photos of their inverter, one after the other: the front, then the serial
 // number sticker. All in Marathi, one button at a time, always light. The
 // phone's own camera app is used, so the only question the phone asks is the
-// location, after the first photo. Without it the page asks once more, then
-// lets the photos go (the office sees "No location"). After a No an iPhone asks
+// location, after the first photo. The location strip is put on each photo right
+// away and shown, with "Location जोडले" (added) or what to do, before anything is
+// sent; the photos may still go without it (the office sees "No location"). After a No an iPhone asks
 // again only when the page is reloaded (the photos are kept), so it gets that
 // button and its own steps.
 
@@ -69,18 +70,61 @@ function Note({ children }) {
   return <Shell><p className="text-center text-[19px] leading-relaxed pt-10">{children}</p></Shell>
 }
 
+const hasPlace = (photo) => !!photo?.fix || photo?.exif?.lat != null
+
+// Under each photo: is the location on it?
+function PlaceMark({ photo, finding }) {
+  const line = 'rounded-xl px-2 py-2 text-[17px] font-bold flex items-center justify-center gap-2 text-center'
+  if (hasPlace(photo) && (photo.shown || !finding)) return <p role="status" className={`${line} bg-emerald-100 text-emerald-900`}><Check className="w-5 h-5 shrink-0" strokeWidth={3} />Location जोडले</p>
+  if (finding) return <p role="status" className={`${line} bg-white text-[#4b5b52]`}><Loader2 className="w-5 h-5 shrink-0 animate-spin" />Location जोडत आहे…</p>
+  return <p role="status" className={`${line} bg-red-100 text-red-800`}><MapPin className="w-5 h-5 shrink-0" />Location नाही</p>
+}
+
+// No location on a photo: how to turn it on, or go on without it.
+function NoPlace({ kind, busy, onRetry, onSkip, skip }) {
+  return (
+    <div role="alert" className="rounded-2xl bg-amber-100 border-2 border-amber-400 p-4 space-y-3">
+      <p className="text-[19px] font-bold flex items-center gap-2"><MapPin className="w-7 h-7 shrink-0 text-red-600" />{kind === 'old' ? 'फोटोला Location मिळाले नाही' : 'Location बंद आहे'}</p>
+      {kind === 'old' ? (
+        <p className="text-[17px] leading-relaxed">इन्व्हर्टरजवळ असाल तर वरील &quot;पुन्हा काढा&quot; दाबून कॅमेऱ्याने फोटो पुन्हा काढा.</p>
+      ) : IOS && kind === 'denied' ? (
+        <>
+          <ol className="list-decimal pl-6 space-y-2 text-[17px] leading-relaxed">
+            <li>खालील हिरवे बटण दाबा. फोनने विचारल्यास <b>Allow</b> दाबा.</li>
+            <li>फोन विचारत नसेल तर: Settings → Privacy &amp; Security → Location Services चालू करा → {IOS_CHROME ? 'Chrome' : 'Safari Websites'} → While Using the App.</li>
+            {!IOS_CHROME && <li>Settings → Apps → Safari → Location → <b>Allow</b>.</li>}
+            <li>इथे परत या आणि हिरवे बटण पुन्हा दाबा. फोटो तसेच राहतील.</li>
+          </ol>
+          <button type="button" onClick={() => window.location.reload()} disabled={busy} className={`${big} bg-emerald-700 text-white`}><RotateCcw className="w-7 h-7" />पेज पुन्हा उघडा</button>
+        </>
+      ) : (
+        <>
+          <p className="text-[17px] leading-relaxed">मोबाईलचे Location चालू करा. फोनने विचारल्यास <b>Allow</b> दाबा.{!IOS && ' विचारत नसेल तर वरच्या वेब पत्त्याच्या डावीकडील चिन्ह दाबा → Permissions → Location → Allow.'}</p>
+          <button type="button" onClick={onRetry} disabled={busy} className={`${big} bg-emerald-700 text-white`}><MapPin className="w-7 h-7" />Location चालू केले, जोडा</button>
+        </>
+      )}
+      <button type="button" onClick={onSkip} disabled={busy} className="w-full py-2 text-[16px] underline">{skip}</button>
+    </div>
+  )
+}
+
 export default function CustomerPhotoPage() {
   const { token } = useParams()
   const takingKey = `photo.taking.${token}`
   const [info, setInfo] = useState(null)
   const [error, setError] = useState(null)      // 'invalid' | 'network'
-  const [photos, setPhotos] = useState({})      // part -> {raw, url, fresh, exif, at, fix}
+  const [photos, setPhotos] = useState({})      // part -> {raw, url, fresh, exif, at, fix, shown (url of it with the location strip)}
   const [busy, setBusy] = useState(null)        // 'reading' | 'sending'
   const [problem, setProblem] = useState('')
-  const [noPlace, setNoPlace] = useState(null) // no location, asked once more before sending: 'off' | 'denied' | 'old' (not taken just now)
+  const [finding, setFinding] = useState(0)     // the location is being added now
+  const [checked, setChecked] = useState(false) // photo 1 was seen with its location: on to photo 2
+  const [noPlace, setNoPlace] = useState(null) // a photo has no location: 'off' | 'denied' | 'old' (not taken just now)
   const [again, setAgain] = useState(false)     // sent, but taking them again
   const [done, setDone] = useState(false)
   const locating = useRef(null)
+  const reason = useRef(null)                   // why there was no location, for the office
+  const name = useRef('')                       // printed on the strip
+  const start = useRef(null)
   const inputs = { camera: useRef(null), gallery: useRef(null) }
   const taking = useRef('front')                // the photo being taken now
   const current = useRef({})                    // `photos`, for work that finishes later
@@ -91,11 +135,13 @@ export default function CustomerPhotoPage() {
       const { data } = await openPhotoLink(token)
       // A phone short of memory may close this page while its camera is open:
       // the first photo is kept on the phone.
+      name.current = data.data.name || ''
       const kept = await loadDraft(token, 'photo')
       if (kept && Date.now() - kept.saved < KEEP_MS && data.data.state !== 'closed') {
         current.current = Object.fromEntries(Object.entries(kept.photos).map(([p, v]) => [p, { ...v, url: URL.createObjectURL(v.raw) }]))
         setPhotos(current.current)
         setAgain(true)
+        start.current?.()   // reopened (an iPhone asks for the location again now)
       }
       setInfo(data.data)
       try {
@@ -113,10 +159,12 @@ export default function CustomerPhotoPage() {
     return () => locating.current?.stop()
   }, [load])
 
+  useEffect(() => { start.current = () => addLocation() })
+
   function keep(next) {
     current.current = next
     setPhotos(next)
-    const plain = Object.fromEntries(Object.entries(next).map(([p, { url, ...v }]) => [p, v])) // eslint-disable-line no-unused-vars
+    const plain = Object.fromEntries(Object.entries(next).map(([p, { url, shown, ...v }]) => [p, v])) // eslint-disable-line no-unused-vars
     if (Object.keys(plain).length) saveDraft(token, 'photo', { saved: Date.now(), photos: plain })
     else clearDraft(token, 'photo')
   }
@@ -129,6 +177,7 @@ export default function CustomerPhotoPage() {
   }
 
   // This phone's location for photos taken just now (never for older ones).
+  // Answers why there is none, or null.
   async function locate(restart) {
     if (restart || !locating.current) {
       locating.current?.stop()
@@ -141,8 +190,35 @@ export default function CustomerPhotoPage() {
       if (next[p]?.fresh && !next[p].fix && Date.now() - next[p].at < FRESH_MS) next[p] = { ...next[p], fix }
     }
     keep(next)
-    setNoPlace(null)
     return null
+  }
+
+  // The photo with its location strip, as it will be sent: shown before sending.
+  async function stamp(part) {
+    const photo = current.current[part]
+    if (!photo || photo.shown) return
+    const { raw, geo, camera } = described(photo)
+    if (geo.lat == null) return
+    const made = await makeGeoPhoto(raw, geo, name.current, camera).catch(() => null)
+    const now = current.current[part]
+    if (made && now?.raw === raw && !now.shown) keep({ ...current.current, [part]: { ...now, shown: URL.createObjectURL(made.blob) } })
+  }
+
+  // Right after each photo (and Try again): find the location, put it on the
+  // photos, and say what is wrong when there is none.
+  async function addLocation(restart) {
+    setNoPlace(null)
+    setFinding((n) => n + 1)
+    try {
+      if (PARTS.some((p) => current.current[p]?.fresh && !hasPlace(current.current[p]))) reason.current = await locate(restart)
+      else reason.current = null
+      await Promise.all(PARTS.map(stamp))
+    } finally {
+      setFinding((n) => n - 1)
+    }
+    const without = PARTS.some((p) => current.current[p] && !hasPlace(current.current[p]))
+    setNoPlace(!without ? null : !reason.current ? 'old' : locating.current?.refused() ? 'denied' : 'off')
+    return !without
   }
 
   async function picked(e, fromCamera) {
@@ -158,11 +234,11 @@ export default function CustomerPhotoPage() {
       const raw = await shrinkInverterPhoto(file)
       const at = file.lastModified || Date.now()
       const fresh = fromCamera && Date.now() - at < FRESH_MS
-      if (current.current[part]) URL.revokeObjectURL(current.current[part].url)
+      for (const u of [current.current[part]?.url, current.current[part]?.shown]) if (u) URL.revokeObjectURL(u)
       keep({ ...current.current, [part]: { raw, url: URL.createObjectURL(raw), fresh, exif, at } })
-      setNoPlace(null)
+      setChecked(false)
       window.scrollTo(0, 0)
-      if (fresh) locate()
+      addLocation()   // not waited for: the page says how it goes
     } catch {
       setProblem('हा फोटो उघडता आला नाही. कृपया पुन्हा फोटो काढा.')
     } finally {
@@ -171,11 +247,11 @@ export default function CustomerPhotoPage() {
   }
 
   // What the badge says about one photo: measured here, or by the phone's camera app.
-  function described({ raw, fix, exif, fresh, at }, reason) {
+  function described({ raw, fix, exif, fresh, at }, why) {
     const taken_at = exif.taken_at || (fresh ? new Date(at).toISOString() : null)
     const geo = fix ? { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, source: 'camera', fresh: true, taken_at }
       : exif.lat != null ? { lat: exif.lat, lng: exif.lng, source: 'gallery', fresh, taken_at }
-        : { missing: true, reason: reason || 'Picked from the gallery', source: fresh ? 'camera' : 'gallery', fresh, taken_at }
+        : { missing: true, reason: (fresh && why) || 'Picked from the gallery', source: fresh ? 'camera' : 'gallery', fresh, taken_at }
     return { raw, geo, taken_at, camera: { make: exif.make, model: exif.model } }
   }
 
@@ -183,13 +259,8 @@ export default function CustomerPhotoPage() {
     setBusy('sending')
     setProblem('')
     try {
-      const without = () => PARTS.some((p) => !current.current[p].fix && current.current[p].exif.lat == null)
-      let reason = null
-      if (without() && !evenWithout) {
-        reason = await locate(!!noPlace)
-        if (without()) { setNoPlace(!reason ? 'old' : locating.current?.refused() ? 'denied' : 'off'); return }
-      }
-      const both = Object.fromEntries(PARTS.map((p) => [p, described(current.current[p], reason || 'Location not allowed on the phone')]))
+      if (!evenWithout && !PARTS.every((p) => hasPlace(current.current[p])) && !await addLocation()) return
+      const both = Object.fromEntries(PARTS.map((p) => [p, described(current.current[p], reason.current || 'Location not allowed on the phone')]))
       const body = await uploadInverterPhotos(both, info.name, async () => (await customerPhotoUrls(token)).data.data)
       await sendCustomerPhoto(token, body)
       locating.current?.stop()
@@ -253,11 +324,25 @@ export default function CustomerPhotoPage() {
       {info.state === 'retake' && !photos.front && (
         <p className="rounded-2xl bg-amber-100 border-2 border-amber-400 p-3 text-[18px] text-center font-semibold">{RETAKE[info.reason]?.mr || 'कृपया पुन्हा फोटो काढा.'}</p>
       )}
-      {next ? (
+      {next === 'serial' && !checked ? (
+        <>
+          <p className="text-center text-[21px] font-bold">फोटो 1: {TEXT.front.short}</p>
+          <img src={photos.front.shown || photos.front.url} alt="फोटो 1" className="w-full max-h-[55vh] object-contain rounded-2xl bg-black" />
+          <PlaceMark photo={photos.front} finding={finding > 0} />
+          {noPlace && !finding
+            ? <NoPlace kind={noPlace} busy={!!busy} onRetry={() => addLocation(true)} onSkip={() => setChecked(true)} skip="Location शिवाय पुढे जा" />
+            : (
+              <button type="button" onClick={() => { setChecked(true); window.scrollTo(0, 0) }} disabled={!!busy || finding > 0} className={`${big} bg-emerald-700 text-white`}>
+                <Check className="w-7 h-7" strokeWidth={3} />बरोबर आहे, पुढे
+              </button>
+            )}
+          <button type="button" onClick={() => take('front')} disabled={!!busy} className="w-full min-h-[52px] rounded-2xl border-2 border-[#1a3a2a] bg-white text-[17px] font-bold flex items-center justify-center gap-2 disabled:opacity-60"><RotateCcw className="w-5 h-5" />पुन्हा काढा</button>
+        </>
+      ) : next ? (
         <>
           {next === 'serial' && (
             <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 border-2 border-emerald-600 p-2">
-              <img src={photos.front.url} alt="फोटो 1" className="w-16 h-16 object-cover rounded-xl" />
+              <img src={photos.front.shown || photos.front.url} alt="फोटो 1" className="w-16 h-16 object-cover rounded-xl" />
               <p className="flex-1 text-[18px] font-semibold text-emerald-800 flex items-center gap-1"><Check className="w-6 h-6" strokeWidth={3} />फोटो 1 झाला</p>
               <button type="button" onClick={() => take('front')} disabled={!!busy} className="p-3 text-[16px] underline text-[#1a3a2a]">पुन्हा काढा</button>
             </div>
@@ -279,39 +364,19 @@ export default function CustomerPhotoPage() {
           <div className="grid grid-cols-2 gap-3">
             {PARTS.map((p) => (
               <div key={p} className="space-y-2">
-                <img src={photos[p].url} alt={TEXT[p].step} className="w-full h-[38vh] object-contain rounded-2xl bg-black" />
+                <img src={photos[p].shown || photos[p].url} alt={TEXT[p].step} className="w-full h-[38vh] object-contain rounded-2xl bg-black" />
+                <PlaceMark photo={photos[p]} finding={finding > 0} />
                 <p className="text-center text-[17px] font-semibold">{TEXT[p].short}</p>
                 <button type="button" onClick={() => take(p)} disabled={!!busy} className="w-full min-h-[52px] rounded-2xl border-2 border-[#1a3a2a] bg-white text-[17px] font-bold flex items-center justify-center gap-2 disabled:opacity-60"><RotateCcw className="w-5 h-5" />पुन्हा काढा</button>
               </div>
             ))}
           </div>
-          {noPlace ? (
-            <div role="alert" className="rounded-2xl bg-amber-100 border-2 border-amber-400 p-4 space-y-3">
-              <p className="text-[19px] font-bold flex items-center gap-2"><MapPin className="w-7 h-7 shrink-0 text-red-600" />{noPlace === 'old' ? 'फोटोला Location मिळाले नाही' : 'Location बंद आहे'}</p>
-              {noPlace === 'old' ? (
-                <p className="text-[17px] leading-relaxed">इन्व्हर्टरजवळ असाल तर वरील &quot;पुन्हा काढा&quot; दाबून दोन्ही फोटो पुन्हा काढा.</p>
-              ) : IOS && noPlace === 'denied' ? (
-                <>
-                  <ol className="list-decimal pl-6 space-y-2 text-[17px] leading-relaxed">
-                    <li>खालील हिरवे बटण दाबा. नंतर &quot;दोन्ही फोटो पाठवा&quot; दाबा आणि फोनने विचारल्यास <b>Allow</b> दाबा.</li>
-                    <li>फोन विचारत नसेल तर: Settings → Privacy &amp; Security → Location Services चालू करा → {IOS_CHROME ? 'Chrome' : 'Safari Websites'} → While Using the App.</li>
-                    {!IOS_CHROME && <li>Settings → Apps → Safari → Location → <b>Allow</b>.</li>}
-                    <li>इथे परत या आणि हिरवे बटण पुन्हा दाबा. फोटो तसेच राहतील.</li>
-                  </ol>
-                  <button type="button" onClick={() => window.location.reload()} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}><RotateCcw className="w-7 h-7" />पेज पुन्हा उघडा</button>
-                </>
-              ) : (
-                <>
-                  <p className="text-[17px] leading-relaxed">मोबाईलचे Location चालू करा. फोनने विचारल्यास <b>Allow</b> दाबा.{!IOS && ' विचारत नसेल तर वरच्या वेब पत्त्याच्या डावीकडील चिन्ह दाबा → Permissions → Location → Allow.'}</p>
-                  <button type="button" onClick={() => send(false)} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}>{busy ? <Loader2 className="w-7 h-7 animate-spin" /> : <Send className="w-7 h-7" />}Location चालू केले, पाठवा</button>
-                </>
-              )}
-              <button type="button" onClick={() => send(true)} disabled={!!busy} className="w-full py-2 text-[16px] underline">Location शिवाय पाठवा</button>
-            </div>
+          {noPlace && !finding ? (
+            <NoPlace kind={noPlace} busy={!!busy} onRetry={() => addLocation(true)} onSkip={() => send(true)} skip="Location शिवाय पाठवा" />
           ) : (
             <>
               <p className="text-center text-[18px] font-semibold">सिरीयल नंबर स्पष्ट दिसतो का?</p>
-              <button type="button" onClick={() => send(false)} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}>
+              <button type="button" onClick={() => send(false)} disabled={!!busy || finding > 0} className={`${big} bg-emerald-700 text-white`}>
                 {busy === 'sending' ? <><Loader2 className="w-7 h-7 animate-spin" />पाठवत आहे, थांबा…</> : <><Send className="w-7 h-7" />दोन्ही फोटो पाठवा</>}
               </button>
             </>

@@ -1031,6 +1031,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
 - **iPhone location** (site link + customer photo link): Safari may keep saying `prompt` after Allow and after Don't Allow,
   so never wait for `granted` alone: `startLocating()`'s `answered()` / `refused()` decide (`allow` in `SitePage.jsx`). After a No, Safari
   asks again only after a reload: both pages then show iPhone steps + a Reload button (drafts stay on the phone).
+- **The location is shown before sending** (both links): the photo appears with its strip and "Location added" / "Location जोडले", or why
+  not (`GeoNote` in `SitePage.jsx`; `PlaceMark` / `NoPlace` in `CustomerPhotoPage.jsx`, where photo 1 is confirmed before photo 2).
 - **Worker payments** (`models/worker_pay.py`, `services/worker_pay.py`, `routers/worker_payments.py`, `components/workerPay/`):
   what each worker earned, was given and is owed. **Not a page**: one self-contained `WorkerPayPanel` shown in the window the side
   menu's Money → Worker payments opens over any page (`WorkerPayProvider` in `Layout`; from any component
