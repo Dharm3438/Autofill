@@ -69,15 +69,37 @@ export function ServerStatusBanner() {
 }
 
 // Full-page fallback when the session couldn't be checked (no answer, or a
-// server error). This is not a sign-out: "Try again" re-checks the session.
-export function ServerUnreachable({ onRetry }) {
+// server error). This is not a sign-out: the session is re-checked every few
+// seconds, so the page opens by itself once the server is back (a restart takes
+// about a minute); "Try again" checks at once.
+const AUTO_RETRY_MS = 5_000
+
+export function ServerUnreachable({ onRetry, onAutoRetry }) {
+  const online = useOnline()
+  useEffect(() => {
+    if (!onAutoRetry) return undefined
+    let timer
+    let stopped = false
+    // The next check is timed from the end of the last one: never two at once.
+    const next = () => {
+      timer = setTimeout(async () => {
+        await onAutoRetry()
+        if (!stopped) next()
+      }, AUTO_RETRY_MS)
+    }
+    next()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [onAutoRetry])
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[#0e1512] px-4">
       <div className="max-w-md w-full text-center rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#16201b] p-8 shadow-sm">
         <WifiOff className="w-10 h-10 mx-auto text-gray-400 dark:text-gray-500" />
         <h1 className="mt-4 text-lg font-bold text-gray-900 dark:text-gray-100">Can&apos;t reach the server</h1>
         <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-          The server didn&apos;t answer. Please check your internet connection and try again.
+          {online
+            ? 'The server didn\u2019t answer. It may be restarting, which takes about a minute. This page keeps trying and opens by itself.'
+            : 'You appear to be offline. Please check your internet connection. This page opens by itself once you are back online.'}
         </p>
         <button type="button" onClick={onRetry}
           className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1a3a2a] text-white text-sm font-semibold hover:bg-[#2d5a3d] transition-colors">

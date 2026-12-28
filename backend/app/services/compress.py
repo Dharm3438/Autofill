@@ -99,16 +99,23 @@ def image_to_pdf(raw: bytes, max_bytes: int = DOC_MAX_BYTES, max_px: int = 1600)
             doc.close()
 
 
-def _shown_width_pt(doc: fitz.Document, xref: int) -> float:
-    """The widest the image is drawn anywhere in the document, in points."""
-    widest = 0.0
+def _shown_sizes_pt(doc: fitz.Document) -> dict[tuple[int, int], float]:
+    """{(width, height) in pixels: the longest side an image of that size is
+    drawn at anywhere in the document, in points}. PyMuPDF can tie a drawn
+    image to its object only by hashing its pixels every time it is drawn,
+    which was 80 % of the work of compressing a DCR (its watermark is tiled
+    down every page). Pixel size is enough: two images that share it both keep
+    the resolution the larger one needs."""
+    sizes: dict[tuple[int, int], float] = {}
     for page in doc:
         try:
-            for rect in page.get_image_rects(xref):
-                widest = max(widest, rect.width, rect.height)
+            for info in page.get_image_info():
+                rect = fitz.Rect(info["bbox"])
+                key = (info["width"], info["height"])
+                sizes[key] = max(sizes.get(key, 0.0), rect.width, rect.height)
         except Exception:
             pass
-    return widest
+    return sizes
 
 
 def _is_gray(img: Image.Image) -> bool:
@@ -146,7 +153,7 @@ def _store_image(doc: fitz.Document, xref: int, img: Image.Image, quality: int,
     return len(flate)
 
 
-def _recompress_images(doc: fitz.Document, dpi: int, quality: int) -> None:
+def _recompress_images(doc: fitz.Document, dpi: int, quality: int, sizes: dict[tuple[int, int], float]) -> None:
     done = set()
     for page in doc:
         for info in page.get_images(full=True):
@@ -182,7 +189,7 @@ def _recompress_images(doc: fitz.Document, dpi: int, quality: int) -> None:
                     if mpix.n != 1 or mpix.alpha:
                         continue
                     mask = Image.frombytes("L", (mpix.width, mpix.height), mpix.samples)
-                shown = _shown_width_pt(doc, xref)
+                shown = sizes.get(img.size, 0.0)
                 long_px = max(img.size)
                 if shown:
                     long_px = min(long_px, max(1, int(shown / 72 * dpi)))
@@ -250,12 +257,15 @@ def fit_pdf_under(data: bytes, max_bytes: int = DOC_MAX_BYTES) -> bytes:
             subset = _subset_fonts(best)
             if len(subset) < len(best):
                 best = base = subset
+        sizes = None   # the same for every step: each starts from `base`
         for dpi, quality in _STEPS:
             if len(best) <= max_bytes:
                 break
             doc = fitz.open(stream=base, filetype="pdf")
             try:
-                _recompress_images(doc, dpi, quality)
+                if sizes is None:
+                    sizes = _shown_sizes_pt(doc)
+                _recompress_images(doc, dpi, quality, sizes)
                 out = _clean_save(doc)
             finally:
                 doc.close()

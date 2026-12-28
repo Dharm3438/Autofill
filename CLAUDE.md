@@ -222,7 +222,7 @@ token_version (int; in every JWT as "ver"), password_changed_at, created_at, upd
   layout (the side menu stays), cleared on the next page. Loading spinners use `PageLoading` (visible in night mode).
   Lazy pages use `lazyPage`, never bare `React.lazy`.
 - Only a 401 from `/auth/me` signs someone out (`AuthContext`); any other failure shows a "Can't
-  reach the server — Try again" screen. Never add a code path that treats "no response" as
+  reach the server — Try again" screen, which also re-checks by itself every 5 s (`ServerUnreachable`). Never add a code path that treats "no response" as
   "signed out" or "wrong password".
 - CORS + cross-site guard: the API answers only `settings.allowed_origins` (CORS, no credentials), and `main.py` also rejects POST/PUT/PATCH/DELETE whose `Origin` isn't in that list. Add any new frontend domain to `FRONTEND_URL`/`allowed_origins` or its requests will fail.
 - User search text is `re.escape`d before Mongo `$regex`.
@@ -1560,7 +1560,8 @@ Leave it unset locally: `npm run dev` proxies `/api` to the local backend.
 - **Server limits** (`services/pdf_work.py`): at most `DOCGEN_MAX_PARALLEL` (default 2) generations run at once, the rest
   wait (never refused) — Render's ~0.1 CPU doesn't finish more at once any sooner. All PyMuPDF work (filling, merging,
   compressing, DCR reading, the Customer Details sheet) goes through `run_pdf(fn, ...)`: a worker thread holding one
-  app-wide lock, because PyMuPDF isn't thread-safe. New PyMuPDF code called from a request uses `run_pdf`, never `asyncio.to_thread`.
+  app-wide lock, because PyMuPDF isn't thread-safe, and empties MuPDF's cache afterwards (it kept up to 256 MB of closed files,
+  which with the app's ~130 MB came close to Render's 512 MB). New PyMuPDF code called from a request uses `run_pdf`, never `asyncio.to_thread`.
 - **Startup** (`core/database.py`): a normal wake-up is **one database read** (the `app_meta._id="startup_jobs"`
   marker; no ping). The one-off data jobs (user role/email migrations, catalog renames + seed,
   `sync_registered_dates`, `sync_new_from_date`) and index work run only when `startup_jobs_fingerprint()` differs
