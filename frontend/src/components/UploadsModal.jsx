@@ -112,7 +112,10 @@ export default function UploadsModal({ customer, onClose, onChanged, only, dcrMe
       for (const w of res?.data?.data?.warnings || []) toast(w, { icon: '⚠️', duration: 8000 })
       await refresh()
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Upload failed')
+      // No answer at all: the server may have restarted midway, before or after saving it.
+      toast.error(err.response?.data?.detail || (err.response ? 'Upload failed'
+        : 'The server didn\u2019t answer. Wait a minute, open this window again and check if the file is there before uploading it again.'),
+      { duration: err.response ? 3000 : 10000 })
     } finally {
       setKey(key, false)
       if (fileRefs.current[kind]) fileRefs.current[kind].value = ''

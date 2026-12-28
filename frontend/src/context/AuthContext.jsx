@@ -58,6 +58,9 @@ export function AuthProvider({ children }) {
     }
   }, [loadUser])
 
+  // The can't-reach-the-server screen asks again by itself, without a spinner.
+  const retryQuietly = useCallback(() => loadUser().catch(() => {}), [loadUser])
+
   // "Try again" on the can't-reach-the-server screen.
   const retry = useCallback(async () => {
     setLoading(true)
@@ -73,7 +76,7 @@ export function AuthProvider({ children }) {
   const can = useCallback((perm) => hasPerm(user, perm), [user])
 
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, unreachable, retry, can, refreshUser }}>
+    <AuthContext.Provider value={{ user, setUser, loading, unreachable, retry, retryQuietly, can, refreshUser }}>
       {children}
     </AuthContext.Provider>
   )

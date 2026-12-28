@@ -193,6 +193,17 @@ class GenerationLimitTest(unittest.TestCase):
         self.assertEqual(asyncio.run(main()), [True] * 4)
         self.assertEqual(peak, 1)
 
+    def test_pdf_cache_is_emptied_after_each_piece(self):
+        def broken():
+            raise ValueError("bad file")
+
+        with mock.patch.object(pdf_work.fitz.TOOLS, "store_shrink") as shrink:
+            self.assertEqual(asyncio.run(pdf_work.run_pdf(lambda: 1)), 1)
+            shrink.assert_called_once_with(100)
+            with self.assertRaises(ValueError):
+                asyncio.run(pdf_work.run_pdf(broken))
+            self.assertEqual(shrink.call_count, 2)
+
     def test_pymupdf_callers_use_the_lock(self):
         for rel, call in [("app/routers/uploads.py", "run_pdf(extract_dcr"),
                           ("app/routers/uploads.py", "run_pdf(compress.fit_pdf_under"),
