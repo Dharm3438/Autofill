@@ -52,10 +52,13 @@
 // out. Target: everything done within 45 days of the portal date
 // (SUBSIDY_APP_DATE).
 //
-// Groups (by the four site jobs: Structure, Wiring, Inverter, Panels):
-//   1. Site work done — paperwork / net meter pending (Docs, DCR, RTS, Net meter)
-//   2. One site job left        (usually the panels)
-//   3. Two site jobs left       (usually inverter + panels)
+// Groups (`planGroupId`; by the four site jobs: Structure, Wiring, Inverter,
+// Panels). Papers can start once the panels or the inverter are in, so those
+// two decide first, whatever else is pending ("Left:" still names it):
+//   1. Panels and inverter both done — paperwork / net meter pending
+//   2. One site job left        (panels or inverter done, the other pending)
+//   Neither done → by how many of the four are left:
+//   3. Two site jobs left       (structure and wiring done)
 //   4. Three site jobs left     (usually only the structure is up)
 //   5. Not started
 // Customers with all four site jobs and all four paperwork steps done, or with
@@ -138,14 +141,14 @@ export const STEP_BOXES = [
 ]
 
 export const PLAN_GROUPS = [
-  { id: 1, title: 'Site work done — paperwork & net meter pending',
-    note: 'Structure, wiring, inverter and panels are done. Finish Docs, DCR, RTS and the net meter.' },
-  { id: 2, title: 'One site job left',
-    note: 'Three of structure / wiring / inverter / panels done — mostly only the panels left.' },
+  { id: 1, title: 'Panels & inverter done — paperwork & net meter pending',
+    note: 'Finish Docs, DCR, RTS and the net meter. Any site work still pending is on the "Left:" line.' },
+  { id: 2, title: 'One site job left — panels or inverter done',
+    note: 'One of panels / inverter is done, the other is pending: start the documents. Wiring, if pending too, is on the "Left:" line.' },
   { id: 3, title: 'Two site jobs left',
-    note: 'Two of structure / wiring / inverter / panels done — mostly inverter and panels left.' },
+    note: 'Structure and wiring done — inverter and panels left.' },
   { id: 4, title: 'Three site jobs left',
-    note: 'Only one of structure / wiring / inverter / panels done — mostly only the structure is up.' },
+    note: 'Inverter, panels and one more job left — mostly only the structure is up.' },
   { id: 5, title: 'Not started',
     note: 'None of structure / wiring / inverter / panels done yet.' },
 ]
@@ -194,6 +197,17 @@ function tone(days) {
 }
 
 /**
+ * The plan group (PLAN_GROUPS id) of one customer: panels and inverter both
+ * done → 1, one of them → 2 (even with wiring or structure not ticked),
+ * neither → by how many of the four site jobs are left (3, 4, 5). Pure.
+ */
+export function planGroupId(row) {
+  const fitted = ['panels', 'inverter'].filter((k) => isDone(row, k)).length
+  if (fitted) return fitted === 2 ? 1 : 2
+  return SITE_JOBS.filter((j) => !isDone(row, j.key)).length + 1
+}
+
+/**
  * Sort rows into the five groups. Pure; `today` is a local-midnight Date.
  * Returns PLAN_GROUPS with `items` [{row, days, left: [labels]}], each most
  * days first (no portal date last), then name.
@@ -207,7 +221,7 @@ export function groupFortyFiveDayPlan(rows, today, { portal = 'found' } = {}) {
     const siteLeft = SITE_JOBS.filter((j) => !isDone(row, j.key))
     const paperLeft = PAPER_JOBS.filter((j) => !isDone(row, j.key))
     if (!siteLeft.length && !paperLeft.length) continue // finished up to the net meter
-    const group = groups[siteLeft.length] // 0 left → group 1 … 4 left → group 5
+    const group = groups.find((g) => g.id === planGroupId(row))
     group.items.push({
       row,
       days: daysSince(row.SUBSIDY_APP_DATE, today),
