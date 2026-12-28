@@ -4,6 +4,7 @@ import { getUploadStatus, uploadDocument, previewUpload, getUploadLink, deleteUp
 import toast from 'react-hot-toast'
 import { shrinkPhoto } from '../utils/shrinkImage'
 import { openWhatsApp } from '../utils/share'
+import { agreementOptional } from '../utils/customerFields'
 import FullScreenCamera from './FullScreenCamera'
 
 const SLOTS = [
@@ -199,7 +200,8 @@ export default function UploadsModal({ customer, onClose, onChanged, only, dcrMe
     }
   }
 
-  const canSend = status.np_stamp
+  const optional = agreementOptional(customer)
+  const canSend = status.np_stamp || optional
   const allDone = status.installation && status.np_stamp && status.dcr
 
   return (
@@ -222,7 +224,8 @@ export default function UploadsModal({ customer, onClose, onChanged, only, dcrMe
 
         {/* Slots */}
         <div className="p-6 space-y-4">
-          {slots.map(({ kind, title, hint, accept, icon: Icon, required }) => {
+          {slots.map(({ kind, title, hint, accept, icon: Icon, required: always }) => {
+            const required = always && !(kind === 'np_stamp' && optional)
             const uploaded = status[kind]
             const isUploading = !!busy[`${kind}:upload`]
             const isViewing = !!busy[`${kind}:view`]
@@ -341,7 +344,8 @@ export default function UploadsModal({ customer, onClose, onChanged, only, dcrMe
             {canSend
               ? (allDone
                   ? 'All documents uploaded — ready to send signing link.'
-                  : 'Stamped NP page uploaded — ready to send signing link.')
+                  : status.np_stamp ? 'Stamped NP page uploaded — ready to send signing link.'
+                    : 'Ready to send signing link. The agreement is optional for Commercial.')
               : 'Upload the Stamped NP first page before sending the link.'}
           </p>}
           <button

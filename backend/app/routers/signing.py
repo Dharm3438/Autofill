@@ -85,14 +85,15 @@ async def create_signing_link(customer_id: str, user=Depends(require(P.SIGNING_S
         raise HTTPException(status_code=400, detail="Customer has no email address (the OTP is sent to it)")
 
     # Only the stamped NP first page is mandatory before the customer is sent the
-    # signing link; the installation photo and DCR are optional and may be added
+    # signing link (not for a Commercial customer); the installation photo and DCR are optional and may be added
     # later. Check R2 directly (authoritative) rather than trusting the cached
     # Mongo flags.
-    from ..services.doc_generation import uploaded_docs_present
+    from ..services.doc_generation import agreement_optional, uploaded_docs_present
     prefix = storage.customer_prefix(customer_id)
     present = await asyncio.to_thread(uploaded_docs_present, prefix)
     await db.customers.update_one({"_id": oid}, {"$set": {"uploads": present}})
-    if not present.get("np_stamp"):
+    customer["uploads"] = present
+    if not present.get("np_stamp") and not agreement_optional(customer):
         raise HTTPException(
             status_code=400,
             detail="Upload the Stamped NP First Page before sending the link.",

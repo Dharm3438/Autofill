@@ -45,12 +45,17 @@ def agreed(customer: dict) -> bool:
 
 
 def details_changed(customer: dict) -> list[str]:
-    """Details that changed since the documents were made (labels). Empty for
-    documents made before this was recorded."""
+    """Details that changed since the documents were made (labels), and the
+    agreement when it was left out then and is wanted now, or the other way
+    round (Commercial). Empty for documents made before this was recorded."""
     if customer.get("doc_status") != "complete":
         return []
     made = customer.get("docs_values") or {}
-    return [field_label(k) for k in sorted(made, key=field_label) if made[k] != customer.get(k)]
+    out = [field_label(k) for k in sorted(made, key=field_label) if made[k] != customer.get(k)]
+    # Only the agreement prints its cost, so that detail tells whether it was made.
+    if made and ("AGREEMENT_SYSTEM_COST" in made) != dg.agreement_wanted(customer):
+        out.append("Agreement")
+    return out
 
 
 def docs_changed(customer: dict) -> list[str]:
@@ -71,7 +76,7 @@ def missing_for_build(customer: dict) -> list[str]:
     """What a signed set still needs (labels). A signed set is the whole set."""
     report = dg.validate_customer_for_generation(customer)
     out = [f["label"] for f in report["missing_fields"]] if report else []
-    if not (customer.get("uploads") or {}).get("np_stamp"):
+    if not dg.agreement_optional(customer) and not (customer.get("uploads") or {}).get("np_stamp"):
         out.append("Stamped page 1 of the agreement")
     if not ag.signature_key(customer):
         out.append("Signature")

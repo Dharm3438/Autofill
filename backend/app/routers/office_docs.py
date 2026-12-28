@@ -54,6 +54,7 @@ def _state(customer: dict) -> dict:
         "aadhaar": {s: image(od.aadhaar_key(customer, s), signed_at if from_link else added[s]) for s in od.SIDES},
         "agreement": {
             "stamped": bool(uploads.get("np_stamp")),
+            "optional": dg.agreement_optional(customer),
             "missing": [f["label"] for f in ag.missing_fields(customer)],
             "changed": [f["label"] for f in ag.changed_since_print(customer)],
         },

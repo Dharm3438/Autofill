@@ -91,7 +91,7 @@ async def _generate_task(customer_id: str, customer: dict):
 
 # docs_changed compares every detail the documents print, so those are read too.
 _STATUS_FIELDS = {f: 1 for f in ("doc_status", "doc_started_at", "r2_prefix", "signing_status", "signing_problem",
-                                 "docs_held", "docs_values", "signed_by", "office_signing", "office_aadhaar",
+                                 "docs_held", "docs_values", "INSTALLATION_TYPE", "uploads", "signed_by", "office_signing", "office_aadhaar",
                                  "agreement_signature", *sorted(set().union(*required_fields_by_document().values())))}
 
 

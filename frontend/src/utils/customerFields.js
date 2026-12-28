@@ -285,3 +285,7 @@ export function cityDistrict(city, items) {
 
 
 export const FIELDS_BY_KEY = Object.fromEntries(ALL_FIELDS.map(f => [f.key, f]))
+
+// A Commercial customer doesn't have to have the NP Agreement, so nothing waits
+// for its stamped page 1 (server: agreement_optional in doc_generation.py).
+export const agreementOptional = (c) => c?.INSTALLATION_TYPE === 'Commercial'

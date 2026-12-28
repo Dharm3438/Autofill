@@ -291,6 +291,56 @@ class OfficeDocsTest(unittest.TestCase):
         self.stamp(cid)
         self.assertEqual(self.refused(signing.create_signing_link(cid, self.user)).status_code, 400)
 
+    def test_commercial_is_built_without_the_agreement(self):
+        cid = self.add(INSTALLATION_TYPE="Commercial", AGREEMENT_SYSTEM_COST=None)
+        self.sign(cid)
+        self.aadhaar(cid, "front")
+        self.aadhaar(cid, "back", "green")
+        state = self.state(cid)
+        self.assertEqual((state["missing_fields"], state["still_needs"]), ([], []))
+        self.assertTrue(state["agreement"]["optional"])
+        self.build(cid)
+        self.assertEqual(self.get(cid)["signing_status"], "signed")
+        self.assertFalse([k for k in self.files if "NP_Agreement" in k])
+        data, np = self.agreement_file(cid)
+        self.assertEqual(np, [])
+        self.assertTrue(data["files"])
+        self.assertEqual(self.state(cid)["row"]["docs_changed"], [])
+
+        # The stamped page came after all: the agreement joins the set.
+        self.stamp(cid)
+        self.assertEqual(self.state(cid)["row"]["docs_changed"], ["Agreement"])
+        self.assertEqual(run(documents.get_doc_status(cid, self.user))["data"]["docs_changed"], ["Agreement"])
+        self.assertEqual(self.state(cid)["still_needs"], ["Agreement System Cost"])
+        self.set(cid, AGREEMENT_SYSTEM_COST=200000)
+        self.build(cid)
+        self.assertEqual(self.state(cid)["row"]["docs_changed"], [])
+        self.assertTrue(self.agreement_file(cid)[1][0]["stamp_url"])
+
+        # Removed again: made without it, and the old file goes.
+        run(uploads.delete_upload(cid, "np_stamp", self.user))
+        self.assertEqual(self.state(cid)["row"]["docs_changed"], ["Agreement"])
+        self.build(cid)
+        self.assertEqual(self.agreement_file(cid)[1], [])
+
+    def test_commercial_link_needs_no_stamped_page(self):
+        cid = self.add(INSTALLATION_TYPE="Commercial", AGREEMENT_SYSTEM_COST=None)
+        started = []
+        with mock.patch.object(signing, "_start_background", started.append):
+            self.assertTrue(self.refused(signing.create_signing_link(cid, self.user)).detail["refreshing"])
+            run(started.pop())
+            self.assertNotIn("docs_held", self.get(cid))
+            self.assertTrue(run(signing.create_signing_link(cid, self.user))["data"]["token"])
+        self.submit_link(cid)
+        self.assertEqual(self.get(cid)["signing_status"], "signed")
+        self.assertEqual(self.agreement_file(cid)[1], [])
+
+    def test_only_commercial_may_leave_the_agreement_out(self):
+        for kind in ("Residential", None):
+            cid = self.add(INSTALLATION_TYPE=kind)
+            self.assertIn("Stamped page 1 of the agreement", self.state(cid)["still_needs"])
+            self.assertIn("Stamped", self.refused(signing.create_signing_link(cid, self.user)).detail)
+
     def test_answers_never_carry_the_internal_fields(self):
         cid = self.add()
         self.fill(cid)
