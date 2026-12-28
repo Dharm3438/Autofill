@@ -1025,12 +1025,13 @@ def _merge_pdf_files_locked(paths: list[Path], out_path: Path) -> None:
 
 
 def merge_pdf_front(front: bytes, base: bytes) -> bytes:
-    """Return a single PDF with `front` pages prepended to `base` pages."""
+    """`front`'s first page, then all of `base`. Only the first page: stamped
+    uploads stored before the upload cut them may hold the whole agreement."""
     out = fitz.open()
     front_doc = fitz.open(stream=front, filetype="pdf")
     base_doc = fitz.open(stream=base, filetype="pdf")
     try:
-        out.insert_pdf(front_doc)
+        out.insert_pdf(front_doc, to_page=0)
         out.insert_pdf(base_doc)
         return out.tobytes()
     finally:

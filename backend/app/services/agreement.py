@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..models.customer import field_label
 from . import doc_generation as dg
-from .compress import fit_pdf_under
+from .compress import first_page_only, fit_pdf_under
 from .formatting import document_value_with_unit
 from .signed_docs import link_signed
 
@@ -95,6 +95,6 @@ def build_agreement(customer: dict, signature: bytes, stamped: bytes) -> bytes:
         rest, warnings = dg.fill_pdf_document(REST, customer, {"signature": path})
         if any("image not embedded" in w for w in warnings):
             raise AgreementNotMade("; ".join(warnings))
-    first = fit_pdf_under(stamped, dg.NP_STAMP_MAX_BYTES)
+    first = fit_pdf_under(first_page_only(stamped)[0], dg.NP_STAMP_MAX_BYTES)
     rest = fit_pdf_under(rest, dg.NP_AGREEMENT_MAX_BYTES)
     return dg.merge_pdf_front(first, rest)

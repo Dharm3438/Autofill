@@ -1331,7 +1331,8 @@ submitted_at, ip_address
   BANK_LOAN customer (blank without one), else ₹1,60,000 (`suggestedCost` in `DocumentWindow.jsx`, Documents window too) and is saved only by Save details** (`PUT /api/customers/{id}`; some may be saved now, the rest later).
   **2 Page 1 on stamp paper** — `POST .../pdf {part: "first_page"}` prints page 1 only and waits only for its own details
   (`first_page_fields`: name, consumer no, application date, DISCOM office; never the cost); the stamped page comes back in
-  the same window through the usual `POST /api/uploads/{id}/np-stamp` (PDF, or a photo made into a one-page PDF).
+  the same window through the usual `POST /api/uploads/{id}/np-stamp` (PDF, or a photo made into a one-page PDF;
+  **only page 1 of a longer PDF is kept**, `first_page_only`, and every join uses only page 1 of older stored uploads).
   **3 Signature** — `PUT|DELETE .../signature`, the photo the customer sent on WhatsApp (cropped / turned / cleaned in the
   browser, `utils/signatureImage.js`, the signing page's ballpoint-blue clean-up, `SIG_INK`: change both; `components/SignaturePicker.jsx`: a photo of a whole page is zoomed —
   wheel, pinch, buttons, double tap — and moved under a frame whose edges pull in; what is inside the frame is used), stored as

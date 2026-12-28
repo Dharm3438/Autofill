@@ -95,12 +95,18 @@ async def store_installation_photo(customer_id: str, raw: bytes, from_site: bool
     return len(pdf)
 
 
-def _stamp_page_pdf(raw: bytes) -> bytes:
-    """The stamped first page as a PDF within its budget: a scan, or a photo of it."""
+def _stamp_page_pdf(raw: bytes) -> tuple[bytes, int]:
+    """(the stamped first page as a one-page PDF within its budget, pages in the
+    upload): a scan, or a photo of it. Only page 1 of a longer PDF is kept: some
+    upload the whole agreement, whose other pages the app adds itself."""
     if raw.startswith(b"%PDF"):
-        return compress.fit_pdf_under(raw, NP_STAMP_MAX_BYTES)
+        try:
+            page, pages = compress.first_page_only(raw)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Could not open this PDF. It may be damaged or locked with a password.")
+        return compress.fit_pdf_under(page, NP_STAMP_MAX_BYTES), pages
     try:
-        return compress.image_to_pdf(raw, NP_STAMP_MAX_BYTES)
+        return compress.image_to_pdf(raw, NP_STAMP_MAX_BYTES), 1
     except ValueError:
         raise HTTPException(status_code=400, detail="Upload the stamped page as a PDF or a JPG/PNG photo.")
 
@@ -148,7 +154,7 @@ async def upload_np_stamp(customer_id: str, file: UploadFile = File(...), user=D
     db = get_db()
     customer = await _get_customer(db, customer_id)
     raw = await _read_limited(file)
-    pdf = await run_pdf(_stamp_page_pdf, raw)
+    pdf, pages = await run_pdf(_stamp_page_pdf, raw)
 
     key = storage.customer_prefix(customer_id) + NP_STAMP_UPLOAD_KEY
     await asyncio.to_thread(storage.upload_bytes, pdf, key, "application/pdf")
@@ -160,7 +166,10 @@ async def upload_np_stamp(customer_id: str, file: UploadFile = File(...), user=D
         "uploads.np_stamp": True,
         "np_stamp_page": {"at": datetime.now(timezone.utc).isoformat(), "values": values}}})
     await activity.record("file_uploaded", user, customer=customer, detail={"kind": "np_stamp"})
-    return {"success": True, "message": f"Stamped NP first page uploaded ({_kb(len(pdf))})", "data": {"size": len(pdf)}}
+    message = f"Stamped NP first page uploaded ({_kb(len(pdf))})"
+    if pages > 1:
+        message += f". The PDF had {pages} pages: only page 1 was kept"
+    return {"success": True, "message": message, "data": {"size": len(pdf), "pages": pages}}
 
 
 @router.post("/{customer_id}/dcr")
