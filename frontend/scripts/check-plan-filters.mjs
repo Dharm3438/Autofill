@@ -6,6 +6,7 @@ import {
   planItems, filterPlan, planChoices, planByDealer, planTitle, planReportHtml,
   PLAN_FILTER_DEFAULTS, LOAN_ANY, LOAN_NONE, NO_DEALER, typeOf, priorityByDealer,
   collectByDealer, toCollect, workPlan, ownShare, needMore, subsidyOf, subsidyByKw, moneyLeft, stageForPortal,
+  planGroupId,
 } from '../src/utils/printFortyFiveDayPlan.js'
 
 const KEYS = ['structure', 'wiring', 'inverter', 'panels', 'document_upload', 'dcr_ready', 'rts_upload', 'net_meter']
@@ -239,6 +240,31 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
     }
     if (view === 'collect') assert.ok(g.includes('₹1,75,000')) // Group 2's To collect: 80,000 + 95,000
   }
+}
+
+// Groups: panels + inverter done → 1, one of them → 2, neither → by jobs left. All 16 combinations.
+{
+  const SITE = ['structure', 'wiring', 'inverter', 'panels']
+  const expected = {
+    '----': 5, 'S---': 4, '-W--': 4, 'SW--': 3,
+    '--I-': 2, 'S-I-': 2, '-WI-': 2, 'SWI-': 2,
+    '---P': 2, 'S--P': 2, '-W-P': 2, 'SW-P': 2,
+    '--IP': 1, 'S-IP': 1, '-WIP': 1, 'SWIP': 1,
+  }
+  assert.equal(Object.keys(expected).length, 16)
+  const combo = Object.keys(expected).map((name) => ({ ...row(name),
+    steps: KEYS.map((key) => ({ key, status: SITE.includes(key) && name[SITE.indexOf(key)] !== '-' ? 'done' : 'pending' })) }))
+  for (const r of combo) assert.equal(planGroupId(r), expected[r.CONSUMER_NAME], r.CONSUMER_NAME)
+  const list = planItems(combo, today)
+  assert.equal(list.length, 16) // everyone is still listed, once
+  for (const it of list) assert.equal(it.group.id, expected[it.row.CONSUMER_NAME])
+  // Moved up, but the pending wiring is still named, and still on the Work plan.
+  const sip = list.find((i) => i.row.CONSUMER_NAME === 'S-IP')
+  assert.deepEqual(sip.left, ['Wiring', 'Docs', 'DCR', 'RTS', 'Net meter'])
+  assert.ok(filterPlan(list, F({ view: 'work' })).includes(sip))
+  // All paperwork done but wiring not ticked: still listed, in group 1.
+  const late = planItems([{ ...row('Z'), steps: KEYS.map((key) => ({ key, status: key === 'wiring' ? 'pending' : 'done' })) }], today)
+  assert.deepEqual(late.map((i) => [i.group.id, i.left]), [[1, ['Wiring']]])
 }
 
 console.log('45-day plan filters: ok')
