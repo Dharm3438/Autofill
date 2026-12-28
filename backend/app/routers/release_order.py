@@ -8,7 +8,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from ..core.database import get_db
@@ -41,15 +41,21 @@ async def _customer(customer_id: str) -> dict:
     return customer
 
 
-def _photo(customer: dict) -> dict | None:
+def _photo_key(customer: dict) -> tuple[str, str] | None:
     cid = str(customer["_id"])
     wiring = (customer.get("site") or {}).get("wiring") or {}
     if (customer.get("release_order") or {}).get("photo_at"):
-        key, source = storage.customer_prefix(cid) + PHOTO_KEY, "upload"
-    elif (wiring.get("photos") or {}).get("gen_meter"):
-        key, source = sc.photo_key(cid, "wiring", "gen_meter"), "site"
-    else:
+        return storage.customer_prefix(cid) + PHOTO_KEY, "upload"
+    if (wiring.get("photos") or {}).get("gen_meter"):
+        return sc.photo_key(cid, "wiring", "gen_meter"), "site"
+    return None
+
+
+def _photo(customer: dict) -> dict | None:
+    found = _photo_key(customer)
+    if not found:
         return None
+    key, source = found
     return {"url": storage.presigned_url(key, DOWNLOAD_LINK_SECONDS), "source": source,
             "name": f"{sanitize(customer.get('CONSUMER_NAME') or 'Customer')}_Generation_Meter.jpg"}
 
@@ -62,6 +68,22 @@ async def _state(customer: dict) -> dict:
 @router.get("/{customer_id}")
 async def get_release_order(customer_id: str, _=Depends(require(P.RELEASE_ORDER_SEND))):
     return {"success": True, "data": await _state(await _customer(customer_id))}
+
+
+@router.get("/{customer_id}/photo")
+async def get_photo(customer_id: str, _=Depends(require(P.RELEASE_ORDER_SEND))):
+    """The photo itself, only for a browser that couldn't fetch the R2 link:
+    everyone else gets it from R2, which costs no Render bandwidth."""
+    found = _photo_key(await _customer(customer_id))
+    if not found:
+        raise HTTPException(status_code=404, detail="No photo for this customer")
+    try:
+        data = await asyncio.to_thread(storage.download_bytes, found[0])
+    except Exception as exc:
+        if storage.is_missing(exc):
+            raise HTTPException(status_code=404, detail="The photo is no longer stored. Upload it again.")
+        raise
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 def _jpeg(raw: bytes) -> bytes:

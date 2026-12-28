@@ -1409,7 +1409,7 @@ submitted_at, ip_address
 - `POST /api/subsidy-check/{id}/not-yet` — `{customer_id, on}`: checked on the portal by hand, not there yet
 
 ### Release order (admin only, `release_orders:send`)
-- `GET /api/release-order/{customer_id}` · `PUT .../photo` (multipart `file`) · `PUT .../sent` `{what: message|photo}`
+- `GET /api/release-order/{customer_id}` · `GET .../photo` (the photo's bytes, only when the browser can't fetch the R2 link) · `PUT .../photo` (multipart `file`) · `PUT .../sent` `{what: message|photo}`
 
 ### Bank letter
 - `GET /api/bank-letter/{customer_id}`          — the letter's values + panel serials (+ source, warnings)

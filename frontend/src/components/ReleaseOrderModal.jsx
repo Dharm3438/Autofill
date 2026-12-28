@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { X, Camera, Check, ImagePlus, Loader2, MessageCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { getReleaseOrder, markReleaseSent, uploadReleasePhoto } from '../api/releaseOrder'
+import { getReleaseOrder, getReleasePhoto, markReleaseSent, uploadReleasePhoto } from '../api/releaseOrder'
 import { fmtLocalDay } from '../utils/format'
 import { canShareFile, copyImage, downloadFile, isTouchDevice, openWhatsApp, shareOrDownload, toPng } from '../utils/share'
 import { isIOS } from '../utils/siteShare'
@@ -72,6 +72,12 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
     // no-store: the copy <img> cached has no CORS header (see utils/siteShare.js).
     fetch(photo.url, { cache: 'no-store' })
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.blob() })
+      // Some browsers show the photo but block this download (an extension,
+      // antivirus…): then it comes through our server.
+      .catch((err) => {
+        console.warn('Release order photo: direct download failed, using the server', err)
+        return getReleasePhoto(customer.id).then((res) => res.data)
+      })
       .then(async (blob) => {
         const jpeg = new File([blob], photo.name, { type: 'image/jpeg' })
         const copy = touch ? null : await toPng(jpeg).catch(() => null)
@@ -79,7 +85,7 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
       })
       .catch(() => { if (live) setPhotoError(true) })
     return () => { live = false }
-  }, [photo, touch])
+  }, [photo, touch, customer.id])
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape' && !camera) onClose() }
@@ -225,7 +231,7 @@ export default function ReleaseOrderModal({ customer, onPatch, onClose }) {
                   )}
                   {touch && <button className={outlineBtn} disabled={busy} onClick={() => setCamera(true)}><Camera className="w-4 h-4" /> Take photo</button>}
                 </div>
-                {photoError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">Couldn't load the photo. Close and open this window again.</p>}
+                {photoError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">Couldn't load the photo. Check the internet and open this window again, or use Change photo.</p>}
               </div>
             </>
           )}

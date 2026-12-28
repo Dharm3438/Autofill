@@ -112,6 +112,16 @@ class RouteTest(unittest.TestCase):
         stored = self.files[f"customers/{cid}/{router.PHOTO_KEY}"]
         self.assertEqual(max(Image.open(io.BytesIO(stored)).size), 1600)
 
+    def test_photo_through_the_server(self):
+        cid = self.add()
+        with self.assertRaises(HTTPException) as e:
+            run(router.get_photo(cid, self.user))
+        self.assertEqual(e.exception.status_code, 404)
+        self.raw.update_one({"_id": ObjectId(cid)}, {"$set": {"site.wiring.photos.gen_meter": {"bytes": 9}}})
+        with mock.patch.object(storage, "download_bytes", lambda key: key.encode()):
+            res = run(router.get_photo(cid, self.user))
+        self.assertEqual((res.media_type, res.body), ("image/jpeg", f"customers/{cid}/site/wiring/gen_meter.jpg".encode()))
+
     def test_recipients_take_their_mobile_from_the_dealer_list(self):
         self.catalog.insert_many([
             {"type": "dealer", "key": "santosh gadia", "phone": "9000000001"},
