@@ -204,6 +204,8 @@ export default function DocumentsModal({ customer, canEdit, canSign, canUpload, 
   const agreementNeeds = !agreement ? [] : [
     agreement.missing.length > 0 && 'some details', !agreement.stamped && 'the stamped page 1', !signature && 'the signature',
   ].filter(Boolean)
+  // Commercial: left out of the set until its stamped page 1 is uploaded.
+  const agreementLeftOut = Boolean(agreement?.optional && !agreement.stamped)
   const locked = Boolean(busy) || making || Boolean(picking)
 
   return (
@@ -263,7 +265,8 @@ export default function DocumentsModal({ customer, canEdit, canSign, canUpload, 
             <Section title="4. Agreement" done={!agreementNeeds.length && !agreement.changed.length && 'Ready'}>
               <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 dark:border-white/10 p-3">
                 <span className="flex-1 min-w-0 text-xs text-gray-600 dark:text-gray-300">
-                  {agreementNeeds.length > 0 ? `Still needs ${listed(agreementNeeds)}.`
+                  {agreementLeftOut ? 'Optional for Commercial. The documents are built without it unless its stamped page 1 is uploaded.'
+                    : agreementNeeds.length > 0 ? `Still needs ${listed(agreementNeeds)}.`
                     : agreement.changed.length > 0 ? `${listed(agreement.changed)} changed after page 1 was printed. Print it again on a new stamp paper.`
                       : 'The stamped page and the signature are in. Download the signed agreement from its window.'}
                 </span>
@@ -290,8 +293,8 @@ export default function DocumentsModal({ customer, canEdit, canSign, canUpload, 
           {needs.length > 0 && <p className="text-xs text-gray-500 dark:text-gray-400">The signed set still needs {listed(shortNeeds)}.</p>}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {canSign && (
-              <button type="button" onClick={onSendLink} disabled={!state || locked || !agreement.stamped} className={`${outlineBtn} sm:mr-auto`}
-                title={agreement && !agreement.stamped ? 'Add the stamped page 1 of the agreement first' : undefined}>
+              <button type="button" onClick={onSendLink} disabled={!state || locked || (!agreement.stamped && !agreement.optional)} className={`${outlineBtn} sm:mr-auto`}
+                title={agreement && !agreement.stamped && !agreement.optional ? 'Add the stamped page 1 of the agreement first' : undefined}>
                 <Send className="w-4 h-4" /> Send signing link
               </button>
             )}

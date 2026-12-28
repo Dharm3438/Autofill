@@ -1326,6 +1326,12 @@ submitted_at, ip_address
   `docs_changed` in customer answers lists what changed since (badge "Build again"; none for documents made before this).
   An office build and a link submit never overlap (409). Shared window pieces: `components/DocumentWindow.jsx`. Tests:
   `backend/tests/test_office_docs.py`.
+  **Commercial: the NP Agreement is optional** (`agreement_optional` / `agreement_wanted` / `required_fields_for` in
+  `doc_generation.py`; JS `agreementOptional` in `utils/customerFields.js`): it is part of a Commercial customer's documents
+  only once its stamped page 1 is uploaded. Until then both agreement files are left out (not "held") and nothing waits for the
+  page, AGREEMENT_SYSTEM_COST or the "Stamp page pending" badge: Build, the signing link and Download go through. Adding or
+  removing the page after a build lists "Agreement" in `docs_changed` ("Build again"). Residential or a blank type: always
+  needed. Use `required_fields_for(customer)`, not `required_fields_by_document()`, for what a customer's documents need.
 - **Agreement on its own** (Customers row → **Agreement**; `components/AgreementModal.jsx`, `routers/agreement.py`,
   `services/agreement.py`; `documents:manage`): the NP Agreement without Generate, the signing link or Aadhaar photos.
   Three steps: **1 Details** — `GET /api/agreement/{id}` lists `AGREEMENT_FIELDS` and the blank ones; **the user fills those

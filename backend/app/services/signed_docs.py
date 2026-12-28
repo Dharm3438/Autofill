@@ -80,7 +80,7 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     Returns the customer's signing_status afterwards."""
     from .doc_generation import (DOCS_VERSION, SignedDocsNotMade, generate_for_customer,
                                  manifest_refresh, validate_customer_for_generation,
-                                 held_summary, required_fields_by_document)
+                                 held_summary, required_fields_for)
     from .work_steps import auto_tick
     from . import activity
 
@@ -126,7 +126,7 @@ async def make_documents(db, customer: dict, image_bytes: dict | None = None) ->
     update = {"doc_status": "complete", "r2_prefix": prefix, "docs_version": DOCS_VERSION,
               # What they were made with: a later change shows "build again".
               "docs_values": {k: customer.get(k) for k in
-                              sorted(set().union(*required_fields_by_document().values()))},
+                              sorted(set().union(*required_fields_for(customer).values()))},
               **await manifest_refresh(prefix, customer)}
     unset = {}
     # Documents left out until after-installation details are filled in; the

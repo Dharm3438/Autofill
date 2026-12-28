@@ -318,7 +318,26 @@ def _has_value(customer: dict, key: str) -> bool:
 # offers them as optional.
 AFTER_INSTALLATION_FIELDS = frozenset({"INVERTER_SR_NO", "INSTALLATION_DATE"})
 # Documents delivered as one file: leaving out either leaves out both.
-DELIVERED_TOGETHER = ((WCR_DOC_TYPE, AADHAR_DOC_TYPE), ("NP_Agreement", "NP_Agreement_First_Page"))
+AGREEMENT_DOCS = ("NP_Agreement", "NP_Agreement_First_Page")
+DELIVERED_TOGETHER = ((WCR_DOC_TYPE, AADHAR_DOC_TYPE), AGREEMENT_DOCS)
+
+
+def agreement_optional(customer: dict) -> bool:
+    """A Commercial customer doesn't have to have the NP Agreement."""
+    return customer.get("INSTALLATION_TYPE") == "Commercial"
+
+
+def agreement_wanted(customer: dict) -> bool:
+    """Is the NP Agreement part of this customer's documents? Always, except
+    for a Commercial customer: only once its stamped page 1 is uploaded."""
+    return not agreement_optional(customer) or bool((customer.get("uploads") or {}).get("np_stamp"))
+
+
+def required_fields_for(customer: dict) -> dict[str, frozenset]:
+    """required_fields_by_document for the documents this customer gets."""
+    wanted = agreement_wanted(customer)
+    return {t: fields for t, fields in required_fields_by_document().items()
+            if wanted or t not in AGREEMENT_DOCS}
 
 
 def documents_on_hold(customer: dict) -> dict[str, list[str]]:
@@ -328,7 +347,7 @@ def documents_on_hold(customer: dict) -> dict[str, list[str]]:
     delivered as one file wait together. Empty when every document can be made.
     The signing link waits until every document exists (routers/signing.py)."""
     held: dict[str, list[str]] = {}
-    for doc_type, fields in required_fields_by_document().items():
+    for doc_type, fields in required_fields_for(customer).items():
         waiting = sorted(k for k in fields if not _has_value(customer, k))
         if waiting:
             held[doc_type] = waiting
@@ -342,7 +361,7 @@ def documents_on_hold(customer: dict) -> dict[str, list[str]]:
 def generation_blocked(customer: dict) -> dict | None:
     """The missing-fields report (validate_customer_for_generation) when not a
     single document can be made yet; None when at least one can."""
-    if set(documents_on_hold(customer)) < set(required_fields_by_document()):
+    if set(documents_on_hold(customer)) < set(required_fields_for(customer)):
         return None
     return validate_customer_for_generation(customer, allow_later=True) or validate_customer_for_generation(customer)
 
@@ -403,7 +422,7 @@ def validate_customer_for_generation(customer: dict, allow_later: bool = False) 
           ],
         }
     """
-    required = required_fields_by_document()
+    required = required_fields_for(customer)
 
     # field key -> document types that need it and are missing it
     missing_field_docs: dict[str, list[str]] = {}
@@ -880,7 +899,7 @@ async def _generate_for_customer(customer: dict, image_bytes: dict | None = None
         docx_paths: list[Path] = []
         pdf_types: list[str] = []
         for doc_type, template_file in TEMPLATES.items():
-            if doc_type in held:
+            if doc_type in held or (doc_type in AGREEMENT_DOCS and not agreement_wanted(customer)):
                 continue
             template_path = TEMPLATE_DIR / template_file
             if not _template_exists(template_path):

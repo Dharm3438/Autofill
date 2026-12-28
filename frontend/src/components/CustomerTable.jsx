@@ -18,12 +18,14 @@ import toast from 'react-hot-toast'
 import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtKw, fmtDate, fmtLocalDay } from '../utils/format'
-import { formatAadhaar } from '../utils/customerFields'
+import { agreementOptional, formatAadhaar } from '../utils/customerFields'
 
 // The stamped NP first page is the only upload required before the signing
-// link can be sent; the installation photo and DCR are optional.
+// link can be sent (not for Commercial); the installation photo and DCR are
+// optional.
+const isStamped = (c) => Boolean((c.uploads || {}).np_stamp)
 function canSendLink(c) {
-  return Boolean((c.uploads || {}).np_stamp)
+  return isStamped(c) || agreementOptional(c)
 }
 
 const DOC_STATUS_STYLES = {
@@ -81,10 +83,11 @@ function HoldBadge({ c }) {
 // Where the agreement stands (the Agreement window): blank details, then the
 // stamped page 1 and the customer's signature, in either order. null = nothing
 // to show: past "Upload agreement" on the portal, everything signed, or not on
-// the portal and not begun.
+// the portal and not begun, or Commercial without a stamped page (optional).
 function agreementStatus(c) {
-  const stamped = canSendLink(c), signed = Boolean(c.agreement_signature)
+  const stamped = isStamped(c), signed = Boolean(c.agreement_signature)
   if (c.signing_status === 'signed') return null
+  if (agreementOptional(c) && !stamped) return null
   if (c.portal_stage === 'not_on_portal' ? !(stamped || signed) : c.portal_stage !== 'agreement') return null
   if (c.agreement_missing > 0) return { label: 'Details missing', hint: `${c.agreement_missing} agreement details are blank` }
   if (c.agreement_reprint) return { label: 'Print page 1 again', hint: 'Agreement: a detail on page 1 changed after it was printed' }
