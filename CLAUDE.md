@@ -1153,7 +1153,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   stamp and PDF / preview / print helpers in `bankLetterPdf.js` (`drawLetterhead`, `buildLetterPdf`, …). The letter is drawn **in the
   browser** (`utils/bankLetterPdf.js` on `utils/pdfOps.js`: layout ops replayed into pdf-lib and the
   preview/print canvas) from `GET /api/bank-letter/{id}` (`routers/bank_letter.py`). Panel serial numbers:
-  uploading the DCR reads them (`services/dcr_extract.py`, PyMuPDF text, every page, each serial once) into
+  uploading the DCR reads them (`services/dcr_extract.py`, PyMuPDF text, every page, each serial once; panels under "Panel Sr Numbers Return" were sent back, so they go in `returned`, never in `serials`, and another customer may have them) into
   the customer's server-owned `dcr` {serials, certificate_no, app_no, quantity, kw, panel_wp,
   cell_technology, module_maker, …}; the upload answer and the window show warnings (count vs DCR quantity /
   NO_OF_PANEL, odd lengths, DCR application no ≠ SUBSIDY_APP_NO, watt mismatch). **Which list prints** (bank documents

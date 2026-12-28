@@ -25,6 +25,11 @@ SERIAL_WP_RE = re.compile(r"(?<![A-Za-z0-9-])([A-Za-z0-9]{8,30})\s*\(\s*(\d{2,4}
 # Fallback when no serial carries a wattage: 2–5 capital letters then 10–18
 # digits. Word boundaries keep it from matching inside longer tokens.
 SERIAL_RE = re.compile(r"\b([A-Z]{2,5}\d{10,18})\b")
+# "Panel Sr Numbers Return": panels sent back to the maker / seller. They are
+# not this customer's (they get fitted at someone else's), so they are left
+# out. The list runs to the next list, the warranty certificate or the end.
+RETURNED_RE = re.compile(
+    r"Panel\s+Sr\s+Numbers\s+Return\b(.*?)(?=Panel\s+Sr\s+Numbers\b(?!\s+Return)|Warranty|\Z)", re.I | re.S)
 CERT_RE = re.compile(r"DCR\s+Certificate\s+Number\s*:?\s*([\d]{4}(?:-\d{4}){3})", re.I)
 APP_RE = re.compile(r"\b(NP-[A-Z0-9]+-\d+)\b")
 # "Invoice / E-Way Ref | Date | KW (Kilowatt) | Quantity" then the values.
@@ -53,12 +58,14 @@ def _unique(items):
 
 def extract_from_text(text: str) -> dict:
     """The DCR's details from its text (split out so tests need no PDF)."""
+    returned = _unique(no.upper() for part in RETURNED_RE.findall(text)
+                       for no, _watt in SERIAL_WP_RE.findall(part) if re.search(r"\d", no))
     wp = {}
     for no, watt in SERIAL_WP_RE.findall(text):
         no = no.upper()
-        if re.search(r"\d", no):
+        if re.search(r"\d", no) and no not in returned:
             wp.setdefault(no, int(watt))
-    serials = list(wp) or _unique(SERIAL_RE.findall(text))
+    serials = list(wp) or [s for s in _unique(SERIAL_RE.findall(text)) if s not in returned]
 
     cert = CERT_RE.search(text)
     app = APP_RE.search(text)
@@ -72,6 +79,7 @@ def extract_from_text(text: str) -> dict:
     kw = float(totals.group(3)) if totals else None
     return {
         "serials": serials,
+        "returned": returned,
         "panel_wp": sorted(set(wp.values())),
         "certificate_no": cert.group(1) if cert else None,
         "app_no": app.group(1).upper() if app else None,

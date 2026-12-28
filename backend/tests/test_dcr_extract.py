@@ -67,6 +67,23 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(info["product_warranty_years"], 10)
         self.assertEqual(info["performance_warranty_years"], 30)
 
+    def test_returned_panels_are_not_this_customers(self):
+        """"Panel Sr Numbers Return" lists panels sent back: they get fitted at
+        another customer's, whose list must be able to take them."""
+        back = "WS09269076859999"
+        page = PAGES[1].replace("\nPrinted on", "\nDCR Return\nItem Description\nQuantity\nKW\nBI-55-540\n1\n0.54\n"
+                                                f"Panel Sr Numbers Return\n{back} (540 Wp)\nPrinted on")
+        # At the end of the DCR, and with the warranty certificate after it.
+        for pages in ([PAGES[0], page], [PAGES[0], page, *PAGES[2:]]):
+            info = extract_dcr(make_dcr(pages))
+            self.assertEqual(info["serials"], SERIALS)
+            self.assertEqual(info["returned"], [back])
+            self.assertEqual(info["quantity"], 6)
+        # A list after the returned one still counts.
+        more = extract_from_text(f"Panel Sr Numbers Return\n{back} (540 Wp)\nPanel Sr Numbers\n{SERIALS[0]} (540 Wp)")
+        self.assertEqual((more["serials"], more["returned"]), ([SERIALS[0]], [back]))
+        self.assertEqual(extract_from_text(PAGES[1])["returned"], [])
+
     def test_serials_on_any_page_and_more_of_them(self):
         many = [f"WS0926907685{n:04d}" for n in range(14)]
         info = extract_dcr(make_dcr(["cover page", "Panel Sr Numbers\n" + "\n".join(many[:9]),
