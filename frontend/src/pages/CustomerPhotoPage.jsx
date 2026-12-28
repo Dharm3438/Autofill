@@ -5,6 +5,7 @@ import { customerPhotoUrls, openPhotoLink, sendCustomerPhoto } from '../api/inve
 import { startLocating } from '../utils/geoStamp'
 import { readExifGps } from '../utils/exifGps'
 import { PARTS, RETAKE, shrinkInverterPhoto, uploadInverterPhotos } from '../utils/inverterPhoto'
+import { isIOS } from '../utils/siteShare'
 import { clearDraft, loadDraft, saveDraft } from '../utils/siteStore'
 
 // The customer's page (/photo/<token>, opened from WhatsApp, no login): two
@@ -12,9 +13,13 @@ import { clearDraft, loadDraft, saveDraft } from '../utils/siteStore'
 // number sticker. All in Marathi, one button at a time, always light. The
 // phone's own camera app is used, so the only question the phone asks is the
 // location, after the first photo. Without it the page asks once more, then
-// lets the photos go (the office sees "No location").
+// lets the photos go (the office sees "No location"). After a No an iPhone asks
+// again only when the page is reloaded (the photos are kept), so it gets that
+// button and its own steps.
 
 const FRESH_MS = 10 * 60 * 1000
+const IOS = isIOS()
+const IOS_CHROME = /CriOS/.test(navigator.userAgent)
 const KEEP_MS = 24 * 60 * 60 * 1000
 const big = 'w-full min-h-[64px] rounded-2xl text-[21px] font-bold flex items-center justify-center gap-3 px-4 disabled:opacity-60'
 
@@ -72,7 +77,7 @@ export default function CustomerPhotoPage() {
   const [photos, setPhotos] = useState({})      // part -> {raw, url, fresh, exif, at, fix}
   const [busy, setBusy] = useState(null)        // 'reading' | 'sending'
   const [problem, setProblem] = useState('')
-  const [noPlace, setNoPlace] = useState(false) // no location: asked once more before sending
+  const [noPlace, setNoPlace] = useState(null) // no location, asked once more before sending: 'off' | 'denied' | 'old' (not taken just now)
   const [again, setAgain] = useState(false)     // sent, but taking them again
   const [done, setDone] = useState(false)
   const locating = useRef(null)
@@ -136,7 +141,7 @@ export default function CustomerPhotoPage() {
       if (next[p]?.fresh && !next[p].fix && Date.now() - next[p].at < FRESH_MS) next[p] = { ...next[p], fix }
     }
     keep(next)
-    setNoPlace(false)
+    setNoPlace(null)
     return null
   }
 
@@ -155,7 +160,7 @@ export default function CustomerPhotoPage() {
       const fresh = fromCamera && Date.now() - at < FRESH_MS
       if (current.current[part]) URL.revokeObjectURL(current.current[part].url)
       keep({ ...current.current, [part]: { raw, url: URL.createObjectURL(raw), fresh, exif, at } })
-      setNoPlace(false)
+      setNoPlace(null)
       window.scrollTo(0, 0)
       if (fresh) locate()
     } catch {
@@ -181,8 +186,8 @@ export default function CustomerPhotoPage() {
       const without = () => PARTS.some((p) => !current.current[p].fix && current.current[p].exif.lat == null)
       let reason = null
       if (without() && !evenWithout) {
-        reason = await locate(noPlace)
-        if (without()) { setNoPlace(true); return }
+        reason = await locate(!!noPlace)
+        if (without()) { setNoPlace(!reason ? 'old' : locating.current?.refused() ? 'denied' : 'off'); return }
       }
       const both = Object.fromEntries(PARTS.map((p) => [p, described(current.current[p], reason || 'Location not allowed on the phone')]))
       const body = await uploadInverterPhotos(both, info.name, async () => (await customerPhotoUrls(token)).data.data)
@@ -190,7 +195,7 @@ export default function CustomerPhotoPage() {
       locating.current?.stop()
       locating.current = null
       keep({})
-      setNoPlace(false)
+      setNoPlace(null)
       setAgain(false)
       setDone(true)
       window.scrollTo(0, 0)
@@ -282,9 +287,25 @@ export default function CustomerPhotoPage() {
           </div>
           {noPlace ? (
             <div role="alert" className="rounded-2xl bg-amber-100 border-2 border-amber-400 p-4 space-y-3">
-              <p className="text-[19px] font-bold flex items-center gap-2"><MapPin className="w-7 h-7 shrink-0 text-red-600" />Location बंद आहे</p>
-              <p className="text-[17px] leading-relaxed">मोबाईलचे Location चालू करा. फोनने विचारल्यास <b>Allow</b> दाबा. विचारत नसेल तर वरच्या वेब पत्त्याच्या डावीकडील चिन्ह दाबा → Permissions → Location → Allow.</p>
-              <button type="button" onClick={() => send(false)} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}>{busy ? <Loader2 className="w-7 h-7 animate-spin" /> : <Send className="w-7 h-7" />}Location चालू केले, पाठवा</button>
+              <p className="text-[19px] font-bold flex items-center gap-2"><MapPin className="w-7 h-7 shrink-0 text-red-600" />{noPlace === 'old' ? 'फोटोला Location मिळाले नाही' : 'Location बंद आहे'}</p>
+              {noPlace === 'old' ? (
+                <p className="text-[17px] leading-relaxed">इन्व्हर्टरजवळ असाल तर वरील &quot;पुन्हा काढा&quot; दाबून दोन्ही फोटो पुन्हा काढा.</p>
+              ) : IOS && noPlace === 'denied' ? (
+                <>
+                  <ol className="list-decimal pl-6 space-y-2 text-[17px] leading-relaxed">
+                    <li>खालील हिरवे बटण दाबा. नंतर &quot;दोन्ही फोटो पाठवा&quot; दाबा आणि फोनने विचारल्यास <b>Allow</b> दाबा.</li>
+                    <li>फोन विचारत नसेल तर: Settings → Privacy &amp; Security → Location Services चालू करा → {IOS_CHROME ? 'Chrome' : 'Safari Websites'} → While Using the App.</li>
+                    {!IOS_CHROME && <li>Settings → Apps → Safari → Location → <b>Allow</b>.</li>}
+                    <li>इथे परत या आणि हिरवे बटण पुन्हा दाबा. फोटो तसेच राहतील.</li>
+                  </ol>
+                  <button type="button" onClick={() => window.location.reload()} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}><RotateCcw className="w-7 h-7" />पेज पुन्हा उघडा</button>
+                </>
+              ) : (
+                <>
+                  <p className="text-[17px] leading-relaxed">मोबाईलचे Location चालू करा. फोनने विचारल्यास <b>Allow</b> दाबा.{!IOS && ' विचारत नसेल तर वरच्या वेब पत्त्याच्या डावीकडील चिन्ह दाबा → Permissions → Location → Allow.'}</p>
+                  <button type="button" onClick={() => send(false)} disabled={!!busy} className={`${big} bg-emerald-700 text-white`}>{busy ? <Loader2 className="w-7 h-7 animate-spin" /> : <Send className="w-7 h-7" />}Location चालू केले, पाठवा</button>
+                </>
+              )}
               <button type="button" onClick={() => send(true)} disabled={!!busy} className="w-full py-2 text-[16px] underline">Location शिवाय पाठवा</button>
             </div>
           ) : (

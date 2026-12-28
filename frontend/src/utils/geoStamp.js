@@ -34,6 +34,10 @@ function why(e) {
 // granted | prompt | denied, with a change event), or null where it can't say.
 // "denied" = it was refused before: the browser then answers no by itself and
 // never asks again until the worker allows it in the browser's settings.
+// **iPhone**: Safari may go on saying "prompt" after Allow and after Don't Allow
+// (WebKit bugs 275479, 275950), so never wait for "granted" alone: watch
+// startLocating's answered() / refused() too. After a No, Safari doesn't ask
+// again until the page is reloaded.
 export async function locationPermission() {
   try {
     return await navigator.permissions.query({ name: 'geolocation' })
@@ -42,11 +46,16 @@ export async function locationPermission() {
   }
 }
 
+// The phone has given this page its location since it was opened: no need to ask.
+let worked = false
+export const locationWorked = () => worked
+
 // onDenied(bool): the phone refuses location to this page / allows it.
 export function startLocating(onDenied) {
   let best = null
   let error = navigator.geolocation ? null : 'This phone gives no location'
   let denied = false
+  let answered = false
   let id = null
   const waiters = []
   const wake = () => waiters.splice(0).forEach((w) => w())
@@ -58,12 +67,14 @@ export function startLocating(onDenied) {
         if (!best || fix.accuracy <= best.accuracy || fix.at - best.at > 20000) best = fix
         error = null
         denied = false
+        answered = true
+        worked = true
         onDenied?.(false)
         wake()
       },
       (e) => {
         error = why(e)
-        if (e?.code === 1) { denied = true; best = null; onDenied?.(true); wake() }
+        if (e?.code === 1) { denied = true; worked = false; best = null; onDenied?.(true); wake() } else answered = true
       },
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 },
     )
@@ -81,6 +92,8 @@ export function startLocating(onDenied) {
       return best ? { ...best } : { error: error || 'Location not available (turn on GPS)' }
     },
     refused: () => denied,
+    // Allowed: a location came, or it only couldn't be found (no GPS, too slow).
+    answered: () => answered && !denied,
     stop() {
       if (id != null) navigator.geolocation.clearWatch(id)
       id = null
