@@ -265,6 +265,25 @@ for (const portal of ['found', 'missing', 'hold', 'all']) {
   // All paperwork done but wiring not ticked: still listed, in group 1.
   const late = planItems([{ ...row('Z'), steps: KEYS.map((key) => ({ key, status: key === 'wiring' ? 'pending' : 'done' })) }], today)
   assert.deepEqual(late.map((i) => [i.group.id, i.left]), [[1, ['Wiring']]])
+  // Any paperwork step done → group 1, whatever the site work; the rest is still "Left:".
+  const PAPER = { document_upload: 'Docs', dcr_ready: 'DCR', rts_upload: 'RTS', net_meter: 'Net meter' }
+  for (const [paper, label] of Object.entries(PAPER)) {
+    const papers = combo.map((r) => ({ ...r,
+      steps: r.steps.map((s) => (s.key === paper ? { ...s, status: 'done' } : s)) }))
+    const items = planItems(papers, today)
+    assert.equal(items.length, 16)
+    for (const it of items) {
+      assert.equal(it.group.id, 1, `${paper} ${it.row.CONSUMER_NAME}`)
+      assert.ok(!it.left.includes(label))
+    }
+    const none = items.find((i) => i.row.CONSUMER_NAME === '----')
+    assert.deepEqual(none.left, ['Structure', 'Wiring', 'Inverter', 'Panels', ...Object.values(PAPER).filter((l) => l !== label)])
+    // The work itself isn't done: still on the Work plan's structure list.
+    assert.ok(filterPlan(items, F({ view: 'work' })).includes(none))
+  }
+  // Only an assigned (not done) document step moves nobody.
+  const assigned = { ...combo[0], steps: combo[0].steps.map((s) => (s.key === 'dcr_ready' ? { ...s, assigned_to: 'A' } : s)) }
+  assert.equal(planGroupId(assigned), 5)
 }
 
 console.log('45-day plan filters: ok')

@@ -500,7 +500,8 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`<section class="dealer" data-dealer>`, mobile from the dealer list, tiles, only the groups they have, no Dealer
   column). Title follows the filters ("45-day plan · Portal missing · Om Traders · Bank loan: SBI · Commercial"). Portal,
   Bank loan, Type, Portal stage, View and the tick are remembered per device (`localStorage` `plan45.filters`). Who is listed: new customers only (old never,
-  on hold too), work up to the net meter not finished and Subsidy Received not ticked (subsidy in = off), in 5 groups (`planGroupId`: panels **and** inverter done = 1 paperwork & net meter pending; only one of
+  on hold too), work up to the net meter not finished and Subsidy Received not ticked (subsidy in = off), in 5 groups (`planGroupId`: any paperwork step ticked (`PAPER_JOBS`: Docs, DCR, RTS, net meter),
+  whatever the site work, or panels **and** inverter done = 1 Documents started, or panels & inverter done; only one of
   them done = 2 One site job left, whatever wiring / structure say, since papers can start then; neither = by how many of
   Structure / Wiring / Inverter / Panels (`SITE_JOBS`) are left, none done = Not started last; "Left:" always names what is
   pending), each most days since the portal date first
