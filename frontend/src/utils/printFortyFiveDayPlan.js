@@ -53,9 +53,10 @@
 // (SUBSIDY_APP_DATE).
 //
 // Groups (`planGroupId`; by the four site jobs: Structure, Wiring, Inverter,
-// Panels). Papers can start once the panels or the inverter are in, so those
-// two decide first, whatever else is pending ("Left:" still names it):
-//   1. Panels and inverter both done — paperwork / net meter pending
+// Panels). Any paperwork step done (PAPER_JOBS: Docs, DCR, RTS, net meter) puts
+// the customer in group 1. Papers can start once the panels or the inverter are
+// in, so those two decide next, whatever else is pending ("Left:" still names it):
+//   1. Documents started, or panels and inverter both done
 //   2. One site job left        (panels or inverter done, the other pending)
 //   Neither done → by how many of the four are left:
 //   3. Two site jobs left       (structure and wiring done)
@@ -141,16 +142,16 @@ export const STEP_BOXES = [
 ]
 
 export const PLAN_GROUPS = [
-  { id: 1, title: 'Panels & inverter done — paperwork & net meter pending',
-    note: 'Finish Docs, DCR, RTS and the net meter. Any site work still pending is on the "Left:" line.' },
+  { id: 1, title: 'Documents started, or panels & inverter done',
+    note: 'Finish Docs, DCR, RTS and the net meter. Site work on the "Left:" line: tick it in Manage if it is already done.' },
   { id: 2, title: 'One site job left — panels or inverter done',
     note: 'One of panels / inverter is done, the other is pending: start the documents. Wiring, if pending too, is on the "Left:" line.' },
   { id: 3, title: 'Two site jobs left',
-    note: 'Structure and wiring done — inverter and panels left.' },
+    note: 'Structure and wiring done — inverter and panels left, no documents yet.' },
   { id: 4, title: 'Three site jobs left',
     note: 'Inverter, panels and one more job left — mostly only the structure is up.' },
   { id: 5, title: 'Not started',
-    note: 'None of structure / wiring / inverter / panels done yet.' },
+    note: 'None of structure / wiring / inverter / panels done yet, no documents either.' },
 ]
 
 const fmtINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
@@ -197,11 +198,13 @@ function tone(days) {
 }
 
 /**
- * The plan group (PLAN_GROUPS id) of one customer: panels and inverter both
- * done → 1, one of them → 2 (even with wiring or structure not ticked),
+ * The plan group (PLAN_GROUPS id) of one customer: any paperwork step done
+ * (Docs, DCR, RTS, net meter) → 1, whatever site work is not ticked; panels and
+ * inverter both done → 1, one of them → 2 (even with wiring or structure not ticked),
  * neither → by how many of the four site jobs are left (3, 4, 5). Pure.
  */
 export function planGroupId(row) {
+  if (PAPER_JOBS.some((j) => isDone(row, j.key))) return 1
   const fitted = ['panels', 'inverter'].filter((k) => isDone(row, k)).length
   if (fitted) return fitted === 2 ? 1 : 2
   return SITE_JOBS.filter((j) => !isDone(row, j.key)).length + 1
