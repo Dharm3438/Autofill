@@ -17,7 +17,7 @@
     "min": 605,
     "max": 640,
     "r2_key": "datasheets/panel_adani_605-640.pdf",
-    "bytes": 144351,
+    "bytes": 135439,
     "pages": 1,
     "source": "Adani 605 to 640.pdf"
   },
@@ -138,9 +138,20 @@
     "min": 1.5,
     "max": 3.6,
     "r2_key": "datasheets/inverter_utl_1.5-3.6.pdf",
-    "bytes": 136626,
+    "bytes": 130659,
     "pages": 1,
     "source": "UTL 1.5 to 3.6.pdf"
+  },
+  {
+    "kind": "inverter",
+    "make": "UTL",
+    "key": "utl",
+    "min": 20.0,
+    "max": 60.0,
+    "r2_key": "datasheets/inverter_utl_20-60.pdf",
+    "bytes": 141442,
+    "pages": 1,
+    "source": "UTL 20 to 60kw.pdf"
   },
   {
     "kind": "inverter",
@@ -149,7 +160,7 @@
     "min": 4.0,
     "max": 6.0,
     "r2_key": "datasheets/inverter_utl_4-6.pdf",
-    "bytes": 139220,
+    "bytes": 131770,
     "pages": 1,
     "source": "UTL 4 to 6.pdf"
   },
@@ -182,7 +193,7 @@
     "min": 8.0,
     "max": 15.0,
     "r2_key": "datasheets/inverter_utl_8-15.pdf",
-    "bytes": 140033,
+    "bytes": 132367,
     "pages": 1,
     "source": "UTL 8 to 15kw.pdf"
   },

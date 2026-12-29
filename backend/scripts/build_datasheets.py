@@ -26,6 +26,7 @@ flagged BIG; the build fails only when the biggest pair is over 300 KB or a
 file name can't be read.
 """
 import argparse
+import io
 import json
 import re
 import sys
@@ -35,6 +36,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 import fitz  # noqa: E402  PyMuPDF
+from PIL import Image  # noqa: E402
 
 from app.services.compress import fit_pdf_under  # noqa: E402
 from app.services.datasheets import make_key  # noqa: E402
@@ -92,7 +94,11 @@ def rasterize_under(data: bytes, max_bytes: int) -> bytes:
             for page in src:
                 pix = page.get_pixmap(dpi=dpi)
                 new = out.new_page(width=page.rect.width, height=page.rect.height)
-                new.insert_image(new.rect, stream=pix.tobytes("jpeg", jpg_quality=quality))
+                # Pillow packs the same picture ~5 % smaller than PyMuPDF's JPEG.
+                jpeg = io.BytesIO()
+                Image.frombytes("RGB", (pix.width, pix.height), pix.samples).save(
+                    jpeg, format="JPEG", quality=quality, optimize=True)
+                new.insert_image(new.rect, stream=jpeg.getvalue())
             made = out.tobytes(garbage=4, deflate=True)
             out.close()
             if best is None or len(made) < len(best):
