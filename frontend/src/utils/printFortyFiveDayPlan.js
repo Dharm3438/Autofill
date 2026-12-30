@@ -1366,7 +1366,7 @@ function readPrefs(storage) {
       portal: PORTAL_CHOICES.some(([k]) => k === p.portal) ? p.portal : PLAN_FILTER_DEFAULTS.portal,
       view: VIEW_CHOICES.some(([k]) => k === p.view) ? p.view : PLAN_FILTER_DEFAULTS.view,
       loan: typeof p.loan === 'string' ? p.loan : '',
-      type: TYPE_CHOICES.includes(p.type) ? p.type : '',
+      // Type isn't remembered: the plan always opens on All.
       // Saved as `portalStage`: the older `stage` is ignored, so everyone starts on the default once.
       stage: stageChoice(p.portalStage) ? p.portalStage : PLAN_FILTER_DEFAULTS.stage,
       byDealer: p.byDealer === true,
@@ -1447,7 +1447,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     doc.title = planTitle(f)
     $('report').innerHTML = planReportHtml(items, f, { showMoney, now, dealerPhones: opts.dealerPhones || {} })
     try {
-      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, type: f.type, portalStage: f.stage, byDealer: f.byDealer, priorityDays: f.priorityDays }))
+      storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, portalStage: f.stage, byDealer: f.byDealer, priorityDays: f.priorityDays }))
     } catch { /* private mode: not remembered */ }
   }
   const on = (id, key, read = (el) => el.value) => $(id).addEventListener('change', (e) => {
