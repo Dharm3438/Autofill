@@ -75,6 +75,7 @@ def _summary(doc: dict) -> dict:
         # Checks made before the status sync have no `status`.
         "status_counts": (doc.get("status") or {}).get("counts"),
         "status_summary": (doc.get("status") or {}).get("summary"),
+        "status_match": (doc.get("status") or {}).get("match"),   # none on checks made before it existed
     }
 
 
@@ -214,7 +215,7 @@ async def list_checks(user=Depends(require(P.SUBSIDY_CHECK))):
     db = get_db()
     docs = [d async for d in db.subsidy_checks.find({}, {"new": 0, "awaited": 0, "coming": 0, "dated": 0, "look": 0, "pending": 0, "status.moves": 0,
                                                                      "status.todo": 0, "status.look": 0,
-                                                                     "status.missing": 0})
+                                                                     "status.missing": 0, "status.match_lists": 0})
             .sort("at", -1).limit(HISTORY_LIMIT)]
     return {"success": True, "data": [_summary(d) for d in docs]}
 

@@ -224,11 +224,13 @@ export default function PortalPage() {
             <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100">Past uploads</h2>
           </div>
           <div className="relative px-4 pb-3 overflow-x-auto">
-            <table className="w-full min-w-[640px] border-separate border-spacing-0">
+            <table className="w-full min-w-[760px] border-separate border-spacing-0">
               <thead><tr>
                 <th scope="col" className={th}>Uploaded</th><th scope="col" className={th}>By</th>
                 <th scope="col" className={th}>File</th>
+                <th scope="col" className={`${th} text-right`} title="Applications in the file that matched a customer">Matched</th>
                 <th scope="col" className={`${th} text-right`} title="Customers whose portal stage changed">Moved</th>
+                <th scope="col" className={`${th} text-right`} title="On the portal before, not in this file">Missing</th>
                 <th scope="col" className={`${th} text-right`} title="Subsidies found that weren't ticked here">New subsidies</th>
                 <th scope="col" className={`${th} text-right`}>Ticked</th><th scope="col" className={th}><span className="sr-only">Open</span></th>
               </tr></thead>
@@ -238,7 +240,9 @@ export default function PortalPage() {
                     <td className={td}>{atText(h.at)}</td>
                     <td className={td}>{h.by_name || '—'}</td>
                     <td className={`${td} max-w-[280px] truncate`} title={h.file_name}>{h.file_name || '—'}</td>
+                    <td className={`${td} text-right tabular-nums`}>{h.status_match?.matched ?? '—'}</td>
                     <td className={`${td} text-right tabular-nums`}>{h.status_summary ? h.status_summary.moved : '—'}</td>
+                    <td className={`${td} text-right tabular-nums`}>{h.status_summary?.missing ?? '—'}</td>
                     <td className={`${td} text-right tabular-nums`}>{(h.counts?.new ?? 0) + (h.counts?.awaited ?? 0)}</td>
                     <td className={`${td} text-right tabular-nums font-semibold`}>{h.ticked_count}</td>
                     <td className={td}>

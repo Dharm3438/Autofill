@@ -611,6 +611,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (`POST /api/subsidy-check/{id}/apply-status {customer_ids, details}`) writes only the ticked ones (+ the plain date / loan
   refreshes that move nobody, one checkbox). Only the newest upload can be approved (409); a missing customer becomes not
   found / not on portal; no dates or badges for removals. Activity `portal_status_applied`.
+  Approving with missing customers ticked always asks first, naming them (`MissingConfirmBody`). `status.missing_caution` =
+  why that list may be wrong, its rows then start unticked: `mis_only` (no application list; the MIS lags) or `many`
+  (≥ `MANY_MISSING` = 20 and ≥ 10% of those on the portal: likely a filtered export). An application still in the MIS but not in
+  the list is "Needs a look" (`not_in_list`), not missing. **How the file matched** (`components/portal/MatchSummary.jsx`;
+  `status.match` counts + `match_lists`, from `match_all`): file lines = matched (by consumer no / by application no only) +
+  second application of the same customer + not in the app; customers = matched + missing now + marked missing before + never on
+  the portal. Every line and customer is in exactly one.
   **Status tab** (`components/portal/PortalStatusTab.jsx`; `services/portal_status.py`, pure `sync`): once approved it writes on
   each ticked customer, **only where something changed** (one `bulk_write`), `portal` (the line merged over the stored one,
   `portal_mis.merge_portal`), `loan` (`portal_mis.loan_doc`), `portal_found` and `portal_stage`; customers the file doesn't

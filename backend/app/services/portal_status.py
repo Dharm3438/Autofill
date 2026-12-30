@@ -28,7 +28,14 @@ and what the Status tab shows:
 
 `sync` only works things out: nothing is written until the admin approves
 (routers/subsidy_check.py `apply-status`). `missing` = customers that were on
-the portal and are in neither file now.
+the portal and are in neither file now (with what is already done here);
+`missing_caution` = why that list may be wrong ("mis_only": no application list
+in the upload, and the MIS lags; "many": too many at once, likely a part of the
+list), so the page doesn't tick them by itself.
+
+`match` accounts for every line and every customer, so nothing is left out
+silently:  file lines = matched + second lines + not in the app;
+customers = matched + missing now + marked missing before + never on the portal.
 
 Only the portal fields above are written; customer details and checklist steps
 are never touched (Subsidy Received is ticked only by the Subsidy tab's Mark).
@@ -46,6 +53,10 @@ from . import portal_mis
 SYNC_FIELDS = {"portal": 1, "loan": 1, "portal_found": 1, "portal_stage": 1}
 # Keys of `portal` that change on every write and say nothing about the portal.
 _VOLATILE = ("synced_at", "batch", "source")
+# This many missing at once, and this share of those on the portal, is more
+# likely a part of the list than removals.
+MANY_MISSING = 20
+MANY_MISSING_SHARE = 0.1
 
 
 def _list_part(ln: dict) -> dict:
@@ -123,7 +134,7 @@ def _dmy(iso) -> str:
 
 
 def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
-    from .subsidy_check import match  # (subsidy_check imports nothing from here)
+    from .subsidy_check import match_all  # (subsidy_check imports nothing from here)
 
     updates: list[tuple] = []          # (customer _id, {field: value})
     counts = dict.fromkeys(STAGE_KEYS, 0)
@@ -132,9 +143,19 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
     look = []
     missing = []                       # were on the portal, in neither file now
     matched = set()
+    by_app_no, second, before_missing, never = [], [], [], []
+    has_list = any(ln.get("list") for ln in lines)
+    in_file = {"both": 0, "list_only": 0, "mis_only": 0}
 
-    for ln, c in match(lines, customers):
+    for ln, c, how in match_all(lines, customers):
         mis = ln.get("mis")
+        in_file["mis_only" if not ln.get("list") else "both" if mis is not None else "list_only"] += 1
+        on_file = {"portal_name": ln["name"], "portal_consumer_no": ln["consumer_no"], "portal_app_no": ln["app_no"]}
+        if how == "second":
+            second.append({**_person(c), **on_file, "status": ln["status"]})
+            continue
+        if how == "app_no":
+            by_app_no.append({**_person(c), **on_file})
         if c is None:
             look.append({"kind": "not_in_app", "customer_id": None, "name": ln["name"],
                          "portal_consumer_no": ln["consumer_no"], "portal_app_no": ln["app_no"],
@@ -179,6 +200,8 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
 
         if ln.get("list") and mis is not None and _norm(ln.get("mis_status")) != _norm(portal.get("status")):
             look.append({"kind": "mis_behind", **person, "mis_status": ln.get("mis_status")})
+        if has_list and not ln.get("list"):     # the MIS lags: maybe removed from the portal already
+            look.append({"kind": "not_in_list", **person})
         if portal.get("reverification") and ln.get("list"):
             look.append({"kind": "reverification", **person})
         if portal.get("duplicate") and ln.get("list"):
@@ -189,11 +212,24 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
             continue
         counts[NOT_ON_PORTAL] += 1
         before = customer_stage(c)
-        if before != NOT_ON_PORTAL:
-            missing.append({**_person(c), "last_stage": before, "last_stage_label": STAGE_LABEL[before]})
+        if before != NOT_ON_PORTAL or c.get("portal_found") is True:
+            missing.append({**_person(c), "last_stage": before, "here": _here(Work(c.get("installation_steps"))),
+                            "last_stage_label": STAGE_LABEL[before] if before != NOT_ON_PORTAL else "On the portal"})
+        elif (c.get("portal") or {}).get("status"):     # the portal's record from when it had them
+            before_missing.append({**_person(c), "status": _status_text(c["portal"])})
+        else:
+            never.append(_person(c))
         if c.get("portal_found") is not False or c.get("portal_stage") != NOT_ON_PORTAL:
             updates.append((c["_id"], {"portal_found": False, "portal_stage": NOT_ON_PORTAL,
                                        "portal_checked_at": now}))
+
+    was_on = len(matched) + len(missing)
+    caution = None
+    if missing and not has_list:
+        caution = "mis_only"
+    elif len(missing) >= MANY_MISSING and len(missing) >= MANY_MISSING_SHARE * was_on:
+        caution = "many"
+    by_name = lambda rows: sorted(rows, key=lambda r: r["name"] or "")  # noqa: E731
 
     for rows in todo.values():   # waiting longest first
         rows.sort(key=lambda r: (r["since"] or "9999", r["name"] or ""))
@@ -216,7 +252,17 @@ def sync(lines: list[dict], customers: list[dict], now: str) -> dict:
         "moves": move_list,
         "todo": todo,
         "look": look,
-        "missing": sorted(missing, key=lambda r: r["name"] or ""),
+        "missing": by_name(missing),
+        "missing_caution": caution,
+        "match": {
+            "lines": len(lines), **in_file,
+            "matched": len(matched), "by_consumer_no": len(matched) - len(by_app_no), "by_app_no": len(by_app_no),
+            "second": len(second), "not_in_app": len(lines) - len(matched) - len(second),
+            "customers": len(customers), "missing": len(missing),
+            "before_missing": len(before_missing), "never": len(never),
+        },
+        "match_lists": {"by_app_no": by_name(by_app_no), "second": by_name(second),
+                        "before_missing": by_name(before_missing), "never": by_name(never)},
         "summary": {"moved": sum(len(m["people"]) for m in move_list), "missing": len(missing),
                     "todo": sum(len(v) for v in todo.values()),
                     "look": len(look), "updated": len(updates)},
