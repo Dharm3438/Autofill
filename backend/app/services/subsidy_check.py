@@ -259,9 +259,10 @@ def sheet_row(c: dict) -> dict:
     }
 
 
-def match(lines: list[dict], customers: list[dict]) -> list[tuple]:
-    """Each MIS line with its customer (None when none matches), in file order.
-    Two lines for one customer: the first wins, the second is left out."""
+def match_all(lines: list[dict], customers: list[dict]) -> list[tuple]:
+    """Every line as (line, customer, how), in file order; how = "consumer_no" /
+    "app_no" (what matched), "second" (another line of a customer matched
+    already) or None (no customer here)."""
     by_no, by_app = {}, {}
     for c in customers:
         if d := consumer_digits(c.get("CONSUMER_NO")):
@@ -270,13 +271,23 @@ def match(lines: list[dict], customers: list[dict]) -> list[tuple]:
             by_app.setdefault(k, c)
     out, seen = [], set()
     for ln in lines:
-        c = by_no.get(ln["consumer_no"] or "") or by_app.get(app_no_key(ln["app_no"]))
-        if c is not None:
-            if c["_id"] in seen:
-                continue
+        c, how = by_no.get(ln["consumer_no"] or ""), "consumer_no"
+        if c is None:
+            c, how = by_app.get(app_no_key(ln["app_no"])), "app_no"
+        if c is None:
+            how = None
+        elif c["_id"] in seen:
+            how = "second"
+        else:
             seen.add(c["_id"])
-        out.append((ln, c))
+        out.append((ln, c, how))
     return out
+
+
+def match(lines: list[dict], customers: list[dict]) -> list[tuple]:
+    """Each MIS line with its customer (None when none matches), in file order.
+    Two lines for one customer: the first wins, the second is left out."""
+    return [(ln, c) for ln, c, how in match_all(lines, customers) if how != "second"]
 
 
 def _list_disbursed(ln: dict) -> bool:

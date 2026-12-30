@@ -125,6 +125,28 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([x["kind"] for x in r["look"]], ["not_in_app"])
         self.assertEqual(r["summary"]["moved"], 2)
 
+    def test_every_line_and_customer_is_accounted_for(self):
+        on = {"portal_found": True, "portal_stage": "inspection"}
+        gone = customer("333", "Gone", installation_steps=steps("panels"), **on)
+        found = customer("334", "Found only", portal_found=True)     # marked found, stage never known
+        r = self.run_sync([customer("111", "By no", **on),
+                           customer("888", "By app", SUBSIDY_APP_NO="np-222-2025"), gone, found,
+                           customer("444", "Before", portal_found=False, portal_stage="not_on_portal",
+                                    portal={"status": "Installation"}),
+                           customer("555", "Never")],
+                          line("111", "Inspection"), line("111", "Installation", app_no="NP/9/2024"),
+                          line("222", "Inspection"), line("999", "Installation"))
+        m, lists = r["match"], r["match_lists"]
+        self.assertEqual((m["lines"], m["matched"], m["by_consumer_no"], m["by_app_no"], m["second"], m["not_in_app"]),
+                         (4, 2, 1, 1, 1, 1))
+        self.assertEqual((m["customers"], m["missing"], m["before_missing"], m["never"]), (6, 2, 1, 1))
+        self.assertEqual({k: [x["name"] for x in v] for k, v in lists.items()},
+                         {"by_app_no": ["By app"], "second": ["By no"], "before_missing": ["Before"], "never": ["Never"]})
+        self.assertEqual(lists["by_app_no"][0]["portal_consumer_no"], "222")
+        self.assertEqual([(x["name"], x["last_stage_label"], x["here"]) for x in r["missing"]],
+                         [("Found only", "On the portal", []),
+                          ("Gone", "Inspection pending", ["Panels in 10-12-2026"])])
+
     def test_nothing_changed_writes_nothing(self):
         c = customer("111", "A")
         first = self.run_sync([c], line("111", "Inspection"))
@@ -212,6 +234,24 @@ class ApplicationListTest(unittest.TestCase):
         kinds = sorted((x["kind"], x["name"]) for x in r["look"])
         self.assertEqual(kinds, [("duplicate", "Behind"), ("mis_behind", "Behind")])
         self.assertEqual(next(x for x in r["look"] if x["kind"] == "mis_behind")["mis_status"], "Upload Agreement")
+
+    def test_when_the_missing_list_may_be_wrong(self):
+        on = {"portal_found": True, "portal_stage": "inspection"}
+        here, gone = customer("111", "Here", **on), customer("222", "Gone", **on)
+        caution = lambda lines, cs: sync(lines, cs, NOW)["missing_caution"]  # noqa: E731
+        listed = self.lines(None, [("111", "Inspection (Pending)")])
+        self.assertIsNone(caution(listed, [here]))
+        self.assertIsNone(caution(listed, [here, gone]))                   # a few: ordinary removals
+        self.assertEqual(caution(self.lines([line("111", "Inspection")], None), [here, gone]), "mis_only")
+        self.assertEqual(caution(listed, [here, *(customer(f"3{i:02}", "X", **on) for i in range(20))]), "many")
+
+    def test_in_the_mis_but_gone_from_the_list_needs_a_look(self):
+        a, b = customer("111", "A"), customer("222", "B")
+        r = sync(self.lines([line("111", "Inspection"), line("222", "Inspection")], [("111", "Inspection (Pending)")]),
+                 [a, b], NOW)
+        self.assertEqual([(x["kind"], x["name"]) for x in r["look"]], [("not_in_list", "B")])
+        self.assertEqual((r["match"]["both"], r["match"]["list_only"], r["match"]["mis_only"]), (1, 0, 1))
+        self.assertEqual(r["missing"], [])
 
     def test_list_only_keeps_the_stored_dates_and_loan(self):
         loan = {"status": "Disbursed", "bank": "SBI"}

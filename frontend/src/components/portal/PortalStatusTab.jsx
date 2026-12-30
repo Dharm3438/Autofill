@@ -9,11 +9,14 @@ import { fmtDate } from '../../utils/format'
 import { STAGES, OWNER_LABEL, OWNER_STYLE } from '../../utils/portalStage'
 import { card, muted, th, td, plural } from './styles'
 import { Fold, NameCell } from './ui'
+import { useConfirm } from '../../utils/useConfirm'
+import MatchSummary, { MissingConfirmBody } from './MatchSummary'
 
 // Portal page → Status tab: where every customer stands on the portal after
 // the uploaded portal file(s) (server: services/portal_status.py, saved on the check
 // as `status`): counts per stage, what moved since the last upload, what we
-// still have to do on the portal, and what needs a look.
+// still have to do on the portal, and what needs a look. Marking customers
+// missing always asks first, naming them.
 
 const DO_ON_PORTAL = [
   { key: 'agreement', title: 'Upload agreement', hint: 'Agreement not uploaded on the portal yet' },
@@ -28,9 +31,16 @@ const LOOK_TEXT = {
   inspection_returned: 'The portal sent the inspection back',
   subsidy_returned: 'The portal sent the subsidy back',
   not_in_app: 'On the portal, but no customer here has this consumer no or application no',
+  not_in_list: 'In the MIS file but not in the application list: the portal may have removed it. Check it there',
   mis_behind: 'The MIS file is behind the application list: its dates for this customer are not in yet',
   reverification: 'The portal marks this application for reverification',
   duplicate: 'The portal marks this application as a duplicate',
+}
+
+// Why the Missing list may be wrong (server: `missing_caution`); its rows then start unticked.
+const CAUTION_TEXT = {
+  mis_only: 'This upload had only the MIS file, which can be some days behind. Upload the application list too before marking anyone missing.',
+  many: 'That is a lot of customers at once. Check that the file is the full export and not a filtered part of it before marking them missing.',
 }
 
 // Whole days from an ISO date to today (India's day in the browser).
@@ -132,6 +142,7 @@ function MissingTable({ rows, onOpen, ticks, picked, setPicked }) {
         <th scope="col" className={`${th} w-10`}><span className="sr-only">Approve</span></th>
         <th scope="col" className={th}>Customer</th><th scope="col" className={th}>Consumer no</th>
         <th scope="col" className={th}>Portal app no</th><th scope="col" className={th}>Was at</th>
+        <th scope="col" className={th}>Done here</th>
       </tr></thead>
       <tbody>
         {rows.map((r) => (
@@ -141,6 +152,7 @@ function MissingTable({ rows, onOpen, ticks, picked, setPicked }) {
             <td className={td}>{r.consumer_no || '—'}</td>
             <td className={td}>{r.subsidy_app_no || '—'}</td>
             <td className={td}>{r.last_stage_label}</td>
+            <td className={td}>{(r.here || []).join(' · ') || '—'}</td>
           </tr>
         ))}
       </tbody>
@@ -194,13 +206,27 @@ export default function PortalStatusTab({ check, onOpen, onCheck }) {
   const [picked, setPicked] = useState(new Set())
   const [details, setDetails] = useState(true)
   const [saving, setSaving] = useState(false)
-  // Everything waiting starts ticked: untick what should not be saved.
-  useEffect(() => { setPicked(new Set(approval.ticks)); setDetails(true) }, [check?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [confirm, confirmDialog] = useConfirm()
+  // Everything waiting starts ticked: untick what should not be saved. The
+  // missing ones start unticked when that list may be wrong.
+  useEffect(() => {
+    const doubtful = new Set(status?.missing_caution ? (status.missing || []).map((r) => r.customer_id) : [])
+    setPicked(new Set(approval.ticks.filter((id) => !doubtful.has(id))))
+    setDetails(true)
+  }, [check?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = [...picked].filter((id) => ticks.has(id))
   const withDetails = details && approval.details > 0
   const toSave = chosen.length + (withDetails ? approval.details : 0)
 
   async function approve() {
+    const ids = new Set(chosen)
+    const goneNow = (status.missing || []).filter((r) => ids.has(r.customer_id))
+    if (goneNow.length && !(await confirm({
+      title: `Mark ${plural(goneNow.length, 'customer')} as Portal missing?`,
+      body: <MissingConfirmBody rows={goneNow} others={toSave - goneNow.length} />,
+      tone: 'danger',
+      confirmLabel: 'Mark missing and save',
+    }))) return
     setSaving(true)
     try {
       const res = await applyPortalStatus(check.id, chosen, withDetails)
@@ -236,6 +262,8 @@ export default function PortalStatusTab({ check, onOpen, onCheck }) {
         <StageTiles counts={counts} />
       </div>
 
+      <MatchSummary key={check.id} match={status.match} lists={status.match_lists} look={look} onOpen={onOpen} />
+
       <section className={`${card} overflow-hidden`}>
         <div className="px-4 py-3 border-b border-gray-200 dark:border-white/10">
           <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100">Moved since the last upload · {moved}</h2>
@@ -256,9 +284,14 @@ export default function PortalStatusTab({ check, onOpen, onCheck }) {
           <h2 className="text-[16px] font-bold text-gray-900 dark:text-gray-100">Missing on portal · {missing.length}</h2>
           <p className={`text-[12.5px] ${muted}`}>
             Were on the portal before, but this file has neither their consumer no nor their application no.
-            Approving marks them “Not on portal”.
+            Approving marks them “Portal missing”; you are asked once more before that.
           </p>
         </div>
+        {CAUTION_TEXT[status.missing_caution] && (
+          <div className="flex items-start gap-2 px-4 py-3 text-[13px] bg-amber-50 text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" /> {CAUTION_TEXT[status.missing_caution]} Nobody here is ticked yet.
+          </div>
+        )}
         {missing.length === 0 ? (
           <div className="flex items-center gap-2 px-4 py-5 text-[14px] text-gray-600 dark:text-gray-300">
             <CheckCircle2 className="w-5 h-5 text-emerald-600" /> Nobody is missing: everyone who was on the portal is still in the file.
@@ -331,6 +364,7 @@ export default function PortalStatusTab({ check, onOpen, onCheck }) {
           </table>
         )}
       </Fold>
+      {confirmDialog}
     </div>
   )
 }
