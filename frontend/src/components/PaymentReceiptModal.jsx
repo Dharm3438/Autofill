@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { X, Search, Receipt, Loader2, ArrowLeft, ExternalLink } from 'lucide-react'
+import CommercialBadge from './CommercialBadge'
 import SimilarBadge from './SimilarBadge'
 import toast from 'react-hot-toast'
 import { getReceiptCustomers } from '../api/payments'
@@ -235,6 +236,7 @@ export default function PaymentReceiptModal({ onClose }) {
                             <span className="min-w-0 flex items-center gap-1.5">
                               <span className="text-[13px] font-semibold text-gray-900 dark:text-gray-100 truncate">{c.name || '—'}</span>
                               {badge && <span className={`flex-shrink-0 text-[10px] font-semibold px-1.5 py-px rounded ${badge.cls}`}>{badge.label}</span>}
+                              <CommercialBadge type={c.type} />
                               <SimilarBadge customer={c} shape="tag" />
                             </span>
                             <span className={`flex-shrink-0 text-[12px] font-semibold tabular-nums ${c.balance == null ? 'text-gray-400' : c.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
@@ -285,6 +287,7 @@ export default function PaymentReceiptModal({ onClose }) {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <h3 className="text-[17px] font-bold tracking-tight text-gray-900 dark:text-gray-100 truncate">{sel.name}</h3>
+                        <CommercialBadge type={sel.type} />
                         {selBadge && <span className={`flex-shrink-0 text-[10px] font-semibold px-1.5 py-px rounded ${selBadge.cls}`}>{selBadge.label}</span>}
                       </div>
                       <p className="mt-0.5 text-[12.5px] text-gray-500 dark:text-gray-400 tabular-nums">

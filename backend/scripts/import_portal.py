@@ -66,10 +66,11 @@ sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(BACKEND_DIR / "scripts"))
 
 from app.models.catalog import normalize_value, value_key  # noqa: E402
-from app.models.customer import NEW_FROM, CustomerCreate, derived_fields, registered_date  # noqa: E402
+from app.models.customer import NEW_FROM, CustomerCreate, customer_type, derived_fields, registered_date  # noqa: E402
 from app.models.installation import INSTALLATION_STEPS, compute_installation_date  # noqa: E402
 from app.models.portal_stage import stage_of  # noqa: E402
 from app.services.catalog_rules import Catalog  # noqa: E402
+from app.services.subsidy_check import pick_customer  # noqa: E402
 
 import portal_mis  # noqa: E402
 from portal_mis import KEEP_WHEN_BLANK, merge_portal  # noqa: E402,F401
@@ -371,6 +372,16 @@ def plan(rows: list[dict], customers: list[dict], catalog: Catalog) -> dict:
         phone_hits = by_phone.get(phone, []) if phone else []
         app_hits = by_app.get(app, []) if app else []
         ids = {c["_id"] for c in no_hits + phone_hits + app_hits}
+        shared = next((hits for hits in (no_hits, phone_hits) if len(hits) == 2), [])
+        if len(ids) == 2 and len({customer_type(c.get("INSTALLATION_TYPE")) for c in shared}) == 2:
+            # The same person as Residential and as Commercial (they share the
+            # number or mobile): the row is about the one with its consumer number,
+            # else its application number. Only the shared mobile matching: by hand.
+            mine = pick_customer(no_hits or app_hits, row["app_no"])
+            if mine:
+                no_hits, phone_hits, app_hits = ([c for c in hits if c["_id"] == mine["_id"]]
+                                                 for hits in (no_hits, phone_hits, app_hits))
+                ids = {mine["_id"]}
 
         if not ids and fields.get("CONSUMER_NO") is None:
             entry["reasons"] = reasons + ["Consumer number isn't 12 digits: not added, add by hand"]

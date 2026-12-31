@@ -44,7 +44,7 @@ from bson import json_util  # noqa: E402
 from bson.json_util import RELAXED_JSON_OPTIONS  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
-from app.models.customer import CustomerCreate, derived_fields  # noqa: E402
+from app.models.customer import CustomerCreate, customer_type, derived_fields  # noqa: E402
 from app.core.database import forget_startup_jobs  # noqa: E402
 from app.models.installation import compute_installation_date, merge_steps  # noqa: E402
 from app.services.catalog_rules import CHOICE_FIELDS, Catalog  # noqa: E402
@@ -284,7 +284,9 @@ def import_(db, backup: Path, dry_run: bool = False, with_files: bool = False,
     report = {"imported": 0, "skipped": [], "issues": {}}
 
     existing_ids = {c["_id"] for c in db.customers.find({}, {"_id": 1})}
-    existing_nos = {c.get("CONSUMER_NO") for c in db.customers.find({}, {"CONSUMER_NO": 1})}
+    # The same consumer number may be there once as Residential and once as Commercial.
+    number = lambda c: (c.get("CONSUMER_NO"), customer_type(c.get("INSTALLATION_TYPE")))  # noqa: E731
+    existing_nos = {number(c) for c in db.customers.find({}, {"CONSUMER_NO": 1, "INSTALLATION_TYPE": 1})}
     to_insert = []
     for raw in data["customers"]:
         name = raw.get("CONSUMER_NAME") or str(raw["_id"])
@@ -292,10 +294,10 @@ def import_(db, backup: Path, dry_run: bool = False, with_files: bool = False,
         if doc["_id"] in existing_ids:
             report["skipped"].append(f"{name}: already in the database (same id)")
             continue
-        if doc.get("CONSUMER_NO") and doc["CONSUMER_NO"] in existing_nos:
+        if doc.get("CONSUMER_NO") and number(doc) in existing_nos:
             report["skipped"].append(f"{name}: consumer no {doc['CONSUMER_NO']} already in the database")
             continue
-        existing_nos.add(doc.get("CONSUMER_NO"))
+        existing_nos.add(number(doc))
         if issues:
             report["issues"][name] = issues
         to_insert.append(doc)

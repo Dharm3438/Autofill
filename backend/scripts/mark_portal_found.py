@@ -25,20 +25,27 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(BACKEND_DIR / "scripts"))
 
+from app.services.subsidy_check import pick_customer  # noqa: E402
 from import_portal import _client, consumer_digits, read_rows  # noqa: E402
 
 
 def match(rows: list[dict], customers: list[dict]) -> dict:
     """Split customers by whether their consumer number is in the portal rows.
     Also returns the portal rows that match no customer."""
-    portal_nos = {d for r in rows if (d := consumer_digits(r.get("consumer_no")))}
-    app_nos = set()
-    found, missing = [], []
+    by_no = {}
     for c in customers:
-        d = consumer_digits(c.get("CONSUMER_NO"))
-        app_nos.add(d)
-        (found if d and d in portal_nos else missing).append(c)
-    portal_only = [r for r in rows if consumer_digits(r.get("consumer_no")) not in app_nos]
+        if d := consumer_digits(c.get("CONSUMER_NO")):
+            by_no.setdefault(d, []).append(c)
+    on_portal, portal_only = set(), []
+    for r in rows:
+        # The same number as Residential and Commercial: only the one the row is about.
+        c = pick_customer(by_no.get(consumer_digits(r.get("consumer_no")), []), r.get("app_no"))
+        if c is None:
+            portal_only.append(r)
+        else:
+            on_portal.add(c["_id"])
+    found = [c for c in customers if c["_id"] in on_portal]
+    missing = [c for c in customers if c["_id"] not in on_portal]
     return {"found": found, "missing": missing, "portal_only": portal_only}
 
 
@@ -61,7 +68,8 @@ def main():
 
     rows = read_rows(args.file)
     db = _client()["solar_docs"]
-    customers = list(db.customers.find({}, {"CONSUMER_NAME": 1, "CONSUMER_NO": 1, "REGISTERED_DATE": 1}))
+    customers = list(db.customers.find({}, {"CONSUMER_NAME": 1, "CONSUMER_NO": 1, "REGISTERED_DATE": 1,
+                                         "SUBSIDY_APP_NO": 1, "INSTALLATION_TYPE": 1}))
     result = match(rows, customers)
 
     print(f"{len(rows)} portal rows, {len(customers)} customers in the app.")

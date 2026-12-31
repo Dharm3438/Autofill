@@ -136,16 +136,21 @@ export const NUMERIC = { money: true, kw: true, count: true }
 //   groups — shown as "xxxx  xxxx  xxxx" (two spaces) while typing (Aadhaar); saved without spaces
 //   upper  — saved in capitals
 //   unique — the /customers/check-unique field name: no two customers may share it
+//   perType — ... within a type: the same person may be a customer once as
+//             Residential and once as Commercial (blank = Residential)
 export const FIELD_RULES = {
-  CONSUMER_NO:     { digits: 12, unique: 'consumer_no', name: 'consumer number' },
+  CONSUMER_NO:     { digits: 12, unique: 'consumer_no', perType: true, name: 'consumer number' },
   PIN_CODE:        { digits: 6, first: /^[1-9]/, name: 'pin code' },
-  CONSUMER_PHONE:  { digits: 10, unique: 'phone', name: 'phone number' },
-  CONSUMER_AADHAR: { digits: 12, groups: true, unique: 'aadhaar', name: 'Aadhaar number' },
+  CONSUMER_PHONE:  { digits: 10, unique: 'phone', perType: true, name: 'phone number' },
+  CONSUMER_AADHAR: { digits: 12, groups: true, unique: 'aadhaar', perType: true, name: 'Aadhaar number' },
   CONSUMER_APP_NO: { digits: 8, unique: 'app_no', name: 'application number' },
   SUBSIDY_APP_NO:  { upper: true, unique: 'subsidy_app_no', name: 'subsidy portal application number' },
   ZONE:            { upper: true },
   CONSUMER_EMAIL:  { email: true },
 }
+
+// The type a customer counts as when checking those: blank = Residential.
+export const customerType = (v) => (v === 'Commercial' ? 'Commercial' : 'Residential')
 
 const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/
 

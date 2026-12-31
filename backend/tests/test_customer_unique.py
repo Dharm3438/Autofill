@@ -1,6 +1,7 @@
 """
 Consumer no, phone, Aadhaar, application no and subsidy portal application no
-are unique across customers. Run from backend/:
+are unique across customers, the first three within a type: the same person may
+be a customer once as Residential and once as Commercial. Run from backend/:
 
     venv\Scripts\python -m unittest tests.test_customer_unique -v
 """
@@ -40,11 +41,11 @@ class UniqueTest(unittest.TestCase):
     def test_each_unique_field_is_refused_on_create(self):
         a1 = test_ids("A1")
         self.assertEqual(self._refused(CONSUMER_NO=a1["CONSUMER_NO"]),
-                         "This consumer number already belongs to another customer")
+                         "This consumer number already belongs to another Residential customer")
         self.assertEqual(self._refused(CONSUMER_PHONE=a1["CONSUMER_PHONE"]),
-                         "This phone number already belongs to another customer")
+                         "This phone number already belongs to another Residential customer")
         self.assertEqual(self._refused(CONSUMER_AADHAR=a1["CONSUMER_AADHAR"]),
-                         "This Aadhaar number already belongs to another customer")
+                         "This Aadhaar number already belongs to another Residential customer")
         self.assertEqual(self._refused(CONSUMER_APP_NO=a1["CONSUMER_APP_NO"]),
                          "This application number already belongs to another customer")
         self.assertEqual(self._refused(SUBSIDY_APP_NO="NP-MHSED26-1"),
@@ -65,7 +66,7 @@ class UniqueTest(unittest.TestCase):
             self._create(CONSUMER_PHONE=a1["CONSUMER_PHONE"], CONSUMER_AADHAR=a1["CONSUMER_AADHAR"])
         self.assertEqual(ctx.exception.fields, ["CONSUMER_PHONE", "CONSUMER_AADHAR"])
         self.assertEqual(ctx.exception.detail,
-                         "This phone number and Aadhaar number already belong to another customer")
+                         "This phone number and Aadhaar number already belong to another Residential customer")
         self.assertEqual(calls, ["find"])  # one lookup for all five fields
 
     def test_409_body_names_the_fields(self):
@@ -81,7 +82,7 @@ class UniqueTest(unittest.TestCase):
         body = {**_body("Second", "B1").model_dump(mode="json"), "CONSUMER_PHONE": test_ids("A1")["CONSUMER_PHONE"]}
         res = TestClient(app).post("/api/customers", json=body)  # no lifespan: no real DB
         self.assertEqual(res.status_code, 409)
-        self.assertEqual(res.json(), {"detail": "This phone number already belongs to another customer",
+        self.assertEqual(res.json(), {"detail": "This phone number already belongs to another Residential customer",
                                       "fields": ["CONSUMER_PHONE"]})
 
     def test_subsidy_app_no_compares_upper_case(self):
@@ -119,6 +120,132 @@ class UniqueTest(unittest.TestCase):
         self.assertFalse(check("phone", a1["CONSUMER_PHONE"], exclude=self.first["id"]))
         with self.assertRaises(HTTPException):
             check("name", "x")
+
+    # ── the same person as Residential and as Commercial ─────────────────────
+
+    def _person(self):
+        a1 = test_ids("A1")
+        return {f: a1[f] for f in ("CONSUMER_NO", "CONSUMER_PHONE", "CONSUMER_AADHAR")}
+
+    def _update(self, cid, **fields):
+        return run(customers.update_customer(cid, CustomerUpdate(**fields), user=self.admin))["data"]
+
+    def test_same_person_once_per_type(self):
+        self._create(**self._person(), INSTALLATION_TYPE="Commercial")
+        for kind in ("Commercial", "Residential"):
+            with self.assertRaises(customers.DuplicateFields) as ctx:
+                run(customers.create_customer(_body("Third", "C1").model_copy(
+                    update={**self._person(), "INSTALLATION_TYPE": kind}), user=self.admin))
+            self.assertEqual(ctx.exception.fields, list(self._person()))
+            self.assertIn(f"another {kind} customer", ctx.exception.detail)
+        self.assertEqual(len(self.db.customers.docs), 2)
+
+    def test_application_numbers_are_unique_across_types(self):
+        with self.assertRaises(customers.DuplicateFields) as ctx:
+            self._create(**self._person(), INSTALLATION_TYPE="Commercial",
+                         CONSUMER_APP_NO=test_ids("A1")["CONSUMER_APP_NO"], SUBSIDY_APP_NO="NP-MHSED26-1")
+        self.assertEqual(ctx.exception.fields, ["CONSUMER_APP_NO", "SUBSIDY_APP_NO"])
+        self.assertEqual(ctx.exception.detail, "This application number and subsidy portal application number "
+                                               "already belong to another customer")
+
+    def test_mixed_clash_says_both(self):
+        self.assertEqual(
+            self._refused(CONSUMER_PHONE=test_ids("A1")["CONSUMER_PHONE"], SUBSIDY_APP_NO="NP-MHSED26-1"),
+            "This phone number already belongs to another Residential customer. "
+            "This subsidy portal application number already belongs to another customer")
+
+    def test_blank_type_counts_as_residential(self):
+        self.db.customers.docs[0]["INSTALLATION_TYPE"] = None
+        self._refused(**self._person())
+        self._create(**self._person(), INSTALLATION_TYPE="Commercial")
+
+    def test_changing_the_type_checks_the_stored_numbers(self):
+        second = self._create(**self._person(), INSTALLATION_TYPE="Commercial")["data"]
+        with self.assertRaises(customers.DuplicateFields) as ctx:
+            self._update(second["id"], INSTALLATION_TYPE="Residential")
+        self.assertEqual(ctx.exception.fields, list(self._person()))
+        # Other edits, and a type change nobody else is in the way of, go through.
+        self._update(second["id"], CONSUMER_NAME="Second Shop")
+        third = run(customers.create_customer(_body("Third", "C1"), user=self.admin))["data"]
+        self.assertEqual(self._update(third["id"], INSTALLATION_TYPE="Commercial")["INSTALLATION_TYPE"], "Commercial")
+        # A number alone is checked against the stored type.
+        with self.assertRaises(customers.DuplicateFields):
+            self._update(third["id"], CONSUMER_PHONE=second["CONSUMER_PHONE"])
+
+    def test_check_unique_looks_at_the_type(self):
+        a1 = test_ids("A1")
+        check = lambda field, value, kind: run(customers.check_unique(  # noqa: E731
+            field=field, value=value, exclude_id=None, installation_type=kind, _=None))["exists"]
+        self.assertTrue(check("phone", a1["CONSUMER_PHONE"], "Residential"))
+        self.assertFalse(check("phone", a1["CONSUMER_PHONE"], "Commercial"))
+        self.assertTrue(check("app_no", a1["CONSUMER_APP_NO"], "Commercial"))
+
+    def test_database_indexes(self):
+        import mongomock
+        from pymongo.errors import DuplicateKeyError
+        col = mongomock.MongoClient().db.customers
+        for coll, keys, opts in database.INDEXES:
+            if coll == "customers" and opts.get("unique") and isinstance(keys, list):
+                col.create_index(keys, **opts)
+        person = self._person()
+        col.insert_one({**person, "INSTALLATION_TYPE": "Residential"})
+        col.insert_one({**person, "INSTALLATION_TYPE": "Commercial"})
+        for f, v in person.items():
+            with self.assertRaises(DuplicateKeyError):
+                col.insert_one({f: v, "INSTALLATION_TYPE": "Commercial"})
+        for f in person:   # the old one-per-number indexes go
+            self.assertIn(("customers", f"{f}_1"), database.DROPPED_INDEXES)
+
+    def test_old_index_that_cannot_be_dropped_is_reported(self):
+        """Then the startup marker isn't saved, and the next start tries again."""
+        class Coll:
+            async def list_indexes(self):
+                yield {"name": "CONSUMER_NO_1"}
+
+            async def drop_index(self, name):
+                raise RuntimeError("busy")
+
+            async def count_documents(self, *a, **k):
+                return 1
+
+        class Db:
+            activity_log = Coll()
+
+            def __getitem__(self, name):
+                return Coll()
+        self.assertEqual(run(database._drop_retired(Db())), ["customers.CONSUMER_NO_1"])
+
+
+class PortalLineTest(unittest.TestCase):
+    """A consumer number on two customers: whose portal line is it?"""
+
+    def match(self, lines, *people):
+        from app.services.subsidy_check import match_all
+        people = [{"CONSUMER_NO": "123456789012", **p} for p in people]
+        lines = [{"consumer_no": "123456789012", "app_no": a} for a in lines]
+        return [(c and c["_id"], how) for _, c, how in match_all(lines, people)]
+
+    def test_application_number_then_residential(self):
+        shop = {"_id": "shop", "INSTALLATION_TYPE": "Commercial", "SUBSIDY_APP_NO": "NP-2"}
+        home = {"_id": "home", "INSTALLATION_TYPE": None, "SUBSIDY_APP_NO": "NP-1"}
+        self.assertEqual(self.match(["NP-1", "NP-2"], shop, home), [("home", "consumer_no"), ("shop", "consumer_no")])
+        self.assertEqual(self.match(["NP-9"], shop, home), [("home", "consumer_no")])
+        # A Commercial one without its application number never takes the other's line.
+        shop["SUBSIDY_APP_NO"] = None
+        self.assertEqual(self.match(["NP-1", "NP-2"], shop, home), [("home", "consumer_no"), ("home", "second")])
+
+    def test_only_one_customer_as_before(self):
+        self.assertEqual(self.match(["NP-9"], {"_id": "shop", "INSTALLATION_TYPE": "Commercial"}),
+                         [("shop", "consumer_no")])
+
+    def test_mark_portal_found_script(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+        import mark_portal_found
+        home = {"_id": 1, "CONSUMER_NO": "123456789012"}
+        shop = {"_id": 2, "CONSUMER_NO": "123456789012", "INSTALLATION_TYPE": "Commercial"}
+        res = mark_portal_found.match([{"consumer_no": "123456789012", "app_no": "NP-1"},
+                                       {"consumer_no": "999999999999", "app_no": "NP-3"}], [shop, home])
+        self.assertEqual((res["found"], res["missing"], len(res["portal_only"])), ([home], [shop], 1))
 
 
 if __name__ == "__main__":

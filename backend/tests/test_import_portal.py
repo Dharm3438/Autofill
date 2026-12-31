@@ -186,6 +186,24 @@ class ImportTest(unittest.TestCase):
         self.assertIn("Nothing changed: fix by hand", review["222222222222"])
         self.assertNotIn("119762079493", review)
 
+    def test_same_person_as_residential_and_commercial(self):
+        """The row goes to the one it is about, not to both and not to review."""
+        self.db.customers.insert_one(
+            {"CONSUMER_NAME": "BHATU SHOP", "CONSUMER_NO": "119762079493", "CONSUMER_PHONE": "9665691319",
+             "INSTALLATION_TYPE": "Commercial"})
+        self._run()
+        self.assertIn("portal", self.db.customers.find_one({"CONSUMER_NAME": "BHATU MISTARI"}))
+        self.assertNotIn("portal", self.db.customers.find_one({"CONSUMER_NAME": "BHATU SHOP"}))
+
+    def test_shared_mobile_different_connection(self):
+        """Only the mobile is shared: the row's own consumer number decides."""
+        self.db.customers.insert_one(
+            {"CONSUMER_NAME": "BHATU SHOP", "CONSUMER_NO": "888888888888", "CONSUMER_PHONE": "9665691319",
+             "INSTALLATION_TYPE": "Commercial"})
+        self._run()
+        self.assertIn("portal", self.db.customers.find_one({"CONSUMER_NAME": "BHATU MISTARI"}))
+        self.assertNotIn("portal", self.db.customers.find_one({"CONSUMER_NAME": "BHATU SHOP"}))
+
     def test_running_again_adds_nothing(self):
         self._run()
         res = self._run(batch="b2")

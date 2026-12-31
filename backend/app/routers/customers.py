@@ -12,7 +12,7 @@ from ..models.customer import (
     NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported,
     missing_required_fields,
     EDIT_MAY_STAY_BLANK, DERIVED_INPUTS, field_label, same_value,
-    portal_date_query, portal_query,
+    portal_date_query, portal_query, customer_type,
 )
 from ..core.errors import Conflict, who_when
 from ..services.doc_status import effective_doc_status
@@ -252,7 +252,11 @@ async def list_customers(
     return {"success": True, "data": customers, "total": total, "page": page, "limit": limit}
 
 
-# Fields no two customers may share: field -> how it's named in messages.
+# Fields customers may not share: field -> how it's named in messages. The
+# PER_TYPE ones are the person's own numbers: the same person may be a customer
+# once as Residential and once as Commercial (blank = Residential), never twice
+# in one type. Application numbers are never shared at all.
+PER_TYPE_FIELDS = ("CONSUMER_NO", "CONSUMER_PHONE", "CONSUMER_AADHAR")
 UNIQUE_FIELDS = {
     "CONSUMER_NO": "consumer number",
     "CONSUMER_PHONE": "phone number",
@@ -272,18 +276,22 @@ class DuplicateFields(HTTPException):
     sentence as `detail` (like every error) plus `fields`, so the form can mark
     each clashing field (see main.py)."""
 
-    def __init__(self, fields: list[str]):
-        names = [UNIQUE_FIELDS[f] for f in fields]
-        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        verb = "belongs" if len(names) == 1 else "belong"
-        super().__init__(status_code=409, detail=f"This {listed} already {verb} to another customer")
+    def __init__(self, fields: list[str], kind: str):
+        def sentence(group, whose):
+            names = [UNIQUE_FIELDS[f] for f in group]
+            listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+            return f"This {listed} already {'belongs' if len(names) == 1 else 'belong'} to another {whose}"
+        groups = (([f for f in fields if f in PER_TYPE_FIELDS], f"{kind} customer"),
+                  ([f for f in fields if f not in PER_TYPE_FIELDS], "customer"))
+        super().__init__(status_code=409, detail=". ".join(sentence(g, whose) for g, whose in groups if g))
         self.fields = fields
 
 
-async def _duplicate_fields(db, data: dict, exclude_id=None) -> list[str]:
+async def _duplicate_fields(db, data: dict, kind: str, exclude_id=None) -> list[str]:
     """Unique fields in `data` (non-blank values being saved) that another
-    customer already has — all of them, from ONE indexed query. Global on
-    purpose (not scoped): a duplicate must be caught across all customers."""
+    customer already has (PER_TYPE_FIELDS: another customer of type `kind`) —
+    all of them, from ONE indexed query. Global on purpose (not scoped): a
+    duplicate must be caught across all customers."""
     wanted = {f: data[f] for f in UNIQUE_FIELDS if data.get(f) is not None}
     if not wanted:
         return []
@@ -291,23 +299,31 @@ async def _duplicate_fields(db, data: dict, exclude_id=None) -> list[str]:
     if exclude_id is not None:
         query["_id"] = {"$ne": exclude_id}
     clashes = set()
-    # Each value can belong to at most one other customer (they're unique), so
-    # no more documents than values can come back.
-    async for other in db.customers.find(query, {f: 1 for f in wanted}).limit(len(wanted)):
-        clashes |= {f for f, v in wanted.items() if other.get(f) == v}
+    # At most a Residential and a Commercial customer per value, so only a few come back.
+    async for other in db.customers.find(query, {"INSTALLATION_TYPE": 1, **{f: 1 for f in wanted}}):
+        same_type = customer_type(other.get("INSTALLATION_TYPE")) == kind
+        clashes |= {f for f, v in wanted.items()
+                    if other.get(f) == v and (same_type or f not in PER_TYPE_FIELDS)}
     return [f for f in UNIQUE_FIELDS if f in clashes]
 
 
-async def _check_unique(db, data: dict, exclude_id=None) -> None:
-    if fields := await _duplicate_fields(db, data, exclude_id):
-        raise DuplicateFields(fields)
+async def _check_unique(db, data: dict, current: dict | None = None) -> None:
+    """Refuse (409) values another customer has. `current` = the stored record
+    when editing: its type counts when the save doesn't change it, and a save
+    that does change it has the person's stored numbers checked in the new type."""
+    current = current or {}
+    kind = customer_type({**current, **data}.get("INSTALLATION_TYPE"))
+    if current and kind != customer_type(current.get("INSTALLATION_TYPE")):
+        data = {**{f: current.get(f) for f in PER_TYPE_FIELDS}, **data}
+    if fields := await _duplicate_fields(db, data, kind, current.get("_id")):
+        raise DuplicateFields(fields, kind)
 
 
-def _duplicate_key_error(err: DuplicateKeyError) -> HTTPException:
+def _duplicate_key_error(err: DuplicateKeyError, kind) -> HTTPException:
     """Two saves at once: the unique index wins. Name the field it was about."""
     pattern = (getattr(err, "details", None) or {}).get("keyPattern") or {}
     field = next((f for f in pattern if f in UNIQUE_FIELDS), None)
-    return DuplicateFields([field]) if field else HTTPException(status_code=409, detail="This customer already exists")
+    return DuplicateFields([field], customer_type(kind)) if field else HTTPException(status_code=409, detail="This customer already exists")
 
 
 @router.get("/check-unique")
@@ -315,17 +331,19 @@ async def check_unique(
     field: str = Query(...),          # consumer_no | phone | aadhaar | app_no | subsidy_app_no
     value: str = Query(...),
     exclude_id: str = Query(default=None),
+    installation_type: str = "",      # the form's Residential / Commercial
     _=Depends(require(P.CUSTOMERS_CREATE, P.CUSTOMERS_UPDATE, any_of=True)),
 ):
-    """Is this value already used by another customer? Only a yes/no is
-    returned, never whose record it is."""
+    """Is this value already used by another customer (consumer no, phone and
+    Aadhaar: another one of this type)? Only a yes/no is returned, never whose
+    record it is."""
     key = _UNIQUE_PARAMS.get(field)
     if key is None:
         raise HTTPException(status_code=400, detail=f"Unknown field: {field}")
     # Stored the way the customer model stores it.
     value = value.strip().upper() if key == "SUBSIDY_APP_NO" else re.sub(r"\s+", "", value)
     existing = await _duplicate_fields(
-        get_db(), {key: value}, parse_object_id(exclude_id) if exclude_id else None)
+        get_db(), {key: value}, customer_type(installation_type), parse_object_id(exclude_id) if exclude_id else None)
     return {"success": True, "exists": bool(existing)}
 
 
@@ -377,7 +395,7 @@ async def create_customer(body: CustomerCreate, user=Depends(require(P.CUSTOMERS
     try:
         result = await db.customers.insert_one(doc)
     except DuplicateKeyError as e:
-        raise _duplicate_key_error(e)
+        raise _duplicate_key_error(e, data.get("INSTALLATION_TYPE"))
     doc["_id"] = result.inserted_id
     await activity.record("customer_created", user, customer=doc)
     return {"success": True, "data": customer_to_out(doc, user)}
@@ -467,7 +485,7 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
         catalog = await Catalog.load(db)
         check_choices(catalog, update_data, current)
 
-        await _check_unique(db, update_data, exclude_id=oid)
+        await _check_unique(db, update_data, current)
         # CustomerUpdate only contains the customer data fields, so status/ownership
         # fields (doc_status, created_by, payments, …) can't be written through here.
         # Derived fields are recomputed from the merged record.
@@ -484,11 +502,13 @@ async def update_customer(customer_id: str, body: CustomerUpdate, user=Depends(r
         # Written only if the fields it sets and the ones its derived values come
         # from are still as read; otherwise read again (and re-check conflicts),
         # so a save landing in between is never overwritten.
-        guard = {f: current.get(f) for f in {*sent, *DERIVED_INPUTS, "customer_category"}}
+        guard = {f: current.get(f) for f in {*sent, *DERIVED_INPUTS, "customer_category", "INSTALLATION_TYPE"}}
+        if "INSTALLATION_TYPE" in sent:   # the stored numbers were checked in the new type
+            guard.update({f: current.get(f) for f in PER_TYPE_FIELDS})
         try:
             result = await db.customers.update_one(scoped(user, {"_id": oid, **guard}), {"$set": update_data})
         except DuplicateKeyError as e:
-            raise _duplicate_key_error(e)
+            raise _duplicate_key_error(e, {**current, **update_data}.get("INSTALLATION_TYPE"))
         if result.matched_count:
             break
     else:

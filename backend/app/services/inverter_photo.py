@@ -121,10 +121,12 @@ def good_phone(phone) -> bool:
 
 def file_name(c: dict, namesake: bool = False) -> str:
     """"Ramdas Pawar install inverter photo.jpg"; with the last 4 digits of the
-    consumer number after the name when another customer has the same one."""
+    consumer number after the name when another customer has the same one (and
+    "commercial": the same person's Residential record has the same number)."""
     name = " ".join(re.sub(r'[\\/:*?"<>|.\x00-\x1f]+', " ", c.get("CONSUMER_NAME") or "").split()) or "Customer"
     last4 = str(c.get("CONSUMER_NO") or "")[-4:] if namesake else ""
-    return " ".join(x for x in (name, last4, "install inverter photo") if x) + ".jpg"
+    kind = "commercial" if namesake and c.get("INSTALLATION_TYPE") == "Commercial" else ""
+    return " ".join(x for x in (name, last4, kind, "install inverter photo") if x) + ".jpg"
 
 
 def month(c: dict) -> str:

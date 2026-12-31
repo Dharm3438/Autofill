@@ -264,6 +264,7 @@ def person(c: dict, by_key: dict, done: dict, show_money: bool) -> dict:
     p = {
         "name": c.get("CONSUMER_NAME") or "",
         "phone": c.get("CONSUMER_PHONE") or None,
+        "type": c.get("INSTALLATION_TYPE") or None,   # the Commercial badge
         "consumer_no": c.get("CONSUMER_NO") or None,
         "subsidy_app_no": c.get("SUBSIDY_APP_NO") or None,   # searched in the browser
         "app_no": c.get("CONSUMER_APP_NO") or None,

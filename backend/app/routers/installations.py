@@ -257,7 +257,8 @@ def _subsidy_fields(c: dict, user: dict) -> dict:
 
 
 # What a payment receipt prints about the customer (payments users only).
-_RECEIPT_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "CONSUMER_ADDRESS", "SOLAR_CAPACITY")
+_RECEIPT_FIELDS = ("CONSUMER_NAME", "CONSUMER_PHONE", "CONSUMER_NO", "CONSUMER_ADDRESS", "SOLAR_CAPACITY",
+                   "INSTALLATION_TYPE")
 
 
 # What each endpoint reads from the customer (Atlas sends only these): the

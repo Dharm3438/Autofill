@@ -298,11 +298,16 @@ NOTES (optional free text ≤ 2000 chars, the form's last "Notes" box; never pri
   detail view and the Customer Details sheet show it as "xxxx  xxxx  xxxx" — two spaces, `AADHAAR_GAP`),
 CONSUMER_NO (12 digits) — digits only, nothing else, checked on the server and in the form
   (`FIELD_RULES` in `utils/customerFields.js`).
-UNIQUE across customers: CONSUMER_NO, CONSUMER_PHONE, CONSUMER_AADHAR, CONSUMER_APP_NO, SUBSIDY_APP_NO
+UNIQUE: CONSUMER_NO, CONSUMER_PHONE, CONSUMER_AADHAR **within a type** (`PER_TYPE_FIELDS`): the same person may be a
+  customer once as Residential and once as Commercial, never twice in one type; a blank INSTALLATION_TYPE counts as
+  Residential (`customer_type`), and changing the type checks the stored numbers again. CONSUMER_APP_NO and SUBSIDY_APP_NO:
+  unique across all customers. Such pairs carry a **Commercial** badge beside the name (`components/CommercialBadge.jsx`);
+  a portal line whose consumer no is on both goes to the one with its application no, else the Residential one
+  (`pick_customer` in `services/subsidy_check.py`), so a Commercial one is matched only by its own SUBSIDY_APP_NO.
   (`UNIQUE_FIELDS` + `_duplicate_fields` in `routers/customers.py`: ONE `$or` query over all of
-  them; a clash is a 409 whose body has `detail` + `fields`; partial unique indexes in
-  `core/database.py` catch simultaneous saves). The form checks formats locally, asks
-  `GET /api/customers/check-unique?field=&value=` on blur only for a new value (cached; skipped for
+  them; a clash is a 409 whose body has `detail` + `fields`; partial unique indexes (number + INSTALLATION_TYPE for the
+  first three) in `core/database.py` catch simultaneous saves). The form checks formats locally, asks
+  `GET /api/customers/check-unique?field=&value=&installation_type=` on blur (and again when the type changes) only for a new value (cached; skipped for
   the customer's own saved value), and saves with a single request, marking the 409's `fields`.
 ZONE (optional) — the consumer no's DISCOM zone ("U", "R1", "R2", …): free text beside Consumer No on the
   form, stored upper-case (≤ 20 chars, `_zone`). The box suggests `GET /api/customers/zones` = U, R1, R2 + every

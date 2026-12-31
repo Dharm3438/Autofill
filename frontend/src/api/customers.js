@@ -16,10 +16,11 @@ export const deleteCustomer = (id) =>
   api.delete(`/customers/${id}`)
 
 // Is this value already used by another customer? field: consumer_no |
-// phone | aadhaar | app_no | subsidy_app_no. Answers only yes/no.
-export const checkUnique = (field, value, exclude_id = null) =>
+// phone | aadhaar | app_no | subsidy_app_no (the first three: by another customer of this
+// installation_type). Answers only yes/no.
+export const checkUnique = (field, value, exclude_id = null, installation_type = '') =>
   api.get('/customers/check-unique', {
-    params: { field, value, ...(exclude_id && { exclude_id }) },
+    params: { field, value, ...(exclude_id && { exclude_id }), ...(installation_type && { installation_type }) },
   })
 
 // Zones for the customer form's Zone box: U, R1, R2 + every zone already saved.
