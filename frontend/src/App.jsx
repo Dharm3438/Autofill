@@ -35,6 +35,8 @@ const SiteWorkPage = lazyPage(() => import('./pages/SiteWorkPage'))
 const CustomerPhotoPage = lazyPage(() => import('./pages/CustomerPhotoPage'))
 const InverterPhotosPage = lazyPage(() => import('./pages/InverterPhotosPage'))
 const PortalPage = lazyPage(() => import('./pages/PortalPage'))
+// Installations' two printouts, each in its own tab.
+const InstallationPrintPage = lazyPage(() => import('./pages/InstallationPrintPage'))
 const DealerUpdatesPage = lazyPage(() => import('./pages/DealerUpdatesPage'))
 
 function Page({ perm, children }) {
@@ -43,6 +45,14 @@ function Page({ perm, children }) {
       <Layout>
         <Suspense fallback={<PageLoading />}>{children}</Suspense>
       </Layout>
+    </ProtectedRoute>
+  )
+}
+
+function PrintPage({ children }) {
+  return (
+    <ProtectedRoute perm={PERM.INSTALLATIONS_PRINT}>
+      <Suspense fallback={<PageLoading full />}>{children}</Suspense>
     </ProtectedRoute>
   )
 }
@@ -76,6 +86,9 @@ export default function App() {
               <Route path="/dashboard" element={<Page perm={PERM.DASHBOARD_VIEW}><DashboardPage /></Page>} />
               <Route path="/customers" element={<Page perm={CUSTOMERS_VIEW}><CustomersPage /></Page>} />
               <Route path="/installations" element={<Page perm={PERM.INSTALLATIONS_READ}><InstallationsPage /></Page>} />
+              {/* No Layout: the report takes over the whole page. */}
+              <Route path="/print/installations" element={<PrintPage><InstallationPrintPage /></PrintPage>} />
+              <Route path="/print/45-day-plan" element={<PrintPage><InstallationPrintPage plan /></PrintPage>} />
               <Route path="/sales" element={<Page perm={PERM.SALES_VIEW}><SalesPage /></Page>} />
               <Route path="/payments" element={<Page perm={PERM.PAYMENTS_MANAGE}><PaymentsPage /></Page>} />
               <Route path="/today" element={<Page perm={PERM.TODAY_VIEW}><TodayPage /></Page>} />

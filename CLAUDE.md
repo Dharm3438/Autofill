@@ -456,6 +456,13 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   ticked carries a badge under its name, like "From Tally" on payments (`SourceBadge`, from the step's `source`):
   **From site link** / **From signing** / **From DCR upload** / **From release order** / **From portal MIS** / **From portal · date awaited** (hover: when, and why); unticking one asks first
   (`okToUntick`, danger popup naming the step and who did it). Manage's own ticks have no badge.
+- **Both Installations prints are pages of their own** (`/print/installations`, `/print/45-day-plan`; `installations:print`, no
+  Layout; `pages/InstallationPrintPage.jsx`, addresses in `utils/printLinks.js`): the buttons are links that open a new tab
+  (`rel="noopener"`), and that tab loads its own data, then writes the report over its whole page (so no app styles or night mode).
+  Never draw a report with live controls into a blank window from another tab: its event handlers die when the opener is
+  reloaded or closed (the plan's filters did). The list's filters travel after the `#` (never sent to a server: a search can be a
+  name or phone). Toolbar: "Updated <time>" + **Refresh** (loads the latest data); a refresh keeps the plan's filters, Dealer and Type
+  too (`sessionStorage` `plan45.tab`, this tab only). After a sign-out the tab goes to the login page.
 - `GET /api/installations/overview` answers summary, total and rows from ONE aggregation (`$facet`;
   Print's `all=true` rows run separately to stay under the 16 MB document limit). The summary counts
   follow every filter except `status` (the status strip splits the filtered list by status; clicking one
@@ -465,7 +472,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   list once; Print (`utils/printInstallations.js`) has a City column and, beside its Print button, **Download Excel**: the same rows as a real .xlsx built in the browser (`utils/xlsx.js`, a small one-sheet writer on fflate, loaded on demand; money as numbers with Indian grouping, header frozen with filter arrows, totals row); `rows=false` = counts only (Dashboard). **45-day plan** (the only other button beside Print, same
   `installations:print`; `utils/printFortyFiveDayPlan.js`; Pending by dealer, the 45-day list, 45-day plan by dealer and
   the Portal missing plan were folded into it): one call `all=true&category=new` (+ `category=on_hold`
-  for admins), then a window with a **filter bar** that redraws
+  for admins), then its tab shows a **filter bar** that redraws
   the report in the browser, no new request (`planItems` → `filterPlan` → `planReportHtml`; `planChoices` counts each
   picker's options under the other filters): **Portal** On portal (default, `portal_found`) / Portal missing / On hold / All
   (each customer is one `kindOf`: found / missing / hold; with All the portal-missing customers follow in a "Portal missing"

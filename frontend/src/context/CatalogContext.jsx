@@ -22,6 +22,8 @@ export function CatalogProvider({ children }) {
   const [types, setTypes] = useState([])
   const [items, setItems] = useState({})
   const [loading, setLoading] = useState(false)
+  // The first load has finished (even if it failed: the lists are then empty).
+  const [loaded, setLoaded] = useState(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -33,6 +35,7 @@ export function CatalogProvider({ children }) {
       // Leave the previous lists in place; forms still show saved values.
     } finally {
       setLoading(false)
+      setLoaded(true)
     }
   }, [])
 
@@ -72,8 +75,8 @@ export function CatalogProvider({ children }) {
     function warrantyFor(type, value) {
       return (items[type] || []).find((i) => i.value === value)?.warranty || ''
     }
-    return { types, items, loading, refresh, upsertItem, removeItem, values, warrantyFor }
-  }, [types, items, loading, refresh, upsertItem, removeItem])
+    return { types, items, loading, loaded, refresh, upsertItem, removeItem, values, warrantyFor }
+  }, [types, items, loading, loaded, refresh, upsertItem, removeItem])
 
   return <CatalogContext.Provider value={value}>{children}</CatalogContext.Provider>
 }
