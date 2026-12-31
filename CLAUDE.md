@@ -1040,7 +1040,7 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   from before don't count: they are shown (`older_photo`, only the inverter's own slots, never wiring) but can't be accepted; those customers are asked. States: not_sent → sent → opened → received → checked → uploaded, plus
   retake (a reason from `RETAKE_REASONS` / `RETAKE` in `utils/inverterPhoto.js`: change both); `checked` / `retake` carry the photo's id,
   so new photos are looked at again. Listed: **every customer** in one table (old and on hold too), tagged "Inverter ticked" (`Work.reached`) / "Inverter not ticked"
-  (+ "wiring ticked"), with Inverter and Portal filters (`inverter=ticked|not_ticked`, `portal=found|missing`); a bulk send or dealer list with
+  (+ "wiring ticked"), with Inverter and Portal filters (`inverter=ticked|not_ticked`, `portal=found|missing`; the page starts on "On portal"); a bulk send or dealer list with
   un-ticked customers says how many first. **Collect again** (received / checked) = retake with reason `again`: the link opens again, the photos
   stay until new ones come. **Copy message** copies the whole WhatsApp text with the link (`copyTextWhenReady`, works on iPhone) and marks it sent (`via: copy`).
   Links go out by hand (wa.me, one tap each) or up to 50 at once with the MSG91 template `INVERTER_PHOTO_TEMPLATE` (default

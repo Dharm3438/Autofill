@@ -54,7 +54,7 @@ async function copyText(text, ok) {
 
 export default function InverterPhotosPage() {
   const [confirm, dialog] = useConfirm()
-  const [q, setQ] = useState({ state: 'pending', dealer: '', city: '', period: '', inverter: '', portal: '', search: '', page: 1 })
+  const [q, setQ] = useState({ state: 'pending', dealer: '', city: '', period: '', inverter: '', portal: 'found', search: '', page: 1 })
   const [typed, setTyped] = useState('')
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
