@@ -71,6 +71,7 @@ def payment_row(c: dict) -> dict:
         "id": str(c["_id"]),
         "name": c.get("CONSUMER_NAME") or "",
         "phone": c.get("CONSUMER_PHONE") or None,
+        "type": c.get("INSTALLATION_TYPE") or None,
         "dealer": c.get("DEALER_NAME") or None,
         "kw": c.get("SOLAR_CAPACITY"),
         # The registered date (portal date): the page filters by month / range on it.
@@ -242,6 +243,7 @@ def receipt_row(c: dict) -> dict:
         "id": str(c["_id"]),
         "name": c.get("CONSUMER_NAME") or "",
         "phone": c.get("CONSUMER_PHONE") or None,
+        "type": c.get("INSTALLATION_TYPE") or None,
         "consumer_no": c.get("CONSUMER_NO") or None,
         "dealer": c.get("DEALER_NAME") or None,
         "kw": c.get("SOLAR_CAPACITY"),
@@ -289,7 +291,7 @@ async def receipt_customers(
     query = plan.filter if search.strip() else dict(NEW_NOT_ON_HOLD)
     fields = {
         "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "DEALER_NAME": 1,
-        "SOLAR_CAPACITY": 1, "SYSTEM_COST": 1, "customer_category": 1, "on_hold": 1,
+        "SOLAR_CAPACITY": 1, "SYSTEM_COST": 1, "customer_category": 1, "on_hold": 1, "INSTALLATION_TYPE": 1,
         "received_payments.amount": 1, "received_payments.date": 1, "received_payments.receipt_no": 1,
         "received_payments.receipt_sent_at": 1, "received_payments.receipt_printed_at": 1,
         "received_payments.source": 1, "received_payments.tally_ref": 1,

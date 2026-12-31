@@ -163,6 +163,15 @@ class RoundTripTest(unittest.TestCase):
         self.assertEqual(again["imported"], 0)
         self.assertEqual(len(again["skipped"]), 2)
 
+    def test_same_consumer_no_as_residential_and_commercial_comes_back(self):
+        both = [{"CONSUMER_NAME": "Same Person", "CONSUMER_NO": "123456789012", "INSTALLATION_TYPE": t}
+                for t in ("Residential", "Commercial")]
+        self.db.customers.insert_many(both)
+        backup = cd.export(self.db, self.tmp / "b")
+        cd.delete(self.db, backup, confirm=False)
+        cd.import_(self.db, backup)
+        self.assertEqual(self.db.customers.count_documents({"CONSUMER_NO": "123456789012"}), 2)
+
     def test_delete_refuses_if_backup_is_stale(self):
         backup = cd.export(self.db, self.tmp / "b")
         self.db.customers.insert_one({"CONSUMER_NAME": "Added later"})

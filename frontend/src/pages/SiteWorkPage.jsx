@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Copy, Ban, RefreshCw, Search, X, Loader2 } from 'lucide-react'
+import CommercialBadge from '../components/CommercialBadge'
 import SimilarBadge from '../components/SimilarBadge'
 import toast from 'react-hot-toast'
 import { cancelSiteLink, listSiteWork, siteWorkSummary, siteWorkTeam } from '../api/site'
@@ -382,6 +383,7 @@ function BackView({ data, loading, look, filtersOn, unopened, onUnopened, dcrPen
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id) }}
                         className={`${nameCls(r)} text-left hover:underline underline-offset-2`}>{r.name}</button>
+                      <CommercialBadge type={r.type} />
                       <OpenedMark opened={r.opened} />
                       {r.attention.length > 0 && <LookBadge why={r.attention} />}
                       <SimilarBadge customer={r} shape="tag" />
@@ -417,7 +419,8 @@ function BackView({ data, loading, look, filtersOn, unopened, onUnopened, dcrPen
                 <button type="button" onClick={() => onOpen(r.id)} className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/[.03]">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={nameCls(r)}>{r.name}</span>
-                    <OpenedMark opened={r.opened} />
+                    <CommercialBadge type={r.type} />
+                      <OpenedMark opened={r.opened} />
                     {r.attention.length > 0 && <LookBadge why={r.attention} />}
                     <SimilarBadge customer={r} shape="tag" />
                   </div>
@@ -527,7 +530,7 @@ function WaitingView({ data, loading, filtersOn, onOpen, onChanged }) {
                 <tr key={r.key} onClick={() => onOpen(r.id)} className="cursor-pointer hover:bg-gray-50/80 dark:hover:bg-white/[.03]">
                   <td className={td}>
                     <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r.id) }}
-                      className="font-semibold text-gray-900 dark:text-gray-100 text-left hover:underline underline-offset-2 truncate max-w-full">{r.name}</button>
+                      className="font-semibold text-gray-900 dark:text-gray-100 text-left hover:underline underline-offset-2 truncate max-w-full">{r.name}</button> <CommercialBadge type={r.type} />
                     {r.similar && <div><SimilarBadge similar shape="tag" /></div>}
                     <div className="text-xs text-gray-500 dark:text-gray-400 truncate">{[r.consumer_no, r.city].filter(Boolean).join(' · ')}</div>
                   </td>
@@ -547,7 +550,7 @@ function WaitingView({ data, loading, filtersOn, onOpen, onChanged }) {
             {data.rows.map((r) => (
               <li key={r.key} className="flex items-start gap-3 px-4 py-3">
                 <button type="button" onClick={() => onOpen(r.id)} className="flex-1 min-w-0 text-left">
-                  <div className="font-semibold text-gray-900 dark:text-gray-100">{r.name} <SimilarBadge customer={r} shape="tag" /></div>
+                  <div className="font-semibold text-gray-900 dark:text-gray-100">{r.name} <CommercialBadge type={r.type} /> <SimilarBadge customer={r} shape="tag" /></div>
                   <div className="text-xs text-gray-500 dark:text-gray-400">{[r.consumer_no, r.city, r.dealer].filter(Boolean).join(' · ')}</div>
                   <div className="text-[13px] mt-1 text-gray-800 dark:text-gray-200"><b className="font-semibold">{r.job_label}</b> · {r.worker}</div>
                   <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500">

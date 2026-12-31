@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import CommercialBadge from './CommercialBadge'
 import PortalBadge from './PortalBadge'
 import { stageOf } from '../utils/portalStage'
 import PortalDays from './PortalDays'
@@ -541,6 +542,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
                 <button onClick={() => setOpenId(c.id)} className="block max-w-full text-left group" title="Show details">
                   <span className="flex items-center gap-2 min-w-0">
                     <span title={c.CONSUMER_NAME} className="font-semibold text-gray-900 dark:text-gray-100 break-words group-hover:text-[#1a3a2a] dark:group-hover:text-emerald-300">{c.CONSUMER_NAME}</span>
+                    <CommercialBadge type={c.INSTALLATION_TYPE} shape="pill" />
                     <HoldBadge c={c} />
                   </span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
@@ -587,7 +589,8 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
             <button onClick={() => setOpenId(c.id)} className="w-full text-left">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                 <span className="font-semibold text-gray-900 dark:text-gray-100 break-words">{c.CONSUMER_NAME}</span>
-                <HoldBadge c={c} />
+                <CommercialBadge type={c.INSTALLATION_TYPE} shape="pill" />
+                    <HoldBadge c={c} />
               </span>
               <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
                 <PortalBadge customer={c} />
@@ -629,6 +632,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
               <div className="flex-1 min-w-0">
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                   <span className="text-base font-bold text-gray-900 dark:text-gray-100 break-words">{open.CONSUMER_NAME}</span>
+                  <CommercialBadge type={open.INSTALLATION_TYPE} shape="pill" />
                   <HoldBadge c={open} />
                 </p>
                 <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-gray-500 dark:text-gray-400">

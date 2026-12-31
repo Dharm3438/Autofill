@@ -42,6 +42,7 @@ CLAIM_MINUTES = 10       # a send that never finished can be tried again after t
 
 _READ = {
     "CONSUMER_NAME": 1, "CONSUMER_PHONE": 1, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "INSTALLATION_CITY": 1,
+    "INSTALLATION_TYPE": 1,
     "DEALER_NAME": 1, "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1, "INVERTER_SR_NO": 1, "REGISTERED_DATE": 1,
     "SUBSIDY_APP_DATE": 1, "CONSUMER_APP_DATE": 1, "created_at": 1, "portal_found": 1, "on_hold": 1,
     "installation_steps.key": 1, "installation_steps.status": 1, "inverter_photo": 1,
@@ -222,6 +223,7 @@ def _row(c: dict, same_names=frozenset()) -> dict:
     photo = ip.current_photo(c)
     return {
         "id": str(c["_id"]), "name": c.get("CONSUMER_NAME"), "phone": c.get("CONSUMER_PHONE"),
+        "type": c.get("INSTALLATION_TYPE"),
         "phone_ok": ip.good_phone(c.get("CONSUMER_PHONE")),
         "consumer_no": c.get("CONSUMER_NO"), "np_no": c.get("SUBSIDY_APP_NO"), "city": c.get("INSTALLATION_CITY"),
         "dealer": c.get("DEALER_NAME"), "make": c.get("INVERTER_MAKE"), "kw": c.get("INVERTER_CAPACITY"),

@@ -337,6 +337,14 @@ def _yes_no(v):
 
 # Fixed choices (not catalog lists): the same wording as the Quotations page.
 INSTALLATION_TYPES = ("Residential", "Commercial")
+
+
+def customer_type(value) -> str:
+    """An INSTALLATION_TYPE as "Residential" or "Commercial"; blank (older
+    customers) counts as Residential."""
+    return "Commercial" if value == "Commercial" else "Residential"
+
+
 PHASES = ("Single Phase", "Three Phase")
 
 

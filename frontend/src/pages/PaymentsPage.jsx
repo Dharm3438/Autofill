@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext'
 import { PERM } from '../utils/access'
 import { fmtINR, fmtDate } from '../utils/format'
 import { searchWords, searchPlan, matchesWords, onlySimilar, exactFirst } from '../utils/search'
+import CommercialBadge from '../components/CommercialBadge'
 import SimilarBadge from '../components/SimilarBadge'
 import InstallationModal from '../components/InstallationModal'
 import { openPrintWindow } from '../utils/printInstallations'
@@ -773,6 +774,7 @@ function NoCostRow({ c, onSaved, onOpen }) {
         <button onClick={onOpen} className="text-left text-[14px] font-semibold text-gray-900 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-300 hover:underline underline-offset-2 break-words">
           {c.work === 'subsidy' && <SubsidyTick />}{c.name}
         </button>
+        {c.type === 'Commercial' && <span className="ml-1.5 align-middle"><CommercialBadge type={c.type} /></span>}
         {c.similar && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
         <p className={`text-[12px] ${muted} tabular-nums`}>
           {[c.dealer || 'No dealer', c.kw ? `${c.kw} kW` : null, WORK_LABEL[c.work],
@@ -837,6 +839,7 @@ function CustomerRow({ c, onOpen }) {
         <button onClick={onOpen} className="max-w-full text-left text-[13px] font-semibold text-gray-900 dark:text-gray-100 hover:text-[#1a3a2a] dark:hover:text-emerald-300 hover:underline underline-offset-2 break-words sm:truncate">
           {c.stage === 'balance' && !c.subsidy_pending && <SubsidyTick />}{c.name}
         </button>
+        {c.type === 'Commercial' && <span className="ml-1.5 align-middle"><CommercialBadge type={c.type} /></span>}
         {c.similar && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
         <p className={`text-[11.5px] ${muted} truncate tabular-nums`}>
           {[

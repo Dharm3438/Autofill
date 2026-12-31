@@ -1,3 +1,4 @@
+import CommercialBadge from './CommercialBadge'
 import { useState, useEffect, useRef } from 'react'
 import {
   X, Check, Link2, Loader2, Calendar, User, Save, Hash, CalendarCheck, Phone, MapPin, Zap, Store, ListChecks, IndianRupee,
@@ -864,6 +865,7 @@ export default function InstallationModal({ customer, canPayments = false, canHo
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-bold tracking-tight text-gray-900 dark:text-gray-100 truncate">{customer.CONSUMER_NAME || 'Customer'}</h2>
+              <CommercialBadge type={info.INSTALLATION_TYPE} />
               {hold.on_hold && (
                 <span className="text-[11px] font-semibold px-1.5 py-px rounded border bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/20">On hold</span>
               )}

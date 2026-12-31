@@ -82,7 +82,7 @@ DEMAND_FIELDS = {
     "INVERTER_MAKE": 1, "INVERTER_CAPACITY": 1,
     "installation_steps": 1,
 }
-ORDER_FIELDS = {**DEMAND_FIELDS, "CONSUMER_NAME": 1, "DEALER_NAME": 1, "INSTALLATION_CITY": 1}
+ORDER_FIELDS = {**DEMAND_FIELDS, "CONSUMER_NAME": 1, "DEALER_NAME": 1, "INSTALLATION_CITY": 1, "INSTALLATION_TYPE": 1}
 # Read only for payments users (the money column).
 MONEY_FIELDS = {"SYSTEM_COST": 1, "SOLAR_CAPACITY": 1, "received_payments.amount": 1,
                 "portal.subsidy_amount": 1, "INSTALLATION_TYPE": 1}
@@ -150,6 +150,7 @@ def build_orders(customers: list, today: date, show_money: bool = False) -> dict
         since = work.date("structure")
         w = {
             "id": str(c["_id"]), "name": c.get("CONSUMER_NAME") or "",
+            "type": c.get("INSTALLATION_TYPE") or None,
             "town": c.get("INSTALLATION_CITY") or None, "dealer": c.get("DEALER_NAME") or None,
             "structure_on": since, "wait": _days(since, today),
             "panel": None, "inverter": None, "missing": missing,

@@ -38,11 +38,13 @@ INDEXES = [
     ("customers", "ZONE", {}),                             # zone suggestions (distinct)
     ("customers", "portal_stage", {}),                     # Portal stage filter (Installations)
     ("customers", [("REGISTERED_DATE", -1), ("created_at", -1)], {}),  # default list sort
-    # No two customers share these (only when filled in, except CONSUMER_NO),
-    # even when saved at the same moment.
-    ("customers", "CONSUMER_NO", {"unique": True}),
-    ("customers", "CONSUMER_PHONE", {"unique": True, **_PARTIAL_STR("CONSUMER_PHONE")}),
-    ("customers", "CONSUMER_AADHAR", {"unique": True, **_PARTIAL_STR("CONSUMER_AADHAR")}),
+    # One person may be a customer twice, once Residential and once Commercial:
+    # these are unique within a type (when filled in), even when saved at the same
+    # moment. A blank type is its own key here; the save's own check
+    # (routers/customers.py) is what counts it as Residential.
+    *[("customers", [(f, 1), ("INSTALLATION_TYPE", 1)], {"unique": True, **_PARTIAL_STR(f)})
+      for f in ("CONSUMER_NO", "CONSUMER_PHONE", "CONSUMER_AADHAR")],
+    # Application numbers: never two customers, whatever the type.
     ("customers", "CONSUMER_APP_NO", {"unique": True, **_PARTIAL_STR("CONSUMER_APP_NO")}),
     ("customers", "SUBSIDY_APP_NO", {"unique": True, **_PARTIAL_STR("SUBSIDY_APP_NO")}),
     # Tax invoice numbers are typed by the admin: never two the same.
@@ -86,6 +88,10 @@ DROPPED_INDEXES = [
     ("activity_log", "day_1"),                 # replaced by (day, at)
     ("activity_log", "customer_id_1_at_-1"),
     ("activity_log", "user_id_1_at_-1"),
+    # Unique across all customers; now unique per Residential / Commercial.
+    ("customers", "CONSUMER_NO_1"),
+    ("customers", "CONSUMER_PHONE_1"),
+    ("customers", "CONSUMER_AADHAR_1"),
 ]
 # Collections of removed features: dropped only while empty.
 DROPPED_COLLECTIONS = ["inventory", "plan_items", "idempotency"]
@@ -93,7 +99,8 @@ DROPPED_COLLECTIONS = ["inventory", "plan_items", "idempotency"]
 
 async def ensure_indexes(database) -> list[str]:
     """Create every index in INDEXES; drop the retired ones. Returns the
-    indexes that could not be created (e.g. duplicates block a unique one)."""
+    indexes that could not be created (e.g. duplicates block a unique one) or
+    dropped (an old unique one left behind would keep refusing saves)."""
     failed = []
     for coll, keys, opts in INDEXES:
         try:
@@ -101,17 +108,22 @@ async def ensure_indexes(database) -> list[str]:
         except Exception as e:
             failed.append(f"{coll}.{keys}")
             print(f"Index {coll}.{keys} not created (duplicate values exist?): {e}")
-    await _drop_retired(database)
-    return failed
+    return failed + await _drop_retired(database)
 
 
-async def _drop_retired(database):
-    try:
-        for coll, name in DROPPED_INDEXES:
+async def _drop_retired(database) -> list[str]:
+    """Returns the retired indexes that could not be dropped."""
+    failed = []
+    for coll, name in DROPPED_INDEXES:
+        try:
             async for ix in database[coll].list_indexes():
                 if ix["name"] == name:
                     await database[coll].drop_index(name)
                     print(f"{coll}: dropped unused index {name}")
+        except Exception as e:
+            failed.append(f"{coll}.{name}")
+            print(f"Retired index {coll}.{name} not dropped: {e}")
+    try:
         # An early version expired activity records (TTL on `at`); the log is
         # now kept for good.
         async for ix in database.activity_log.list_indexes():
@@ -123,6 +135,7 @@ async def _drop_retired(database):
                 await database.drop_collection(coll)
     except Exception as e:
         print(f"Retired index / collection cleanup warning: {e}")
+    return failed
 
 
 # ── One-off data jobs + indexes, behind one marker ────────────────────────────
@@ -249,7 +262,7 @@ async def run_startup_jobs(database, force: bool = False) -> bool:
     await fill_site_locations(database)
     failed = await ensure_indexes(database)
     if failed:
-        print(f"Startup jobs done, but {len(failed)} index(es) missing; will retry on the next start")
+        print(f"Startup jobs done, but {len(failed)} index(es) not created / dropped; will retry on the next start")
         return True
     try:
         await database.app_meta.update_one(

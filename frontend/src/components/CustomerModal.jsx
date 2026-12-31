@@ -12,7 +12,7 @@ import { useConfirm } from '../utils/useConfirm'
 import {
   SECTIONS, NEW_DEFAULTS, NUMERIC, NUMBER_INPUT, toForm, toPayload, selectOptions as catalogOptions,
   comboOptions, cityDistrict,
-  FIELD_RULES, cleanInput, storedValue, fieldError, inputAttrs,
+  FIELD_RULES, customerType, cleanInput, storedValue, fieldError, inputAttrs,
 } from '../utils/customerFields'
 
 // Required fields an edit may leave blank while the customer still lacks them
@@ -36,7 +36,7 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
   const [loading, setLoading] = useState(false)
   // Problems shown under each field: { CONSUMER_NO: 'Must be exactly 12 digits…' }
   const [errors, setErrors] = useState({})
-  // Last "already used?" answer per field: { CONSUMER_PHONE: { value, problem } }.
+  // Last "already used?" answer per field: { CONSUMER_PHONE: { value, type, problem } }.
   // Leaving a field again with the same value reuses it instead of asking again.
   const uniqueAnswers = useRef({})
   // The latest form values, for code that finishes after an await.
@@ -117,7 +117,8 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     return ''
   }
 
-  const duplicateMessage = key => `This ${FIELD_RULES[key].name} already belongs to another customer`
+  const duplicateMessage = (key, type) =>
+    `This ${FIELD_RULES[key].name} already belongs to another ${FIELD_RULES[key].perType ? `${type} ` : ''}customer`
 
   // On leaving a field: its format (no request), then — for the unique fields
   // only — whether another customer already has it. No request when the value
@@ -128,26 +129,36 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
     if (!rule) return
     const format = fieldError(key, form[key])
     const v = storedValue(key, form[key])
-    if (format || !rule.unique || !v || (isEdit && v === storedValue(key, customer[key]))) {
+    const type = customerType(form.INSTALLATION_TYPE)
+    const own = isEdit && v === storedValue(key, customer[key])
+      && (!rule.perType || type === customerType(customer.INSTALLATION_TYPE))
+    if (format || !rule.unique || !v || own) {
       setErrors(e => ({ ...e, [key]: format }))
       return
     }
     const cached = uniqueAnswers.current[key]
-    if (cached?.value === v) {
+    if (cached?.value === v && cached.type === type) {
       setErrors(e => ({ ...e, [key]: cached.problem }))
       return
     }
     let problem = ''
     try {
-      const res = await checkUnique(rule.unique, v, isEdit ? customer.id : null)
-      problem = res.data.exists ? duplicateMessage(key) : ''
-      uniqueAnswers.current[key] = { value: v, problem }
+      const res = await checkUnique(rule.unique, v, isEdit ? customer.id : null, type)
+      problem = res.data.exists ? duplicateMessage(key, type) : ''
+      uniqueAnswers.current[key] = { value: v, type, problem }
     } catch {
       // Can't tell right now; the save checks again anyway.
     }
-    // Only if the box still holds what was checked (typing may have moved on).
-    if (storedValue(key, formRef.current[key]) === v) setErrors(e => ({ ...e, [key]: problem }))
+    // Only if the form still holds what was checked (typing may have moved on).
+    const now = formRef.current
+    if (storedValue(key, now[key]) === v && customerType(now.INSTALLATION_TYPE) === type) setErrors(e => ({ ...e, [key]: problem }))
   }
+
+  // Residential ↔ Commercial: the person's numbers are checked again, for that type.
+  useEffect(() => {
+    Object.keys(FIELD_RULES).filter(k => FIELD_RULES[k].perType && storedValue(k, form[k])).forEach(handleBlur)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the type changes
+  }, [form.INSTALLATION_TYPE])
 
   // Mark these fields in red (and only these: a save is the latest word),
   // say so, and put the cursor in the first one.
@@ -246,8 +257,9 @@ export default function CustomerModal({ customer, onClose, onSaved }) {
         return
       }
       if (clashing?.length) {
-        const found = Object.fromEntries(clashing.filter(k => FIELD_RULES[k]).map(k => [k, duplicateMessage(k)]))
-        clashing.forEach(k => { uniqueAnswers.current[k] = { value: storedValue(k, form[k]), problem: found[k] } })
+        const type = customerType(form.INSTALLATION_TYPE)
+        const found = Object.fromEntries(clashing.filter(k => FIELD_RULES[k]).map(k => [k, duplicateMessage(k, type)]))
+        clashing.forEach(k => { uniqueAnswers.current[k] = { value: storedValue(k, form[k]), type, problem: found[k] } })
         showProblems(found, err.response.data.detail)
       } else {
         toast.error(err.response?.data?.detail || 'Something went wrong')

@@ -6,6 +6,7 @@ import {
 } from '../api/inverterPhotos'
 import InverterPhotoModal from '../components/site/InverterPhotoModal'
 import PageLoading from '../components/PageLoading'
+import CommercialBadge from '../components/CommercialBadge'
 import SimilarBadge from '../components/SimilarBadge'
 import { muted, card, th, td, plural } from '../components/portal/styles'
 import { apiError } from '../utils/authForm'
@@ -275,7 +276,7 @@ export default function InverterPhotosPage() {
 
   const who = (r) => (
     <>
-      <div className="font-semibold flex flex-wrap items-center gap-1.5">{r.name}<SimilarBadge customer={r} shape="tag" />
+      <div className="font-semibold flex flex-wrap items-center gap-1.5">{r.name}<CommercialBadge type={r.type} /><SimilarBadge customer={r} shape="tag" />
         {!r.portal_found && <span className="text-[10.5px] font-semibold px-1.5 py-px rounded bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300">Portal missing</span>}
         <span title={r.inverter_ticked ? 'Ticked in Manage' : r.wiring_ticked ? 'Wiring is ticked in Manage, the inverter is not' : 'Not ticked in Manage: may not be installed yet'}
           className={`text-[10.5px] font-semibold px-1.5 py-px rounded ${r.inverter_ticked ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300' : 'bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300'}`}>

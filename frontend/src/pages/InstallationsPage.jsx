@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext'
 import { PERM, canWorkAnywhere } from '../utils/access'
 import { fmtINR as fmtINRBlank, fmtKw, fmtDate } from '../utils/format'
 import InstallationModal from '../components/InstallationModal'
+import CommercialBadge from '../components/CommercialBadge'
 import PortalBadge from '../components/PortalBadge'
 import PortalStageBadge from '../components/PortalStageBadge'
 import { STAGE_FILTER_LABEL, DEFAULT_STAGE_FILTER } from '../utils/portalStage'
@@ -907,6 +908,7 @@ export default function InstallationsPage() {
                       >
                         {c.CONSUMER_NAME || 'Unnamed'}
                       </button>
+                      <CommercialBadge type={c.INSTALLATION_TYPE} />
                       <TypeTag customer={c} />
                       <FlagBadges customer={c} />
                       <PortalBadge customer={c} shape="tag" />

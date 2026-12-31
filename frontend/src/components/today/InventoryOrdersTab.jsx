@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, ClipboardList, LayoutGrid, RefreshCw, Search, X, Zap } from 'lucide-react'
+import CommercialBadge from '../CommercialBadge'
 import SimilarBadge from '../SimilarBadge'
 import toast from 'react-hot-toast'
 import { getInventoryOrders } from '../../api/inventory'
@@ -342,7 +343,7 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
                   {people.map((c) => (
                     <tr key={c.id} className="hover:bg-gray-50/60 dark:hover:bg-white/[0.02]">
                       <td className={td}>
-                        <button onClick={() => onOpen(c.id, c.name)} className="font-semibold text-[#1a3a2a] dark:text-emerald-400 hover:underline text-left">{c.name}</button>
+                        <button onClick={() => onOpen(c.id, c.name)} className="font-semibold text-[#1a3a2a] dark:text-emerald-400 hover:underline text-left">{c.name}</button> <CommercialBadge type={c.type} />
                         {onlySimilar(query, [c.name, c.town, c.dealer]) && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
                         <p className={`text-[11.5px] ${muted}`}>{[c.town, c.dealer].filter(Boolean).join(' · ') || '—'}</p>
                       </td>
@@ -364,7 +365,7 @@ export default function InventoryOrdersTab({ onOpen, reloadSignal }) {
                   <li key={c.id} className="px-4 py-3">
                     <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
-                        <button onClick={() => onOpen(c.id, c.name)} className="font-semibold text-[13.5px] text-[#1a3a2a] dark:text-emerald-400 hover:underline text-left">{c.name}</button>
+                        <button onClick={() => onOpen(c.id, c.name)} className="font-semibold text-[13.5px] text-[#1a3a2a] dark:text-emerald-400 hover:underline text-left">{c.name}</button> <CommercialBadge type={c.type} />
                         {onlySimilar(query, [c.name, c.town, c.dealer]) && <span className="ml-1.5 align-middle"><SimilarBadge similar shape="tag" /></span>}
                         <p className={`text-[11.5px] ${muted} truncate`}>{[c.town, c.dealer].filter(Boolean).join(' · ') || '—'}</p>
                       </div>

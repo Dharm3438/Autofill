@@ -17,6 +17,7 @@ import WhatsAppIcon from '../components/WhatsAppIcon'
 import { searchWords, searchPlan, matchesWords, onlySimilar, exactFirst } from '../utils/search'
 import { useConfirm } from '../utils/useConfirm'
 import InstallationModal from '../components/InstallationModal'
+import CommercialBadge from '../components/CommercialBadge'
 import PortalBadge from '../components/PortalBadge'
 import SimilarBadge from '../components/SimilarBadge'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
@@ -1016,6 +1017,7 @@ export default function TodayPage() {
                         <button onClick={() => open(id)} className="font-semibold text-gray-900 dark:text-gray-100 hover:underline underline-offset-2">
                           {p.name}
                         </button>
+                        <CommercialBadge type={p.type} />
                         <PortalBadge customer={p} shape="tag" />
                         <SimilarBadge similar={isSimilar(id)} shape="tag" />
                         <span className={`${chip} ${TONE[OFF_TONE[p.off.kind]] || TONE.plain}`}>{offText(p.off)}</span>
@@ -1078,6 +1080,7 @@ function DoneRow({ d, p, similar, lists, slots, opening, onOpen, onEdit }) {
           >
             {p.name}
           </button>
+          {p.type === 'Commercial' && <span className="self-center"><CommercialBadge type={p.type} /></span>}
           <span className="self-center"><PortalBadge customer={p} shape="tag" /></span>
           {similar && <span className="self-center"><SimilarBadge similar shape="tag" /></span>}
           <span className={`text-[12px] ${muted} truncate shrink-0 max-w-[50%]`}>
@@ -1180,6 +1183,7 @@ function Row({ r, p, similar, team, canWrite, busy, jobs, slots, canHold, openin
           >
             {p.name}
           </button>
+          {p.type === 'Commercial' && <span className="self-center"><CommercialBadge type={p.type} /></span>}
           <span className="self-center"><PortalBadge customer={p} shape="tag" /></span>
           {similar && <span className="self-center"><SimilarBadge similar shape="tag" /></span>}
           <span className={`text-[12px] ${muted} truncate shrink-0 max-w-[50%]`}>

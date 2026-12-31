@@ -193,6 +193,8 @@ class InverterPhotoTest(unittest.TestCase):
         c = {"CONSUMER_NAME": "Ramdas  Pawar", "CONSUMER_NO": "119760207621"}
         self.assertEqual(ip.file_name(c), "Ramdas Pawar install inverter photo.jpg")
         self.assertEqual(ip.file_name(c, namesake=True), "Ramdas Pawar 7621 install inverter photo.jpg")
+        self.assertEqual(ip.file_name({**c, "INSTALLATION_TYPE": "Commercial"}, namesake=True),
+                         "Ramdas Pawar 7621 commercial install inverter photo.jpg")
         self.assertEqual(ip.file_name({"CONSUMER_NAME": "A/B: C."}), "A B C install inverter photo.jpg")
         self.assertEqual(ip.file_name({"CONSUMER_NAME": "रामदास पवार"}), "रामदास पवार install inverter photo.jpg")
 

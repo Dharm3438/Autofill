@@ -36,6 +36,7 @@ import zipfile
 from datetime import date
 
 from ..core.localtime import local_today
+from ..models.customer import customer_type
 from ..models.installation import SUBSIDY_STEP, payment_info
 from ..models.portal_stage import split_status
 from . import portal_mis
@@ -54,7 +55,7 @@ COMING_STATUS = "subsidy disbursal"
 
 CUSTOMER_FIELDS = {
     "CONSUMER_NAME": 1, "CONSUMER_NO": 1, "SUBSIDY_APP_NO": 1, "DEALER_NAME": 1, "SOLAR_CAPACITY": 1,
-    "INSTALLATION_CITY": 1, "customer_category": 1, "on_hold": 1, "installation_steps": 1,
+    "INSTALLATION_TYPE": 1, "INSTALLATION_CITY": 1, "customer_category": 1, "on_hold": 1, "installation_steps": 1,
 }
 
 
@@ -259,6 +260,19 @@ def sheet_row(c: dict) -> dict:
     }
 
 
+def pick_customer(candidates: list[dict], app_no) -> dict | None:
+    """Whose portal line it is when a consumer number is on more than one
+    customer (the same person as Residential and as Commercial): the one with
+    the line's application number, else the Residential one. So a Commercial
+    customer sharing the number is matched only by its own application number."""
+    key = app_no_key(app_no)
+    if key:
+        for c in candidates:
+            if app_no_key(c.get("SUBSIDY_APP_NO")) == key:
+                return c
+    return min(candidates, key=lambda c: customer_type(c.get("INSTALLATION_TYPE")) == "Commercial", default=None)
+
+
 def match_all(lines: list[dict], customers: list[dict]) -> list[tuple]:
     """Every line as (line, customer, how), in file order; how = "consumer_no" /
     "app_no" (what matched), "second" (another line of a customer matched
@@ -266,12 +280,12 @@ def match_all(lines: list[dict], customers: list[dict]) -> list[tuple]:
     by_no, by_app = {}, {}
     for c in customers:
         if d := consumer_digits(c.get("CONSUMER_NO")):
-            by_no.setdefault(d, c)
+            by_no.setdefault(d, []).append(c)
         if k := app_no_key(c.get("SUBSIDY_APP_NO")):
             by_app.setdefault(k, c)
     out, seen = [], set()
     for ln in lines:
-        c, how = by_no.get(ln["consumer_no"] or ""), "consumer_no"
+        c, how = pick_customer(by_no.get(ln["consumer_no"] or "", []), ln["app_no"]), "consumer_no"
         if c is None:
             c, how = by_app.get(app_no_key(ln["app_no"])), "app_no"
         if c is None:
