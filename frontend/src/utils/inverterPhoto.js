@@ -82,6 +82,7 @@ export const RETAKE = {
   wrong: { label: 'Not the inverter', mr: 'हा इन्व्हर्टरचा फोटो नाही. भिंतीवरील इन्व्हर्टरचा फोटो काढा.' },
   far: { label: 'Too far away', mr: 'फोटो खूप लांबून काढला आहे. जवळून फोटो काढा.' },
   location: { label: 'No location', mr: 'फोटोसोबत Location आली नाही. मोबाईलचे Location चालू करून, घरी असताना पुन्हा फोटो काढा.' },
+  again: { label: 'Collect again', mr: 'इन्व्हर्टर आणि सिरीयल नंबर, दोन्हींचे नवीन फोटो हवे आहेत.' },
 }
 
 export function photoMessage(name, url, reason) {

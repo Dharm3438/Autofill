@@ -38,6 +38,26 @@ export async function openWhatsAppWhenReady(phone, makeMessage) {
   }
 }
 
+// Copy text that needs a server call first (e.g. a link made on the tap).
+// Safari allows a copy only during the tap itself, so it is handed the promise;
+// other browsers can also copy once the text is there. A failed call throws its
+// own error.
+export async function copyTextWhenReady(makeText) {
+  const text = makeText()
+  try {
+    const blob = text.then((t) => new Blob([t], { type: 'text/plain' }))
+    blob.catch(() => {})
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
+    return
+  } catch { /* not supported here, or the call failed: below */ }
+  const ready = await text
+  try {
+    await navigator.clipboard.writeText(ready)
+  } catch {
+    throw new Error('Could not copy: the browser refused')
+  }
+}
+
 // Whether this browser can put a file of this kind in the share menu (phones;
 // laptops with the WhatsApp app).
 export function canShareFile(file) {
