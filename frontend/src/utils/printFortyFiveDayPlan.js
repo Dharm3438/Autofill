@@ -1,5 +1,5 @@
 // "45-day plan" printout (Installations page → 45-day plan): the one
-// work-planning report. It opens a window with a filter bar; every filter
+// work-planning report. It opens in its own tab with a filter bar; every filter
 // redraws the report at once in the browser (no new request) and is
 // remembered per device (localStorage `plan45.filters`; the dealer starts from
 // the page's Dealer filter instead).
@@ -73,10 +73,11 @@
 // still pays from their own pocket (`moneyLeft`; the four always add up).
 //
 // Rows come from GET /api/installations/overview?all=true&category=new (+
-// category=on_hold for admins). Opened like the other prints:
-// the page opens the window inside the click (openPrintWindow) and fills it here.
+// category=on_hold for admins), loaded by the tab itself:
+// pages/InstallationPrintPage.jsx.
 
 import { STAGES, stageOf, DEFAULT_STAGE_FILTER, STAGE_FILTER_LABEL, TO_SUBMIT_STAGES } from './portalStage.js'
+import { updatedHtml } from './printInstallations.js'
 import { PORTAL_TARGET_DAYS, PORTAL_WARN_DAYS } from './portalDays.js'
 
 // Priority view: customers more than this many days past the portal date.
@@ -579,6 +580,9 @@ const DEALER_CSS = `
   tr.gsub td { background: #f1f5f2; font-weight: 600; color: #1a3a2a; font-size: 10px; padding: 3px 6px; }
 `
 
+// The filters as this tab has them (all of them, Dealer and Type too), so a refresh keeps them.
+const TAB_KEY = 'plan45.tab'
+
 const FILTER_CSS = `
   .toolbar { flex-wrap: wrap; justify-content: flex-start; gap: 8px 14px; }
   .toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #1a2520; }
@@ -590,14 +594,16 @@ const FILTER_CSS = `
     border: 1px solid #cfdcd4; background: #fff; }
   .toolbar label.tick { font-size: 13px; font-weight: 600; cursor: pointer; }
   .toolbar label.tick input { width: 16px; height: 16px; accent-color: #1a3a2a; }
-  .toolbar button { margin-left: auto; }
+  .toolbar button.secondary { color: #1a3a2a; background: #fff; border: 1px solid #1a3a2a; }
+  .toolbar button.secondary:hover { background: #f1f5f2; }
+  .toolbar .updated { margin-left: auto; font-size: 11px; color: #5a6b62; }
   tr.extra td { border-top: 2px solid #d5e0d9; }
   h3.waiting { color: #b45309; margin-top: 14px; }
   p.empty { margin: 14px 0; font-size: 13px; color: #b45309; font-weight: 600; }
   @media (max-width: 700px) {
     body { margin: 12px; }
     .toolbar { position: static; margin: -12px -12px 12px; padding: 8px 12px; } /* not pinned: it is tall here */
-    .toolbar button { margin-left: 0; }
+    .toolbar .updated { margin-left: 0; }
     #report > section { overflow-x: auto; } /* wide tables scroll inside, the page stays screen-wide */
   }
   @media print { #report > section { overflow: visible; } }
@@ -1358,6 +1364,21 @@ export function planReportHtml(items, f, { showMoney = true, now = new Date(), d
 
 const opt = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`
 
+// The filters this tab had before it was refreshed ({} for a newly opened plan).
+function readTab(tab) {
+  try {
+    const p = JSON.parse(tab?.getItem(TAB_KEY) || 'null')
+    if (!p) return {}
+    return {
+      ...readPrefs({ getItem: () => JSON.stringify({ ...p, portalStage: p.stage }) }),
+      dealer: typeof p.dealer === 'string' ? p.dealer : '',
+      type: TYPE_CHOICES.includes(p.type) ? p.type : '',
+    }
+  } catch {
+    return {}
+  }
+}
+
 function readPrefs(storage) {
   try {
     const p = JSON.parse(storage?.getItem(PREFS_KEY) || '{}')
@@ -1378,20 +1399,20 @@ function readPrefs(storage) {
 }
 
 /**
- * Open the 45-day plan in `win` with its filter bar.
+ * Write the 45-day plan with its filter bar over the page in `win` (its own tab:
+ * pages/InstallationPrintPage.jsx).
  * @param {Array} rows  overview rows (all=true, category=new; + category=on_hold for admins)
  * @param {Object} opts { win, showMoney, dealerPhones: {name: mobile}, dealer (start on this dealer) }
- * @returns {boolean} false if the window was closed
  */
 export function printFortyFiveDayPlan(rows, opts = {}) {
-  const win = opts.win || window.open('', '_blank')
-  if (!win || win.closed) return false
+  const { win } = opts
   const now = new Date()
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const items = planItems(rows, today)
   const showMoney = opts.showMoney !== false
   const storage = (() => { try { return window.localStorage } catch { return null } })()
-  const f = { ...PLAN_FILTER_DEFAULTS, ...readPrefs(storage), dealer: opts.dealer || '' }
+  const tab = (() => { try { return window.sessionStorage } catch { return null } })()
+  const f = { ...PLAN_FILTER_DEFAULTS, ...readPrefs(storage), dealer: opts.dealer || '', ...readTab(tab) }
   f.stage = stageForPortal(f.stage, f.portal, f.portal)
   const views = VIEW_CHOICES.filter(([k]) => showMoney || !MONEY_VIEWS.includes(k))
   if (!views.some(([k]) => k === f.view)) f.view = PLAN_FILTER_DEFAULTS.view
@@ -1412,6 +1433,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     <label><span>View</span><select id="f-view">${views.map(([k, l]) => opt(k, k === 'priority' ? `Priority (${f.priorityDays}+ days)` : l, k === f.view)).join('')}</select></label>
     <label id="f-days-box" title="Priority view: customers more than this many days past the portal date"><span>Priority days</span><input type="number" id="f-days" min="${PRIORITY_MIN}" max="${PRIORITY_MAX}" step="1" value="${f.priorityDays}" /></label>
     <label class="tick"><input type="checkbox" id="f-split"${f.byDealer ? ' checked' : ''} /> Each dealer on own pages</label>
+    ${updatedHtml(now)}
     <button type="button" onclick="window.print()">Print</button>
   </div>
   <div id="report"></div>
@@ -1448,6 +1470,7 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     $('report').innerHTML = planReportHtml(items, f, { showMoney, now, dealerPhones: opts.dealerPhones || {} })
     try {
       storage?.setItem(PREFS_KEY, JSON.stringify({ portal: f.portal, view: f.view, loan: f.loan, portalStage: f.stage, byDealer: f.byDealer, priorityDays: f.priorityDays }))
+      tab?.setItem(TAB_KEY, JSON.stringify(f))
     } catch { /* private mode: not remembered */ }
   }
   const on = (id, key, read = (el) => el.value) => $(id).addEventListener('change', (e) => {
@@ -1473,5 +1496,4 @@ export function printFortyFiveDayPlan(rows, opts = {}) {
     render()
   })
   render()
-  return true
 }

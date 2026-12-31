@@ -1,16 +1,14 @@
 // Builds a printable HTML sheet of the installation list currently shown on the
-// Installations page and opens it in a new window for printing / save-as-PDF.
+// Installations page, for printing / save-as-PDF in its own tab.
 //
 // The caller passes the already-filtered & sorted rows (exactly what the user
 // sees in the UI) plus a description of the active filters, so the printout
 // matches the on-screen list one-to-one.
 //
-// The report does not open the print dialog by itself: the window is opened and
-// written by the Installations page, so the browser runs both in one process,
-// and an open print dialog froze that page too (Print stuck on its spinner).
-// The report has its own Print button instead, and a Download Excel button
+// The report does not open the print dialog by itself: it has its own Refresh
+// (load the latest data) and Print buttons, and a Download Excel button
 // with the same rows (a real .xlsx built in the browser, utils/xlsx.js).
-import { stageOf } from './portalStage'
+import { stageOf } from './portalStage.js'
 
 // ₹ with Indian thousands grouping, no decimals (e.g. ₹50,000).
 const fmtINR = (n) =>
@@ -28,6 +26,13 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]))
+}
+
+// "Updated 31 Dec, 10:32 am" + Refresh, for a report's toolbar (45-day plan too).
+export function updatedHtml(at) {
+  const time = at.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+  return `<span class="updated">Updated ${esc(time)}</span>
+    <button type="button" class="secondary" title="Load the latest customers" onclick="location.reload()">Refresh</button>`
 }
 
 // Whether a customer has the "Subsidy Received" step marked done, and when.
@@ -156,12 +161,10 @@ async function buildReportXlsx(rows, { filterText, generatedText }) {
 }
 
 /**
- * Open a print window for the given installation rows.
+ * Write the report for the given installation rows over the page in `win`.
  * @param {Array} rows   filtered + sorted customer rows (as shown in the UI)
  * @param {Object} opts  { filters: [{label, value}], generatedAt: Date, win: Window }
- *   `win` — a window already opened by the caller. Pass one when the rows are
- *   fetched after the click: browsers block window.open() once an await has
- *   passed, so the caller opens it first (see openPrintWindow) and fills it here.
+ *   `win` — the report's own tab (pages/InstallationPrintPage.jsx), written over.
  */
 export async function printInstallations(rows, opts = {}) {
   const filters = (opts.filters || []).filter((f) => f.value)
@@ -266,8 +269,8 @@ export async function printInstallations(rows, opts = {}) {
     border: 0; border-radius: 8px; padding: 8px 18px; cursor: pointer;
   }
   .toolbar button:hover, .toolbar a:hover { background: #2d5a3d; }
-  .toolbar a.secondary { color: #1a3a2a; background: #fff; border: 1px solid #1a3a2a; padding: 7px 17px; }
-  .toolbar a.secondary:hover { background: #f1f5f2; }
+  .toolbar .secondary { color: #1a3a2a; background: #fff; border: 1px solid #1a3a2a; padding: 7px 17px; }
+  .toolbar .secondary:hover { background: #f1f5f2; }
   .toolbar a[hidden] { display: none; }
   @media print {
     .toolbar { display: none; }
@@ -281,6 +284,7 @@ export async function printInstallations(rows, opts = {}) {
   <div class="toolbar">
     <span>Print, or choose “Save as PDF” in the print dialog</span>
     <a id="xlsx" class="secondary" hidden title="Download this list as an Excel file">Download Excel</a>
+    ${updatedHtml(generatedAt)}
     <button type="button" onclick="window.print()">Print</button>
   </div>
 
@@ -331,21 +335,17 @@ export async function printInstallations(rows, opts = {}) {
 </body>
 </html>`
 
-  const win = opts.win || window.open('', '_blank')
-  if (!win || win.closed) return false // popup blocked, or closed while loading
+  const { win } = opts
   win.document.open()
   win.document.write(html)
   win.document.close()
 
-  // The file's link is made in the report window itself (its Blob / URL), so
-  // it lives as long as that window, whatever the Installations page does.
   const link = win.document.getElementById('xlsx')
   if (xlsx && link) {
     link.href = win.URL.createObjectURL(new win.Blob([xlsx], { type: XLSX_MIME_TYPE }))
     link.download = `installations_${localDay(generatedAt)}.xlsx`
     link.hidden = false
   }
-  return true
 }
 
 const XLSX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

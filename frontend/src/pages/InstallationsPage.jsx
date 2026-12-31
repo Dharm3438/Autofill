@@ -17,8 +17,7 @@ import SimilarBadge from '../components/SimilarBadge'
 import PortalDays from '../components/PortalDays'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
 import CustomerModal from '../components/CustomerModal'
-import { printInstallations, openPrintWindow } from '../utils/printInstallations'
-import { printFortyFiveDayPlan } from '../utils/printFortyFiveDayPlan'
+import { listPrintUrl, planPrintUrl } from '../utils/printLinks'
 import toast from 'react-hot-toast'
 
 // Rows per page — same choices as the Customers page (20 by default).
@@ -308,10 +307,6 @@ export default function InstallationsPage() {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(loadLimit)
-  const [printing, setPrinting] = useState(false)
-  // Which plan print is loading: '' | 'found' (45-day plan) | 'dealer' (45-day plan by
-  // dealer) | 'missing' (Portal missing plan) | 'flat' (45-day list: one table, most days first).
-  const [printingPlan, setPrintingPlan] = useState(false)
   const [summary, setSummary] = useState(null)
   const [stepDefs, setStepDefs] = useState([])
   const [search, setSearch] = useState('')
@@ -354,7 +349,7 @@ export default function InstallationsPage() {
   // The Filters menu (dealer, pending step, payment, missing, portal dates).
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersRef = useRef(null)
-  const { values: catalogValues, items: catalogItems } = useCatalog()
+  const { values: catalogValues } = useCatalog()
   const { can, user } = useAuth()
   // Admin: Edit (the customer form) next to Manage on every row.
   const workAnywhere = canWorkAnywhere(user)
@@ -537,68 +532,18 @@ export default function InstallationsPage() {
     }
   }
 
-  // Print covers every customer matching the filters, not just this page, so
-  // fetch them all (already sorted by the server) only when Print is clicked.
-  async function handlePrint() {
-    if (total === 0) {
-      toast.error('Nothing to print — no customers match the current filters')
-      return
-    }
-    const win = openPrintWindow()
-    if (!win) {
-      toast.error('Allow pop-ups to print the report')
-      return
-    }
-    setPrinting(true)
-    try {
-      const res = await getInstallationOverview({ ...filterParams(), all: true })
-      const ok = await printInstallations(res.data.data, {
-        win,
-        filters: [
-          ...activeFilters.map(({ label, value }) => ({ label, value })),
-          { label: 'Sorted by', value: sortBy === DEFAULT_SORT ? '' : SORT_LABEL[sortBy] },
-        ],
-      })
-      if (!ok) toast.error('The print window was closed')
-    } catch {
-      win.close()
-      toast.error('Failed to load customers for printing')
-    } finally {
-      setPrinting(false)
-    }
-  }
+  // Both prints open as pages of their own (InstallationPrintPage), which load
+  // their data themselves. Print list covers every customer matching the
+  // filters, not just this page; the plan ignores them except the Dealer.
+  const listUrl = canPrint ? listPrintUrl(filterParams(), [
+    ...activeFilters,
+    { label: 'Sorted by', value: sortBy === DEFAULT_SORT ? '' : SORT_LABEL[sortBy] },
+  ]) : ''
 
-  // 45-day plan: one window with its own filters (Portal, Dealer, Bank loan,
-  // View incl. Priority, each dealer on own pages) that redraw it in the
-  // browser. Loads every new customer once (+ every on-hold one for the On
-  // hold list, admins only); ignores the page's filters except the Dealer,
-  // which it starts on.
-  async function handlePrintPlan() {
-    const win = openPrintWindow()
-    if (!win) {
-      toast.error('Allow pop-ups to print the report')
-      return
-    }
-    setPrintingPlan(true)
-    try {
-      const ask = (category, portal) => getInstallationOverview({
-        category, ...(portal ? { portal } : {}),
-        sort: 'portal_date_asc', all: true, summary: false, meta: false,
-      }).then((r) => r.data.data)
-      const lists = await Promise.all([ask('new'), canHold ? ask('on_hold') : []])
-      const dealerPhones = Object.fromEntries(
-        (catalogItems?.dealer || []).filter((d) => d.phone).map((d) => [d.value, d.phone]),
-      )
-      const ok = printFortyFiveDayPlan(lists.flat(), {
-        win, showMoney: canPayments, dealerPhones, dealer: dealerFilter,
-      })
-      if (!ok) toast.error('The print window was closed')
-    } catch {
-      win.close()
-      toast.error('Failed to load customers for printing')
-    } finally {
-      setPrintingPlan(false)
-    }
+  function stopEmptyPrint(e) {
+    if (loading || total > 0) return
+    e.preventDefault()
+    toast.error('Nothing to print — no customers match the current filters')
   }
 
   const tabLabel = categoryTabs.find((t) => t.key === categoryFilter)?.label || 'All'
@@ -637,26 +582,29 @@ export default function InstallationsPage() {
           </p>
         </div>
         {canPrint && (
-          <button
-            onClick={handlePrint}
-            disabled={loading || printing || total === 0}
+          <a
+            href={listUrl}
+            target="_blank"
+            rel="noopener"
+            onClick={stopEmptyPrint}
             title="Print every customer matching the filters (all pages)"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors"
           >
-            {printing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            <Printer className="w-4 h-4" />
             Print list
-          </button>
+          </a>
         )}
         {canPrint && (
-          <button
-            onClick={handlePrintPlan}
-            disabled={printingPlan}
+          <a
+            href={planPrintUrl(dealerFilter)}
+            target="_blank"
+            rel="noopener"
             title="45-day plan: customers still in progress, most days since the portal date first. Filter it in the window: on portal / portal missing / on hold, dealer, bank loan, groups, one list or the Priority sheet (30+ days by dealer), each dealer on own pages"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-semibold bg-white dark:bg-[#16201b] border border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 hover:border-[#1a3a2a]/40 dark:hover:border-emerald-500/40 transition-colors"
           >
-            {printingPlan ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            <Printer className="w-4 h-4" />
             45-day plan
-          </button>
+          </a>
         )}
       </div>
 
