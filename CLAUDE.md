@@ -1037,9 +1037,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   (its EXIF GPS is used if there is one). Stored as `inverter_photo` on the customer (internal, never in customer answers), files
   `customers/<id>/inverter_photo/<photo id>.jpg` (joined) + `_front.jpg` / `_serial.jpg` (as taken) in R2; **never touches `site`, steps or progress**. A worker's
   two site-link photos (inverter + label) count when the customer sent none, **only with the new badge** (`geo.badge`; the phone's `joined` one, else joined in the browser on Download); older worker photos and single photos
-  from before don't count: those customers are asked. States: not_sent → sent → opened → received → checked → uploaded, plus
+  from before don't count: they are shown (`older_photo`, only the inverter's own slots, never wiring) but can't be accepted; those customers are asked. States: not_sent → sent → opened → received → checked → uploaded, plus
   retake (a reason from `RETAKE_REASONS` / `RETAKE` in `utils/inverterPhoto.js`: change both); `checked` / `retake` carry the photo's id,
-  so new photos are looked at again. Listed: every customer whose inverter is installed (`Work.reached`), old ones too.
+  so new photos are looked at again. Listed: **every customer** in one table (old and on hold too), tagged "Inverter ticked" (`Work.reached`) / "Inverter not ticked"
+  (+ "wiring ticked"), with Inverter and Portal filters (`inverter=ticked|not_ticked`, `portal=found|missing`); a bulk send or dealer list with
+  un-ticked customers says how many first. **Collect again** (received / checked) = retake with reason `again`: the link opens again, the photos
+  stay until new ones come. **Copy message** copies the whole WhatsApp text with the link (`copyTextWhenReady`, works on iPhone) and marks it sent (`via: copy`).
   Links go out by hand (wa.me, one tap each) or up to 50 at once with the MSG91 template `INVERTER_PHOTO_TEMPLATE` (default
   `inverter_photo_request`, `mr`, {{1}} name, {{2}} link; the text is `TEMPLATE_TEXT` in `utils/inverterPhoto.js`; not twice in 12 hours).
   "Copy list for <dealer>" copies that dealer's pending customers with their links. The office can add two photos received another way (badge only from the files' own GPS; no typed location),
@@ -1421,7 +1424,7 @@ submitted_at, ip_address
 
 ### Inverter photos
 - `GET /api/inverter-photo/{token}` · `POST .../upload-urls` · `POST .../send` `{id, front: {geo, taken_at}, serial: {geo, taken_at}}` — the customer's link (public)
-- `GET /api/inverter-photos?state&search&dealer&city&period&page&limit` · `POST .../links` · `POST .../send` `{customer_ids}` ·
+- `GET /api/inverter-photos?state&search&dealer&city&period&inverter&portal&page&limit` · `POST .../links` · `POST .../send` `{customer_ids}` ·
   `POST .../refresh` · `PUT .../uploaded` `{customer_ids, on}` · `PUT .../{id}/sent` `{via}` · `POST .../{id}/upload-urls` ·
   `PUT .../{id}/photo` · `PUT .../{id}/check` `{photo_id, ok, reason?}` — admin (`site:review`)
 

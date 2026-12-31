@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ClipboardList, Copy, Download, FileText, Loader2, MapPinOff, MessageCircle, RefreshCw, Search, Send, Undo2, UploadCloud } from 'lucide-react'
+import { ClipboardList, Copy, Download, FileText, Loader2, MapPinOff, MessageCircle, RefreshCw, RotateCcw, Search, Send, Undo2, UploadCloud } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
-  listInverterPhotos, makePhotoLinks, markPhotoLinkSent, markPhotosUploaded, refreshPhotoDelivery, sendPhotoLinks,
+  checkInverterPhoto, listInverterPhotos, makePhotoLinks, markPhotoLinkSent, markPhotosUploaded, refreshPhotoDelivery, sendPhotoLinks,
 } from '../api/inverterPhotos'
 import InverterPhotoModal from '../components/site/InverterPhotoModal'
 import PageLoading from '../components/PageLoading'
@@ -11,11 +11,12 @@ import { muted, card, th, td, plural } from '../components/portal/styles'
 import { apiError } from '../utils/authForm'
 import { fmtDate, fmtLocalDay } from '../utils/format'
 import { RETAKE, TEMPLATE_TEXT, dealerMessage, inverterFile, photoMessage } from '../utils/inverterPhoto'
-import { downloadFile, openWhatsAppWhenReady } from '../utils/share'
+import { copyTextWhenReady, downloadFile, openWhatsAppWhenReady } from '../utils/share'
 import { useConfirm } from '../utils/useConfirm'
 
 // Inverter photos (admin, site:review): the government portal wants a photo of
-// every installed inverter with its serial number readable. Send customers
+// every installed inverter with its serial number readable. Every customer is
+// listed, tagged when the inverter isn't ticked in Manage. Send customers
 // their link, check what comes back, download it, mark it uploaded.
 // Server: backend/app/routers/inverter_photos.py.
 
@@ -53,7 +54,7 @@ async function copyText(text, ok) {
 
 export default function InverterPhotosPage() {
   const [confirm, dialog] = useConfirm()
-  const [q, setQ] = useState({ state: 'pending', dealer: '', city: '', period: '', search: '', page: 1 })
+  const [q, setQ] = useState({ state: 'pending', dealer: '', city: '', period: '', inverter: '', portal: '', search: '', page: 1 })
   const [typed, setTyped] = useState('')
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -111,24 +112,48 @@ export default function InverterPhotosPage() {
 
   const linkOf = async (r) => r.url || (await makePhotoLinks([r.id])).data.data[r.id]
 
+  const messageOf = async (r) => photoMessage(r.name, await linkOf(r), r.state === 'retake' ? r.reason : null)
+
   // By hand: the chat opens with the message typed; sending it is the admin's tap.
   const whatsApp = (r) => act(`wa:${r.id}`, async () => {
     await openWhatsAppWhenReady(r.phone, async () => {
-      const url = await linkOf(r)
+      const message = await messageOf(r)
       await markPhotoLinkSent(r.id, 'whatsapp')
-      return photoMessage(r.name, url, r.state === 'retake' ? r.reason : null)
+      return message
     })
     await load()
   })
 
-  const copyLink = (r) => act(`copy:${r.id}`, async () => {
-    if (await copyText(await linkOf(r), 'Link copied')) await load()
+  // The same message, to send from anywhere. Counts as sent, like WhatsApp.
+  const copyMessage = (r) => act(`copy:${r.id}`, async () => {
+    await copyTextWhenReady(() => messageOf(r))
+    toast.success('Message with the link copied')
+    await markPhotoLinkSent(r.id, 'copy')
+    await load()
   })
+
+  // Photos are there but not wanted: the link opens again. They stay until new ones come.
+  async function collectAgain(r) {
+    const ok = await confirm({
+      title: `Collect the photos of ${r.name} again?`,
+      body: <p>Their link opens again and they move to &quot;To collect&quot; (New photos needed). Nothing is sent yet: use WhatsApp or Copy message there. The photos you have stay until new ones come.</p>,
+      confirmLabel: 'Collect again',
+    })
+    if (!ok) return
+    act(`again:${r.id}`, async () => {
+      await checkInverterPhoto(r.id, { photo_id: r.photo.id, ok: false, reason: 'again' })
+      toast.success('Now in "To collect": send them the message')
+      await load()
+    })
+  }
+
+  const notTicked = (list) => list.filter((r) => !r.inverter_ticked).length
+  const notTickedNote = (n) => n > 0 && <p className="mt-2 font-semibold text-amber-700 dark:text-amber-400">{plural(n, 'customer')} here {n === 1 ? 'has' : 'have'} no inverter tick, so the inverter may not be installed yet. To leave them out, cancel and set the Inverter filter to &quot;Inverter ticked&quot;.</p>
 
   async function sendAll() {
     const ok = await confirm({
       title: `Send the photo link to ${plural(toSend.length, 'customer')}?`,
-      body: <p>Each gets a WhatsApp message from our business number with their own link (template &quot;{data.template}&quot;). It can&apos;t be taken back. Anyone sent one in the last 12 hours or without a valid mobile is left out.</p>,
+      body: <><p>Each gets a WhatsApp message from our business number with their own link (template &quot;{data.template}&quot;). It can&apos;t be taken back. Anyone sent one in the last 12 hours or without a valid mobile is left out.</p>{notTickedNote(notTicked(toSend))}</>,
       confirmLabel: `Send to ${toSend.length}`,
     })
     if (!ok) return
@@ -151,6 +176,9 @@ export default function InverterPhotosPage() {
       pages = d.pages
     }
     if (!all.length) { toast('Nobody left to collect here'); return }
+    if (notTicked(all) && !await confirm({
+      title: `Copy the list of ${plural(all.length, 'customer')}?`, body: notTickedNote(notTicked(all)), confirmLabel: `Copy all ${all.length}`,
+    })) return
     const links = {}
     for (let i = 0; i < all.length; i += 200) Object.assign(links, (await makePhotoLinks(all.slice(i, i + 200).map((r) => r.id))).data.data)
     await copyText(dealerMessage(all, links), `List of ${all.length} copied: paste it in the dealer's chat`)
@@ -215,7 +243,12 @@ export default function InverterPhotosPage() {
     )
   }
 
-  const photoCell = (r) => (r.photo ? (
+  const photoCell = (r) => (r.older_photo ? (
+    <button type="button" onClick={() => setOpen(r)} className="flex items-center gap-2 text-left" title="Look at the photo">
+      <img src={r.older_photo.files[0]?.url} alt={`Inverter of ${r.name}`} loading="lazy" className="w-20 h-14 rounded-lg object-cover bg-gray-100 dark:bg-white/10" />
+      <span className={`text-[12px] ${muted}`}>Worker, older<span className="flex items-center gap-1 text-amber-700 dark:text-amber-400"><MapPinOff className="w-3.5 h-3.5" />Can&apos;t be used</span></span>
+    </button>
+  ) : r.photo ? (
     <button type="button" onClick={() => setOpen(r)} className="flex items-center gap-2 text-left" title="Look at the photo">
       <img src={r.photo.files[0]?.url} alt={`Inverter of ${r.name}`} loading="lazy" className="w-20 h-14 rounded-lg object-cover bg-gray-100 dark:bg-white/10" />
       <span className={`text-[12px] ${muted}`}>
@@ -230,19 +263,23 @@ export default function InverterPhotosPage() {
       {PENDING.includes(r.state) && (
         <>
           <button className={btn} disabled={!!busy || !r.phone_ok} onClick={() => whatsApp(r)} title={r.phone_ok ? 'Open their WhatsApp chat with the message typed' : 'No valid mobile'}><MessageCircle className="w-4 h-4" />WhatsApp</button>
-          <button className={btn} disabled={!!busy} onClick={() => copyLink(r)} title="Copy link" aria-label={`Copy the link of ${r.name}`}><Copy className="w-4 h-4" /></button>
+          <button className={btn} disabled={!!busy} onClick={() => copyMessage(r)} title="Copy the message with the link" aria-label={`Copy the message for ${r.name}`}><Copy className="w-4 h-4" />Copy message</button>
         </>
       )}
+      {['received', 'checked'].includes(r.state) && <button className={btn} disabled={!!busy} onClick={() => collectAgain(r)} title="Ask the customer for new photos"><RotateCcw className="w-4 h-4" />Collect again</button>}
       {r.state === 'checked' && <button className={main} disabled={!!busy} onClick={() => uploaded([r], true)}><UploadCloud className="w-4 h-4" />Uploaded</button>}
       {r.state === 'uploaded' && <button className={btn} disabled={!!busy} onClick={() => uploaded([r], false)}><Undo2 className="w-4 h-4" />Undo</button>}
-      <button className={r.state === 'received' ? main : btn} disabled={!!busy} onClick={() => setOpen(r)}>{r.state === 'received' ? 'Check' : r.photo ? 'View' : 'Add photos'}</button>
+      <button className={r.state === 'received' ? main : btn} disabled={!!busy} onClick={() => setOpen(r)}>{r.state === 'received' ? 'Check' : r.photo || r.older_photo ? 'View' : 'Add photos'}</button>
     </div>
   )
 
   const who = (r) => (
     <>
       <div className="font-semibold flex flex-wrap items-center gap-1.5">{r.name}<SimilarBadge customer={r} shape="tag" />
-        {!r.portal_found && <span className="text-[10.5px] font-semibold px-1.5 py-px rounded bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300">Portal missing</span>}</div>
+        {!r.portal_found && <span className="text-[10.5px] font-semibold px-1.5 py-px rounded bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300">Portal missing</span>}
+        <span title={r.inverter_ticked ? 'Ticked in Manage' : r.wiring_ticked ? 'Wiring is ticked in Manage, the inverter is not' : 'Not ticked in Manage: may not be installed yet'}
+          className={`text-[10.5px] font-semibold px-1.5 py-px rounded ${r.inverter_ticked ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300' : 'bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300'}`}>
+          {r.inverter_ticked ? 'Inverter ticked' : r.wiring_ticked ? 'Inverter not ticked, wiring ticked' : 'Inverter not ticked'}</span></div>
       <div className={`text-[12px] tabular-nums ${muted}`}><a href={`tel:${r.phone}`} className="hover:underline">{r.phone}</a> · {r.consumer_no}</div>
     </>
   )
@@ -288,7 +325,13 @@ export default function InverterPhotosPage() {
             <option value="">All cities</option>
             {options.cities.map((c) => <option key={c}>{c}</option>)}
           </select>
-          {q.search && <p className={`basis-full text-[12px] ${muted}`}>A search looks at everyone: date, dealer and city are ignored.</p>}
+          <select aria-label="Inverter" value={q.inverter} onChange={(e) => show({ inverter: e.target.value })} className={control}>
+            <option value="">Inverter: all</option><option value="ticked">Inverter ticked</option><option value="not_ticked">Inverter not ticked</option>
+          </select>
+          <select aria-label="Portal" value={q.portal} onChange={(e) => show({ portal: e.target.value })} className={control}>
+            <option value="">Portal: all</option><option value="found">On portal</option><option value="missing">Portal missing</option>
+          </select>
+          {q.search && <p className={`basis-full text-[12px] ${muted}`}>A search looks at everyone: the filters are ignored.</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-gray-100 dark:border-white/5 min-h-[49px]">
@@ -334,7 +377,7 @@ export default function InverterPhotosPage() {
               <li key={r.id} className="p-3 space-y-2 text-[13px]">
                 <div className="flex gap-3"><input type="checkbox" aria-label={`Tick ${r.name}`} className="mt-1 self-start" checked={picked.has(r.id)} onChange={() => tick(r.id)} />
                   <div className="flex-1 min-w-0">{who(r)}<div className={`text-[12px] ${muted}`}>{[r.dealer || 'No dealer', r.city, r.make].filter(Boolean).join(' · ')}</div></div>{status(r)}</div>
-                {r.photo && photoCell(r)}
+                {(r.photo || r.older_photo) && photoCell(r)}
                 {actions(r)}
               </li>
             ))}

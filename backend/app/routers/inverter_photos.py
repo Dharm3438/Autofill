@@ -193,6 +193,22 @@ def _links(c: dict, photo: dict) -> list:
         return []
 
 
+def _older(c: dict) -> Optional[dict]:
+    """A worker's inverter photos that don't count, only to look at."""
+    slots = ip.older_worker_slots(c)
+    if not slots:
+        return None
+    labels = {"joined": "Both", "inverter": "Inverter", "label": "Serial number"}
+    doc = c["site"]["inverter"]
+    try:
+        files = [{"key": s, "label": labels[s], "url": storage.presigned_url(site_photo_key(str(c["_id"]), "inverter", s))}
+                 for s in slots]
+    except Exception as e:  # R2 not configured (dev)
+        print(f"inverter photo link failed: {e}")
+        files = []
+    return {"files": files, "worker": doc.get("worker"), "sent_at": doc.get("sent_at")}
+
+
 async def namesakes(db, names) -> set:
     """Those of `names` more than one customer has (their files need telling apart)."""
     seen = {}
@@ -211,6 +227,7 @@ def _row(c: dict, same_names=frozenset()) -> dict:
         "dealer": c.get("DEALER_NAME"), "make": c.get("INVERTER_MAKE"), "kw": c.get("INVERTER_CAPACITY"),
         "serial": c.get("INVERTER_SR_NO"), "registered": c.get("REGISTERED_DATE"),
         "portal_found": bool(c.get("portal_found")), "state": ip.state(c),
+        "inverter_ticked": ip.installed(c), "wiring_ticked": ip.wiring_ticked(c), "older_photo": _older(c),
         "url": photo_url(doc["token"]) if doc.get("token") else None,
         "sent_at": doc.get("sent_at"), "sends": doc.get("sends") or 0, "opened_at": doc.get("opened_at"),
         "wa": {k: (doc.get("wa") or {}).get(k) for k in ("status", "error")} if doc.get("wa") else None,
@@ -226,16 +243,18 @@ def _row(c: dict, same_names=frozenset()) -> dict:
 
 @admin_router.get("")
 async def list_inverter_photos(_user=Depends(require(P.SITE_REVIEW)), state: str = "pending", search: str = "",
-                               dealer: str = "", city: str = "", period: str = "", page: int = 1, limit: int = 50):
-    """Every customer whose inverter is installed. `state` = one of STATES,
-    "pending" (still to collect) or "all"; `dealer` "none" = no dealer set."""
+                               dealer: str = "", city: str = "", period: str = "",
+                               inverter: Literal["", "ticked", "not_ticked"] = "",
+                               portal: Literal["", "found", "missing"] = "", page: int = 1, limit: int = 50):
+    """Every customer, installed or not (`inverter` filters on the tick). `state` =
+    one of STATES, "pending" (still to collect) or "all"; `dealer` "none" = no dealer set."""
     if period and not re.fullmatch(r"\d{4}-\d{2}|fy\d{4}", period):
         raise HTTPException(status_code=422, detail="Unknown period")
     db = get_db()
     limit = limit if limit in LIMITS else 50
-    plan = await search_plan(db.customers, (search or "").strip()[:100], scope=ip.INSTALLED_QUERY)
-    query = {"$and": [ip.INSTALLED_QUERY, plan.filter]} if plan.filter else ip.INSTALLED_QUERY
-    everyone = [c async for c in db.customers.find(query, _READ) if ip.installed(c)]
+    plan = await search_plan(db.customers, (search or "").strip()[:100])
+    query = plan.filter or {}
+    everyone = [c async for c in db.customers.find(query, _READ)]
 
     def text(c, field):
         return (c.get(field) or "").strip()
@@ -247,6 +266,8 @@ async def list_inverter_photos(_user=Depends(require(P.SITE_REVIEW)), state: str
     }
     if not plan.filter:   # a search looks at everyone
         everyone = [c for c in everyone if ip.in_period(ip.month(c), period)
+                    and (not inverter or ip.installed(c) == (inverter == "ticked"))
+                    and (not portal or bool(c.get("portal_found")) == (portal == "found"))
                     and (not city or text(c, "INSTALLATION_CITY") == city)
                     and (not dealer or text(c, "DEALER_NAME").lower() == ("" if dealer == "none" else dealer.lower()))]
     states = {str(c["_id"]): ip.state(c) for c in everyone}
@@ -305,7 +326,7 @@ class IdsIn(BaseModel):
 
 async def _customers(db, ids: list[str]) -> list:
     oids = [parse_object_id(i) for i in dict.fromkeys(ids)]
-    return [c async for c in db.customers.find({"_id": {"$in": oids}}, _READ) if ip.installed(c)]
+    return [c async for c in db.customers.find({"_id": {"$in": oids}}, _READ)]
 
 
 @admin_router.post("/links")
@@ -322,7 +343,7 @@ class SentIn(BaseModel):
 
 @admin_router.put("/{customer_id}/sent")
 async def mark_link_sent(customer_id: str, body: SentIn, user=Depends(require(P.SITE_REVIEW))):
-    """The admin opened WhatsApp with the message (or copied the link)."""
+    """The admin opened WhatsApp with the message (or copied it)."""
     db = get_db()
     c = await _customer(db, customer_id)
     if not (c.get("inverter_photo") or {}).get("token"):
@@ -454,7 +475,7 @@ async def office_photo(customer_id: str, body: PhotoIn, user=Depends(require(P.S
 class CheckIn(BaseModel):
     photo_id: str
     ok: bool
-    reason: Optional[Literal["serial", "blurry", "wrong", "far", "location"]] = None
+    reason: Optional[Literal["serial", "blurry", "wrong", "far", "location", "again"]] = None
 
 
 @admin_router.put("/{customer_id}/check")

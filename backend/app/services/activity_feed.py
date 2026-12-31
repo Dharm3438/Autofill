@@ -348,7 +348,7 @@ def describe(a: dict, created: dict | None = None) -> dict:
     elif action == "inverter_photo_checked":
         note = "Accepted" if d.get("ok") else "New photo needed: " + {
             "serial": "serial number not readable", "blurry": "blurry", "wrong": "not the inverter",
-            "far": "too far away", "location": "no location"}.get(d.get("reason"), "")
+            "far": "too far away", "location": "no location", "again": "collect again"}.get(d.get("reason"), "")
     elif action == "site_reset":
         names = {"panels": "Panels", "wiring": "Wiring", "inverter": "Inverter"}
         for p in d.get("parts") or []:

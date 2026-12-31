@@ -22,7 +22,8 @@ What is kept on the customer, as `inverter_photo` (never in customer answers):
 looked at again. A worker's two inverter photos (site link) count too when the
 customer has sent none, but only with the geo-tag badge made as they were taken
 (geo.badge): older ones, some with a location copied from the installation
-photo, don't, and neither does a single photo sent before there were two. Those
+photo, don't, and neither does a single photo sent before there were two: the page
+shows those (`older_worker_slots`) but they can't be accepted. Those
 customers are asked through their link. Nothing here ever changes `site` or a step.
 
 Pure functions (no database), so they can be tested on their own. `by` is a
@@ -31,8 +32,7 @@ user id, never a name (services/user_rename.py).
 import re
 
 from ..models.customer import registered_date
-from ..models.installation import merge_steps
-from ..models.work_rules import IMPLIED_BY, Work
+from ..models.work_rules import Work
 
 STATES = ("not_sent", "sent", "opened", "retake", "received", "checked", "uploaded")
 # Still waiting for a (good) photo.
@@ -42,14 +42,16 @@ MAX_JOINED_BYTES = 300 * 1024   # both, side by side (what goes to the portal)
 MAX_RAW_BYTES = 1024 * 1024     # one photo as taken, without the badge
 PHOTO_ID_RE = re.compile(r"^[a-f0-9]{16}$")
 
-# Who is on the list, for MongoDB (`installed` makes the final call): the
-# inverter step, or a later step that proves it, is ticked.
-INSTALLED_QUERY = {"installation_steps": {"$elemMatch": {
-    "key": {"$in": ["inverter", *sorted(IMPLIED_BY["inverter"])]}, "status": "done"}}}
-
-
 def installed(c: dict) -> bool:
-    return Work(merge_steps(c.get("installation_steps"))).reached("inverter")
+    """The inverter step, or a later step that proves it, is ticked. Everyone is
+    on the page; this is only the row's tag and the Inverter filter."""
+    return Work(c.get("installation_steps")).reached("inverter")
+
+
+def wiring_ticked(c: dict) -> bool:
+    """The whole wiring group: with the inverter not ticked, the inverter is
+    probably up and only its tick is missing."""
+    return not Work(c.get("installation_steps")).wiring_left()
 
 
 def photo_key(customer_id: str, photo_id: str, part: str = "") -> str:
@@ -70,6 +72,16 @@ def worker_photo(c: dict) -> dict | None:
         parts[part] = {"geo": meta["geo"], "taken_at": meta.get("taken_at")}
     return {"id": f"site:{doc.get('sent_at') or ''}", "source": "worker", "parts": parts,
             "joined": "joined" in photos, "sent_at": doc.get("sent_at"), "worker": doc.get("worker")}
+
+
+def older_worker_slots(c: dict) -> list:
+    """The site link's inverter photos that don't count (no badge, or only one
+    of the two): shown on the page to look at, never accepted. Only the inverter's
+    own photos, no wiring ones. [] once there is a photo that counts."""
+    if current_photo(c):
+        return []
+    photos = ((c.get("site") or {}).get("inverter") or {}).get("photos") or {}
+    return [slot for slot in ("joined", "inverter", "label") if photos.get(slot)]
 
 
 def own_photo(c: dict) -> dict | None:

@@ -88,7 +88,7 @@ class InverterPhotoTest(unittest.TestCase):
 
     def listed(self, **kw):
         return run(r.list_inverter_photos(self.admin, **{"state": "all", "search": "", "dealer": "", "city": "",
-                                                          "period": "", "page": 1, "limit": 50, **kw}))["data"]
+                                                          "period": "", "inverter": "", "portal": "", "page": 1, "limit": 50, **kw}))["data"]
 
     def check(self, pid, ok=True, reason=None):
         return run(r.check_photo(self.id, r.CheckIn(photo_id=pid, ok=ok, reason=reason), self.admin))
@@ -205,16 +205,58 @@ class InverterPhotoTest(unittest.TestCase):
         self.assertEqual([f["key"] for f in photo["files"]], ["joined", "front", "serial"])
         self.assertEqual(photo["file_name"], "Ramdas Pawar 1234 install inverter photo.jpg")
 
-    def test_list_only_installed_and_filters(self):
+    def test_older_worker_photos_are_shown_but_never_count(self):
+        site = {"inverter": {"photos": {"inverter": {"geo": {"lat": 20.4, "lng": 75.0, "source": "site"}}, "label": True},
+                             "sent_at": "2026-12-01", "worker": "Ramesh"},
+                "wiring": {"photos": {"gen_meter": {"bytes": 1}}, "sent_at": "2026-12-01"}}
+        cid = self.add("Older Photos", "9876543215", steps("inverter"), site=site)
+        self.add("Wiring Photos Only", "9876543216", steps("wiring"), site={"wiring": site["wiring"]})
+        rows = {x["name"]: x for x in self.listed(state="pending")["rows"]}
+        row = rows["Older Photos"]
+        self.assertIsNone(row["photo"])
+        self.assertEqual([f["key"] for f in row["older_photo"]["files"]], ["inverter", "label"])
+        self.assertIsNone(rows["Wiring Photos Only"]["older_photo"])
+        self.refused(409, lambda: run(r.check_photo(cid, r.CheckIn(photo_id="site:2026-12-01", ok=True), self.admin)))
+
+    def test_collect_again_keeps_the_worker_photo_until_a_new_one(self):
+        from bson import ObjectId
         badge = {**GEO, "badge": True}
-        self.add("Not Yet", "9876543211", steps("structure"))
+        site = {"inverter": {"photos": {"inverter": {"geo": badge}, "label": {"geo": badge}},
+                             "sent_at": "2026-12-28", "worker": "Ramesh"}}
+        self.raw.customers.update_one({"_id": ObjectId(self.id)}, {"$set": {"site": site}})
+        self.check("site:2026-12-28")
+        self.assertEqual(ip.state(self.stored()), "checked")
+        self.check("site:2026-12-28", ok=False, reason="again")
+        row = self.listed(state="pending")["rows"][0]
+        self.assertEqual((row["state"], row["reason"], row["photo"]["source"]), ("retake", "again", "worker"))
+        self.assertEqual(run(r.open_photo_link(self.token()))["data"]["state"], "retake")
+        self.customer_sends()
+        self.assertEqual(self.listed(state="received")["rows"][0]["photo"]["source"], "customer")
+        self.assertEqual(self.stored()["site"], site)
+
+    def test_copied_message_counts_as_sent(self):
+        self.token()
+        run(r.mark_link_sent(self.id, r.SentIn(via="copy"), self.admin))
+        self.assertEqual(ip.state(self.stored()), "sent")
+        self.assertEqual(len(self.send()["skipped"]), 1)
+
+    def test_list_everyone_and_filters(self):
+        badge = {**GEO, "badge": True}
+        wiring = ("wiring", "earthing_la", "acdb", "dcdb", "generation_meter")
+        not_yet = self.add("Not Yet", "9876543211", steps(*wiring), portal_found=True, REGISTERED_DATE="2025-01-01")
+        self.assertTrue(self.token(not_yet))                   # they get a link too
         proven = self.add("Net Meter Done", "9876543212", steps("net_meter"), DEALER_NAME=None,
                           REGISTERED_DATE="2025-06-01")
         worker = self.add("Worker Sent", "9876543213", steps("inverter"), site={"inverter": {
             "photos": {"inverter": {"geo": badge}, "label": {"geo": badge}}, "sent_at": "2026-12-20", "worker": "Ramesh"}})
         data = self.listed()
-        self.assertEqual(data["counts"]["all"], 3)
-        self.assertEqual((data["counts"]["pending"], data["counts"]["received"]), (2, 1))
+        self.assertEqual(data["counts"]["all"], 4)
+        self.assertEqual((data["counts"]["pending"], data["counts"]["received"]), (3, 1))
+        rows = self.listed(inverter="not_ticked")["rows"]
+        self.assertEqual([(x["id"], x["inverter_ticked"], x["wiring_ticked"]) for x in rows], [(not_yet, False, True)])
+        self.assertEqual(self.listed(inverter="ticked")["total"], 3)
+        self.assertEqual([x["id"] for x in self.listed(portal="found")["rows"]], [not_yet])
+        self.assertEqual(self.listed(portal="missing")["total"], 3)
         self.assertEqual([x["id"] for x in self.listed(state="received")["rows"]], [worker])
         self.assertEqual([x["id"] for x in self.listed(dealer="none")["rows"]], [proven])
         self.assertEqual(self.listed(period="fy2026")["total"], 2)

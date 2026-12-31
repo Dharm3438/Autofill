@@ -24,6 +24,7 @@ export default function InverterPhotoModal({ row, onClose, onChanged, onDownload
   const slot = useRef('front')
   const file = useRef(null)
   const p = row.photo
+  const older = row.older_photo   // a worker's, only to look at
   const locked = row.state === 'uploaded'
 
   useEffect(() => {
@@ -75,7 +76,7 @@ export default function InverterPhotoModal({ row, onClose, onChanged, onDownload
   const check = (ok, reason) => act(reason || 'ok', () => checkInverterPhoto(row.id, { photo_id: p.id, ok, reason }),
     ok ? 'Photos accepted' : 'Needs new photos: send the link again', true)
 
-  const items = added ? PARTS.filter((k) => added[k]).map((k) => ({ key: k, label: NAME[k], url: added[k].url })) : p?.files || []
+  const items = added ? PARTS.filter((k) => added[k]).map((k) => ({ key: k, label: NAME[k], url: added[k].url })) : p?.files || older?.files || []
   const joined = !added && items[0]?.key === 'joined'
   const from = !p ? '' : p.source === 'worker' ? `From ${p.worker || 'the worker'} (site link)` : p.source === 'customer' ? 'From the customer' : 'Added by the office'
   const where = (k) => {
@@ -110,6 +111,12 @@ export default function InverterPhotoModal({ row, onClose, onChanged, onDownload
           {p && !added && (
             <p className={`text-[13px] flex items-start gap-1.5 ${p.has_location ? 'text-gray-600 dark:text-gray-300' : 'text-amber-700 dark:text-amber-400'}`}>
               <MapPin className="w-4 h-4 shrink-0 mt-px" /><span>{from}. {PARTS.map((k) => `${NAME[k]}: ${where(k)}`).join(' · ')}</span>
+            </p>
+          )}
+
+          {older && !added && (
+            <p className="text-[13px] flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+              <MapPin className="w-4 h-4 shrink-0 mt-px" /><span>Older photo from {older.worker || 'the worker'} (site link), {older.files.some((f) => f.key === 'joined') || older.files.length > 1 ? 'without the location badge' : 'only one of the two'}: it can&apos;t be used for the portal. Send the customer their link for new photos.</span>
             </p>
           )}
 
