@@ -415,6 +415,33 @@ class OverviewTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.overview(flag="nope")
 
+    def test_bank_filter_and_customers_per_bank(self):
+        self.add("sbi1", BANK_LOAN="State Bank of India")
+        self.add("sbi2", BANK_LOAN="STATE BANK OF INDIA", done=KEYS[:1])
+        self.add("bajaj", BANK_LOAN="Bajaj Finance", DEALER_NAME="Om")
+        self.add("plain", BANK_LOAN=None)
+        self.add("blank", BANK_LOAN="")
+        self.add("unset")
+        self.assertNotIn("banks", self.overview())
+        res = self.overview(banks=True, bank="state bank of india")
+        self.assertEqual(sorted(self.names(res)), ["sbi1", "sbi2"])
+        self.assertEqual((res["total"], res["summary"]["total_customers"]), (2, 2))
+        # Picking a bank doesn't narrow the other banks' counts.
+        self.assertEqual(res["banks"]["none"], 3)
+        self.assertEqual([(b["name"].lower(), b["count"]) for b in res["banks"]["list"]],
+                         [("state bank of india", 2), ("bajaj finance", 1)])
+        self.assertEqual(sorted(self.names(self.overview(bank="any"))), ["bajaj", "sbi1", "sbi2"])
+        self.assertEqual(sorted(self.names(self.overview(bank="none"))), ["blank", "plain", "unset"])
+        self.assertEqual(self.names(self.overview(bank="Nope Bank")), [])
+        # The other filters, status too, do: a count is the rows picking it shows.
+        res = self.overview(banks=True, status="in_progress", bank="State Bank of India")
+        self.assertEqual([b["count"] for b in res["banks"]["list"]], [1])
+        self.assertEqual((res["banks"]["none"], res["total"]), (0, 1))
+        self.assertEqual(res["summary"]["total_customers"], 2)
+        res = self.overview(banks=True, dealer="Om")
+        self.assertEqual(res["banks"], {"none": 0, "list": [{"name": "Bajaj Finance", "count": 1}]})
+        self.assertEqual(self.overview(banks=True, pending_step="nope")["banks"], {"none": 0, "list": []})
+
     def test_portal_stage_badge_and_filter(self):
         # The stored stage; none (never synced) or an unknown one reads as not on portal.
         self.add("inspect", portal_stage="inspection")

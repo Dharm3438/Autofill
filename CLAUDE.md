@@ -433,7 +433,10 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   agreement cost or derived ones). There is no per-row "N missing" badge and no Missing sort any more (a
   sent `missing_desc` is answered as `registered_desc`, `RETIRED_SORTS`). Rows also carry `BANK_LOAN` / `NAME_CHANGE` and show a
   "Bank loan" (bank in the tooltip) / "Name change" badge beside the name; `flag=bank_loan|name_change`
-  (`FLAG_QUERIES` in `routers/installations.py`, Filters menu) lists only those customers. Sales, Request payments and the Dashboard look
+  (`FLAG_QUERIES` in `routers/installations.py`; the Filters menu's Name change box) lists only those customers. The menu's
+  **Bank loan** box lists every bank with its number of customers ("State Bank of India (20)", most first) + Any bank / No bank
+  loan: `bank=any|none|<bank name>` (case ignored); `banks=true` adds the counts (`banks: {none, list}`), which follow every
+  other filter, status too, so a bank's count = the rows picking it shows. Sales, Request payments and the Dashboard look
   only at "new" customers not on hold (the Dashboard asks the overview for `category=new`) (`NEW_NOT_ON_HOLD` in `models/customer.py`): every "old" one, imported
   or turned old by finishing the work, is left out.
 - **Installations page layout** (`pages/InstallationsPage.jsx`): New / Old / On hold / All tabs, search, a
