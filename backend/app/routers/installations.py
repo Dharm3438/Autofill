@@ -77,6 +77,18 @@ FLAG_QUERIES = {
     "name_change": {"NAME_CHANGE": True},
 }
 
+# The bank on a row, case ignored ("" = no bank loan), for the Bank loan filter.
+_BANK_KEY_EXPR = {"$toLower": {"$ifNull": ["$BANK_LOAN", ""]}}
+
+
+def _bank_filter(bank: str) -> dict:
+    """`?bank=` any (has a bank loan) | none | one bank's name, case ignored."""
+    if bank == "any":
+        return {"_bank": {"$ne": ""}}
+    if bank == "none":
+        return {"_bank": ""}
+    return {"_bank": bank.lower()}
+
 
 def portal_stage_filter(value: str) -> dict:
     """`?portal_stage=` one stage key (models/portal_stage.py), "ours" (every
@@ -142,6 +154,7 @@ def _overview_base_pipeline(query: dict) -> list:
       _status      — not_started / in_progress / rts_subsidy / completed
                      (compute_overall_status)
       _name_sort   — lower-cased name, for a case-insensitive A→Z tiebreak
+      _bank        — lower-cased BANK_LOAN, "" without a loan (the Bank loan filter)
       _missing     — EXPECTED_CUSTOMER_FIELDS that are blank; _missing_count its size
                      (the "Missing details" filter)
       _date_sort   — REGISTERED_DATE ("YYYY-MM-DD", so text order is date
@@ -187,6 +200,7 @@ def _overview_base_pipeline(query: dict) -> list:
             "_done_count": {"$size": "$_done_keys"},
             "_missing_count": {"$size": "$_missing"},
             "_name_sort": {"$toLower": {"$ifNull": ["$CONSUMER_NAME", ""]}},
+            "_bank": _BANK_KEY_EXPR,
             "_date_sort": {"$ifNull": [
                 "$REGISTERED_DATE", {"$ifNull": ["$SUBSIDY_APP_DATE", "$CONSUMER_APP_DATE"]}]},
             "_no_portal_date": {"$cond": [{"$gt": [{"$ifNull": ["$SUBSIDY_APP_DATE", ""]}, ""]}, 0, 1]},
@@ -380,6 +394,8 @@ async def installations_overview(
     missing: str = Query(default=""),         # "any" or a field key (EXPECTED_CUSTOMER_FIELDS) still blank
     flag: str = Query(default=""),            # bank_loan | name_change (FLAG_QUERIES)
     portal_stage: str = "",                   # a stage key or a combined choice (portal_stage_filter); a query param
+    bank: str = "",                           # any | none | a bank's name (_bank_filter); a query param
+    banks: bool = False,                      # also answer the customers per bank; a query param
     portal: str = "",                         # found | missing (PORTAL_QUERIES); a query param
     sort: str = Query(default="portal_date_desc"),    # see SORTS
     page: int = Query(default=1, ge=1),
@@ -412,6 +428,9 @@ async def installations_overview(
     page's cards follow the filters (dealer, steps, payment, missing, dates...)
     while still splitting that list into Not started / In progress /
     RTS & subsidy / Completed.
+    `banks` (when asked for) counts the customers per bank under every filter
+    EXCEPT `bank`, status included, so a bank's count is the number of rows
+    picking it shows.
     `total` is the number of rows after every filter (status too), for the pager.
     """
     if fetch_all and not has_perm(user, P.INSTALLATIONS_PRINT):
@@ -486,6 +505,10 @@ async def installations_overview(
         row_filter["_missing"] = missing
     if match_nothing:
         row_filter = {"_id": {"$exists": False}}
+    # Customers per bank: every filter but the bank itself.
+    bank_match = {**row_filter, "_status": status} if status else dict(row_filter)
+    if bank:
+        row_filter = {**row_filter, **_bank_filter(bank)}
     # The cards count everything but the status filter; the rows add it.
     summary_match = [{"$match": row_filter}] if row_filter else []
     if status:
@@ -514,6 +537,9 @@ async def installations_overview(
     facets = {"count": row_match + [{"$count": "n"}]}
     if summary:
         facets["summary"] = summary_match + [_overview_summary_stage()]
+    if banks:
+        facets["banks"] = ([{"$match": bank_match}] if bank_match else []) + [
+            {"$group": {"_id": "$_bank", "name": {"$first": "$BANK_LOAN"}, "count": {"$sum": 1}}}]
     if rows and not fetch_all:
         facets["rows"] = page_rows
     out = (await db.customers.aggregate(base + [{"$facet": facets}]).to_list(length=1) or [{}])[0]
@@ -534,6 +560,14 @@ async def installations_overview(
     }
     if summary:
         result["summary"] = _summary_from_group((out.get("summary") or [None])[0])
+    if banks:
+        groups = out.get("banks") or []
+        result["banks"] = {
+            "none": sum(g["count"] for g in groups if not g["_id"]),
+            # Most customers first, then A-Z.
+            "list": [{"name": g["name"], "count": g["count"]}
+                     for g in sorted(groups, key=lambda g: (-g["count"], g["_id"])) if g["_id"]],
+        }
     if meta:
         result["steps"] = INSTALLATION_STEPS
         result["expected_fields"] = EXPECTED_FIELD_OPTIONS

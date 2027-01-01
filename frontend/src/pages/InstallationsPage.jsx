@@ -184,9 +184,12 @@ function TypeTag({ customer: c }) {
   )
 }
 
+// The Bank loan filter's two fixed choices; any other value is a bank's name
+// (server: _bank_filter in routers/installations.py).
+const BANK_ANY_LABEL = { any: 'Any bank', none: 'No bank loan' }
+
 // The "Only" filter (server: FLAG_QUERIES in routers/installations.py).
 const FLAG_LABEL = {
-  bank_loan: 'Bank loan',
   name_change: 'Name change',
 }
 
@@ -336,6 +339,10 @@ export default function InstallationsPage() {
   const [missingFilter, setMissingFilter] = useState('')
   // '' = everyone, else only customers with that flag (FLAG_LABEL).
   const [flagFilter, setFlagFilter] = useState('')
+  // '' = everyone, 'any' / 'none' = with / without a bank loan, else one bank's name.
+  const [bankFilter, setBankFilter] = useState('')
+  // Customers per bank under the other filters: { none, list: [{name, count}] }.
+  const [banks, setBanks] = useState(null)
   // '' = everyone, 'found' / 'missing' = on / not on the portal list (PortalBadge).
   const [portalFilter, setPortalFilter] = useState('')
   // '' = everyone, else a portal stage key or a combined choice (STAGE_FILTER_LABEL).
@@ -406,11 +413,12 @@ export default function InstallationsPage() {
     date_to: dateTo,
     missing: missingFilter,
     flag: flagFilter,
+    bank: bankFilter,
     portal: portalFilter,
     portal_stage: appliedStage,
     sort: sortBy,
   }), [debouncedSearch, statusFilter, pendingStep, paymentFilter, dealerFilter, categoryFilter,
-    searching, dateFrom, dateTo, missingFilter, flagFilter, portalFilter, appliedStage, sortBy, canPayments, canHold])
+    searching, dateFrom, dateTo, missingFilter, flagFilter, bankFilter, portalFilter, appliedStage, sortBy, canPayments, canHold])
 
   // Only the newest request may update the list (an older, slower response
   // must not overwrite it).
@@ -422,6 +430,8 @@ export default function InstallationsPage() {
   // filter reuse the counts already shown. The step list and the missing-field
   // options never change: asked for once.
   const summaryKeyRef = useRef(null)
+  // The same for the customers per bank: every filter except the bank.
+  const banksKeyRef = useRef(null)
   const metaLoadedRef = useRef(false)
 
   // fresh: a change was saved, so the counts must be re-read too.
@@ -432,12 +442,15 @@ export default function InstallationsPage() {
     const { status: _status, sort: _sort, ...summaryParams } = params
     const summaryKey = JSON.stringify(summaryParams)
     const wantSummary = fresh || summaryKeyRef.current !== summaryKey
+    const { bank: _bank, sort: _bankSort, ...bankParams } = params
+    const banksKey = JSON.stringify(bankParams)
+    const wantBanks = fresh || banksKeyRef.current !== banksKey
     try {
       const res = await getInstallationOverview({
-        ...params, page, limit, summary: wantSummary, meta: !metaLoadedRef.current,
+        ...params, page, limit, summary: wantSummary, banks: wantBanks, meta: !metaLoadedRef.current,
       })
       if (id !== requestIdRef.current) return
-      const { data, total: count, summary: sum, steps, expected_fields: fields } = res.data
+      const { data, total: count, summary: sum, banks: perBank, steps, expected_fields: fields } = res.data
       // The current page can empty out (e.g. after Manage moves a customer to
       // another status under an active filter) — step back to the last page.
       const lastPage = Math.max(1, Math.ceil(count / limit))
@@ -450,6 +463,10 @@ export default function InstallationsPage() {
       if (sum) {
         setSummary(sum)
         summaryKeyRef.current = summaryKey
+      }
+      if (perBank) {
+        setBanks(perBank)
+        banksKeyRef.current = banksKey
       }
       if (steps) {
         setStepDefs(steps)
@@ -501,6 +518,7 @@ export default function InstallationsPage() {
       { label: 'Payment', value: canPayments ? PAYMENT_LABEL[paymentFilter] || '' : '', clear: () => setPaymentFilter(''), menu: true },
       { label: 'Missing', value: missingFilter === 'any' ? 'Any detail' : missingFilter ? fieldLabel(missingFilter) : '',
         clear: () => setMissingFilter(''), menu: true },
+      { label: 'Bank loan', value: BANK_ANY_LABEL[bankFilter] || bankFilter, clear: () => setBankFilter(''), menu: true },
       { label: 'Only', value: FLAG_LABEL[flagFilter] || '', clear: () => setFlagFilter(''), menu: true },
       { label: 'Portal', value: PORTAL_FILTER_LABEL[portalFilter] || '', clear: () => setPortalFilter(''), menu: true },
       { label: 'Portal stage', value: STAGE_FILTER_LABEL[appliedStage] || '', clear: () => setStageFilter(''), menu: true },
@@ -510,7 +528,19 @@ export default function InstallationsPage() {
     ]
     return list.filter((f) => f.value)
   }, [debouncedSearch, searching, categoryFilter, dealerFilter, statusFilter, pendingStep,
-    paymentFilter, canPayments, missingFilter, flagFilter, portalFilter, appliedStage, dateFrom, dateTo, stepLabel, fieldLabel])
+    paymentFilter, canPayments, missingFilter, flagFilter, bankFilter, portalFilter, appliedStage, dateFrom, dateTo, stepLabel, fieldLabel])
+
+  // The chosen bank stays an option when the other filters leave it nobody.
+  const bankList = useMemo(() => {
+    const list = banks?.list || []
+    const chosen = bankFilter && !BANK_ANY_LABEL[bankFilter]
+    if (!chosen || list.some((b) => b.name === bankFilter)) return list
+    // Same bank, spelt with other capitals: keep the chosen spelling selected.
+    const same = list.find((b) => b.name.toLowerCase() === bankFilter.toLowerCase())
+    return same
+      ? list.map((b) => (b === same ? { ...b, name: bankFilter } : b))
+      : [...list, { name: bankFilter, count: 0 }]
+  }, [banks, bankFilter])
 
   // The chips row shows only what the tabs / search box don't already show.
   const menuFilters = activeFilters.filter((f) => f.menu)
@@ -717,8 +747,19 @@ export default function InstallationsPage() {
                         ))}
                       </select>
                     </label>
-                    <label className="block" title="Only customers with a bank loan, or whose name has changed">
-                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Bank loan / name change</span>
+                    <label className="block" title="Customers per bank, counted under the other filters in use">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Bank loan</span>
+                      <select value={bankFilter} onChange={changeFilter(setBankFilter)} className={filterControl(!!bankFilter)}>
+                        <option value="">Don't filter</option>
+                        <option value="any">Any bank{banks ? ` (${bankList.reduce((n, b) => n + b.count, 0)})` : ''}</option>
+                        <option value="none">No bank loan{banks ? ` (${banks.none})` : ''}</option>
+                        {bankList.map((b) => (
+                          <option key={b.name} value={b.name}>{b.name} ({b.count})</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block" title="Only customers whose name has changed">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">Name change</span>
                       <select value={flagFilter} onChange={changeFilter(setFlagFilter)} className={filterControl(!!flagFilter)}>
                         <option value="">Don't filter</option>
                         {Object.entries(FLAG_LABEL).map(([value, label]) => (
