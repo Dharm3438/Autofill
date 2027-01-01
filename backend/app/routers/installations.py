@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from ..core.localtime import local_today
 from ..services import activity
 from ..services.fuzzy_search import search_plan
+from ..services.serial_search import serial_matches
 from ..models.customer import (
     EXPECTED_CUSTOMER_FIELDS, category_query, field_label, portal_date_query, portal_query,
 )
@@ -365,6 +366,7 @@ def _overview_row(c: dict, user: dict) -> dict:
         "NAME_CHANGE": bool(c.get("NAME_CHANGE")),
         # Found only by a similar spelling of the search (listed after the exact matches).
         **({"similar": True} if c.get("_similar") else {}),
+        **({"serial_matches": c["_serials"]} if c.get("_serials") else {}),
         # Where the application stands on the portal (the Portal page's MIS
         # upload): a badge on the row and on every printout.
         "portal_stage": customer_stage(c),
@@ -454,7 +456,9 @@ async def installations_overview(
     # Dealers see only their own customers (staff: no limit); the search's
     # spelling matches are looked up within the same scope.
     scope = customer_scope(user)
-    plan = await search_plan(db.customers, search, scope=scope or None)
+    # Inverter / panel serial numbers too, for users who work on documents.
+    plan = await search_plan(db.customers, search, scope=scope or None,
+                             serials=has_perm(user, P.DOCUMENTS_MANAGE))
     if plan.filter:
         query = {"$and": [query, plan.filter]} if query else plan.filter
     if scope:
@@ -549,6 +553,10 @@ async def installations_overview(
         raw_rows = await db.customers.aggregate(base + page_rows).to_list(length=None)
     else:
         raw_rows = out.get("rows") or []
+        # The serial number the search found them by, on the page's rows.
+        serials = await serial_matches(db.customers, [c["_id"] for c in raw_rows], plan.serial_texts)
+        for c in raw_rows:
+            c["_serials"] = serials.get(c["_id"])
     count_docs = out.get("count") or []
 
     result = {

@@ -417,6 +417,12 @@ signing_token, signing_token_expiry, r2_prefix, created_by, created_at, updated_
   nothing contains it). A new search box uses these, never its own matching.
   Shared cases: `backend/tests/fuzzy_search_cases.json` (`tests/test_fuzzy_search.py`; `node
   frontend/scripts/check-search.mjs` for the JS copy) — add real misspellings there.
+- **Serial number search** (`services/serial_search.py`; Customers + Installations search boxes only, users with
+  `documents:manage`): `search_plan(..., serials=True)` also looks in INVERTER_SR_NO and the panel serials (`dcr.serials`,
+  `site_panel_serials`, `portal.panel_serials`; not the DCR's `returned`). Any part of a serial with a digit, 5+ characters
+  (6+ when digits only); O = 0, I = 1, spaces / dashes ignored; otherwise never fuzzy. Rows found so carry `serial_matches`
+  [{kind, serial, source}], shown by `components/SerialMatch.jsx`. Typing a serial already on another customer is not
+  warned about, by choice. Tests: `backend/tests/test_serial_search.py`.
 - **Registered date** (`REGISTERED_DATE`, `registered_date()` in `models/customer.py`) = the one date every
   page sorts and counts by: SUBSIDY_APP_DATE (portal), else CONSUMER_APP_DATE, else the India day the
   customer was added (`created_day(created_at)`). Both app dates are optional on the form, so a customer

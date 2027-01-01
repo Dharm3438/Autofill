@@ -43,6 +43,7 @@ from functools import lru_cache
 from rapidfuzz.distance import OSA
 
 from ..models.customer import FUZZY_FIELDS, SEARCH_FIELDS, search_words
+from .serial_search import serial_conditions
 
 # Rewrites applied in order, after lower-casing and dropping everything that
 # isn't a letter. Same list, same order in search.js.
@@ -208,20 +209,23 @@ def _similar_values(word: str, vocab: dict) -> dict:
 @dataclass
 class SearchPlan:
     """filter: every match (exact or by spelling). exact: only the exact
-    matches, or None when the spelling found nobody more."""
+    matches, or None when the spelling found nobody more. serial_texts: what a
+    row's serial numbers were searched for (`serial_search.serial_matches`)."""
     filter: dict
     exact: dict | None = None
+    serial_texts: tuple = ()
 
 
 async def search_plan(collection, text: str, *, scope: dict | None = None,
                       fields=SEARCH_FIELDS, name_field: str = "CONSUMER_NAME",
-                      fuzzy_fields=None) -> SearchPlan:
+                      fuzzy_fields=None, serials: bool = False) -> SearchPlan:
     """The search box as Mongo filters ("" = no filter).
 
     Every word must match, in any order (same as `search_query`), either as
     typed or by spelling against `fuzzy_fields` (default: names and places for
     the customer search, else just `name_field`). `scope` = what the caller may
-    see (e.g. `customer_scope(user)`): only those names are read."""
+    see (e.g. `customer_scope(user)`): only those names are read. `serials`
+    also looks in the inverter / panel serial numbers (services/serial_search.py)."""
     words = search_words(text)
     if not words:
         return SearchPlan({})
@@ -232,6 +236,8 @@ async def search_plan(collection, text: str, *, scope: dict | None = None,
     similar = False
     for word in words:
         exact = _exact(word, fields)
+        if serials:
+            exact["$or"] += serial_conditions(word)
         exact_clauses.append(exact)
         if not can_be_fuzzy(word):
             clauses.append(exact)
@@ -244,8 +250,16 @@ async def search_plan(collection, text: str, *, scope: dict | None = None,
             continue
         similar = True
         clauses.append({"$or": exact["$or"] + [{f: {"$in": vals}} for f, vals in hits.items()]})
-    exact_filter = {"$and": exact_clauses}
-    return SearchPlan({"$and": clauses}, exact_filter if similar else None)
+    found, exact_filter = {"$and": clauses}, {"$and": exact_clauses}
+    texts = ()
+    if serials:
+        texts = tuple(words)
+        # A serial typed with spaces ("DEMO13626 CVO 450") is one number.
+        if len(words) > 1 and (whole := serial_conditions(text)):
+            texts += (text,)
+            found = {"$or": [found, *whole]}
+            exact_filter = {"$or": [exact_filter, *whole]}
+    return SearchPlan(found, exact_filter if similar else None, texts)
 
 
 async def similar_ids(collection, query: dict, plan: SearchPlan) -> set:

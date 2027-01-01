@@ -14,6 +14,7 @@ import CommercialBadge from '../components/CommercialBadge'
 import PortalBadge from '../components/PortalBadge'
 import PortalStageBadge from '../components/PortalStageBadge'
 import { STAGE_FILTER_LABEL, DEFAULT_STAGE_FILTER } from '../utils/portalStage'
+import SerialMatch from '../components/SerialMatch'
 import SimilarBadge from '../components/SimilarBadge'
 import PortalDays from '../components/PortalDays'
 import { PORTAL_FILTER_LABEL } from '../utils/portal'
@@ -669,7 +670,7 @@ export default function InstallationsPage() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search name, phone, city, DISCOM…"
+                placeholder={can(PERM.DOCUMENTS_MANAGE) ? 'Search name, phone, serial…' : 'Search name, phone, city, DISCOM…'}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className={`${control} w-full pl-9 pr-8 placeholder-gray-400 dark:placeholder-gray-500`}
@@ -964,6 +965,7 @@ export default function InstallationsPage() {
                       {[c.CONSUMER_PHONE, c.CONSUMER_NO].filter(Boolean).join(' · ') || (c.DEALER_NAME || c.INSTALLATION_CITY ? '' : '—')}
                     </p>
                     <EquipmentLine customer={c} />
+                    <SerialMatch customer={c} />
                     <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-gray-500 dark:text-gray-400">
                       <span>Portal date: <span className="font-medium text-gray-700 dark:text-gray-200 tabular-nums">{c.SUBSIDY_APP_DATE ? fmtDate(c.SUBSIDY_APP_DATE) : '—'}</span></span>
                       <PortalDays date={c.SUBSIDY_APP_DATE} />

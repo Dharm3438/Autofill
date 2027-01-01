@@ -3,6 +3,7 @@ import CommercialBadge from './CommercialBadge'
 import PortalBadge from './PortalBadge'
 import { stageOf } from '../utils/portalStage'
 import PortalDays from './PortalDays'
+import SerialMatch from './SerialMatch'
 import { Pencil, Settings2, Trash2, FileText, Send, Download, FileSignature, ClipboardList, Loader2, UploadCloud, Landmark, Gauge, X } from 'lucide-react'
 import { deleteCustomer, getCustomerDetailsSheet } from '../api/customers'
 import {
@@ -549,6 +550,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
                     <PortalBadge customer={c} />
                     <span className="truncate">{place(c) || '—'}</span>
                   </span>
+                  <SerialMatch customer={c} />
                 </button>
               </td>
               <td className="px-3 py-[7px]">
@@ -601,6 +603,7 @@ export default function CustomerTable({ customers, onEdit, onManage, manageViewO
                 {c.INVERTER_SR_NO && <span className="break-all">Inv SR: {c.INVERTER_SR_NO}</span>}
                 <PortalDays date={c.SUBSIDY_APP_DATE} />
               </span>
+              <SerialMatch customer={c} />
             </button>
             {showDocs && (
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
