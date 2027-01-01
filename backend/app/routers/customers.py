@@ -8,6 +8,7 @@ from ..core.permissions import P, require, customer_scope, is_dealer_scoped, use
 from ..services import activity, agreement, storage
 from ..services.pdf_work import run_pdf
 from ..services.fuzzy_search import search_plan
+from ..services.serial_search import serial_matches
 from ..models.customer import (
     NEW_FROM, CustomerCreate, CustomerUpdate, category_query, derived_fields, is_imported,
     missing_required_fields,
@@ -226,7 +227,9 @@ async def list_customers(
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    plan = await search_plan(db.customers, search, scope=customer_scope(user))
+    # Inverter / panel serial numbers too, for users who work on documents.
+    plan = await search_plan(db.customers, search, scope=customer_scope(user),
+                             serials=P.DOCUMENTS_MANAGE in user_permissions(user))
     if plan.filter:
         query = {"$and": [query, plan.filter]} if query else plan.filter
     query = scoped(user, query)
@@ -241,12 +244,15 @@ async def list_customers(
     docs = await _page_parts(db.customers, parts, (page - 1) * limit, limit,
                              _NAME_COLLATION if sort == "name" else None)
     exact_parts = len(parts) // 2 if plan.exact else len(parts)
+    serials = await serial_matches(db.customers, [c["_id"] for c in docs], plan.serial_texts)
     customers = []
     for c in docs:
         similar = c.pop("_part") >= exact_parts
         out = customer_to_out(c, user)
         if similar:
             out["similar"] = True
+        if hits := serials.get(c["_id"]):
+            out["serial_matches"] = hits   # the serial the search found them by
         customers.append(out)
 
     return {"success": True, "data": customers, "total": total, "page": page, "limit": limit}
